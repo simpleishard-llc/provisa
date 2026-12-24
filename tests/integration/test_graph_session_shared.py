@@ -16,18 +16,24 @@ over both workers: every one of them sees the node the first made, the Cypher pa
 session's label with its count, and clearing it ends it for every connection.
 """
 
-# Requirements: REQ-350, REQ-2176, REQ-2448
+# Requirements: REQ-350, REQ-394, REQ-2176, REQ-2448
 
 from __future__ import annotations
 
 import json
 import os
+import statistics
+import time
 import urllib.error
 import urllib.request
+import warnings
+from collections.abc import Callable
+from functools import partial
 
 import pytest
 import sqlalchemy as sa
 
+from tests.helpers import config_write_grants
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -35,6 +41,30 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLE = "graph_user"
+_READER = "graph_reader"
+#: Enough rows that a read of the whole table is told from a read of one row by its key.
+_EVENTS = 200_000
+
+
+def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str]) -> dict:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {"name": c, "data_type": t, "visible_to": [_ROLE], "is_primary_key": c in keys}
+            for c, t in columns
+        ],
+    }
+
+
+def _written_table(name: str, keys: tuple[str, ...], *columns: tuple[str, str]) -> dict:
+    """A table one role writes, and another reads with no grant to write it (REQ-2074)."""
+    table = _table(name, keys, *columns)
+    for column in table["columns"]:
+        column["visible_to"] = [_ROLE, _READER]
+    return {**table, "write_grants": config_write_grants([_ROLE], [c for c, _t in columns])}
 
 
 @pytest.fixture(scope="module")
@@ -46,21 +76,33 @@ def server():
         per_worker_http=True,
         extra_config={
             "tables": [
-                {
-                    "source_id": "sales-pg",
-                    "domain_id": "sales",
-                    "schema": "public",
-                    "table": "people",
-                    "columns": [
-                        {
-                            "name": c,
-                            "data_type": t,
-                            "visible_to": [_ROLE],
-                            "is_primary_key": c == "id",
-                        }
-                        for c, t in (("id", "integer"), ("name", "varchar"), ("boss_id", "integer"))
-                    ],
-                }
+                _table(
+                    "people",
+                    ("id",),
+                    ("id", "integer"),
+                    ("name", "varchar"),
+                    ("boss_id", "integer"),
+                ),
+                # REQ-394: a key of each form a node can have, the first in a large table.
+                _table("events", ("id",), ("id", "integer"), ("name", "varchar")),
+                _written_table(
+                    "tasks", ("id",), ("id", "integer"), ("name", "varchar"), ("n", "integer")
+                ),
+                _written_table(
+                    "shifts",
+                    ("hall", "day"),
+                    ("hall", "varchar"),
+                    ("day", "integer"),
+                    ("name", "varchar"),
+                ),
+                _table("codes", ("code",), ("code", "varchar"), ("name", "varchar")),
+                _table(
+                    "seats",
+                    ("hall", "seat"),
+                    ("hall", "varchar"),
+                    ("seat", "integer"),
+                    ("name", "varchar"),
+                ),
             ],
             # A model with a relationship: a hop of no one type reads every one of them beside
             # the session's.
@@ -79,10 +121,26 @@ def server():
                 {
                     "description": "Test role.",
                     "id": _ROLE,
-                    "capabilities": ["query_development", "full_results", "catalog_read"],
+                    "capabilities": ["query_development", "full_results", "catalog_read", "write"],
                     # The gds procedures are meta commands granted to viewer, developer's parent.
                     "parents": ["developer", "data_writer"],
                     "domain_access": ["*"],
+                },
+                {
+                    "description": "Reads and writes nothing.",
+                    "id": _READER,
+                    "capabilities": ["query_development", "full_results", "catalog_read"],
+                    "parents": ["developer", "data_writer"],
+                    "domain_access": ["*"],
+                },
+            ],
+            # REQ-041: a row the writer may not see is a row it may not write.
+            "rls_rules": [
+                {
+                    "description": "Test rule.",
+                    "table_id": "tasks",
+                    "role_id": _ROLE,
+                    "filter": "name <> 'hidden'",
                 }
             ],
         },
@@ -98,6 +156,20 @@ def server():
                 )
             )
             conn.execute(sa.text("INSERT INTO public.people VALUES (1, 'ann', NULL), (2, 'bo', 1)"))
+            for statement in (
+                "CREATE TABLE public.events (id integer PRIMARY KEY, name text)",
+                f"INSERT INTO public.events SELECT i, 'e' || i FROM generate_series(1, {_EVENTS}) i",
+                "ANALYZE public.events",
+                "CREATE TABLE public.tasks (id integer PRIMARY KEY, name text, n integer)",
+                "CREATE TABLE public.shifts (hall text, day integer, name text, "
+                "PRIMARY KEY (hall, day))",
+                "CREATE TABLE public.codes (code text PRIMARY KEY, name text)",
+                "INSERT INTO public.codes VALUES ('a|1', 'first'), ('7', 'seven')",
+                "CREATE TABLE public.seats (hall text, seat integer, name text, "
+                "PRIMARY KEY (hall, seat))",
+                "INSERT INTO public.seats VALUES ('x|y', 1, 'one'), ('x|y', 2, 'two')",
+            ):
+                conn.execute(sa.text(statement))
         engine.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
@@ -106,14 +178,16 @@ def server():
         boot.cleanup()
 
 
-def _call(boot, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+def _call(
+    boot, method: str, path: str, body: dict | None = None, role: str = _ROLE
+) -> tuple[int, dict]:
     """One request, on a connection of its own."""
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}{path}",
         data=None if body is None else json.dumps(body).encode(),
         headers={
             "Content-Type": "application/json",
-            "x-provisa-role": _ROLE,
+            "x-provisa-role": role,
             "Connection": "close",
         },
         method=method,
@@ -276,15 +350,17 @@ def test_a_node_hops_from_a_label_the_session_adds_as_from_its_own(server, value
 def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
     try:
         values(server, "MATCH (p:People {id: 2}) SET p:Star")
-        # The id of a node read by no label, which names its type beside its key.
+        # REQ-394: the id of a node read by no label is its number, as at a hop's end.
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
             read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
-            own = [r for r in values(server, read) if not r["a"].startswith("Meta:")]
-            assert own == [{"a": ids["bo"], "b": ids["ann"]}], walk
+            read_rows = values(server, read)
+            assert all(type(i) is int for r in read_rows for i in r.values()), read_rows
+            own = [r for r in read_rows if values is _bolt_values or r["a"] in ids.values()]
+            assert own == [{"a": ids["bo"], "b": ids["ann"]}], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
@@ -374,3 +450,282 @@ def test_a_node_id_is_the_id_a_neo4j_driver_reads_on_the_node(server):
                         assert dict(node) == dict(read[node_id])
             finally:
                 assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def _bolt_rows(boot, statement: str, **params) -> list[dict]:
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
+        with driver.session() as session:
+            return [r.data() for r in session.run(statement, params)]
+
+
+@pytest.mark.parametrize(
+    ("label", "name"),
+    [("People", "bo"), ("Codes", "first"), ("Codes", "seven"), ("Seats", "one"), ("Seats", "two")],
+)
+def test_a_node_is_found_by_its_id_over_http_and_bolt(server, label, name):
+    """REQ-394: id(n) is one number on every worker and over both, for a key that is an integer, a
+    text or several columns, and it finds that node alone."""
+    asked = f"MATCH (n:{label}) WHERE n.name = '{name}' RETURN id(n) AS id"
+    ids = {_rows(server, asked)[0]["id"] for _ in range(4)}
+    ids |= {_bolt_rows(server, asked)[0]["id"] for _ in range(4)}
+    (node_id,) = ids
+    assert type(node_id) is int
+    for found in (f"id(n) = {node_id}", f"id(n) IN [{node_id}, 999999999]"):
+        read = f"MATCH (n:{label}) WHERE {found} RETURN n.name AS name"
+        assert _rows(server, read) == [{"name": name}] == _bolt_rows(server, read)
+    ordered = f"MATCH (n:{label}) RETURN id(n) AS id ORDER BY id(n) DESC"
+    numbers = [r["id"] for r in _rows(server, ordered)]
+    assert numbers == sorted(numbers, reverse=True) and node_id in numbers
+    assert numbers == [r["id"] for r in _bolt_rows(server, ordered)]
+
+
+def _read_of_events(engine, runs: list[Callable[[], None]]) -> tuple[int, float]:
+    """The rows PostgreSQL counts as read of ``events``, by a scan or by its key, while ``runs``
+    ran, and the median seconds of one. A connection's counts are added by its next statement a
+    second or more after the last were, so the runs are a second apart, and the last ones of a
+    connection may be left out: a scan is told by its size, not by an exact count."""
+    counted = sa.text(
+        "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_user_tables "
+        "WHERE schemaname = 'public' AND relname = 'events'"
+    )
+
+    def now() -> int:
+        with engine.connect() as conn:
+            return conn.execute(counted).scalar_one()
+
+    before, took = now(), []
+    for run in runs:
+        started = time.monotonic()
+        run()
+        took.append(time.monotonic() - started)
+        time.sleep(1.2)
+    return now() - before, statistics.median(took)
+
+
+def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(server):
+    """REQ-394: MATCH (n) WHERE id(n) = $p asks the table for the node's key, as WHERE n.id = $k
+    does: it does not scan the table, and gives no other node a number."""
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            (schema,) = conn.execute(
+                sa.text(
+                    "SELECT table_schema FROM information_schema.tables "
+                    "WHERE table_name = 'node_ids'"
+                )
+            ).scalars()
+
+        def registered() -> int:
+            with engine.connect() as conn:
+                return conn.execute(
+                    sa.text(
+                        f"SELECT count(*) FROM \"{schema}\".node_ids WHERE label LIKE '%Events'"
+                    )
+                ).scalar_one()
+
+        keys = [_EVENTS - 7 * i for i in range(16)]
+        ids: dict[int, int] = {}
+
+        def by_key(key: int) -> None:
+            # The name too: a key alone is answered by the index, and no row of the table read.
+            read = f"MATCH (n:Events) WHERE n.id = {key} RETURN id(n) AS id, n.name AS name"
+            (row,) = _rows(server, read)
+            ids[key] = row["id"]
+
+        def by_id(key: int) -> None:
+            read = f"MATCH (n:Events) WHERE id(n) = {ids[key]} RETURN n.name AS name"
+            assert _rows(server, read) == [{"name": f"e{key}"}]
+
+        # What the module's earlier reads of every table read of this one is counted when their
+        # connections have been idle ten seconds, which is before this test's own reads.
+        time.sleep(11)
+        key_rows, key_s = _read_of_events(engine, [partial(by_key, k) for k in keys])
+        assert registered() == len(keys)
+        id_rows, id_s = _read_of_events(engine, [partial(by_id, k) for k in keys])
+        warnings.warn(  # the measurement, in the summary of a run that passes
+            f"{len(keys)} reads of one of {_EVENTS} events: by key {key_rows} rows read, median "
+            f"{key_s:.3f}s; by id(n) {id_rows} rows read, median {id_s:.3f}s",
+            stacklevel=1,
+        )
+        assert 0 < key_rows < 1000 and 0 < id_rows < 1000
+        assert registered() == len(keys)
+        assert _rows(server, "MATCH (n:Events) WHERE id(n) = 999999999 RETURN n") == []
+        assert registered() == len(keys)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_sessions_own_node_is_found_and_written_by_its_id(server, rows):
+    """REQ-394: id(n) of a node the graph session made is the id the node carries, its number in
+    the session negated, and finds it for a read and for a write."""
+    try:
+        (made,) = rows(server, "CREATE (s:Scratch {n: 7}) RETURN id(s) AS id, s.n AS n")
+        node_id = made["id"]
+        assert type(node_id) is int and node_id < 0 and made["n"] == 7
+        for found in (
+            f"id(s) = {node_id}",
+            f"id(s) IN [{node_id}]",
+            f"id(s) IN [{node_id}, 999999999]",
+        ):
+            read = f"MATCH (s:Scratch) WHERE {found} RETURN id(s) AS id, s.n AS n"
+            assert rows(server, read) == [made], found
+            assert rows(server, read.replace("(s:Scratch)", "(s)")) == [made], found
+        # With no label, a session's node and a model's are each found by its own number.
+        (bo,) = rows(server, "MATCH (p:People) WHERE p.name = 'bo' RETURN id(p) AS id")
+        both = rows(server, f"MATCH (s) WHERE id(s) IN [{node_id}, {bo['id']}] RETURN id(s) AS id")
+        assert sorted(r["id"] for r in both) == [node_id, bo["id"]]
+        (node,) = _rows(server, "MATCH (s:Scratch) RETURN s")
+        assert node["s"]["id"] == node_id
+        write = (
+            f"MATCH (s:Scratch) WHERE id(s) = {node_id} SET s.n = 8 RETURN id(s) AS id, s.n AS n"
+        )
+        assert rows(server, write) == [{"id": node_id, "n": 8}]
+        other = f"MATCH (s:Scratch) WHERE id(s) = {node_id - 100} SET s.n = 9 RETURN s.n AS n"
+        assert rows(server, other) == []
+        assert rows(server, "MATCH (s:Scratch) RETURN s.n AS n") == [{"n": 8}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def test_an_id_given_as_a_parameter_finds_the_node_over_http_and_bolt(server):
+    """REQ-394: WHERE id(n) = $p and IN $ps, for a session's own node and a model's."""
+    try:
+        status, made = _cypher(server, "CREATE (:Scratch {n: 7})")
+        assert status == 200, made
+        for label in ("Scratch", "Seats"):
+            held = _rows(server, f"MATCH (n:{label}) RETURN id(n) AS id ORDER BY id(n)")
+            first = held[0]["id"]
+            for found, params in (("= $p", {"p": first}), ("IN $p", {"p": [first]})):
+                read = f"MATCH (n:{label}) WHERE id(n) {found} RETURN id(n) AS id"
+                status, answer = _call(
+                    server, "POST", "/data/cypher", {"query": read, "params": params}
+                )
+                assert (status, answer["rows"]) == (200, [{"id": first}]), answer
+                assert _bolt_rows(server, read, **params) == [{"id": first}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_the_nodes_a_list_of_ids_is(server, rows):
+    """REQ-2448: gds.util.asNodes gives the nodes of its ids in the list's order, of any label,
+    leaving out an id that is no node."""
+    try:
+        rows(server, "CREATE (:Scratch {name: 'own'})")
+        ids = {
+            name: rows(server, f"MATCH (n:{label}) WHERE n.name = '{name}' RETURN id(n) AS id")[0][
+                "id"
+            ]
+            for label, name in (("People", "bo"), ("Seats", "one"), ("Scratch", "own"))
+        }
+        asked = f"[{ids['own']}, 999999999, {ids['one']}, {ids['bo']}]"
+        read = f"RETURN [n IN gds.util.asNodes({asked}) | n.name] AS names"
+        assert rows(server, read) == [{"names": ["own", "one", "bo"]}]
+        read = f"RETURN size(gds.util.asNodes({asked})) AS n, gds.util.asNodes([999999999]) AS none"
+        assert rows(server, read) == [{"n": 3, "none": []}]
+        rows(
+            server,
+            "CALL gds.graph.project.cypher('all', 'MATCH (p:People) RETURN id(p) AS id', "
+            "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+        )
+        read = (
+            "CALL gds.pageRank.stream('all') YIELD nodeId "
+            "RETURN [n IN gds.util.asNodes(collect(nodeId)) | n.name] AS names"
+        )
+        ((names,),) = [list(r.values()) for r in rows(server, read)]
+        assert sorted(names) == ["ann", "bo"]
+        # An id a statement matches is the same node.
+        read = "MATCH (p:People) RETURN gds.util.asNode(id(p)).name AS a, p.name AS b"
+        assert all(r["a"] == r["b"] for r in rows(server, read))
+        held = _call(server, "GET", "/data/cypher/session")[1]
+        assert held["empty"] is False
+        # A raw key is refused by name: it may be another node's id.
+        status, refused = _cypher(
+            server,
+            "CALL gds.graph.project.cypher('raw', 'MATCH (p:People) RETURN p.id AS id', "
+            "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+        )
+        assert status == 400 and "id(n)" in json.dumps(refused), refused
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("surface", ["http", "bolt"])
+def test_a_governed_write_finds_its_node_by_id(server, surface):
+    """REQ-394: the WHERE of a SET and a DELETE takes id(n) as a read's does, under the role's own
+    row rule and write grant (REQ-041, REQ-2074)."""
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+
+    def held(table: str) -> set:
+        with engine.connect() as conn:
+            return {tuple(r) for r in conn.execute(sa.text(f"SELECT * FROM public.{table}"))}
+
+    def write(statement: str, **params) -> None:
+        if surface == "bolt":
+            _bolt_rows(server, statement, **params)
+            return
+        body = {"query": statement, "params": params}
+        status, answer = _call(server, "POST", "/data/cypher", body)
+        assert status == 200, answer
+
+    def id_of(label: str, name: str) -> int:
+        body = {"query": f"MATCH (n:{label}) WHERE n.name = '{name}' RETURN id(n) AS id"}
+        status, answer = _call(server, "POST", "/data/cypher", body, role=_READER)
+        assert status == 200, answer
+        return answer["rows"][0]["id"]
+
+    try:
+        with engine.connect() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO public.tasks VALUES "
+                    "(1, 'one', 0), (2, 'two', 0), (3, 'three', 0), (4, 'hidden', 0)"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO public.shifts VALUES ('x|y', 1, 'a'), ('x|y', 2, 'b'), ('z', 1, 'c')"
+                )
+            )
+        one, two = id_of("Tasks", "one"), id_of("Tasks", "two")
+        hidden = id_of("Tasks", "hidden")
+        write("MATCH (n:Tasks) WHERE id(n) = $id SET n.n = $n", id=two, n=5)
+        assert held("tasks") == {(1, "one", 0), (2, "two", 5), (3, "three", 0), (4, "hidden", 0)}
+        # A row the role may not see is not written, by its number or among others'.
+        write(f"MATCH (n:Tasks) WHERE id(n) = {hidden} DELETE n")
+        write(f"MATCH (n:Tasks) WHERE id(n) + 0 IN [{hidden}, {two}] SET n.n = 6")
+        assert held("tasks") == {(1, "one", 0), (2, "two", 6), (3, "three", 0), (4, "hidden", 0)}
+        write("MATCH (n:Tasks) WHERE id(n) = 999999999 DELETE n")
+        write("MATCH (n:Tasks) WHERE elementId(n) IN $ids DELETE n", ids=[str(one)])
+        assert held("tasks") == {(2, "two", 6), (3, "three", 0), (4, "hidden", 0)}
+        write("MATCH (n:Tasks) WHERE id(n) > 0 AND id(n) <> $id DELETE n", id=two)
+        assert held("tasks") == {(2, "two", 6), (4, "hidden", 0)}
+        write("MATCH (n:Shifts) WHERE id(n) = $id DELETE n", id=id_of("Shifts", "b"))
+        assert held("shifts") == {("x|y", 1, "a"), ("z", 1, "c")}
+        for test in (f"id(n) = {two}", f"id(n) + 0 = {two}"):
+            body = {"query": f"MATCH (n:Tasks) WHERE {test} DELETE n"}
+            status, refused = _call(server, "POST", "/data/cypher", body, role=_READER)
+            assert status == 403, refused
+        assert held("tasks") == {(2, "two", 6), (4, "hidden", 0)}
+    finally:
+        with engine.connect() as conn:
+            conn.execute(sa.text("TRUNCATE public.tasks, public.shifts"))
+        engine.dispose()
+
+
+def test_a_node_an_independent_call_block_returns_has_the_id_it_gives(server):
+    """REQ-394: over CALL { } blocks run on their own, as over one statement."""
+    (row,) = _rows(
+        server,
+        "CALL { MATCH (n:People) WHERE n.name = 'bo' RETURN n, id(n) AS i } "
+        "CALL { MATCH (c:Codes) WHERE c.name = 'first' RETURN id(c) AS c } RETURN n, i, c",
+    )
+    (alone,) = _rows(server, "MATCH (n:People) WHERE n.name = 'bo' RETURN n, id(n) AS i")
+    assert row["n"]["id"] == row["i"] == alone["i"] == alone["n"]["id"]
+    assert (
+        row["c"]
+        == _rows(server, "MATCH (c:Codes) WHERE c.name = 'first' RETURN id(c) AS i")[0]["i"]
+    )

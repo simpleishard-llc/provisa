@@ -21,7 +21,7 @@ events, sinks, hot copy) at the pipeline's terminal. Each row written is counted
 counters (provisa.cypher.counters).
 """
 
-# Requirements: REQ-670, REQ-2176, REQ-2135, REQ-2074
+# Requirements: REQ-394, REQ-670, REQ-2176, REQ-2135, REQ-2074
 
 from __future__ import annotations
 
@@ -34,13 +34,19 @@ from fastapi.responses import Response
 from provisa.executor.result import QueryResult
 
 
-async def governed_statement(statement: Any, bound: list, role_id: str, state: Any) -> QueryResult:
+async def governed_statement(
+    statement: Any, bound: list, role_id: str, state: Any, label_map: Any
+) -> QueryResult:
     """One translated write statement (its tree, carrying ``bound`` as its provisa-params,
-    REQ-913) through the one pipeline, admitted for ``role_id``."""
+    REQ-913) through the one pipeline, admitted for ``role_id``. ``label_map``: the one it was
+    translated over, by which an ``id(n)`` of its WHERE is put in place (REQ-394)."""
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.params import entry_statement
+    from provisa.graph_analytics import node_numbers
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
+    if node_numbers.used(statement):
+        bound = await node_numbers.put_in_write(statement, bound, state, role_id, label_map)
     plan = await _govern_and_route_compiled(
         entry_statement(statement, bound),
         role_id,
@@ -83,7 +89,7 @@ async def run_graph_writes(
     wrote: list[QueryResult] = []
 
     async def write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
-        done = await governed_statement(statement, bound, role_id, state)
+        done = await governed_statement(statement, bound, role_id, state, label_map)
         wrote.append(done)
         return done.column_names, [list(row) for row in done.rows], done.rowcount
 
