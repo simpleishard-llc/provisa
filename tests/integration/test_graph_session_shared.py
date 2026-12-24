@@ -16,12 +16,13 @@ over both workers: every one of them sees the node the first made, the Cypher pa
 session's label with its count, and clearing it ends it for every connection.
 """
 
-# Requirements: REQ-350, REQ-2176, REQ-2448
+# Requirements: REQ-350, REQ-394, REQ-2176, REQ-2448
 
 from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -35,6 +36,21 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ROLE = "graph_user"
+#: Enough rows that a read of the whole table is told from a read of one row by its key.
+_EVENTS = 200_000
+
+
+def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str]) -> dict:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {"name": c, "data_type": t, "visible_to": [_ROLE], "is_primary_key": c in keys}
+            for c, t in columns
+        ],
+    }
 
 
 @pytest.fixture(scope="module")
@@ -46,21 +62,23 @@ def server():
         per_worker_http=True,
         extra_config={
             "tables": [
-                {
-                    "source_id": "sales-pg",
-                    "domain_id": "sales",
-                    "schema": "public",
-                    "table": "people",
-                    "columns": [
-                        {
-                            "name": c,
-                            "data_type": t,
-                            "visible_to": [_ROLE],
-                            "is_primary_key": c == "id",
-                        }
-                        for c, t in (("id", "integer"), ("name", "varchar"), ("boss_id", "integer"))
-                    ],
-                }
+                _table(
+                    "people",
+                    ("id",),
+                    ("id", "integer"),
+                    ("name", "varchar"),
+                    ("boss_id", "integer"),
+                ),
+                # REQ-394: a key of each form a node can have, the first in a large table.
+                _table("events", ("id",), ("id", "integer"), ("name", "varchar")),
+                _table("codes", ("code",), ("code", "varchar"), ("name", "varchar")),
+                _table(
+                    "seats",
+                    ("hall", "seat"),
+                    ("hall", "varchar"),
+                    ("seat", "integer"),
+                    ("name", "varchar"),
+                ),
             ],
             # A model with a relationship: a hop of no one type reads every one of them beside
             # the session's.
@@ -98,6 +116,17 @@ def server():
                 )
             )
             conn.execute(sa.text("INSERT INTO public.people VALUES (1, 'ann', NULL), (2, 'bo', 1)"))
+            for statement in (
+                "CREATE TABLE public.events (id integer PRIMARY KEY, name text)",
+                f"INSERT INTO public.events SELECT i, 'e' || i FROM generate_series(1, {_EVENTS}) i",
+                "ANALYZE public.events",
+                "CREATE TABLE public.codes (code text PRIMARY KEY, name text)",
+                "INSERT INTO public.codes VALUES ('a|1', 'first'), ('7', 'seven')",
+                "CREATE TABLE public.seats (hall text, seat integer, name text, "
+                "PRIMARY KEY (hall, seat))",
+                "INSERT INTO public.seats VALUES ('x|y', 1, 'one'), ('x|y', 2, 'two')",
+            ):
+                conn.execute(sa.text(statement))
         engine.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
@@ -286,3 +315,97 @@ def test_a_node_id_is_the_id_a_neo4j_driver_reads_on_the_node(server):
                         assert dict(node) == dict(read[node_id])
             finally:
                 assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def _bolt_rows(boot, statement: str, **params) -> list[dict]:
+    from neo4j import GraphDatabase
+
+    with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
+        with driver.session() as session:
+            return [r.data() for r in session.run(statement, params)]
+
+
+@pytest.mark.parametrize(
+    ("label", "name"),
+    [("People", "bo"), ("Codes", "first"), ("Codes", "seven"), ("Seats", "one"), ("Seats", "two")],
+)
+def test_a_node_is_found_by_its_id_over_http_and_bolt(server, label, name):
+    """REQ-394: id(n) is one number on every worker and over both, for a key that is an integer, a
+    text or several columns, and it finds that node alone."""
+    asked = f"MATCH (n:{label}) WHERE n.name = '{name}' RETURN id(n) AS id"
+    ids = {_rows(server, asked)[0]["id"] for _ in range(4)}
+    ids |= {_bolt_rows(server, asked)[0]["id"] for _ in range(4)}
+    (node_id,) = ids
+    assert type(node_id) is int
+    for found in (f"id(n) = {node_id}", f"id(n) IN [{node_id}, 999999999]"):
+        read = f"MATCH (n:{label}) WHERE {found} RETURN n.name AS name"
+        assert _rows(server, read) == [{"name": name}] == _bolt_rows(server, read)
+    ordered = f"MATCH (n:{label}) RETURN id(n) AS id ORDER BY id(n) DESC"
+    numbers = [r["id"] for r in _rows(server, ordered)]
+    assert numbers == sorted(numbers, reverse=True) and node_id in numbers
+    assert numbers == [r["id"] for r in _bolt_rows(server, ordered)]
+
+
+def _read_of_events(engine, run) -> tuple[int, float]:
+    """The rows PostgreSQL read of ``events`` while ``run`` ran, by a scan or by its key, and the
+    seconds it took. The server counts them as a connection goes idle, so they are awaited."""
+    counted = sa.text(
+        "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_user_tables "
+        "WHERE schemaname = 'public' AND relname = 'events'"
+    )
+
+    def now() -> int:
+        with engine.connect() as conn:
+            return conn.execute(counted).scalar_one()
+
+    before, started = now(), time.monotonic()
+    run()
+    took = time.monotonic() - started
+    deadline = time.monotonic() + 90
+    while now() == before:
+        assert time.monotonic() < deadline, "PostgreSQL counted no read of events"
+        time.sleep(1)
+    time.sleep(2)  # the counts of the other worker's connections
+    return now() - before, took
+
+
+def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(server):
+    """REQ-394: MATCH (n) WHERE id(n) = $p asks the table for the node's key, as WHERE n.id = $k
+    does: it reads no more of the table, and gives no other node a number."""
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            (schema,) = conn.execute(
+                sa.text(
+                    "SELECT table_schema FROM information_schema.tables "
+                    "WHERE table_name = 'node_ids'"
+                )
+            ).scalars()
+
+        def registered() -> int:
+            with engine.connect() as conn:
+                return conn.execute(
+                    sa.text(
+                        f"SELECT count(*) FROM \"{schema}\".node_ids WHERE label LIKE '%Events'"
+                    )
+                ).scalar_one()
+
+        last = f"MATCH (n:Events) WHERE n.id = {_EVENTS} RETURN id(n) AS id"
+        (row,) = _rows(server, last)
+        assert registered() == 1
+        by_key, key_s = _read_of_events(engine, lambda: _rows(server, last))
+
+        def by_number() -> None:
+            read = f"MATCH (n:Events) WHERE id(n) = {row['id']} RETURN n.name AS name"
+            assert _rows(server, read) == [{"name": f"e{_EVENTS}"}]
+
+        by_id, id_s = _read_of_events(engine, by_number)
+        print(
+            f"events read by key: {by_key} rows, {key_s:.3f}s; by id(n): {by_id} rows, {id_s:.3f}s"
+        )
+        assert by_id <= by_key
+        assert registered() == 1
+        assert _rows(server, "MATCH (n:Events) WHERE id(n) = 999999999 RETURN n") == []
+        assert registered() == 1
+    finally:
+        engine.dispose()
