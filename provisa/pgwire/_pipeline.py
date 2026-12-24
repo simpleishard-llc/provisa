@@ -54,6 +54,7 @@ from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
 from provisa.audit.start import commit_start
 from provisa.core import handed_failure, source_indexes
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -104,7 +105,7 @@ _HOT_INLINE = "hot-table inline: "
 
 #: What the ``meta`` of a literal :func:`resolve_settings` wrote says: the variable it is of. A copy
 #: of the node has it too, so a kept read finds where each caller's own value stands (REQ-2404).
-SESSION_VALUE = "provisa_session_value"
+SESSION_VALUE = trusted_mark("provisa_session_value")  # REQ-039: keyed
 
 
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:

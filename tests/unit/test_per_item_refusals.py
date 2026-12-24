@@ -129,6 +129,8 @@ async def test_bolt_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(session, "_bolt_label_map", lambda *a: _label_map())
 
     async def _execute(cypher, params, role_id, include_ops):
+        # REQ-394: the nodes are named by their own ids, whatever their keys are made of.
+        assert "WHERE id(a) IN [1] AND id(b) IN [2]" in cypher
         if ":LIKES]" in cypher:
             raise GovernanceRefused([ValidationViolation("V006", REFUSAL)])
         return ["r"], [[{"identity": 11, "type": "OWNS"}]], None
@@ -163,6 +165,7 @@ async def test_rest_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
     async def _call(ast, label_map, params, st, ctx, role_id):
+        assert "WHERE id(a) IN [1] AND id(b) IN [2]" in ast
         if ":LIKES]" in ast:
             raise GovernanceRefused([ValidationViolation("V006", REFUSAL)])
         return [{"r": {"identity": 11, "type": "OWNS"}}], {}

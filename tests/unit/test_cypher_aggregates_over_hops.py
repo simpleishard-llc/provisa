@@ -36,6 +36,7 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.sparql_query.results import rdf_term
 from provisa.sparql_query.vocabulary import column_iri
 
+from tests.unit import node_numbers_in_duckdb
 from tests.unit.test_cypher_hops_of_one_type import (
     PAIRS,
     PAPER_IDS,
@@ -145,10 +146,12 @@ def test_a_relationships_property_is_aggregated_where_it_has_one(con, columns): 
 @pytest.mark.parametrize("columns", PAIRS)
 def test_functions_of_the_pattern_beside_an_aggregate(con, columns):  # noqa: F811
     edges = _edges(columns)
+    numbers = node_numbers_in_duckdb.register(con)
     got = _answer(
         con, columns, f"{HOP} RETURN id(v), labels(v), startNode(r).id AS s, count(*) + 1 AS n"
     )
-    assert {(v, s): n for v, _labels, s, n in got} == {
+    key_of = {number: int(identity.split("|")[1]) for identity, number in numbers.items()}
+    assert {(key_of[v], s): n for v, _labels, s, n in got} == {
         (v, p): n + 1 for (p, v), n in Counter((p, v) for p, v, _ in edges).items()
     }
     assert {tuple(labels) for _, labels, _, _ in got} == {("Shop:Venues",)}

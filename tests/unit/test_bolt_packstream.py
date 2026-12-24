@@ -88,41 +88,41 @@ def test_pack_node_dict_produces_struct():
     assert data[1] == 0x4E
 
 
-def test_pack_node_dict_string_id_is_a_stable_element_id_of_its_own():
-    # A string id (a graph session's node is never registered, REQ-2176) packs as an integer
-    # derived from it: the same node the same element, two nodes never one.
+def test_a_number_is_the_element_id_everywhere():
+    """REQ-394: the registered id, or a session's number negated, as id(n) answers it."""
     from provisa.bolt.packstream import unpack
 
-    def element_id(node_id):
-        data = pack({"id": node_id, "label": "Person", "properties": {}})
-        assert data[0] == 0xB4
-        assert data[1] == 0x4E
-        return unpack(data)["_fields"][0]
+    def node(number):
+        return {"id": number, "label": "Note", "properties": {}}
 
-    first, again, other = element_id("Person|1"), element_id("Person|1"), element_id("e:2")
-    assert first == again
-    assert first != other
-    assert 0 not in (first, other)
+    def edge(number):
+        ends = {"startNode": node(21), "endNode": node(-7)}
+        return {"identity": number, "type": "R", "properties": {}, **ends}
 
-
-def test_a_sessions_own_node_is_its_number_negated_under_any_label():
-    # REQ-2448: the nodeId a gds procedure answers for it, the same on every worker.
-    from provisa.bolt.packstream import unpack
-
-    for node_id in ("e:7", "Note|e:7", "|e:7"):
-        data = pack({"id": node_id, "label": "Note", "properties": {}})
-        assert unpack(data)["_fields"][0] == -7
+    for number in (21, -7, 2**40):
+        assert unpack(pack(node(number)))["_fields"][0] == number
+        assert unpack(pack(edge(number)))["_fields"][:3] == [number, 21, -7]
+        path = unpack(pack({"nodes": [node(21), node(-7)], "edges": [edge(number)]}))["_fields"]
+        assert path[1][0]["_fields"][0] == number
 
 
-def test_a_relationship_s_ends_with_string_ids_are_their_nodes_elements():
-    from provisa.bolt.packstream import unpack
-
-    start = {"id": "A|e:1", "label": "A", "properties": {}}
-    end = {"id": "|e:2", "label": "", "properties": {}}
-    rel = {"identity": "r:3", "type": "R", "properties": {}, "startNode": start, "endNode": end}
-    fields = unpack(pack(rel))["_fields"]
-    assert fields[1] == unpack(pack(start))["_fields"][0]
-    assert fields[2] == unpack(pack(end))["_fields"][0]
+def test_an_object_with_no_number_is_refused_never_given_one_of_its_text():
+    """hash() of a text differs in each process, and in 31 bits may be another node's."""
+    for identity in ("Person|1", "e:7", "r:3", "", None, True):
+        node = {"id": identity, "label": "Person", "properties": {}}
+        with pytest.raises(ValueError, match="has no number"):
+            pack(node)
+        whole = {"id": 1, "label": "Person", "properties": {}}
+        edge = {"identity": identity, "type": "R", "properties": {}}
+        with pytest.raises(ValueError, match="has no number"):
+            pack({**edge, "startNode": whole, "endNode": whole})
+        with pytest.raises(ValueError, match="has no number"):
+            pack(
+                {
+                    "nodes": [whole, whole],
+                    "edges": [{**edge, "startNode": whole, "endNode": whole}],
+                }
+            )
 
 
 # ── Relationship encoding ──────────────────────────────────────────────────────
