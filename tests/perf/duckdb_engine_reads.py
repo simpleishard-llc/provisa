@@ -26,10 +26,9 @@ the same reads over HTTP:
   holding the GIL, and every thread. Each sample on a request thread is given to a step
   (``STEPS``) by its innermost frame that names one. A step's CPU is its share of the ``cpu``
   samples times the CPU the matrix measured for the request threads (``thread_ms``), which has what
-  DuckDB's own threads used beside it. The frames are Python's: native ones need every thread
-  paused for each sample, which slows this server ten times, and the interpreter's own symbols are
-  stripped, so the two are not joined. What a DuckDB call does without the GIL is told by the
-  ``gil`` samples and by ``driver``.
+  DuckDB's own threads used beside it: ``table`` works it out. The frames are Python's.
+* ``native`` (not run unless named): py-spy's native stacks, at a rate the server bears, for what a
+  DuckDB call is doing. The interpreter's own symbols are stripped, so they do not join Python's.
 * ``driver``: inside the DuckDB server, on the engine's own open database, the statements the server
   itself last ran for each read: the product's call through the Python driver, that call made
   leaner in Python, and a Rust driver bound to the DuckDB library already loaded (``DRIVER``).
@@ -626,7 +625,20 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
             cur.execute(LOSSLESS_ARROW)
         return cur.sql(sql, params=values).to_arrow_table()
 
+    def kept_statement() -> Any:
+        """The Python driver's own kept statement: SQL's PREPARE once on a thread's cursor, then
+        EXECUTE, the value in its text."""
+        cur = getattr(local, "prepared", None)
+        if cur is None:
+            cur = local.prepared = con.cursor()
+            cur.execute(LOSSLESS_ARROW)
+            cur.execute(f"PREPARE kept_read AS {sql}")
+        given = "" if value is None else f"({value})"
+        return cur.execute(f"EXECUTE kept_read{given}").to_arrow_table()
+
     answer = product()
+    if not kept_statement().equals(answer):
+        raise RuntimeError(f"the Python driver's kept statement answers otherwise: {sql}")
     rows, cells = rust.answer(sql, value)
     same = _cells(answer)
     if rows != answer.num_rows or cells != same:
@@ -652,6 +664,7 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
         "product, Arrow": lambda n, s: python(product, n, s),
         "description read once": lambda n, s: python(described_once, n, s),
         "kept cursor, no description": lambda n, s: python(kept, n, s),
+        "kept statement (PREPARE)": lambda n, s: python(kept_statement, n, s),
         "rust, prepared each time": lambda n, s: rust.run(sql, value, n, False, s),
         "rust, prepared once": lambda n, s: rust.run(sql, value, n, True, s),
     }
@@ -1150,6 +1163,45 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
                     say("differs", {**cell, "duckdb": texts[0], "other": texts[1]}, results)
 
 
+#: What a native stack inside DuckDB is doing, by its innermost frame that names it.
+NATIVE: list[tuple[str, str]] = [
+    ("optimise", r"Optimizer|Rule::|Optimize|StatisticsPropagator|JoinOrder"),
+    ("bind", r"Binder|Bind|Catalog"),
+    ("parse", r"Parser|Parse|Tokeniz|Transform|PEG|Matcher"),
+    ("plan", r"PhysicalPlan|Planner|LogicalOperator|ColumnBinding|CreatePlan"),
+    ("Arrow", r"Arrow"),
+    ("execute", r"Pipeline|Physical|Executor|Expression|Scan|Vector|Sort|Aggregate|DataChunk"),
+    ("transaction", r"Transaction|Commit"),
+]
+
+
+def native(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> None:
+    """py-spy's native stacks at a rate the server bears (each sample pauses its every thread):
+    what the stacks that are in DuckDB were doing, on a thread of Python's or of DuckDB's."""
+    pid = boot.worker_pids()[0]
+    for shape, protocol, rows in cells(args.only):
+        checked(boot, "duckdb", shape, protocol, rows, True)
+        request = asked(shape, protocol, rows, True)
+        for kind, flags in (("cpu", []), ("gil", ["--gil"])):
+            out = args.out / f"{shape}-{protocol}-{rows}-1-native-{kind}.raw"
+            row = recorded(boot, load, request, 1, pid, [*flags, "--native"], 20, 60, out)
+            doing: collections.Counter[str] = collections.Counter()
+            leaves: collections.Counter[str] = collections.Counter()
+            everything = 0
+            for line in out.read_text().splitlines():
+                stack, _, count = line.rpartition(" ")
+                everything += int(count)
+                frames = [f for f in stack.split(";") if "duckdb::" in f]
+                if not frames or "ExecuteForever" in frames[-1]:
+                    continue
+                found = (n for f in reversed(frames) for n, at in NATIVE if re.search(at, f))
+                doing[next(found, "other")] += int(count)
+                leaves[re.sub(r"\(.*", "", frames[-1])[:90]] += int(count)
+            cell = {"shape": shape, "protocol": protocol, "rows": rows, "kind": kind}
+            told = {"doing": dict(doing.most_common()), "leaves": leaves.most_common(12)}
+            say("native", {**cell, "rps": row["rps"], "samples": everything, **told}, results)
+
+
 def py_spy() -> str:
     found = shutil.which("py-spy") or str(Path.home() / ".local/bin/py-spy")
     if not Path(found).exists():
@@ -1160,6 +1212,38 @@ def py_spy() -> str:
 #: What py-spy records: the threads on a CPU, the one holding the GIL, every thread.
 KINDS = {"cpu": [], "gil": ["--gil"], "time": ["--idle"]}
 RATE, SECONDS = 200, 6
+
+
+def recorded(
+    boot: Any,
+    load: Load,
+    request: tuple[str, dict, dict],
+    clients: int,
+    pid: int,
+    flags: list[str],
+    rate: int,
+    seconds: int,
+    out: Path,
+) -> dict[str, Any]:
+    """The request under load with py-spy recording ``pid`` to ``out`` meanwhile: the load's row."""
+    command = ["sudo", "-n", py_spy(), "record", "--pid", str(pid), *flags]
+    command += ["--rate", str(rate), "--duration", str(seconds), "--threads"]
+    command += ["--format", "raw", "--output", str(out)]
+    spy: list[subprocess.Popen] = []
+
+    def begin() -> None:
+        time.sleep(1.0)
+        spy.append(subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
+
+    quiet(boot)
+    starts = threading.Thread(target=begin)
+    starts.start()
+    row = load.step(boot, request, clients, seconds + 2.5)
+    starts.join()
+    said = spy[0].communicate(timeout=120)[0].decode()
+    if spy[0].returncode != 0:
+        raise RuntimeError(f"py-spy: {said[-2000:]}")
+    return row
 
 
 def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> None:
@@ -1173,28 +1257,10 @@ def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> 
         for clients in CLIENTS:
             for kind, flags in KINDS.items():
                 out = args.out / f"{shape}-{protocol}-{rows}-{clients}-{kind}.raw"
-                command = ["sudo", "-n", py_spy(), "record", "--pid", str(pid), *flags]
-                command += ["--rate", str(RATE), "--duration", str(SECONDS), "--threads"]
                 # Pausing the server's hundred threads for each sample is ten times its own work:
                 # read as they run, a few stacks come back cut short (``cut short`` in the steps).
-                command += ["--nonblocking"]
-                command += ["--format", "raw", "--output", str(out)]
-                spy: list[subprocess.Popen] = []
-
-                def begin() -> None:
-                    time.sleep(1.0)
-                    spy.append(
-                        subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                    )
-
-                quiet(boot)
-                starts = threading.Thread(target=begin)
-                starts.start()
-                row = load.step(boot, request, clients, SECONDS + 2.5)
-                starts.join()
-                said = spy[0].communicate(timeout=60)[0].decode()
-                if spy[0].returncode != 0:
-                    raise RuntimeError(f"py-spy: {said[-2000:]}")
+                how = [*flags, "--nonblocking"]
+                row = recorded(boot, load, request, clients, pid, how, RATE, SECONDS, out)
                 cell = {"shape": shape, "protocol": protocol, "rows": rows, "connections": clients}
                 taken = {"kind": kind, "rps": row["rps"], "ticks": RATE * SECONDS}
                 say("profile", {**cell, **taken, **steps(out.read_text())}, results)
@@ -1270,6 +1336,47 @@ def steps(raw: str) -> dict[str, Any]:
         "threads": dict(threads.most_common()),
         "other": other.most_common(5),
     }
+
+
+def table(args: Any, results: list[dict[str, Any]]) -> None:
+    """What each step costs a request on the DuckDB engine: the request threads' CPU, as the
+    matrix measured it with no profiler (the least of a cell's rounds), shared out as the ``cpu``
+    samples are; the time a request holds its thread, shared out as the ``time`` samples are; and
+    how many samples hold the GIL to one on a CPU. The two are not sampled equally well: a step
+    that is all Python has about two."""
+    best: dict[tuple, dict[str, Any]] = {}
+    given = [json.loads(line) for at in args.given for line in at.read_text().splitlines()]
+    for row in [*given, *results]:
+        if row["part"] == "matrix" and row["server"] == "duckdb":
+            key = row["shape"], row["protocol"], row["rows"], row["connections"]
+            if key not in best or row["server_cpu_ms"] < best[key]["server_cpu_ms"]:
+                best[key] = row
+    for (shape, protocol, rows, clients), row in best.items():
+        stacks = {k: args.out / f"{shape}-{protocol}-{rows}-{clients}-{k}.raw" for k in KINDS}
+        if not all(at.exists() for at in stacks.values()):
+            continue
+        samples = {k: steps(at.read_text())["samples"] for k, at in stacks.items()}
+        whole = {k: sum(taken.values()) for k, taken in samples.items()}
+        spent = row["thread_ms"]
+        cpu_ms = spent.get("provisa-request", 0.0) + spent["ended"]
+        # One connection's request has its thread to itself; of sixteen, four are on one.
+        held_ms = row["p50_ms"] if clients == 1 else 4 * 1000 / row["rps"]
+        cost = {
+            step: {
+                "cpu_ms": round(taken / whole["cpu"] * cpu_ms, 2),
+                "held_ms": round(samples["time"].get(step, 0) / whole["time"] * held_ms, 2),
+                "gil_to_cpu": round(samples["gil"].get(step, 0) / taken, 2),
+            }
+            for step, taken in samples["cpu"].items()
+        }
+        cell = {"shape": shape, "protocol": protocol, "rows": rows, "connections": clients}
+        whole_ms = {"p50_ms": row["p50_ms"], "server_cpu_ms": row["server_cpu_ms"]}
+        off = {k: round(v, 2) for k, v in spent.items() if v >= 0.05 and k != "provisa-request"}
+        say(
+            "table",
+            {**cell, **whole_ms, "request_cpu_ms": cpu_ms, "steps": cost, "off": off},
+            results,
+        )
 
 
 def ablation(boot: Any, library: Path, args: Any, results: list[dict[str, Any]]) -> None:
@@ -1362,8 +1469,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=2)
     parser.add_argument("--window", type=float, default=2.0, help="seconds a step is timed")
-    parser.add_argument("--parts", default="matrix,profile,driver,lifetime")
+    parser.add_argument("--parts", default="matrix,profile,table,driver,lifetime")
     parser.add_argument("--only", nargs="*", default=[], help="shape/protocol/rows")
+    parser.add_argument("--given", nargs="*", type=Path, default=[], help="earlier JSON lines")
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -1375,10 +1483,10 @@ def main() -> None:
 
     results: list[dict[str, Any]] = []
     try:
-        library = build_driver(args.out)
+        library = build_driver(args.out) if {"driver", "lifetime"} & set(parts) else None
         if "lifetime" in parts:
             lifetime(library, results)
-        if {"matrix", "profile", "driver"} & set(parts):
+        if {"matrix", "profile", "native", "driver"} & set(parts):
             with on_cpus(PG_CPUS):
                 postgres = start_local_postgres(fdws=True)
             try:
@@ -1395,10 +1503,14 @@ def main() -> None:
                         matrix(boots, load, args, results)
                     if "profile" in parts:
                         profile(boots["duckdb"], load, args, results)
+                    if "native" in parts:
+                        native(boots["duckdb"], load, args, results)
                     if "driver" in parts:
                         ablation(boots["duckdb"], library, args, results)
             finally:
                 postgres.stop()
+        if "table" in parts:
+            table(args, results)
     finally:
         (args.out / "results.json").write_text(json.dumps(results, indent=1))
 
