@@ -154,7 +154,8 @@ def test_the_neo4j_endpoint_answers_the_family_in_its_own_error_format():
     assert _TABLE in error["message"] and _REASON in error["message"]
     assert not error["message"].startswith("Execution failed")
     source = (Path(provisa.__file__).parent / "api/rest/neo4j_compat_router.py").read_text()
-    assert source.count("except (ReadRefused, ApiError) as exc:") == 2  # governance, execution
+    # id(n) numbering (REQ-394), governance, execution
+    assert source.count("except (ReadRefused, ApiError) as exc:") == 3
 
 
 def test_a_table_profile_has_no_catch_all_for_a_refusal_to_fall_into():

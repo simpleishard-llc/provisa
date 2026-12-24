@@ -5024,13 +5024,13 @@ def test_the_nixos_ci_host_has_what_the_ubuntu_lanes_install_for_the_suites():
     assert "envfs" not in (REPO / "packaging" / "nixos" / "preinstall.nix").read_text()
 
 
-def test_the_unit_suite_runs_in_twelve_shards():
-    """At ten shards the slowest took 17:22 of tests in run 50112909632 and 20:20, over the
-    20-minute budget, in run 50079504437 (unit_shard.py BUDGET_SECONDS). By that run's file times
-    twelve shards leave the slowest near 14:30. The other workflows that split tests/unit take the
-    same list (their own tests compare it with this one)."""
+def test_the_unit_suite_runs_in_eighteen_shards():
+    """At twelve shards the slowest took 20:29 of tests, over the 20-minute budget (unit_shard.py
+    BUDGET_SECONDS), in run 51506489200, and 19:53 in run 51501351673; at sixteen it took 15:24,
+    over the 15-minute target, in run 51517750032. The other workflows that split tests/unit take
+    the same list (their own tests compare it with this one)."""
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "unit-tests.yml").read_text())["jobs"]
-    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 13))
+    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 19))
 
 
 def test_the_unit_shards_keep_the_logs_of_the_servers_their_tests_launch():
