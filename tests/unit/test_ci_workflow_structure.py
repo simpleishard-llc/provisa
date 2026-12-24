@@ -1077,6 +1077,9 @@ _RELEASE_LEG_INPUTS = "leg-inputs"
 #: the draft and attaches those runs' assets before anything that cannot be taken back runs (518,
 #: run 50188087405: PyPI and the images went out, then "release not found").
 _RELEASE_ATTACH = "attach-from-run"
+#: What the packages leg does only on a release, for a dry run's packages: the reports and source
+#: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
+_RELEASE_RECORDS = "attach-records"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1086,6 +1089,7 @@ _RELEASE_OWN = (
     _RELEASE_SOURCE,
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
+    _RELEASE_RECORDS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1331,6 +1335,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_SOURCE)
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
+    jobs.pop(_RELEASE_RECORDS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1408,7 +1413,11 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
             "actions": "read",
         }, job
     assert set(jobs["publish"]["needs"]) == (
-        builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES) | {_RELEASE_SOURCE, _RELEASE_ATTACH}
+        builds
+        | gates
+        | set(pypi)
+        | set(_RELEASE_IMAGE_PUSHES)
+        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1455,6 +1464,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         "python_runtime": "${{ steps.source.outputs.python_runtime }}",
         # The legs whose assets the attach job puts on the draft (REQ-1989, amended 2026-12-17).
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
+        # Whether those packages come from a dry run, which attached and signed nothing.
+        "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -2137,7 +2148,13 @@ def test_every_job_that_leaves_a_release_run_needs_the_full_set_gate():
             for s in steps_of(body)
         )
     } | {"publish"}
-    assert leaving >= {*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_ATTACH, "publish"}
+    assert leaving >= {
+        *_RELEASE_PYPI,
+        *_RELEASE_IMAGE_PUSHES,
+        _RELEASE_ATTACH,
+        _RELEASE_RECORDS,
+        "publish",
+    }
     for job in sorted(leaving):
         assert _RELEASE_FULL_SET in jobs[job]["needs"], job
         assert f"needs.{_RELEASE_FULL_SET}.result == 'success'" in jobs[job]["if"], job
@@ -2250,6 +2267,9 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
             assert body["if"] == (
                 _RELEASE_PUBLISH_JOB + _RELEASE_GATE_GREEN + _RELEASE_IMAGE_PUSH_END
             ), job
+        if job == _RELEASE_RECORDS:
+            assert body["if"].startswith(_RELEASE_PUBLISH_JOB + _RELEASE_GATE_GREEN), job
+        if job in _RELEASE_IMAGE_PUSHES:
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
     assert seen >= 16, f"only {seen} publishing steps found: the pattern no longer matches them"
 
