@@ -365,6 +365,8 @@ CREATE TABLE IF NOT EXISTS table_columns (
     element_type TEXT,
     native_type  TEXT,
     native_platform TEXT,  -- whose spelling native_type is
+    listed_type  TEXT,  -- REQ-2320: the source's own type, as last recorded; data_type is the model's
+    listed_by    TEXT,  -- REQ-2320: the engine that listed listed_type; NULL: the source itself
     subtype      TEXT,  -- REQ-2171: the subtype the column was registered as; data_type is its base
     fake         TEXT,  -- REQ-1494: the column's kind of fake, as declared
     fake_stable  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-1494
@@ -395,6 +397,8 @@ ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS array_depth INTEGER NOT NULL 
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS element_type TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS native_type TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS native_platform TEXT;
+ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS listed_type TEXT;
+ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS listed_by TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS subtype TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS fake TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS fake_stable BOOLEAN NOT NULL DEFAULT FALSE;
@@ -3318,6 +3322,17 @@ CREATE TABLE IF NOT EXISTS graph_sessions (
     rights     TEXT NOT NULL,
     used_at    TIMESTAMPTZ NOT NULL
 );
+
+-- REQ-2446: state -- the write statements that built each principal's graph session, in the order
+-- they ran, deleted when the session ends (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS graph_session_statements (
+    id        BIGSERIAL PRIMARY KEY,
+    user_id   TEXT NOT NULL,
+    statement TEXT NOT NULL,
+    params    JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_graph_session_statements_user
+    ON graph_session_statements (user_id, id);
 
 -- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
 -- the session ends (see schema_org.py). Never part of the model.

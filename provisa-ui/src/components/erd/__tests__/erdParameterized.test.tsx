@@ -95,9 +95,10 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     expect(screen.getByTestId("drawn-lines").textContent).toBe("1");
     const box = screen.getByTestId("erd-include-parameterized") as HTMLInputElement;
     expect(box.checked).toBe(false);
-    expect(screen.getByTestId("erd-parameterized-hidden").textContent).toBe(
-      "Parameterized tables hidden: 2",
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (2)",
     );
+    expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
   it("draws them when the box is checked, and keeps the choice in the browser", () => {
@@ -105,7 +106,9 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     fireEvent.click(screen.getByTestId("erd-include-parameterized"));
     expect(drawn()).toBe("t:1,t:2,t:3,t:4");
     expect(screen.getByTestId("drawn-lines").textContent).toBe("2");
-    expect(screen.queryByTestId("erd-parameterized-hidden")).toBeNull();
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables",
+    );
     unmount();
 
     open();
@@ -118,8 +121,8 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
   it("always draws the parameterized table it is centred on", () => {
     open([3]);
     expect(drawn()).toBe("t:1,t:2,t:3");
-    expect(screen.getByTestId("erd-parameterized-hidden").textContent).toBe(
-      "Parameterized tables hidden: 1",
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (1)",
     );
   });
 });

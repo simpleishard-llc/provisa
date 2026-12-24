@@ -33,20 +33,11 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
-async def _load_registries(
-    conn: "Connection",
-) -> tuple[dict[str, Metric], dict[str, Any], Sequence[Mapping[str, Any]]]:
-    """The metric/table/relationship registries in the shapes generate_view_metrics_sql takes.
-
-    Tables are keyed by table_name with ``id`` = the registered_tables row id, matching the
-    integer table ids the relationship rows carry (same shape as the pgwire pipeline's
-    metric-query expansion)."""
+async def stored_metrics(conn: "Connection") -> dict[str, Metric]:
+    """Every metric in service, by name, as ``conn`` reads the model."""
     from provisa.core.repositories import metric as metric_repo
-    from provisa.core.repositories import relationship as relationship_repo
-    from provisa.core.repositories import table as table_repo
 
-    metric_rows = await metric_repo.list_all(conn)
-    metrics = {
+    return {
         r["name"]: Metric(
             name=r["name"],
             expression=r["expression"],
@@ -57,15 +48,24 @@ async def _load_registries(
             from_fact=r["from_fact"],
             public=r["public"],
         )
-        for r in metric_rows
+        for r in await metric_repo.list_all(conn)
     }
-    tables = {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t["columns"]],
-        }
-        for t in await table_repo.list_all(conn)
-    }
+
+
+async def _load_registries(
+    conn: "Connection",
+) -> tuple[dict[str, Metric], dict[str, Any], Sequence[Mapping[str, Any]]]:
+    """The metric/table/relationship registries in the shapes generate_view_metrics_sql takes.
+
+    Tables are keyed by table_name with ``id`` = the registered_tables row id, matching the
+    integer table ids the relationship rows carry (same shape as the pgwire pipeline's
+    metric-query expansion)."""
+    from provisa.compiler.metric_dimensions import metric_table_entries, tables_by_name
+    from provisa.core.repositories import relationship as relationship_repo
+    from provisa.core.repositories import table as table_repo
+
+    metrics = await stored_metrics(conn)
+    tables = metric_table_entries(tables_by_name(await table_repo.list_all(conn)))
     relationships = await relationship_repo.list_all(conn)
     return metrics, tables, relationships
 

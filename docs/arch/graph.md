@@ -4,16 +4,19 @@ Graph algorithms are called from Cypher, under the names the Neo4j Graph Data Sc
 
 ## Procedures
 
-Each procedure is a built-in command, declared in `provisa/core/apoc_commands.yaml` with a Cypher binding, and implemented in `provisa/graph_analytics/procedures.py`. A `CALL` over HTTP or Bolt reaches it the way a call to any other [command](../commands.md) does, with the same admission and the same rules for `YIELD`.
+Each procedure is a built-in command, declared in `provisa/core/apoc_commands.yaml` with a Cypher binding, and implemented in `provisa/graph_analytics`. A `CALL` over HTTP or Bolt reaches it the way a call to any other [command](../commands.md) does, with the same admission and the same rules for `YIELD`.
 
 | Module | Holds |
 | --- | --- |
-| `procedures.py` | The procedures, their configuration maps and the rows they answer |
+| `procedures.py` | The catalog's procedures: `gds.graph.project`, `gds.graph.project.cypher`, `gds.graph.list` and `gds.graph.drop` |
+| `modes.py` | Each algorithm's configuration map and the rows its stream, stats and mutate modes answer |
 | `projection.py` | Reading a graph from the model, for `gds.graph.project` and `gds.graph.project.cypher` |
 | `catalog.py` | The projections each principal holds |
 | `nodes.py` | The integer id of each node, and the node an id stands for |
-| `as_node.py` | `gds.util.asNode` in a statement |
-| `algorithms.py` | PageRank and weakly connected components |
+| `node_numbers.py` | `id(n)` and `elementId(n)` in a statement |
+| `as_node.py` | `gds.util.asNode` and `gds.util.asNodes` in a statement |
+| `algorithms.py` | Centrality, components, triangles and core values |
+| `communities.py` | Louvain, Leiden and label propagation |
 
 ## Projections
 
@@ -25,13 +28,45 @@ The catalog keys projections by org and principal. Ending the principal's [graph
 
 ## Node ids
 
-A projection knows each node by an integer. For a model node it is the id in the `node_ids` table, which Bolt and HTTP also answer for that node. A node of the graph session itself has a negative id. In a Cypher projection, `id(n)` returned as `id`, `source` or `target` is read as this id. Any other integer a query returns there is kept as it is.
+A projection knows each node by an integer. For a model node it is the id in the `node_ids` table, which Bolt and HTTP also answer for that node. A node of the graph session itself has its number in the session, negated. `id(n)` is this integer in every Cypher statement.
 
-`gds.util.asNode` reads the nodes through the Cypher pipeline as the calling role. An id that names no node, or a node the role may not read, answers null. Its argument is a value the statement holds: a column a procedure yielded, a number or a parameter. A model table's column is refused.
+The ids live in the control plane and the nodes in their own sources, so `node_numbers.py` rewrites each `id(n)` before the statement is governed:
+
+- Returned as it is, `id(n)` is read as the node's label and key. The answer replaces that with the id, and registers a node that has none yet.
+- Compared with a number, a parameter or a list, each number is looked up in `node_ids` and the statement asks the table for that key. No other row is read, and nothing is registered.
+- Compared with another node's id, the labels and keys are compared.
+- Used any other way (`ORDER BY`, `<`, arithmetic), the nodes it can be are read as the calling role and registered, and their ids are joined to the statement. On a large label this reads every key, so filter the nodes first.
+
+The `WHERE` of a `SET` or `DELETE` on a model table follows the same rules, except in the last case. There the nodes the condition holds for are read as the calling role, and the write names them by key.
+
+In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `elementId(n)` or the node itself. Any other integer is refused by name, because a table's key can be the id of a different node.
+
+`gds.util.asNode` reads the nodes through the Cypher pipeline as the calling role. An id that names no node, or a node the role may not read, answers null, and `gds.util.asNodes` leaves it out of its list. The argument is a value the statement holds: a column a procedure yielded, a number or a parameter. A model table's column is refused.
 
 ## Algorithms
 
-Weakly connected components come from networkx. PageRank is Neo4j's formula, computed in Provisa over a scipy sparse matrix: a node's score is `(1 - d)` plus `d` times the sum of each incoming neighbour's score over its number of outgoing relationships. When it runs out of iterations it answers the scores it has, with `didConverge` set to false.
+| Procedure | Computed by |
+| --- | --- |
+| `gds.pageRank`, `gds.articleRank` | Provisa, over a scipy sparse matrix |
+| `gds.eigenvector` | Provisa, by power iteration over a scipy sparse matrix |
+| `gds.betweenness` | Provisa, with Brandes' algorithm |
+| `gds.closeness`, `gds.closeness.harmonic` | scipy's shortest paths |
+| `gds.degree` | networkx |
+| `gds.wcc`, `gds.scc` | networkx |
+| `gds.louvain`, `gds.leiden` | Provisa: networkx has no Leiden, and its Louvain takes no `maxIterations` |
+| `gds.labelPropagation` | Provisa |
+| `gds.triangleCount`, `gds.localClusteringCoefficient` | networkx's list of triangles |
+| `gds.kcore` | Provisa, by removing the node with the fewest relationships again and again |
+
+An algorithm runs in a worker thread, so a long one does not hold up other requests.
+
+**PageRank.** Every node starts with a score of `1 - d` and sends it, shared over its outgoing relationships. A node adds `d` times what it is sent to its score, and passes that change on if it is above `tolerance`. ArticleRank shares each score over the node's out-degree plus the average out-degree. When either runs out of iterations it answers the scores it has, with `didConverge` set to false.
+
+**Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one. networkx reads them as one, which is why betweenness and core values are computed here.
+
+**Direction.** Closeness and harmonic centrality use the distance from every other node to the one being scored. Leiden, triangle count, local clustering coefficient and k-core refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those four need `gds.graph.project`.
+
+**Communities.** Nodes are visited in the projection's order. Leiden draws at random from `randomSeed`, or from a fixed seed when the call names none, so two calls answer the same. A community's id is the position in the projection of its first node; for label propagation it is the position of the node the label began at.
 
 `mutate` modes write their result onto the projection's nodes. No mode writes to the model or to a source.
 

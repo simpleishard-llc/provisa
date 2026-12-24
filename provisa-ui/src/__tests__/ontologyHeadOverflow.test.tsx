@@ -71,7 +71,6 @@ const REVENUE: ListedGlossaryTerm = {
 /** The header's commands, in order. */
 const COMMANDS = [
   "glossary-new-btn",
-  "glossary-health-link",
   "glossary-ontology-toggle",
   "glossary-imports-btn",
   "glossary-generate-menu",
@@ -185,7 +184,6 @@ describe("the Ontology page header", () => {
     expect(moved.map((m) => within(m).getByTestId("page-command-description").textContent)).toEqual(
       [
         t("pageCommands.addTerm"),
-        t("pageCommands.termStewardship"),
         t("pageCommands.ontologyView"),
         t("pageCommands.ontologyImports"),
         t("pageCommands.ontologyGenerate"),

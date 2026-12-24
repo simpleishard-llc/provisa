@@ -815,6 +815,13 @@
        }
       },
       {
+       "name": "parameterized",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "passesThrough",
        "type": {
         "kind": "SCALAR",

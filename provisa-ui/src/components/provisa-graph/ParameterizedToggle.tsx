@@ -31,7 +31,6 @@ export function ParameterizedToggle({
       testId={testId}
       what="parameterized"
       label="provisaGraph.includeParameterized"
-      hiddenLabel="provisaGraph.parameterizedHidden"
       include={include}
       onChange={onChange}
       hidden={hidden}

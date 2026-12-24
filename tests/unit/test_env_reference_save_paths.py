@@ -97,6 +97,7 @@ _CONNECTION: dict[str, tuple[tuple[str, ...], str]] = {
     "_count_rows": ((), "a SELECT"),
     "_column_records": ((), "a SELECT"),
     "_cancellable": ((), "SET LOCAL search_path around a statement a guarded method runs: no row"),
+    "in_schema": ((), "the search path of the open transaction: no row"),
     "advisory_xact_lock": ((), "a lock, no row"),
     "advisory_lock": ((), "a lock, no row"),
     "_execute_script": ((), "a script with no bound values: the schema's own DDL"),

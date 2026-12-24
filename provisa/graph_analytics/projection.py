@@ -15,8 +15,8 @@ takes (the same compiler, governed as the caller, in the caller's graph session)
 holds only the nodes, relationships and values the caller may read.
 
 A node of a projection is known by an integer id (:mod:`.nodes`): the one every graph client is
-given for it. A node query's ``id(n)`` is that id; any other integer its ``id`` column answers is the
-node's id as it is, as Neo4j takes it.
+given for it, which ``id(n)`` is. A query that answers any other integer for a node, a key among
+them, is refused by name: it may be another node's id.
 """
 
 # Requirements: REQ-2448
@@ -30,12 +30,12 @@ from typing import Any
 import networkx as nx
 
 from provisa.api.errors import ApiError
-from provisa.graph_analytics import nodes
 from provisa.graph_analytics.catalog import ALL_NODES, ALL_RELATIONSHIPS, Projection
+from provisa.graph_analytics.node_numbers import ElementId, NodeId
 
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-_ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
+ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
 
 #: The configuration keys each projection reads, with their defaults. A key that only tunes how
 #: Neo4j does the work (its threads, its job id, its progress log) changes no answer here.
@@ -201,11 +201,11 @@ def _relationship_projection(spec: Any, held: set[str]) -> dict[str, tuple[str, 
                     procedure, f"relationship projection {projected!r}'s aggregation"
                 )
             orientation = str(entry.get("orientation", "NATURAL")).upper()
-            if orientation not in _ORIENTATIONS:
+            if orientation not in ORIENTATIONS:
                 raise ApiError(
                     400,
                     "gds.invalid_orientation",
-                    f"{procedure}: orientation is one of {', '.join(_ORIENTATIONS)}, "
+                    f"{procedure}: orientation is one of {', '.join(ORIENTATIONS)}, "
                     f"not {orientation!r}",
                     orientation=orientation,
                 )
@@ -260,17 +260,14 @@ async def project(
     types = _relationship_projection(
         relationship_projection, {rm.rel_type for rm in caller.relationships.values()}
     )
-    held: dict[str, tuple[str, ...]] = {}
-    compound = {label: len(node.key_columns) > 1 for label, node in by_label.items()}
+    held: dict[int, tuple[str, ...]] = {}
     for label, projected in labels.items():
-        for row in await read(state, role, f"MATCH (n:{quoted(label)}) RETURN n._id AS id", {}):
-            identity = nodes.identity(label, compound[label], row["id"])
-            if projected not in held.setdefault(identity, ()):
-                held[identity] = (*held[identity], projected)
-    ids = await nodes.ids_of(state, held)
+        for row in await read(state, role, f"MATCH (n:{quoted(label)}) RETURN id(n) AS id", {}):
+            if projected not in held.setdefault(row["id"], ()):
+                held[row["id"]] = (*held[row["id"]], projected)
     graph = nx.MultiDiGraph()
     graph.add_nodes_from(
-        (ids[identity], {"labels": carried, "properties": {}}) for identity, carried in held.items()
+        (node, {"labels": carried, "properties": {}}) for node, carried in held.items()
     )
     orientations: dict[str, str] = {}
     for rm in caller.relationships.values():
@@ -286,13 +283,11 @@ async def project(
         orientations[kind] = orientation
         cypher = (
             f"MATCH (a:{quoted(source_label)})-[:{quoted(rm.rel_type)}]->"
-            f"(b:{quoted(target_label)}) RETURN a._id AS source, b._id AS target"
+            f"(b:{quoted(target_label)}) RETURN id(a) AS source, id(b) AS target"
         )
         for row in await read(state, role, cypher, {}):
-            source = nodes.identity(source_label, compound[source_label], row["source"])
-            target = nodes.identity(target_label, compound[target_label], row["target"])
-            if source in ids and target in ids:
-                _connect(graph, ids[source], ids[target], kind, orientation)
+            if row["source"] in held and row["target"] in held:
+                _connect(graph, row["source"], row["target"], kind, orientation)
     for kind, _orientation in types.values():
         orientations.setdefault(kind, _orientation)
     return Projection(
@@ -320,41 +315,15 @@ async def project(
 # --- gds.graph.project.cypher ------------------------------------------------------------------
 
 
-#: ``id(n) AS id``: a node's id, which the query is asked for as the node itself (_with_nodes).
-_NODE_ID = re.compile(
-    r"\b(?:id|elementId)\s*\(\s*(\w+|`[^`]+`)\s*\)(?=\s+AS\s+`?(?:id|source|target)`?(?!\w))",
-    re.IGNORECASE,
-)
-#: A string or a comment, which holds no expression of the query.
-_NOT_CODE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|//[^\n]*|/\*.*?\*/", re.DOTALL)
-
-
-def _with_nodes(query: str) -> str:
-    """``query`` answering a node where it asks for the node's id as its ``id``, ``source`` or
-    ``target``: the node carries the id a graph client knows it by, where ``id(n)`` of a labelled
-    node reads its key, which nodes of two labels share."""
-    out: list[str] = []
-    at = 0
-    for skipped in [*_NOT_CODE.finditer(query), None]:
-        end = len(query) if skipped is None else skipped.start()
-        out.append(_NODE_ID.sub(r"\1", query[at:end]))
-        if skipped is not None:
-            out.append(skipped.group())
-            at = skipped.end()
-    return "".join(out)
-
-
-async def _node_ids(state: Any, procedure: str, answered: list[Any]) -> list[int]:
-    """The id of each node ``answered`` names: itself, or an integer id."""
-    keys: list[Any] = []
+def _node_ids(procedure: str, query: str, column: str, answered: list[Any]) -> list[int]:
+    """The id of each node ``query`` answers as ``column``: ``id(n)``, or the node itself. Any
+    other integer is refused, a key that may be another node's id."""
+    ids: list[int] = []
     for value in answered:
-        is_node = isinstance(value, dict) and "id" in value and "label" in value
-        if is_node:
+        if isinstance(value, dict) and "id" in value and "label" in value:
             value = value["id"]
-        if is_node and isinstance(value, str):
-            # A node read while the session holds objects of its own keeps its graph identity.
-            own = value.partition("|")[2]
-            value = own if nodes.is_session_node_key(own) else value
+        elif isinstance(value, ElementId):
+            value = int(value)
         elif not isinstance(value, int) or isinstance(value, bool):
             raise ApiError(
                 400,
@@ -362,9 +331,17 @@ async def _node_ids(state: Any, procedure: str, answered: list[Any]) -> list[int
                 f"{procedure}: a node's id is an integer, as id(n) is, not {value!r}",
                 procedure=procedure,
             )
-        keys.append(value)
-    ids = await nodes.ids_of(state, (k for k in keys if isinstance(k, str)))
-    return [ids[k] if isinstance(k, str) else k for k in keys]
+        elif not isinstance(value, NodeId):
+            raise ApiError(
+                400,
+                "gds.node_id_not_a_node_s",
+                f"{procedure}: the {query} answers {value} as its `{column}`, which is not the id "
+                f"of a node it reads: return id(n) AS {column}, not a property of the node",
+                procedure=procedure,
+                column=column,
+            )
+        ids.append(value)
+    return ids
 
 
 def _labels_of(value: Any) -> tuple[str, ...]:
@@ -392,7 +369,7 @@ async def project_cypher(
     config = configured(procedure, configuration, PROJECT_CYPHER_CONFIG)
     params = dict(config["parameters"] or {})
     graph = nx.MultiDiGraph()
-    found = await read(state, role, _with_nodes(node_query), params)
+    found = await read(state, role, node_query, params)
     if found and "id" not in found[0]:
         raise ApiError(
             400,
@@ -400,20 +377,21 @@ async def project_cypher(
             f"{procedure}: the node query answers an `id` column",
         )
     for node, row in zip(
-        await _node_ids(state, procedure, [r["id"] for r in found]), found, strict=True
+        _node_ids(procedure, "node query", "id", [r["id"] for r in found]), found, strict=True
     ):
         properties = {k: _plain(v) for k, v in row.items() if k not in ("id", "labels")}
         graph.add_node(node, labels=_labels_of(row.get("labels")), properties=properties)
     orientations: dict[str, str] = {}
-    joined = await read(state, role, _with_nodes(relationship_query), params)
+    joined = await read(state, role, relationship_query, params)
     if joined and not {"source", "target"} <= set(joined[0]):
         raise ApiError(
             400,
             "gds.relationship_query_without_ends",
             f"{procedure}: the relationship query answers `source` and `target` columns",
         )
-    sources = await _node_ids(state, procedure, [r["source"] for r in joined])
-    targets = await _node_ids(state, procedure, [r["target"] for r in joined])
+    ends = "relationship query"
+    sources = _node_ids(procedure, ends, "source", [r["source"] for r in joined])
+    targets = _node_ids(procedure, ends, "target", [r["target"] for r in joined])
     for source, target, row in zip(sources, targets, joined, strict=True):
         for end, node in (("source", source), ("target", target)):
             if node not in graph:

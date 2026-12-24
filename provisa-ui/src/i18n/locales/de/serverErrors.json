@@ -1182,6 +1182,10 @@
       "sign_in_required": "Melden Sie sich an, um Favoriten zu speichern",
       "target_invalid": "Eine Abfrage als Favorit enthält eine Sprache und ihren Text; eine View, eine Metrik oder ein Bericht als Favorit benennt, was er enthält",
       "target_not_found": "Es gibt kein solches Objekt ({{kind}}), das Sie lesen können"
+    },
+    "model": {
+      "metric_not_compiled": "Nicht gespeichert: Diese Metriken lassen sich nicht kompilieren. {{reasons}}",
+      "metric_unread": "Nicht gespeichert: Eine Metrik außerhalb Ihrer Berechtigungen verwendet, was diese Speicherung ändert."
     }
   }
 }

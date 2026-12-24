@@ -94,6 +94,8 @@ from provisa.gql.translator_helpers import (
     _properties_of,
     _required_properties,
     _fold_where_into_optional_joins,
+    is_bound,
+    _optional_step_holds_earlier,
     _optional_step_matches_whole,
     _node_table_expr,
     _clause_vars,
@@ -112,6 +114,7 @@ from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     AS_NODE,
+    AS_NODES,
     CALL_MARKER,
     CUT_COLUMN,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
@@ -151,7 +154,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
     # anything else reads the statement.
     ast, left_out = leave_out(ast, label_map)
-    ast = _null_bound_matches(ast)
+    ast = _null_bound_matches(_named_nodes(ast))
     # REQ-2176: a path over the session's graph starts from its more selective end.
     from provisa.gql.traversal_order import reordered
 
@@ -259,6 +262,7 @@ _KIND_TYPES = {
     "list<float>": "DOUBLE[]",
     "list<boolean>": "BOOLEAN[]",
     "list<string>": "VARCHAR[]",
+    **{kind: temporal.SQL_TYPES[kind] for kind in temporal.POINTS_IN_TIME},
 }
 
 
@@ -287,6 +291,7 @@ def _map_key_types(source: CypherExpr) -> dict[str, str]:
     one type, other than a string, -> that type's engine type."""
     from provisa.gql.expr_ast import ListLiteral
     from provisa.gql.expr_visitor import _literal_kind
+    from provisa.gql.temporal import constructed_kind
 
     if not isinstance(source, ListLiteral) or not all(
         isinstance(item, MapLiteral) for item in source.items
@@ -295,10 +300,12 @@ def _map_key_types(source: CypherExpr) -> dict[str, str]:
     kinds: dict[str, set[str | None]] = {}
     for item in source.items:
         for key, value in cast(MapLiteral, item).entries:
-            kinds.setdefault(key, set()).add(_literal_kind(value))
+            kinds.setdefault(key, set()).add(constructed_kind(value) or _literal_kind(value))
     found: dict[str, str] = {}
     for key, of_key in kinds.items():
         written = {k for k in of_key if k is not None and k != "list<>"}
+        if written == {"integer", "float"}:
+            written = {"float"}
         if len(written) == 1 and (only := written.pop()) in _KIND_TYPES:
             found[key] = _KIND_TYPES[only]
     return found
@@ -306,8 +313,80 @@ def _map_key_types(source: CypherExpr) -> dict[str, str]:
 
 #: The graph functions of a path, node or relationship: null of null.
 _GRAPH_OF = frozenset(
-    {"nodes", "relationships", "length", "labels", "type", "startnode", "endnode", "id"}
+    {
+        "nodes",
+        "relationships",
+        "length",
+        "labels",
+        "type",
+        "startnode",
+        "endnode",
+        "id",
+        "elementid",
+    }
 )
+
+
+def _named_nodes(ast: CypherAST) -> CypherAST:  # REQ-2448, REQ-394
+    """``ast`` with each ``gds.util.asNode(id(n))`` read as ``n``, the node it is, and each
+    ``gds.util.asNodes(collect(x))`` as ``collect(gds.util.asNode(x))``: collect leaves out the
+    ids that are no node, as asNodes does."""
+
+    def of_collected(value: Any) -> FunctionCall | None:
+        if not (
+            isinstance(value, FunctionCall)
+            and value.name.lower() == AS_NODES.lower()
+            and len(value.args) == 1
+        ):
+            return None
+        (ids,) = value.args
+        if not (
+            isinstance(ids, FunctionCall) and ids.name.lower() == "collect" and len(ids.args) == 1
+        ):
+            return None
+        return dataclasses.replace(
+            ids, args=[dataclasses.replace(value, name=AS_NODE, args=ids.args)]
+        )
+
+    def is_named(value: Any) -> bool:
+        if not (
+            isinstance(value, FunctionCall)
+            and value.name.lower() == AS_NODE.lower()
+            and len(value.args) == 1
+        ):
+            return False
+        (of,) = value.args
+        return (
+            isinstance(of, FunctionCall)
+            and of.name.lower() == "id"
+            and len(of.args) == 1
+            and isinstance(of.args[0], Variable)
+        )
+
+    found = False
+
+    def named(value: Any) -> Any:
+        nonlocal found
+        collected = of_collected(value)
+        if collected is not None:
+            found = True
+            return named(collected)
+        if is_named(value):
+            found = True
+            return value.args[0].args[0]
+        if isinstance(value, list):
+            return [named(v) for v in value]
+        if isinstance(value, tuple):
+            return tuple(named(v) for v in value)
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            held = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+            put = {k: named(v) for k, v in held.items()}
+            changed = {k: v for k, v in put.items() if v is not held[k] and v != held[k]}
+            return dataclasses.replace(value, **changed) if changed else value
+        return value
+
+    put = named(ast)
+    return put if found else ast
 
 
 def _null_bound_matches(ast: CypherAST) -> CypherAST:
@@ -819,8 +898,15 @@ def _and(
     return exp.And(this=left, expression=right)
 
 
+def _is_node_alone(clause: MatchClause) -> bool:
+    """Whether ``clause``'s pattern is one named node and no relationship."""
+    pattern = clause.pattern
+    return isinstance(pattern, PathPattern) and not pattern.rels and bool(pattern.nodes[0].variable)
+
+
 def _steps_where(
     steps: list,
+    carried: set[str],
 ) -> _StageWheres:
     """A segment's MATCH steps' WHEREs, each its own clause's, as openCypher scopes it (REQ-345).
     A WHERE after a MATCH filters the rows: those WHEREs ANDed, none dropped for another, returned
@@ -828,10 +914,12 @@ def _steps_where(
     whatever it names: returned with the variables the OPTIONAL MATCH introduces, whose join it
     conditions (_fold_where_into_optional_joins). Every OPTIONAL MATCH is returned, with its WHERE
     or None and the places of its patterns among the segment's: its pattern -- every
-    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole)."""
+    comma-separated part of it -- matches whole or not at all (_optional_step_matches_whole). One
+    of nodes the statement holds already (``carried``: those a WITH carries) binds nothing whether
+    its WHERE holds or not, so its WHERE is left out."""
     required: list[CypherExpr] = []
     optional: list[tuple[set[str], WhereClause | None, range]] = []
-    seen: set[str] = set()
+    seen: set[str] = set(carried)
     read = 0
     for step in steps:
         new: set[str] = set()
@@ -842,7 +930,8 @@ def _steps_where(
             new |= mine - seen
             seen |= mine
         if step.matches and step.matches[-1].optional:
-            optional.append((new, step.where, clauses))
+            binds = new or any(not _is_node_alone(m) for m in step.matches)
+            optional.append((new, step.where if binds else None, clauses))
         elif step.where is not None:
             required.append(step.where.expression)
     if not required:
@@ -1128,7 +1217,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         all_matches = [
             _from_carried(m, self._cte_sources) for step in match_steps for m in step.matches
         ]
-        stage_where = _steps_where(match_steps)
+        stage_where = _steps_where(match_steps, self._cte_sources)
         self._held_end_conditions = []
         if all_matches:
             self._stage_where = stage_where[0]
@@ -1380,11 +1469,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         Returns (from_clause, joins, all_matches, its WHEREs as _steps_where gives them).
         """
         if self._ast.parts is not None:
-            return self._read_parts(self._ast.parts), [], [], _steps_where(final_match_steps)
+            return (
+                self._read_parts(self._ast.parts),
+                [],
+                [],
+                _steps_where(final_match_steps, self._cte_sources),
+            )
         all_matches = [
             _from_carried(m, self._cte_sources) for step in final_match_steps for m in step.matches
         ]
-        stage_where = _steps_where(final_match_steps)
+        stage_where = _steps_where(final_match_steps, self._cte_sources)
 
         if not all_matches and not final_unwinds and cte_defs:
             last_cte_name = cte_defs[-1][0]
@@ -1438,11 +1532,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         where_expr = self._build_where(required)
         picked: list[tuple[range, set[str]]] = []
         for step_vars, owned, clauses in optional_wheres:
+            # Every join of it, named by the pattern or not (a junction's, an unnamed node's).
             step_vars = self._step_aliases(step_vars)
+            step_vars |= {a for c in clauses for a in self._clause_aliases[c]}
             if any(c in self._optional_picks for c in clauses):
-                # Every join of it, named by the pattern or not.
-                step_vars |= {a for c in clauses for a in self._clause_aliases[c]}
                 picked.append((clauses, step_vars))
+            joins = _optional_step_holds_earlier(joins, step_vars)
             if owned is not None:
                 joins, kept = _fold_where_into_optional_joins(
                     self._lower_where(owned), step_vars, joins
@@ -1871,6 +1966,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return self._element_list_kind(expr.obj)
         if isinstance(expr, FunctionCall) and len(expr.args) == 1:
             arg, fn = expr.args[0], expr.name.lower()
+            if fn == AS_NODES.lower() or (fn == "collect" and self._is_as_node(arg)):
+                return "node"
             if fn in ("relationships", "nodes"):
                 walked = isinstance(arg, Variable) and (
                     arg.name in self._walk_trails
@@ -1996,6 +2093,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return list(dict.fromkeys(t for part in parts for t in part))
         if isinstance(expr, ListComprehension):
             return self._element_list_types(expr.source)
+        if isinstance(expr, FunctionCall) and len(expr.args) == 1:
+            if expr.name.lower() == AS_NODES.lower() or self._is_as_node(expr.args[0]):
+                return list(self._lm.nodes)
         if not (
             isinstance(expr, FunctionCall) and expr.args and isinstance(expr.args[0], Variable)
         ):
@@ -2282,19 +2382,31 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return None
 
     def _build_standalone_node_join(self, fv: "str | None", clause: MatchClause) -> "dict | None":
-        """Build a JOIN dict for a standalone node (no relationships) in a non-first clause."""
+        """Build a JOIN dict for a standalone node (no relationships) in a non-first clause.
+        ``bound``: where it found a row, which its condition, TRUE under an OPTIONAL MATCH, does
+        not tell (_optional_step_holds_earlier)."""
         if not fv or fv in self._cte_sources:
             return None
         join_type = "LEFT" if clause.optional else "CROSS"
         on_clause = exp.true() if join_type == "LEFT" else None
         if fv in self._domain_nodes:
             join_table = self._build_domain_union(fv, self._domain_nodes[fv])
-            return {"table": join_table, "on": on_clause, "join_type": join_type}
+            return {
+                "table": join_table,
+                "on": on_clause,
+                "join_type": join_type,
+                "bound": is_bound(fv, "__label"),
+            }
         if fv in self._var_table and self._var_table[fv][1]:
             nm = self._var_table[fv][1]
             assert nm is not None
             join_table = _node_table_expr(nm, fv)
-            return {"table": join_table, "on": on_clause, "join_type": join_type}
+            return {
+                "table": join_table,
+                "on": on_clause,
+                "join_type": join_type,
+                "bound": is_bound(fv, nm.id_column),
+            }
         return None
 
     def _temporal_context(self) -> "TranslatorExprContext":

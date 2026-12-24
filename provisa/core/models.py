@@ -2006,6 +2006,12 @@ class Column(
     # Whose spelling native_type is: the source's kind, or the engine's when the engine listed
     # the column. A value is cast into the native type only on that platform.
     native_platform: str | None = None
+    # REQ-2320: the source's own type of the column, apart from data_type, which may be set to
+    # another: recorded when a steward registers or saves the table, and for a table loaded from a
+    # configuration by the first detached check (provisa.api.column_drift). listed_by: the engine
+    # that listed it, None where the source's own driver or reader did.
+    listed_type: str | None = None
+    listed_by: str | None = None
     # REQ-826 (A MEASURED SIZE CAN BE DECLARED): the size data_type gives is declared as it
     # stands, though registration measured it. Stored as a native_type with that size, which is
     # what a configuration export states.

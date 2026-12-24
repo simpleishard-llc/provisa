@@ -125,9 +125,10 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     expect(drawnOf("table")).toEqual(["t:10"]);
     expect(drawnOf("column")).toEqual(["c:10:email"]);
     expect((screen.getByTestId("x-include-parameterized") as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByTestId("x-parameterized-hidden")).toHaveTextContent(
-      "Parameterized tables hidden: 1",
+    expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (1)",
     );
+    expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
   it("draws them when the box is checked, and keeps the choice in the browser", async () => {
@@ -136,7 +137,9 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     fireEvent.click(screen.getByTestId("x-include-parameterized"));
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:11"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:11:temp"]);
-    expect(screen.queryByTestId("x-parameterized-hidden")).toBeNull();
+    expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables",
+    );
     unmount();
 
     made.scenes.length = 0;

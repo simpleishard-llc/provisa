@@ -435,7 +435,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "is put back",
         # REQ-2174
         "passes_through": "For a view, whether every column of it passes a base column through "
-        "unchanged, by the model's column lineage; empty for a table that is not a view",
+        "unchanged, by the model's column lineage; false for a table that is not a view",
+        # REQ-2174
+        "parameterized": "Whether the table has a parameter, required or not. Its parameters are "
+        "in table_columns",
     },
     # REQ-2190
     "table_details": {
@@ -606,7 +609,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "column value); empty for a column that is not a parameter",
         # REQ-2174
         "passes_through": "For a view's column, whether it passes a base column through "
-        "unchanged rather than computing its own value, by the model's column lineage; empty for "
+        "unchanged rather than computing its own value, by the model's column lineage; false for "
         "a column of a table that is not a view",
     },
     "domains": {

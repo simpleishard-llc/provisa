@@ -1182,6 +1182,10 @@
       "sign_in_required": "請登入以保存我的最愛",
       "target_invalid": "查詢的我的最愛保存語言及其文字；檢視、指標或報告的我的最愛指明所保存的對象",
       "target_not_found": "沒有您可讀取的此類 {{kind}}"
+    },
+    "model": {
+      "metric_not_compiled": "未儲存：以下指標無法編譯。{{reasons}}",
+      "metric_unread": "未儲存：您權限以外的某個指標使用了此次儲存所更改的內容。"
     }
   }
 }

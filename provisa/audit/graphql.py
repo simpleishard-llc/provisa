@@ -60,7 +60,10 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
     """The registered tables a GraphQL document reads or writes, in first-reference order: each
     root field's table, and the target of every relationship field selected beneath it. A field
     that names no registered table (an action, an aggregate wrapper, ``__typename``) contributes
-    nothing — the same rule the SQL surfaces' ``resolve_table_ids`` applies."""
+    nothing — the same rule the SQL surfaces' ``resolve_table_ids`` applies.
+
+    A fragment is read once per document for each type it is spread under: what it reaches
+    depends on that type alone, and its tables are in the list from the first read on."""
     from graphql import GraphQLSyntaxError, parse
     from graphql.language import ast as gql
 
@@ -72,6 +75,8 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
         d.name.value: d for d in document.definitions if isinstance(d, gql.FragmentDefinitionNode)
     }
     ids: list[int] = []
+    # The fragments read, each with the type it was read under and whether in a mutation.
+    read: set[tuple[str, str | None, bool]] = set()
 
     def _walk(selection_set: Any, table: "TableMeta | None", mutation: bool) -> None:
         if selection_set is None:
@@ -79,7 +84,9 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
         for sel in selection_set.selections:
             if isinstance(sel, gql.FragmentSpreadNode):
                 fragment = fragments.get(sel.name.value)
-                if fragment is not None:
+                spread = (sel.name.value, None if table is None else table.type_name, mutation)
+                if fragment is not None and spread not in read:
+                    read.add(spread)
                     _walk(fragment.selection_set, table, mutation)
             elif isinstance(sel, gql.InlineFragmentNode):
                 _walk(sel.selection_set, table, mutation)

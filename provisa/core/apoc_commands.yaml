@@ -1104,6 +1104,1661 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_article_rank_stream
+  description: 'ArticleRank of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_article_rank_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.articleRank.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.articleRank.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_article_rank_stats
+  description: 'ArticleRank of a projected graph: the run and the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_article_rank_stats
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.articleRank.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.articleRank.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_article_rank_mutate
+  description: 'ArticleRank of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_article_rank_mutate
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.articleRank.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.articleRank.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_eigenvector_stream
+  description: 'Eigenvector centrality of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_eigenvector_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.eigenvector.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.eigenvector.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_eigenvector_stats
+  description: 'Eigenvector centrality of a projected graph: the run and the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_eigenvector_stats
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.eigenvector.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.eigenvector.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_eigenvector_mutate
+  description: 'Eigenvector centrality of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_eigenvector_mutate
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.eigenvector.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.eigenvector.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_betweenness_stream
+  description: 'Betweenness centrality of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_betweenness_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.betweenness.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.betweenness.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_betweenness_stats
+  description: 'Betweenness centrality of a projected graph: the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_betweenness_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.betweenness.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.betweenness.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_betweenness_mutate
+  description: 'Betweenness centrality of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_betweenness_mutate
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.betweenness.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.betweenness.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_closeness_stream
+  description: 'Closeness centrality of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_closeness_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.closeness.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_closeness_stats
+  description: 'Closeness centrality of a projected graph: the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_closeness_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_closeness_mutate
+  description: 'Closeness centrality of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_closeness_mutate
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_harmonic_stream
+  description: 'Harmonic centrality of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_harmonic_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.closeness.harmonic.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.harmonic.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_harmonic_stats
+  description: 'Harmonic centrality of a projected graph: the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_harmonic_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.harmonic.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.harmonic.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_harmonic_mutate
+  description: 'Harmonic centrality of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_harmonic_mutate
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.harmonic.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.harmonic.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_degree_stream
+  description: 'Degree centrality of a projected graph: one row per node, its score.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_degree_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: score
+    type: double
+  binding:
+    callable: gds.degree.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.degree.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_degree_stats
+  description: 'Degree centrality of a projected graph: the distribution of its scores.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_degree_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.degree.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.degree.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_degree_mutate
+  description: 'Degree centrality of a projected graph, each node''s score set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_degree_mutate
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.degree.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.degree.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_scc_stream
+  description: 'Strongly connected components of a projected graph: one row per node, its component.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_scc_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: componentId
+    type: bigint
+  binding:
+    callable: gds.scc.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.scc.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_scc_stats
+  description: 'Strongly connected components of a projected graph: how many, and the distribution of their sizes.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_scc_stats
+  returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.scc.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.scc.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_scc_mutate
+  description: 'Strongly connected components of a projected graph, each node''s component set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_scc_mutate
+  returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.scc.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.scc.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_label_propagation_stream
+  description: 'Label propagation communities of a projected graph: one row per node, its community.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_label_propagation_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: communityId
+    type: bigint
+  binding:
+    callable: gds.labelPropagation.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.labelPropagation.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_label_propagation_stats
+  description: 'Label propagation communities of a projected graph: how many, and the distribution of their sizes.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_label_propagation_stats
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.labelPropagation.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.labelPropagation.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_label_propagation_mutate
+  description: 'Label propagation communities of a projected graph, each node''s community set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_label_propagation_mutate
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.labelPropagation.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.labelPropagation.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_louvain_stream
+  description: 'Louvain communities of a projected graph: one row per node, its community.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_louvain_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: communityId
+    type: bigint
+  - name: intermediateCommunityIds
+    type: json
+  binding:
+    callable: gds.louvain.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.louvain.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_louvain_stats
+  description: 'Louvain communities of a projected graph: how many, their modularity and the distribution of their sizes.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_louvain_stats
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.louvain.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.louvain.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_louvain_mutate
+  description: 'Louvain communities of a projected graph, each node''s community set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_louvain_mutate
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.louvain.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.louvain.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_leiden_stream
+  description: 'Leiden communities of a projected graph: one row per node, its community.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_leiden_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: communityId
+    type: bigint
+  - name: intermediateCommunityIds
+    type: json
+  binding:
+    callable: gds.leiden.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.leiden.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_leiden_stats
+  description: 'Leiden communities of a projected graph: how many, their modularity and the distribution of their sizes.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_leiden_stats
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: nodeCount
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.leiden.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.leiden.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_leiden_mutate
+  description: 'Leiden communities of a projected graph, each node''s community set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_leiden_mutate
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: nodeCount
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.leiden.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.leiden.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_triangle_count_stream
+  description: 'Triangles of a projected graph: one row per node, how many it is in.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_triangle_count_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: triangleCount
+    type: bigint
+  binding:
+    callable: gds.triangleCount.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.triangleCount.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_triangle_count_stats
+  description: 'Triangles of a projected graph: how many there are.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_triangle_count_stats
+  returns: ''
+  output_columns:
+  - name: globalTriangleCount
+    type: bigint
+  - name: nodeCount
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.triangleCount.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.triangleCount.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_triangle_count_mutate
+  description: 'Triangles of a projected graph, each node''s triangle count set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_triangle_count_mutate
+  returns: ''
+  output_columns:
+  - name: globalTriangleCount
+    type: bigint
+  - name: nodeCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.triangleCount.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.triangleCount.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_local_clustering_coefficient_stream
+  description: 'Local clustering coefficient of a projected graph: one row per node, its coefficient.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_local_clustering_coefficient_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: localClusteringCoefficient
+    type: double
+  binding:
+    callable: gds.localClusteringCoefficient.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.localClusteringCoefficient.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_local_clustering_coefficient_stats
+  description: 'Local clustering coefficient of a projected graph: the average.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_local_clustering_coefficient_stats
+  returns: ''
+  output_columns:
+  - name: averageClusteringCoefficient
+    type: double
+  - name: nodeCount
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.localClusteringCoefficient.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.localClusteringCoefficient.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_local_clustering_coefficient_mutate
+  description: 'Local clustering coefficient of a projected graph, each node''s coefficient set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_local_clustering_coefficient_mutate
+  returns: ''
+  output_columns:
+  - name: averageClusteringCoefficient
+    type: double
+  - name: nodeCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.localClusteringCoefficient.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.localClusteringCoefficient.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_k_core_stream
+  description: 'K-core decomposition of a projected graph: one row per node, its core value.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_k_core_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: coreValue
+    type: bigint
+  binding:
+    callable: gds.kcore.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.kcore.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_k_core_stats
+  description: 'K-core decomposition of a projected graph: the largest core value.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_k_core_stats
+  returns: ''
+  output_columns:
+  - name: degeneracy
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.kcore.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.kcore.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_k_core_mutate
+  description: 'K-core decomposition of a projected graph, each node''s core value set as mutateProperty in the projection.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_k_core_mutate
+  returns: ''
+  output_columns:
+  - name: degeneracy
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.kcore.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.kcore.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: db_index_fulltext_query_nodes
   description: 'Neo4j''s full-text query of a node index, answered by Provisa''s text search over the columns the model indexes for text: one row per node found (node, score), best first; options skip and limit.'
   domain_id: meta

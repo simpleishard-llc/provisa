@@ -16,6 +16,7 @@
     "sessionFailed": "सत्र पढ़ा नहीं जा सका: {{error}}",
     "sessionEmpty": "इस सत्र में कुछ नहीं बनाया गया।",
     "sessionClear": "सत्र साफ़ करें",
+    "sessionDownload": "सत्र को Cypher स्क्रिप्ट के रूप में डाउनलोड करें",
     "sessionLabelTip": "सत्र में {{nodes}} नोड, {{tagged}} मॉडल नोड टैग किए गए",
     "sessionTypeTip": "सत्र में {{count}} संबंध",
     "loading": "लोड हो रहा है…",
