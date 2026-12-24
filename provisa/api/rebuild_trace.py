@@ -51,7 +51,9 @@ log = logging.getLogger(__name__)
 # of them once, in this order; a phase whose condition does not hold for the build (the process
 # configuration of another org's build, the names table of an environment's) is entered and does
 # nothing.
-EFFECTIVE_NAMES = "effective_names"  # relationships' effective names stored (before the stamp)
+# What the build itself writes to the model (before the stamp): effective names, role rows, and
+# the library, log and entity registrations with their views' definition rows.
+EFFECTIVE_NAMES = "effective_names"
 STAMP_READ = "stamp_read"  # the model and build stamps this build is loaded at
 STORE_CONFIG = "store_config"  # the default org's prod build: the process configuration
 REMOTE_SOURCES = "remote_sources"  # naming, encryption, remote GraphQL and gRPC sources loaded
