@@ -118,12 +118,22 @@ class LivePermitStore:
                 except conflict:
                     continue  # another holder changed the set between WATCH and EXEC; re-read it
             self._track(key, token)
+            import traceback
+
+            log.error(
+                "LEASEPROBE %.3f acquire %s thread=%s\n%s",
+                time.time(),
+                token,
+                threading.current_thread().name,
+                "".join(traceback.format_stack(limit=45)[:-1]),
+            )
             return token
 
     def release(self, key: str, token: str) -> None:
         with self._held_lock:
             self._held.pop((key, token), None)
         self._redis().zrem(key, token)
+        log.error("LEASEPROBE %.3f release %s", time.time(), token)
 
     def holders(self, key: str) -> int:
         """Unexpired leases on ``key`` (for tests and the admin view)."""
