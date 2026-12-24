@@ -92,6 +92,9 @@ class _Pools:
     def __init__(self, driver: PostgreSQLDriver) -> None:
         self._driver = driver
 
+    def dialect_for(self, _source_id: str) -> str:
+        return "postgres"
+
     async def open_stream(self, _source_id: str, statement: Any) -> Any:
         return await self._driver.open_stream(statement)
 
