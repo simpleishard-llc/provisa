@@ -27,9 +27,10 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
-from provisa.compiler.stage2 import GovernanceContext, _own_rule
 from provisa.mv.bitemporal import request_as_of
 from provisa.mv.models import MVStatus
+from provisa.pgwire import _pipeline
+from provisa.transpiler.router import Route
 from tests.unit.test_history_view_rights import (  # noqa: F401
     FIRST,
     HIST,
@@ -44,8 +45,11 @@ pytestmark = pytest.mark.unit
 
 #: The kept plans' own read, which the model of these tests turns off.
 _KEPT_GET = CompiledQueryCache.get
+#: The router itself, which the model of these tests stands in for.
+_ROUTER = _pipeline._optimize_and_route
 
 RIGHTS, GRANTS, LEDGER = 9, 10, 11
+TERMS, REFS, APPROVED = 20, 21, 22
 _THEN = "2026-01-15T00:00:00"
 _LAKES = ("iceberg", "delta_lake")
 #: The relation ``sales.rights`` is, by what keeps its versions; ``over``: a plain view over it.
@@ -119,6 +123,80 @@ def _store(con: Any, name: str, kind: str) -> None:
         )
 
 
+def _elsewhere(con: Any, name: str, here: str) -> None:
+    """``name``'s rows moved from the people's source, pg, to pg2; ``here``: what pg holds under
+    that very schema and name -- every row allowed ("open"), none ("closed"), or no table."""
+    con.execute("ATTACH ':memory:' AS pg2")
+    con.execute("CREATE SCHEMA pg2.public")
+    con.execute(f"CREATE TABLE pg2.public.{name} AS SELECT * FROM pg.public.{name}")
+    if here == "none":
+        con.execute(f"DROP TABLE pg.public.{name}")
+    else:
+        allowed = "yes" if here == "open" else "no"
+        con.execute(f"UPDATE pg.public.{name} SET allowed = '{allowed}'")
+
+
+def _glossary(con: Any) -> list[dict]:
+    """The ontology's terms and their links as they are now, and ``sales.approved``, a view of the
+    ids of the approved terms: Zeta, approved, is term 1 and Alpha, a draft, term 2."""
+    from provisa.core.models import ADMIN_SOURCE_ID
+
+    con.execute("ATTACH ':memory:' AS provisa_admin")
+    con.execute("CREATE SCHEMA provisa_admin.org")
+    con.execute(
+        "CREATE TABLE provisa_admin.org._terms_ontology AS SELECT *, "
+        "CAST(NULL AS VARCHAR) AS term_domains FROM (VALUES "
+        "(1, 'zeta', 'approved'), (2, 'alpha', 'draft')) AS t(id, name, status)"
+    )
+    con.execute(
+        "CREATE TABLE provisa_admin.org._term_refs_ontology AS SELECT *, "
+        "CAST(NULL AS VARCHAR) AS term_domains FROM (VALUES "
+        "(1, 1, 'zeta'), (2, 2, 'alpha')) AS r(id, term_id, column_name)"
+    )
+    con.execute(
+        "CREATE TABLE pg.mv.approved AS SELECT 1 AS id, CAST(NULL AS VARCHAR) AS term_domains, "
+        f"TIMESTAMP '{FIRST}' AS sys_recorded_at"
+    )
+    where = {"source_id": ADMIN_SOURCE_ID, "domain_id": "ontology", "schema_name": "org"}
+    terms = _table(TERMS, "_terms", ["id", "name", "status", "term_domains"], **where)
+    refs = _table(REFS, "_term_refs", ["id", "term_id", "column_name", "term_domains"], **where)
+    refs["columns"][1]["data_type"] = "integer"
+    return [terms, refs, _table(APPROVED, "approved", ["id", "term_domains"])]
+
+
+#: The same terms and links as a commit held them, which numbers terms by name.
+_COMMIT = {
+    "_terms": [
+        {"id": 1, "name": "alpha", "status": "draft", "term_domains": None},
+        {"id": 2, "name": "zeta", "status": "approved", "term_domains": None},
+    ],
+    "_term_refs": [
+        {"id": 1, "term_id": 1, "column_name": "alpha", "term_domains": None},
+        {"id": 2, "term_id": 2, "column_name": "zeta", "term_domains": None},
+    ],
+}
+
+
+class _Pools:
+    """A direct connection to every source: what a statement of one source is routed to."""
+
+    def has(self, _source: str) -> bool:
+        return True
+
+
+def _grant(
+    operation: str, columns: list[str], check: str | None = None, rows: str | None = None
+) -> dict:
+    return {
+        "role": "ruled",
+        "operation": operation,
+        "columns": columns,
+        "rows": rows and sqlglot.parse_one(rows, read="postgres"),
+        "check": check and sqlglot.parse_one(check, read="postgres"),
+        "presets": {},
+    }
+
+
 def _registered(table_id: int, name: str, kind: str) -> dict:
     """The registered table ``name`` kept as ``kind``, or a view."""
     columns = ["id", "allowed"]
@@ -150,7 +228,13 @@ def _registered(table_id: int, name: str, kind: str) -> dict:
 def stand(model, monkeypatch):  # noqa: F811
     """Builds the model with ``sales.rights`` kept as ``kind`` and the role "ruled" under
     ``rule`` on the table ``on``; answers what runs a statement as that role. Not ``served``: the
-    role is served no column of the tables the rule reads."""
+    role is served no column of the tables the rule reads. ``here``: a table of versions is of
+    another source than the people's, which holds that under its name (:func:`_elsewhere`), and
+    the statement is routed by the router itself. ``namesake``: the table under the view goes by
+    the view's own schema and name in its source, and the role is not served it. ``check``: the
+    predicate a row the role writes is to pass; ``reaches``: the one its grant to update and delete
+    holds the rows to. ``glossary``: the ontology is registered too (:func:`_glossary`), its view
+    read through its definition ("read") or from its kept history ("kept")."""
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.mv.bitemporal_capture import captured_table_rows, log_id, log_mv
@@ -159,12 +243,34 @@ def stand(model, monkeypatch):  # noqa: F811
 
     state, engine = model.state, model.engine
 
-    def build(kind: str, *, on: int = PEOPLE, rule: str = _RULE, served: bool = True) -> Any:
+    def build(
+        kind: str,
+        *,
+        on: int = PEOPLE,
+        rule: str = _RULE,
+        served: bool = True,
+        here: str | None = None,
+        namesake: bool = False,
+        check: str | None = None,
+        reaches: str | None = None,
+        glossary: str | None = None,
+    ) -> Any:
         over = kind.startswith("over ")
         kept = kind.removeprefix("over ")
         name, table_id = ("grants", GRANTS) if over else ("rights", RIGHTS)
         _store(engine.con, name, kept)
         added = [_registered(table_id, name, kept)]
+        definition = "SELECT id, allowed FROM sales.grants"
+        if here is not None:
+            _elsewhere(engine.con, name, here)
+            added[0]["source_id"] = "pg2"
+            monkeypatch.setattr(_pipeline, "_optimize_and_route", _ROUTER)
+            monkeypatch.setattr(state, "source_pools", _Pools(), raising=False)
+        if namesake:
+            engine.con.execute("CREATE SCHEMA pg.sales")
+            engine.con.execute(f"CREATE TABLE pg.sales.rights AS SELECT * FROM pg.public.{name}")
+            added[0].update(domain_id="hr", schema_name="sales", table_name="rights", alias="held")
+            definition = "SELECT id, allowed FROM hr.held"
         if over:
             added.append(_table(RIGHTS, "rights", ["id", "allowed"]))
         if not served:
@@ -173,27 +279,34 @@ def stand(model, monkeypatch):  # noqa: F811
         if kept == "bitemporal":
             # What the history was kept of: a table no rule is on.
             added.append(_table(LEDGER, "ledger", ["id", "allowed"], source_id="pg"))
+        if glossary is not None:
+            added.extend(_glossary(engine.con))
         tables = [*state.tables, *added]
         people = next(t for t in tables if t["id"] == PEOPLE)
         people.update(
-            write_ops=["update"],
+            write_ops=["insert", "update", "delete"],
             write_grants=[
-                {
-                    "role": "ruled",
-                    "operation": "update",
-                    "columns": ["name"],
-                    "rows": None,
-                    "check": None,
-                    "presets": {},
-                }
+                _grant("insert", ["id", "name", "region"], check),
+                _grant("update", ["name", "region"], check, reaches),
+                _grant("delete", [], rows=reaches),
             ],
         )
         people["columns"][0]["is_primary_key"] = True
-        monkeypatch.setattr(state, "source_dialects", {"pg": "postgres"}, raising=False)
         monkeypatch.setattr(
-            state, "source_types", {**state.source_types, "lake": kept if kept in _LAKES else "s3"}
+            state, "source_dialects", dict.fromkeys(("pg", "pg2"), "postgres"), raising=False
         )
-        monkeypatch.setattr(state, "source_catalogs", {"pg": "pg", "lake": "lake"})
+        monkeypatch.setattr(
+            state,
+            "source_types",
+            {
+                **state.source_types,
+                "pg2": "postgresql",
+                "provisa-admin": "postgresql",
+                "lake": kept if kept in _LAKES else "s3",
+            },
+        )
+        catalogs = {"pg": "pg", "pg2": "pg2", "lake": "lake", "provisa-admin": "provisa_admin"}
+        monkeypatch.setattr(state, "source_catalogs", catalogs)
         app_loaders._build_and_register_schemas(
             roles=[
                 {
@@ -201,8 +314,8 @@ def stand(model, monkeypatch):  # noqa: F811
                     "description": "t",
                     # No relationship is registered here: the guard on joins is not the subject.
                     "capabilities": ["usage", "write", "ignore_relationships"],
-                    "domain_access": ["sales"],
-                    "own_domain_access": ["sales"],
+                    "domain_access": ["sales", "ontology"],
+                    "own_domain_access": ["sales", "ontology"],
                     "max_rows": None,
                     "rate_limit": None,
                     "session_vars": {},
@@ -219,7 +332,7 @@ def stand(model, monkeypatch):  # noqa: F811
                 for t in tables
             },
             naming_rules=[],
-            domains=[{"id": "sales"}],
+            domains=[{"id": "sales"}, {"id": "hr"}, {"id": "ontology"}],
             domain_prefix=False,
             kafka_physical={},
             tracked_functions=[],
@@ -263,9 +376,16 @@ def stand(model, monkeypatch):  # noqa: F811
             state.mv_registry.register(mv)
         monkeypatch.setattr(state, "bitemporal_view_reads", reads)
         if over:
-            views["sales.rights"] = lower_to_catalog_physical(
-                "SELECT id, allowed FROM sales.grants", state.view_context
-            )
+            views["sales.rights"] = lower_to_catalog_physical(definition, state.view_context)
+        if glossary is not None:
+            said = "SELECT id, term_domains FROM ontology._terms WHERE status = 'approved'"
+            approved = lower_to_catalog_physical(said, state.view_context)
+            views["sales.approved"] = approved
+            if glossary == "kept":
+                columns = ("id", "term_domains")
+                mv, spec, log, read = _bitemporal("sales.approved", "approved", said, columns)
+                state.mv_registry.register(mv)
+                reads["sales.approved"], views["sales.approved"] = (log, spec), read
         monkeypatch.setattr(state, "view_sql_map", views)
         # The people's name: read by "masked" as three stars.
         masked = [
@@ -284,7 +404,7 @@ def stand(model, monkeypatch):  # noqa: F811
             rules.update(reader_masks(masked, role, [role]))
         monkeypatch.setattr(state, "masked_columns", masked)
         monkeypatch.setattr(state, "masking_rules", rules)
-        return SimpleNamespace(rows=rows, written=written, state=state)
+        return SimpleNamespace(rows=rows, written=written, state=state, ran=ran, con=engine.con)
 
     def ran(tree: Any) -> Any:
         tree = tree.copy()
@@ -302,8 +422,8 @@ def stand(model, monkeypatch):  # noqa: F811
         plan = await _plan(state, entry, sql, role, as_of)
         return sorted(ran(plan.physical_tree).fetchall())
 
-    async def written(entry: str, sql: str, as_of: str | None) -> list[int]:
-        """The keys of the people ``sql``, an UPDATE of the name to X, writes: those its key read
+    async def written(entry: str, sql: str, as_of: str | None = None) -> list[int]:
+        """The keys of the people ``sql`` updates the name of to X, or deletes: those its key read
         answers where its rule reads another source, else those written once it has run."""
         plan = await _plan(state, entry, sql, "ruled", as_of)
         if plan.keyed_write is not None:
@@ -316,18 +436,21 @@ def stand(model, monkeypatch):  # noqa: F811
     return build
 
 
-async def _plan(state: Any, entry: str, sql: str, role: str, as_of: str | None) -> Any:
-    from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.pgwire import _pipeline
+async def _plan(
+    state: Any, entry: str, sql: str, role: str, as_of: str | None, *, kept: bool = False
+) -> Any:
+    """``kept``: the request asks for its answer to be kept."""
+    from provisa.compiler.directives import CacheHint
     from tests.sql_text import entry_statement
 
     if entry == "raw":
+        sql = f"-- @provisa cache=true\n{sql}" if kept else sql
         return await _pipeline._govern_and_route(sql, role, as_of=as_of)
     return await _pipeline._govern_and_route_compiled(
         entry_statement(sql),
         role,
         state=state,
-        cache_hint=NO_CACHE_HINT,
+        cache_hint=CacheHint(opt_in=kept, ttl=None),
         sdl_joins=False,
         as_of=as_of,
     )
@@ -456,36 +579,235 @@ async def test_a_writes_rule_reads_its_table_now(stand, kind, entry):
     assert await stand(kind).written(entry, sql, _default()) == [7]
 
 
-async def test_a_rules_ontology_table_is_read_now_beside_one_read_at_an_instant(monkeypatch):
-    from provisa.core import term_history
+each_place = pytest.mark.parametrize("here", ["open", "closed", "none"])
+two_sources = pytest.mark.parametrize("kind", ["versioned", "over versioned"])
+
+
+@each_entry
+@two_sources
+@each_place
+@pytest.mark.parametrize("served", [True, False])
+async def test_a_rule_reads_its_table_in_another_source(stand, kind, here, entry, served):
+    """The statement is routed where both sources are read, whatever the people's own source holds
+    under the rule's table's name, and its rows are kept by the tables the rule reads."""
+    stood = stand(kind, here=here, served=served)
+    reads = {PEOPLE, RIGHTS, *([GRANTS] if kind.startswith("over") else [])}
+    for as_of in (None, _default()):
+        plan = await _plan(stood.state, entry, _PEOPLE, "ruled", as_of, kept=True)
+        assert plan.route is Route.ENGINE
+        assert stood.ran(plan.physical_tree).fetchall() == [(7, "Ada")]
+        assert set(plan.cache_table_ids) == reads
+
+
+@each_entry
+@two_sources
+@each_place
+@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize("right", ["the read rule's", "the grant's"])
+@pytest.mark.parametrize(
+    "write", ["UPDATE sales.people SET name = 'X' WHERE id > 0", "DELETE FROM sales.people"]
+)
+async def test_a_write_is_of_the_rows_another_sources_table_allows(
+    stand, kind, here, entry, served, right, write
+):
+    """The rule's table is in another source than the rows, so their keys are read first."""
+    if right == "the grant's":
+        stood = stand(kind, here=here, served=served, reaches=_RULE, rule="id > 0")
+    else:
+        stood = stand(kind, here=here, served=served)
+    plan = await _plan(stood.state, entry, write, "ruled", None)
+    assert plan.keyed_write is not None
+    assert await stood.written(entry, write) == [7]
+
+
+@each_entry
+@two_sources
+@pytest.mark.parametrize("here", ["open", None])
+@pytest.mark.parametrize("check", [None, _RULE])
+@pytest.mark.parametrize(
+    ("write", "refusal"),
+    [
+        (
+            "INSERT INTO sales.people (id, name, region) VALUES (7, 'X', 'east')",
+            "cannot be decided before writing",
+        ),
+        (
+            "INSERT INTO sales.people (id, name, region) SELECT id, name, region FROM sales.people",
+            "cannot be applied to the rows of an INSERT",
+        ),
+        (
+            "MERGE INTO sales.people AS t USING (SELECT 8 AS n) AS s ON t.id = s.n "
+            "WHEN MATCHED THEN UPDATE SET name = 'X'",
+            "MERGE into 'people'",
+        ),
+    ],
+)
+async def test_a_write_its_rule_cannot_judge_is_refused_by_name(
+    stand, kind, here, entry, check, write, refusal
+):
+    from provisa.compiler.write_admission import WriteNotAdmitted
+
+    stood = stand(kind, here=here, check=check)
+    with pytest.raises(WriteNotAdmitted, match=refusal) as refused:
+        await _plan(stood.state, entry, write, "ruled", None)
+    assert "grants" not in str(refused.value) and "rights" not in str(refused.value)
+
+
+@each_entry
+@two_sources
+@pytest.mark.parametrize("served", [True, False])
+@each_place
+async def test_combined_roles_read_a_mask_by_another_sources_table(
+    stand, kind, here, entry, served
+):
+    from provisa.security.meta_role import ensure_meta_role
+
+    stood = stand(kind, here=here, served=served)
+    both = ensure_meta_role(stood.state, ["ruled", "masked"])
+    try:
+        for as_of in (None, _default()):
+            read = await stood.rows(entry, _PEOPLE, as_of, role=both)
+            assert read == [(7, "Ada"), (8, "***")]
+    finally:
+        for held in (stood.state.meta_roles, stood.state.meta_resolved_at):
+            held.pop(both)
+
+
+@each_entry
+@two_sources
+@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize("here", ["open", "none", None])
+async def test_an_approval_filter_reads_its_table_now(
+    stand, kind, here, entry, served, monkeypatch
+):
+    from provisa.audit.context import audit_identity_scope
+    from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
+
+    class Hook:
+        async def evaluate(self, _request: Any) -> ApprovalResponse:
+            return ApprovalResponse(True, "", _RULE)
+
+    stood = stand(kind, here=here, served=served)
+    for name, value in (
+        ("approval_hook", Hook()),
+        ("approval_hook_config", ApprovalHookConfig(scope="")),
+        ("table_approval_hooks", {PEOPLE: True}),
+        ("source_approval_hooks", {}),
+    ):
+        monkeypatch.setattr(stood.state, name, value, raising=False)
+    with audit_identity_scope("dana@x", "http"):
+        for as_of in (None, _default()):
+            assert await stood.rows(entry, _PEOPLE, as_of, role="analyst") == [(7, "Ada")]
+
+
+@two_sources
+@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize("here", ["open", "none", None])
+async def test_a_subscription_reads_what_its_rule_allows_now(
+    stand, kind, here, served, monkeypatch
+):
+    """Each poll runs the statement anew: a right withdrawn between two is gone from the second."""
+    from provisa.audit.context import SystemReader
     from provisa.core.request_context import require_current_org
-    from provisa.mv.time_travel import read_history
+    from provisa.executor.result import QueryResult
+    from provisa.live.governed import GovernanceKey, governed_rows
 
-    asked = []
+    stood = stand(kind, here=here, served=served)
 
-    def ontology_at(org, _env, at):
-        asked.append((org, at.isoformat()))
-        return {"_terms": [{"id": 1}]}
+    async def run(plan: Any) -> QueryResult:
+        return QueryResult(
+            rows=stood.ran(plan.physical_tree).fetchall(), column_names=["id", "name"]
+        )
 
-    monkeypatch.setattr(term_history, "ontology_at", ontology_at)
-    monkeypatch.setattr(term_history, "is_history_table", lambda _row: True)
-    row = {
-        "id": 1,
-        "domain_id": "ontology",
-        "table_name": "_terms",
-        "columns": [{"column_name": "id", "data_type": "integer"}],
-    }
-    meta = SimpleNamespace(table_id=1, catalog_name="admin", schema_name="org", table_name="_terms")
-    state, ctx = SimpleNamespace(tables=[row]), SimpleNamespace(tables={"t": meta})
-    travel = request_as_of(_THEN, None)
-    tree = sqlglot.parse_one("SELECT t.id FROM admin.org._terms AS t", read="postgres")
-    gov = GovernanceContext()
-    gov.table_map = {"admin.org._terms": 1}
-    gov.all_columns = {1: [("id", "integer")]}
-    rule = sqlglot.parse_one("id IN (SELECT r.id FROM admin.org._terms AS r)", read="postgres")
-    tree.set("where", exp.Where(this=_own_rule(gov, 1, rule, "t")))
+    monkeypatch.setattr(_pipeline, "_execute_plan", run)
+    key = GovernanceKey(require_current_org(), "ruled", (), reader=SystemReader.LIVE_OUTPUT)
+    assert await governed_rows(_PEOPLE, key) == [{"id": 7, "name": "Ada"}]
+    name = "grants" if kind.startswith("over") else "rights"
+    stood.con.execute(
+        f"INSERT INTO {'pg' if here is None else 'pg2'}.public.{name} "
+        f"VALUES (4, 7, 'no', DATE '{NOW[:10]}', TIMESTAMP '{NOW}' + INTERVAL 1 DAY)"
+    )
+    assert await governed_rows(_PEOPLE, key) == []
 
-    assert await read_history(tree, state, ctx, travel)
-    assert asked == [(require_current_org(), f"{_THEN}+00:00")]
-    assert [t.name for t in tree.args["where"].find_all(exp.Table)] == ["_terms"]
-    assert tree.args["from_"].find(exp.Table) is None
+
+@each_entry
+@pytest.mark.parametrize("as_of", [None, "then"])
+async def test_a_view_named_like_the_table_under_it_is_read_through_it(stand, entry, as_of):
+    """``sales.rights`` is a view over a table its source keeps as ``sales.rights`` too, which the
+    role is not served."""
+    stood = stand("over versioned", namesake=True)
+    assert await stood.rows(entry, _PEOPLE, as_of and _default()) == [(7, "Ada")]
+    sql = "UPDATE sales.people SET name = 'X' WHERE id > 0"
+    assert await stood.written(entry, sql, as_of and _default()) == [7]
+
+
+@each_entry
+@pytest.mark.parametrize(
+    "name", ["pg2.public.grants", "public.grants", "sales.grants", "pg.public.grants"]
+)
+async def test_a_rules_table_is_no_name_of_the_role(stand, entry, name):
+    """A table the rule alone reads is refused by every name, in a statement the rule is on too."""
+    stood = stand("over versioned", here="open", served=False)
+    for sql in (
+        f"SELECT g.id, g.allowed FROM {name} AS g",
+        f"SELECT p.id FROM sales.people AS p JOIN {name} AS g ON g.id = p.id",
+    ):
+        with pytest.raises(Exception, match="grants|not visible to this role") as refused:
+            await _plan(stood.state, entry, sql, "ruled", None)
+        assert isinstance(refused.value, (PermissionError, ValueError))
+
+
+_REFS = "SELECT r.column_name FROM ontology._term_refs AS r"
+
+
+@pytest.fixture
+def commit(monkeypatch):
+    """The model's one commit, which holds the ontology at every instant asked."""
+    from provisa.core import term_history
+
+    monkeypatch.setattr(term_history, "ontology_at", lambda _org, _env, _at: _COMMIT)
+
+
+@pytest.mark.parametrize("glossary", ["read", "kept"])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "term_id IN (SELECT t.id FROM ontology._terms AS t WHERE t.status = 'approved')",
+        "EXISTS (SELECT 1 FROM ontology._terms AS t WHERE t.status = 'approved' AND t.id = term_id)",
+        "term_id = (SELECT MIN(a.id) FROM sales.approved AS a)",
+        "term_id IN (SELECT a.id FROM sales.approved AS a)",
+        "NOT term_id NOT IN (SELECT a.id FROM sales.approved AS a) OR column_name = 'none'",
+    ],
+)
+async def test_ids_of_two_instants_are_not_compared(stand, commit, rule, glossary):
+    """A commit numbers its terms for itself: its term 1 is not the live term 1."""
+    stood = stand("versioned", on=REFS, rule=rule, glossary=glossary)
+    assert await stood.rows("compiled", _REFS) == [("zeta",)]
+    for sql in (
+        _REFS,
+        f"SELECT c.column_name FROM ({_REFS}) AS c",
+        f"WITH c AS ({_REFS}) SELECT c.column_name FROM c",
+        f"{_REFS} UNION ALL SELECT p.name FROM sales.people AS p",
+    ):
+        with pytest.raises(ValueError, match="ontology._term_refs: as_of is not read here") as no:
+            await stood.rows("compiled", sql, _default("as_of"))
+        assert "_terms" not in str(no.value) and "approved" not in str(no.value)
+
+
+@pytest.mark.parametrize("glossary", ["read", "kept"])
+async def test_a_rule_comparing_a_name_reads_the_ontology_now(stand, commit, glossary):
+    rule = "column_name IN (SELECT t.name FROM ontology._terms AS t WHERE t.status = 'approved')"
+    stood = stand("versioned", on=REFS, rule=rule, glossary=glossary)
+    assert await stood.rows("compiled", _REFS) == [("zeta",)]
+    assert await stood.rows("compiled", _REFS, _default("as_of")) == [("zeta",)]
+    stood.con.execute("UPDATE provisa_admin.org._terms_ontology SET status = 'draft'")
+    assert await stood.rows("compiled", _REFS, _default("as_of")) == []
+
+
+async def test_another_tables_rule_reads_the_ontology_beside_one_read_at_an_instant(stand, commit):
+    """The rule compares the people's ids, which no commit numbers."""
+    rule = "id - 6 IN (SELECT a.id FROM sales.approved AS a)"
+    stood = stand("versioned", rule=rule, glossary="read")
+    sql = f"{_REFS} UNION ALL SELECT p.name FROM sales.people AS p"
+    read = await stood.rows("compiled", sql, _default("as_of"))
+    assert read == [("Ada",), ("alpha",), ("zeta",)]
