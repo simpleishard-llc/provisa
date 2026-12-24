@@ -3197,6 +3197,7 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
+    from provisa.core.json_refusal import JsonColumnDrift
 
     try:
         _front = front or await prepare_front_end(
@@ -3204,6 +3205,9 @@ async def _govern_anew(
         )
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
+        raise
+    except JsonColumnDrift:
+        # Nor is a metric over a column whose type at its source has changed (REQ-2320).
         raise
     except Exception as exc:
         raise ValueError(f"SQL parse error: {exc}") from exc
@@ -9044,17 +9048,12 @@ async def _govern_compiled(
     if _metric_registry:
         from provisa.compiler.metric_expand import expand_metric_query
 
-        _metric_tables = {
-            t["table_name"]: {
-                "id": t["id"],
-                "columns": [c["column_name"] for c in t.get("columns", [])],
-            }
-            for t in getattr(state, "tables", [])
-        }
+        from provisa.compiler.prepared import metric_tables_from_state
+
         _expanded = expand_metric_query(
             _compiled_tree,
             _metric_registry,
-            _metric_tables,
+            metric_tables_from_state(state),
             getattr(state, "relationships", []),
         )
         if _expanded is not None:
