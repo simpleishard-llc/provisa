@@ -29,6 +29,7 @@ from graphql import (
     GraphQLField,
     GraphQLInputField,
     GraphQLInputObjectType,
+    GraphQLFloat,
     GraphQLInt,
     GraphQLList,
     GraphQLNonNull,
@@ -60,6 +61,7 @@ def _comparison(name: str, scalar) -> GraphQLInputObjectType:
 
 
 _INT = _comparison("IntComparison", GraphQLInt)
+_FLOAT = _comparison("FloatComparison", GraphQLFloat)
 _STR = _comparison("StringComparison", GraphQLString)
 # As the product's: a boolean is compared by equality alone.
 _BOOL = GraphQLInputObjectType("BooleanComparison", {"eq": GraphQLInputField(GraphQLBoolean)})
@@ -429,7 +431,12 @@ def _role_surface(
 
     for name, columns in tables.items():
         types[name] = GraphQLObjectType(name, fields(columns))
-    comparisons = {GraphQLInt: _INT, GraphQLString: _STR, GraphQLBoolean: _BOOL}
+    comparisons = {
+        GraphQLInt: _INT,
+        GraphQLFloat: _FLOAT,
+        GraphQLString: _STR,
+        GraphQLBoolean: _BOOL,
+    }
     roots, metas, keys, names = {}, {}, {}, {}
     for i, (name, columns) in enumerate(tables.items()):
         scalars = {c: comparisons[t] for c, t in columns.items() if not isinstance(t, str)}
@@ -680,6 +687,7 @@ class TestKeyValues:
         "bigint": 2**70,
         "numeric(10,2)": "1.50",
         "numeric(41,0)": 1,
+        "double precision": "1.5",
         "date": "0044-03-15 BC",
         "timestamp": "2026-01-02 03:04:05.5+02",
         "varchar(20)": "'; --",
@@ -707,6 +715,17 @@ class TestKeyValues:
         assert read.variables == {"e0_id": [held]}
         found = read.answer({"data": {"e0": [{"id": held, "label": "u"}]}})["data"]["_entities"]
         assert [row["label"] for row in found] == ["u", "u"]
+
+    @pytest.mark.parametrize(
+        ("scalar", "key_type", "given", "asked"),
+        [
+            (GraphQLInt, "integer", "1099511627776", 1099511627776),
+            (GraphQLInt, "bigint", "-07", -7),
+            (GraphQLFloat, "double precision", "1.50", 1.5),
+        ],
+    )
+    def test_a_number_written_as_text_is_asked_as_the_number(self, scalar, key_type, given, asked):
+        assert self._asked(scalar, key_type, given).variables == {"e0_id": [asked]}
 
     def test_a_number_is_answered_however_it_is_spelled(self):
         read = self._asked(GraphQLInt, "numeric(10,2)", "1.50", 1.5, 100)
@@ -747,8 +766,9 @@ class TestKeyValues:
             ),
             *(
                 (GraphQLString, "date", v)
-                for v in ("nonsense", 5, True, "2026-02-30", "0000-01-01", [1])
+                for v in ("nonsense", 5, True, "2026-02-30", "0000-01-01", "9999-01-01 BC", [1])
             ),
+            *((GraphQLFloat, "double precision", v) for v in ("abc", "1e999", True)),
             *((GraphQLString, "timestamp", v) for v in ("nonsense", 5, "2026-01-02T25:00:00")),
             *((GraphQLString, "varchar(20)", v) for v in (5, True, {"a": 1}, "a\x00", "\ud800")),
         ],
@@ -763,6 +783,13 @@ class TestKeyValues:
     def test_a_uuid_and_a_null_key_are_read(self):
         given = ["0b6f1e0e-0000-4000-8000-00000000000a", None]
         assert self._asked(GraphQLString, "uuid", *given).variables == {"e0_id": given}
+
+    @pytest.mark.parametrize("given", [["None", None], [None, "None"]])
+    def test_a_null_key_is_no_text(self, given):
+        read = self._asked(GraphQLString, "varchar(20)", *given)
+        assert read.variables == {"e0_id": given}
+        found = read.answer({"data": {"e0": [{"id": "None", "label": "t"}]}})["data"]["_entities"]
+        assert [row and row["label"] for row in found] == [g and "t" for g in given]
 
     def test_text_that_looks_like_no_uuid_is_a_text_key(self):
         assert self._asked(GraphQLString, "varchar", "zz").variables == {"e0_id": ["zz"]}

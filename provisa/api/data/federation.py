@@ -137,9 +137,9 @@ class EntityType:
     by_row: tuple[str, ...] = ()
     kinds: Mapping[str, str | None] = field(default_factory=dict)
 
-    def key(self, row: Mapping[str, Any]) -> tuple[str, ...]:
+    def key(self, row: Mapping[str, Any]) -> tuple[str | None, ...]:
         """The key of ``row``, one text for each spelling of a value: a uuid in capitals is the
-        uuid, and ``1.50`` is ``1.5``."""
+        uuid, and ``1.50`` is ``1.5``. A null is no text, and so no row's key."""
         return tuple(_same_text(self.kinds.get(k), row[k]) for k in self.keys)
 
 
@@ -470,7 +470,7 @@ class _Group:
     hidden: Hidden = field(default_factory=Hidden)
     typenames: list[str] = field(default_factory=list)  # the response keys __typename is asked by
     positions: list[int] = field(default_factory=list)
-    keys: list[tuple[str, ...]] = field(default_factory=list)
+    keys: list[tuple[str | None, ...]] = field(default_factory=list)
 
 
 @dataclass
@@ -491,7 +491,7 @@ class EntitiesRead:
         data = body["data"]
         results: list[dict | None] = [None] * self.count
         for group in self.groups:
-            by_key: dict[tuple[str, ...], dict] = {}
+            by_key: dict[tuple[str | None, ...], dict] = {}
             for row in data[group.alias] or []:
                 # The designated key is informational (REQ-393): the first row of a key answers it.
                 by_key.setdefault(group.type.key(row), row)
@@ -870,15 +870,18 @@ def _require_key_values(
 #: The kinds of value a key is checked as (``ir_types``). A key of any other type is compared as
 #: it is given.
 _WHOLE = frozenset({"smallint", "integer", "bigint"})
-_NUMBERS = _WHOLE | {"numeric", "float", "double"}
+_FLOATS = frozenset({"float", "double"})
+_NUMBERS = _WHOLE | _FLOATS | {"numeric"}
 _DAYS = frozenset({"date", "timestamp", "timestamptz"})
 _TEXTS = frozenset({"text", "varchar", "character varying", "char", "character", "bpchar"})
 #: A day of any year, with a clock and an offset where they are given; and PostgreSQL's two ends
 #: of time.
 _DAY = re.compile(
     r"(\d{4,5})-(\d\d)-(\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)"
-    r"(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)?)?(?: BC)?|-?infinity"
+    r"(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)?)?( BC)?|-?infinity"
 )
+#: The first whole year, BC, of PostgreSQL's calendar.
+_FIRST_YEAR_BC = 4713
 #: A whole number, and any number, written as text.
 _WHOLE_TEXT = re.compile(r"[+-]?[0-9]{1,1000}")
 _NUMBER_TEXT = re.compile(r"[+-]?[0-9]{1,1000}(?:\.[0-9]{0,1000})?(?:[eE][+-]?[0-9]{1,3})?")
@@ -913,7 +916,9 @@ def _is_value(kind: str | None, value: Any) -> bool:
             return False
     elif kind in _NUMBERS:
         written = _WHOLE_TEXT if kind in _WHOLE else _NUMBER_TEXT
-        return written.fullmatch(value) is not None
+        if written.fullmatch(value) is None:
+            return False
+        return kind not in _FLOATS or math.isfinite(float(value))
     return True
 
 
@@ -926,10 +931,10 @@ def _is_day(value: str) -> bool:
     found = _DAY.fullmatch(value)
     if found is None:
         return False
-    year, month, day, clock = found.groups()
+    year, month, day, clock, before = found.groups()
     if year is None:
         return True
-    if int(year) == 0:
+    if int(year) == 0 or (before and int(year) > _FIRST_YEAR_BC):
         return False  # 1 BC is the year before 1
     try:
         # The calendar repeats every 400 years, and holds more of them than Python's.
@@ -940,10 +945,10 @@ def _is_day(value: str) -> bool:
     return True
 
 
-def _same_text(kind: str | None, value: Any) -> str:
-    """``value`` of a column of ``kind`` as one text, however it is spelled."""
+def _same_text(kind: str | None, value: Any) -> str | None:
+    """``value`` of a column of ``kind`` as one text, however it is spelled; None for a null."""
     if value is None:
-        return str(value)
+        return None
     if kind == "uuid":
         return str(uuid.UUID(str(value)))
     if kind in _NUMBERS:
@@ -990,9 +995,14 @@ def _key_filter(
         return VariableNode(name=NameNode(value=name))
 
     def spelled(key: str, value: Any) -> Any:
-        # A source reads fewer spellings of a uuid than are one uuid's.
-        uuids = entity.kinds.get(key) == "uuid" and value is not None
-        return _same_text("uuid", value) if uuids else value
+        kind = entity.kinds.get(key)
+        if kind == "uuid" and value is not None:
+            # A source reads fewer spellings of a uuid than are one uuid's.
+            return _same_text(kind, value)
+        if isinstance(value, str) and kind in _WHOLE | _FLOATS:
+            # A number past its column's range is no row's key; as text a source refuses it.
+            return int(value) if kind in _WHOLE else float(value)
+        return value
 
     def values_of(key: str) -> int:
         return len({_same_text(entity.kinds.get(key), rep[key]) for rep in reps})
@@ -1000,7 +1010,7 @@ def _key_filter(
     lists = [k for k in entity.keys if "in" in comparisons[k].fields]
     listed = max(lists, key=values_of, default=None)
     rest = [k for k in entity.keys if k != listed]
-    beside: dict[tuple[str, ...], list[dict]] = {}
+    beside: dict[tuple[str | None, ...], list[dict]] = {}
     for rep in reps:
         beside.setdefault(tuple(_same_text(entity.kinds.get(k), rep[k]) for k in rest), []).append(
             rep
