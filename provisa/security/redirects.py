@@ -33,7 +33,10 @@ _NO_SECRET = frozenset({"accept", "accept-encoding", "content-type", "user-agent
 
 def _left_behind(url: str, headers: Iterable[str], request: "httpx.Request") -> None:
     first = urlsplit(url)
-    if (request.url.scheme, request.url.host) == (first.scheme, first.hostname):
+    # The Host header, not the address: a sandbox org's request goes to its host's checked address.
+    host = urlsplit(f"//{request.headers['host']}").hostname
+    downgraded = first.scheme == "https" and request.url.scheme != "https"
+    if host == first.hostname and not downgraded:
         return
     for name in headers:
         if name.lower() not in _NO_SECRET:
@@ -43,8 +46,8 @@ def _left_behind(url: str, headers: Iterable[str], request: "httpx.Request") -> 
 def credential_hooks(
     url: str, headers: Mapping[str, str], checks: Mapping[str, list[Any]], *, sync: bool
 ) -> dict[str, list[Any]]:
-    """The event hooks of a client that asks ``url`` with ``headers``: a request to another host
-    or scheme goes without them. ``checks``: the client's other hooks
+    """The event hooks of a client that asks ``url`` with ``headers``: a request to another host,
+    or to the same one no longer over TLS, goes without them. ``checks``: the client's other hooks
     (``sandbox_egress.http_event_hooks``), run after, on the address as named."""
     names = tuple(headers)
 

@@ -50,6 +50,7 @@ from provisa.core.repositories import source as source_repo
 from provisa.dbt.store import command_target, lineage_views
 from provisa.executor.source_operation import offered_operations
 from provisa.lineage.merge import build_federation_graph
+from tests.unit.test_secret_hosts import _put, admin, vault  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.asyncio
 
@@ -355,11 +356,18 @@ async def test_a_document_that_is_no_manifest_is_refused_at_registration(state, 
     assert refused.value.code == "dbt.not_a_manifest"
 
 
-async def test_the_token_is_held_as_entered_and_never_listed(state, db, document, monkeypatch):
+async def test_the_token_is_held_as_entered_and_never_listed(
+    state,
+    db,
+    document,
+    admin,  # noqa: F811
+    monkeypatch,
+):
     import provisa.api.admin.dbt_router as router
-    from provisa.core import secrets_store
+    from provisa.core.secrets_store import bound_to_request_org
 
-    monkeypatch.setattr(router, "latest_manifest", AsyncMock(return_value=json.dumps(document)))
+    read = AsyncMock(return_value=json.dumps(document))
+    monkeypatch.setattr(router, "latest_manifest", read)
     monkeypatch.setattr(
         router,
         "latest_run_results",
@@ -375,22 +383,32 @@ async def test_the_token_is_held_as_entered_and_never_listed(state, db, document
             )
         ),
     )
-    monkeypatch.setattr(router, "resolved_credential", AsyncMock(return_value="resolved"))
-    # REQ-2457: a secret held to no host, as one saved on the secrets page is.
-    monkeypatch.setattr(secrets_store, "_request_org", lambda: (db, "acme"))
-    monkeypatch.setattr(secrets_store, "listing", AsyncMock(return_value=[]))
+    # REQ-2457: as the credentials form saves it, for dbt Cloud's own host.
+    await _put(admin, "dbt_cloud", "the-token", hosts=["cloud.getdbt.com"], replace=False)
     entered = "${secret:dbt_cloud}"
-    await register_dbt_source(
-        SimpleNamespace(),  # pyright: ignore[reportArgumentType]
-        DbtRegisterRequest(
-            source_id=SOURCE,
-            spec="cloud",
-            host="https://cloud.getdbt.com",
-            account_id="12",
-            job_id="34",
-            token=entered,
-        ),
-    )
+
+    async def register(host: str, token: str) -> None:
+        async with bound_to_request_org():
+            await register_dbt_source(
+                SimpleNamespace(headers={}),  # pyright: ignore[reportArgumentType]
+                DbtRegisterRequest(
+                    source_id=SOURCE,
+                    spec="cloud",
+                    host=host,
+                    account_id="12",
+                    job_id="34",
+                    token=token,
+                ),
+            )
+
+    await register("https://cloud.getdbt.com", entered)
+    assert "the-token" in str(read.await_args)
+    # Saved again with no token, the held one is not sent to the host given now.
+    read.reset_mock()
+    with pytest.raises(ApiError) as elsewhere:
+        await register("https://other.example", "")
+    assert elsewhere.value.code == "secrets.other_host"
+    read.assert_not_awaited()
     async with db.acquire() as conn:
         held = (
             await conn.execute_core(
