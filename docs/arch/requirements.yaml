@@ -101998,7 +101998,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: MUST
   type: behavioral
   value: 'A table change that breaks a metric fails the build that makes it, not the first query that uses the metric.'
-  description: 'Maintainer 2026-12-21 (relates to REQ-1317, REQ-1318). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today.'
+  description: 'Maintainer 2026-12-21 (relates to REQ-1317, REQ-1318). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today. (Amended 2026-12-24, lead''s decision while the maintainer had asked for no questions; open to their review: A RENAME NEVER STORES A BROKEN METRIC:) A rename of a table or column that a metric names is refused by name, saying which metric, where a view''s rename is only reported: a metric that does not compile is never stored. The metric is first rewritten to the physical name, and the rename then goes through. A deletion or a change of a relationship a metric joins over is refused the same way.'
   scenario: 'Given a metric over orders.amount; When a model change drops orders.amount and the model is rebuilt; Then the build fails naming the metric, and the model in force is unchanged.'
 - id: REQ-2439
   status: proposed
