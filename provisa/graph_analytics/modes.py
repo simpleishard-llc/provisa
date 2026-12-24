@@ -11,9 +11,11 @@
 """The Graph Data Science algorithms as built-in commands (REQ-2448), each under its Neo4j name,
 configuration keys, defaults and result columns (core/apoc_commands.yaml), in three modes:
 ``stream`` answers a row for each node, ``stats`` one row of the run, and ``mutate`` that row with
-each node's value set as ``mutateProperty`` in the projection.
+each node's value set as ``mutateProperty`` in the projection. PageRank and weakly connected
+components have a fourth, ``write``: that row with each node's value set as ``writeProperty`` on the
+node itself, held in the caller's graph session (:mod:`.write_back`).
 
-An :class:`Algorithm` states what differs between them; the three modes are the same for all. A
+An :class:`Algorithm` states what differs between them; the modes are the same for all. A
 configuration key that only tunes how Neo4j does the work (``concurrency``, ``jobId``,
 ``logProgress``) is read and changes no answer. One that reads a relationship weight, a seed or a
 node weight is refused by name: a projection holds the graph's structure.
@@ -34,7 +36,7 @@ from typing import Any
 import networkx as nx
 
 from provisa.api.errors import ApiError
-from provisa.graph_analytics import algorithms, catalog, communities, projection
+from provisa.graph_analytics import algorithms, catalog, communities, projection, write_back
 
 _CONFIG: dict[str, Any] = {
     "nodeLabels": ["*"],
@@ -60,6 +62,12 @@ _READS_PROPERTY = (
     "seedProperty",
     "threshold",
 )
+
+#: The keys that name the property a mode sets, each mandatory in it, and the code of its refusal.
+_NAMES_PROPERTY = {
+    "mutateProperty": "gds.mutate_property_missing",
+    "writeProperty": "gds.write_property_missing",
+}
 
 
 class _Clock:
@@ -152,6 +160,10 @@ class Algorithm:
         """Its stream, stats and mutate procedures."""
         return self._stream, self._stats, self._mutate
 
+    def write(self) -> Mode:
+        """Its write procedure."""
+        return self._write
+
     async def _run(
         self, args: dict, state: Any, mode: str, extra: dict[str, Any]
     ) -> tuple[catalog.Projection, Call, Answer, _Clock]:
@@ -197,9 +209,16 @@ class Algorithm:
         ]
         if self.least_size is None:
             return rows
+        kept = self._large_enough(call, answer.values)
+        return [row for row in rows if row["nodeId"] in kept]
+
+    def _large_enough(self, call: Call, values: dict[int, Any]) -> dict[int, Any]:
+        """``values`` without those of the groups below the size asked for."""
+        if self.least_size is None:
+            return values
         least = call.whole(self.least_size, 0)
-        sizes = Counter(answer.values.values())
-        return [row for row in rows if sizes[row[self.column]] >= least]
+        sizes = Counter(values.values())
+        return {node: value for node, value in values.items() if sizes[value] >= least}
 
     def _summed(self, call: Call, answer: Answer, clock: _Clock) -> dict[str, Any]:
         with clock.phase("postProcessingMillis"):
@@ -224,6 +243,23 @@ class Algorithm:
             )
         row |= clock.millis
         return [{k: v for k, v in row.items() if k not in self.stats_only}]
+
+    async def _write(self, args: dict, state: Any, role: str) -> list[dict]:
+        write_back.refuse_unless_writing(f"gds.{self.name}.write")
+        extra = {"writeProperty": None, "writeConcurrency": 4}
+        if self.least_size:
+            extra[self.least_size] = 0
+        _held, call, answer, clock = await self._run(args, state, "write", extra)
+        row = self._summed(call, answer, clock)
+        with clock.phase("writeMillis"):
+            row["nodePropertiesWritten"] = await write_back.write(
+                state,
+                role,
+                call.procedure,
+                call.config["writeProperty"],
+                self._large_enough(call, answer.values),
+            )
+        return [{**row, **clock.millis}]
 
 
 def as_list(value: Any) -> list[str]:
@@ -256,14 +292,15 @@ def _configured(procedure: str, given: Any, defaults: dict[str, Any]) -> dict[st
             f"{procedure}: scaler is not answered; scores are not scaled",
             procedure=procedure,
         )
-    if "mutateProperty" in defaults and not config["mutateProperty"]:
-        raise ApiError(
-            400,
-            "gds.mutate_property_missing",
-            f"{procedure}: No value specified for the mandatory configuration parameter "
-            "`mutateProperty`",
-            procedure=procedure,
-        )
+    for key, code in _NAMES_PROPERTY.items():
+        if key in defaults and not config[key]:
+            raise ApiError(
+                400,
+                code,
+                f"{procedure}: No value specified for the mandatory configuration parameter "
+                f"`{key}`",
+                procedure=procedure,
+            )
     return config
 
 
@@ -330,9 +367,9 @@ def _degree(call: Call) -> Answer:
 
 _DAMPED = {**_WEIGHTED, "dampingFactor": 0.85, **_ITERATED}
 
-page_rank_stream, page_rank_stats, page_rank_mutate = Algorithm(
-    "pageRank", "score", _DAMPED, _page_rank, _centrality
-).modes()
+_PAGE_RANK = Algorithm("pageRank", "score", _DAMPED, _page_rank, _centrality)
+page_rank_stream, page_rank_stats, page_rank_mutate = _PAGE_RANK.modes()
+page_rank_write = _PAGE_RANK.write()
 article_rank_stream, article_rank_stats, article_rank_mutate = Algorithm(
     "articleRank", "score", _DAMPED, _article_rank, _centrality
 ).modes()
@@ -457,14 +494,16 @@ def _leiden(call: Call) -> Answer:
     return _levelled(call, found, {"nodeCount": len(call.graph), "didConverge": found.did_converge})
 
 
-wcc_stream, wcc_stats, wcc_mutate = Algorithm(
+_WCC = Algorithm(
     "wcc",
     "componentId",
     {**_WEIGHTED, "seedProperty": None, "threshold": None, **_CONSECUTIVE},
     _wcc,
     _groups("component"),
     least_size="minComponentSize",
-).modes()
+)
+wcc_stream, wcc_stats, wcc_mutate = _WCC.modes()
+wcc_write = _WCC.write()
 scc_stream, scc_stats, scc_mutate = Algorithm(
     "scc", "componentId", _CONSECUTIVE, _scc, _groups("component")
 ).modes()

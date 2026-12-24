@@ -33,6 +33,9 @@ SCALAR_SUBQUERY = "a subquery read as a value"
 EXISTS = "EXISTS"
 JSON_AGGREGATE = "JSON aggregation"
 JSON_OBJECT = "a JSON object"
+#: What a GraphQL read's nested lists are written with (REQ-2404).
+JSON_ORDERED = "an ordered JSON list"
+JSON_LITERAL = "a JSON literal"
 JSON_PATH = "JSON path extraction"
 ENGINE_FUNCTION = "an engine-only function"
 SIMILARITY = "cosine_similarity"
@@ -40,15 +43,16 @@ DURATION = "a duration (an interval of months, days and seconds)"  # REQ-2173
 
 _RELATIONAL = frozenset({CTE, JOIN, GROUP_BY, WINDOW, SCALAR_SUBQUERY, EXISTS})
 _JSON = frozenset({JSON_AGGREGATE, JSON_OBJECT})
+_NESTED = frozenset({JSON_ORDERED, JSON_LITERAL})
 
 #: Each dialect's constructs, as its own SQL runs them once SQLGlot has written them for it.
 CAPABILITIES: dict[str, frozenset[str]] = {
-    "postgres": _RELATIONAL | _JSON | {JSON_PATH, SIMILARITY, DURATION},
+    "postgres": _RELATIONAL | _JSON | _NESTED | {JSON_PATH, SIMILARITY, DURATION},
     "redshift": _RELATIONAL,
-    "mysql": _RELATIONAL | _JSON,
-    "singlestore": _RELATIONAL | _JSON,
-    "sqlite": _RELATIONAL | _JSON,
-    "duckdb": _RELATIONAL | _JSON | {DURATION},
+    "mysql": _RELATIONAL | _JSON | {JSON_LITERAL},
+    "singlestore": _RELATIONAL | _JSON | _NESTED,
+    "sqlite": _RELATIONAL | _JSON | _NESTED,
+    "duckdb": _RELATIONAL | _JSON | _NESTED | {DURATION},
     "oracle": _RELATIONAL | _JSON,
     "tsql": _RELATIONAL,
     "snowflake": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS, SIMILARITY}),
@@ -65,8 +69,20 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "qdrant": frozenset({SIMILARITY}),
 }
 
+#: The source types that do not run what the dialect they are written in does.
+_OF_SOURCE_TYPE = {"mariadb": _RELATIONAL | _JSON | {JSON_ORDERED}}
+
 _JSON_AGGREGATES = frozenset({"json_agg", "jsonb_agg", "json_group_array", "json_arrayagg"})
 _JSON_OBJECTS = frozenset({"json_build_object", "jsonb_build_object", "json_object"})
+
+
+def _ordered(call: exp.Expr) -> bool:
+    """Whether ``call`` is a JSON aggregate of rows in an order."""
+    if isinstance(call, exp.JSONArrayAgg):
+        return bool(call.args.get("order")) or isinstance(call.this, exp.Order)
+    return call.name.lower() in _JSON_AGGREGATES and any(
+        isinstance(e, exp.Order) for e in call.expressions
+    )
 
 
 def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
@@ -103,6 +119,14 @@ def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
         found.append(JSON_AGGREGATE)
     if has(exp.JSONObject) or named(_JSON_OBJECTS):
         found.append(JSON_OBJECT)
+    if any(_ordered(n) for n in tree.find_all(exp.JSONArrayAgg, exp.Anonymous)):
+        found.append(JSON_ORDERED)
+    if any(
+        isinstance(c.this, exp.Literal)
+        and c.to.is_type(exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+        for c in tree.find_all(exp.Cast)
+    ):
+        found.append(JSON_LITERAL)
     if json_path or has(exp.JSONExtract, exp.JSONExtractScalar, SqlJsonCall):
         found.append(JSON_PATH)
     if uncomputable(said, tree, "") is not None:
@@ -118,12 +142,19 @@ def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
     return found
 
 
-def unsupported(said: str, tree: exp.Expr, dialect: str, *, json_path: bool = False) -> str | None:
+def unsupported(
+    said: str,
+    tree: exp.Expr,
+    dialect: str,
+    *,
+    json_path: bool = False,
+    source_type: str = "",
+) -> str | None:
     """The first construct the statement ``tree`` (``said`` its PostgreSQL-dialect text, read only
-    by walk tests) holds that a source of ``dialect`` does not run, or None. ``json_path``: the
+    by walk tests) holds that a source of ``dialect`` (or of ``source_type``, where that differs) does not run, or None. ``json_path``: the
     statement extracts JSON paths (the compiler says so for a path column it lowered). The tree
     is read, never changed (REQ-913)."""
-    supported = CAPABILITIES.get(dialect, frozenset())
+    supported = _OF_SOURCE_TYPE.get(source_type, CAPABILITIES.get(dialect, frozenset()))
     for construct in _constructs(tree, said, json_path):
         if construct not in supported:
             return construct

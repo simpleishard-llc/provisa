@@ -81,6 +81,25 @@
   margin: 0 1px;
   transform: rotate(45deg);
 }
+/* REQ-2459: a source of the entity, solid; what refers to it, an outline and a dashed line. */
+.pg-legend-standing {
+  box-sizing: border-box;
+  display: inline-block;
+  width: 16px;
+  height: 11px;
+  border: 1px solid var(--pg-standing);
+  border-radius: 2px;
+}
+.pg-legend-standing--source {
+  border-width: 1.5px;
+  border-inline-start-width: 4px;
+  background: color-mix(in srgb, var(--pg-standing) 30%, transparent);
+}
+.pg-legend-dashes {
+  display: inline-block;
+  width: 16px;
+  border-top: 1px dashed currentColor;
+}
 .pg-hint {
   font-size: 11px;
   color: var(--mantine-color-dimmed);

@@ -71,6 +71,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     columns: [],
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     apiEndpoint: null,
     apiEndpointError: null,
     viewSql: null,

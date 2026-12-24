@@ -112,6 +112,7 @@
     },
     "panelTabs": "エンティティのセクション",
     "panelTab": {
+      "records": "レコード",
       "overview": "概要",
       "sources": "ソース",
       "matching": "一致",

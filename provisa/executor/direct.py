@@ -80,6 +80,7 @@ async def execute_direct(  # REQ-027, REQ-031
                 span.set_attribute(_k, _v)
         sql = statement.text
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.statement", sql[:1000])
 
         is_write = statement.writes  # REQ-913: read from the statement's tree
@@ -166,6 +167,7 @@ async def open_direct_stream(  # REQ-1190
     with _stage(_tracer, "direct.stream", name="execute") as span:
         sql = statement.text
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.statement", sql[:1000])
         log.info("[EXEC DIRECT STREAM] source=%s | sql=%s", source_id, sql[:200])
         return await pool.open_stream(source_id, statement)

@@ -38,7 +38,7 @@ Python's that take each run from the source's line (``kept_reads.Lines``); the a
 rest of the request. Those threads are the pool's size: a run waits its turn in the line within its
 deadline, as a PostgreSQL read waits for its connection."""
 
-# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
+# Requirements: REQ-2404, REQ-2444, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
 
 from __future__ import annotations
 
@@ -733,13 +733,19 @@ class Observed(Begun):
     def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
         """The read as statements the adapter runs."""
         assert self.decided is not None  # _keep()
-        binding = _Binding.of(request, self.decided.ctx, [f.compiled for f in self.fields])
+        first = self.fields[0].plan
+        as_sent = first.route != Route.ENGINE and kept_reads.read_from_file(
+            first.handles(state).get(first.source_id)
+        )
+        binding = _Binding.of(
+            request, self.decided.ctx, [f.compiled for f in self.fields], as_sent=as_sent
+        )
         shows_stats = _shows_stats(self.decided.role)
         fields = [
             _kept_field(f, n, binding, state, record, shows_stats)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
-        plan = self.fields[0].plan
+        plan = first
         if plan.route == Route.ENGINE:
             # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
             pool, source_id = state.federation_engine.lent_pool().pool_name, ""
@@ -899,7 +905,7 @@ def _check_plan(answered: Any, state: Any) -> None:
     """Whether the field was one statement the adapter runs (``kept_reads.check_route``), whose
     values every request of the read gives."""
     plan, compiled = answered.plan, answered.compiled
-    kept_reads.check_route(plan, answered.libpq_columns, state)
+    kept_reads.check_route(plan, answered.libpq_columns, state, files=True)
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise kept_reads.Pythons("part of it is asked of an API")
 
@@ -937,7 +943,10 @@ class _Binding:
     types: dict[str, str]
 
     @classmethod
-    def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
+    def of(cls, request: Any, ctx: Any, compiled: list[Any], *, as_sent: bool) -> _Binding:
+        """``as_sent``: a value is bound only when the statement holds it exactly as it was sent.
+        SQLite compares a timestamp as text (REQ-2444), where PostgreSQL reads two spellings of it
+        alike (:func:`_spells`)."""
         from graphql import parse
 
         from provisa.compiler.params import ValueUse, recorded_uses
@@ -956,7 +965,8 @@ class _Binding:
             """The statements of ``text`` with ``variables``; None when the compiler reads the
             value ``reads`` names at any place of it, though it binds it at others, or binds it by
             a step that may refuse or change another (``ValueUse.read``): the adapter binds each as
-            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``)."""
+            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``),
+            unless ``as_sent``."""
             variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
@@ -964,7 +974,9 @@ class _Binding:
                 except (ValueError, TypeError):
                     return None
             if any(
-                reads(use) for use in uses.not_as_given() if not isinstance(use.read, TimestampText)
+                reads(use)
+                for use in uses.not_as_given()
+                if as_sent or not isinstance(use.read, TimestampText)
             ):
                 return None
             return [_statement(c) for c in fields]
@@ -988,7 +1000,7 @@ class _Binding:
             probes = _PROBES.get(type(value))
             if probes is None or not http_graphql.bindable(json.dumps(value)):
                 return
-            places = [_places(statements, value, probed(probe), probe) for probe in probes]
+            places = [_places(statements, value, probed(probe), probe, as_sent) for probe in probes]
             if places[0] is None or places[0] != places[1]:
                 return
             binding.names.append(name)
@@ -1019,9 +1031,10 @@ def _places(
     value: Any,
     probed: list[tuple[str, list[Any]]] | None,
     probe: Any,
+    as_sent: bool,
 ) -> list[tuple[int, int]] | None:
     """Where ``probe`` stands in place of ``value``: each root field's number and the value's.
-    None unless that is all that differs."""
+    None unless that is all that differs. ``as_sent``: see :meth:`_Binding.of`."""
     if probed is None or [text for text, _ in probed] != [text for text, _ in held]:
         return None
     places = []
@@ -1033,14 +1046,16 @@ def _places(
                 continue
             if not _spells(own, value) or not _spells(other, probe):
                 return None
+            if as_sent and (own != value or other != probe):
+                return None
             places.append((at, place))
     return places or None
 
 
 def _spells(bound: Any, value: Any) -> bool:
     """Whether the compiler bound ``value`` as ``bound``: itself, or a timestamp with a space for
-    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: it runs on
-    PostgreSQL, whose cast reads the two alike."""
+    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: on
+    PostgreSQL, whose cast reads the two alike (on SQLite, ``_places`` takes the first alone)."""
     from provisa.compiler.sql_where import timestamp_text
 
     if type(bound) is not type(value):
@@ -1274,6 +1289,24 @@ def _kept_field(
             _serving.lines.line(driver, plan.source_id),
             read,
             list=kind == "rows",
+            cut_at=cut_at,
+            replicas=replicas,
+            record=kept_reads.owed(record),
+            stats=stats,
+        )
+    if driver is not None and kept_reads.read_from_file(driver):
+        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
+        sql, _ = written.bind(tuple(values))
+        return http_graphql.Field.of_file(
+            dumps(compiled.root_field) + b":",
+            template,
+            kept_reads.opened_file(driver, sql, values),
+            sql,
+            plan_tuples(compiled.columns, written_by(plan)),
+            kind=kind,
+            limit=compiled.result_limit,
+            alias=compiled.agg_alias if compiled.is_aggregate else None,
+            to_one=to_one,
             cut_at=cut_at,
             replicas=replicas,
             record=kept_reads.owed(record),

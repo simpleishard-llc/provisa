@@ -15,10 +15,13 @@ from provisa.api.role_surface import role_surface
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.rls import rule_text
 from provisa.core.domain_policy import without_key_marks
+
+if TYPE_CHECKING:
+    from provisa.transpiler.sqlite_direct import FileDeclared
 
 
 log = logging.getLogger(__name__)
@@ -174,14 +177,32 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     return compiled, mv_applied, routed
 
 
+def _of_file(
+    sources: Any, tree: sqlglot.Expr, ctx: Any, state: Any
+) -> tuple[sqlglot.Expr, str | None, FileDeclared | None] | None:
+    """A read of SQLite sources alone in its file's own names, why the engine keeps it, as the run
+    decides it (REQ-1660), and what the file declared; None for any other statement."""
+    from provisa.core import source_indexes
+    from provisa.compiler.sql_rewrite import lowered_to_physical
+    from provisa.pgwire._pipeline import answered_by_file, file_keeps
+
+    if not answered_by_file(sources, state):
+        return None
+    physical = lowered_to_physical(tree.copy(), ctx)
+    source_id = min(sources)
+    declared = source_indexes.declared_of(state, source_id)
+    return physical, file_keeps(physical, state, source_id, declared), declared
+
+
 def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
-    compiled, state, steward_hint: str | None, operator_floor: dict[str, str]
+    compiled, ctx, state, steward_hint: str | None, operator_floor: dict[str, str]
 ) -> tuple[Any, str | None, str | None, str]:
     """Return (decision, engine_sql, direct_sql, route_str)."""
     from provisa.fakes.read_sql import reads_fakes
     from provisa.transpiler.router import Route, decide_route
     from provisa.core import source_indexes
     from provisa.transpiler.nested_reads import mark_indexes, mark_values
+    from provisa.pgwire._pipeline import mark_file_columns
     from provisa.transpiler.null_order import mark_required
     from provisa.transpiler.transpile import transpile
     from provisa.federation.typed_transpile import direct_engine_kind
@@ -190,6 +211,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
     # (CompiledQuery.sql), read once here for the route's gates and the source's form.
     tree = sqlglot.parse_one(compiled.sql, read="postgres")
+    of_file = _of_file(compiled.sources, tree, ctx, state)
     decision = decide_route(
         sources=compiled.sources,
         source_types=state.source_types,
@@ -201,7 +223,11 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
         source_dsns=getattr(state, "source_dsns", None),
         operator_floor=operator_floor,
         reads_fakes=reads_fakes(compiled.sql),  # REQ-1494
+        forced=() if of_file is None or of_file[1] is None else (of_file[1],),
     )
+    if of_file is not None and decision.route == Route.DIRECT:
+        tree = of_file[0]
+        mark_file_columns(tree, state, str(decision.source_id), of_file[2])
 
     engine_sql = (
         state.federation_engine.transpile_physical(compiled.sql, generated=True)
@@ -400,8 +426,11 @@ async def _compile_on_surface(
     directives, sql_comment_prefix = _parse_directives(query)
     steward_hint = directives.steward_hint
 
+    from provisa.audit.graphql import unoffered_writes_recorded
+
     try:
-        document = parse_query(schema, query, variables, ctx=ctx)
+        with unoffered_writes_recorded(query, role_id, ctx, state):  # REQ-1386
+            document = parse_query(schema, query, variables, ctx=ctx)
     except (GraphQLValidationError, GraphQLSyntaxError) as e:
         raise ValueError(str(e))
 
@@ -430,7 +459,7 @@ async def _compile_on_surface(
 
         sampling = not has_capability(role, Capability.FULL_RESULTS) if role else True
         decision, engine_sql, direct_sql, route_str = _decide_transpile(
-            compiled, state, steward_hint, operator_floor(state, routed)
+            compiled, ctx, state, steward_hint, operator_floor(state, routed)
         )
 
         enforcement = _build_enforcement_metadata(

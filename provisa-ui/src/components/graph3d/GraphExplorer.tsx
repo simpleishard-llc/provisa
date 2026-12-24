@@ -17,9 +17,9 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Chip, Group, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Chip, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
 import { SummaryMultiSelect } from "./SummaryMultiSelect";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
@@ -27,6 +27,7 @@ import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useWithoutParameterized } from "./useWithoutParameterized";
 import { useWithoutViews } from "./useWithoutViews";
 import { useGraphOptions } from "./useGraphOptions";
+import { useEntitySources } from "./useEntitySources";
 import { HopsControl } from "./HopsControl";
 import { depthOf, depthValue } from "./hops";
 import { useDomainFilter } from "../../context/DomainFilterContext";
@@ -76,6 +77,7 @@ import {
   relatedEntities,
   withNodes,
   type EntityLink,
+  type Feeding,
 } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
@@ -130,6 +132,7 @@ export function GraphExplorer({
   within = null,
   entityMap = null,
   onPick,
+  actionsOf,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -206,6 +209,8 @@ export function GraphExplorer({
   entityMap?: readonly EntityLink[] | null;
   /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
   onPick?: (node: GraphNode) => void;
+  /** What the view offers of the picked node in its detail (GraphDetail). */
+  actionsOf?: (node: GraphNode) => ReactNode;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -586,11 +591,20 @@ export function GraphExplorer({
   const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
   const foldedOver = folded.nodes.length > cap;
   const queryAll = query?.all;
+  // REQ-2459 (amended 2026-12-24): a graph holding an entity tells the tables that feed it from
+  // those that refer to it, by the entity's own confirmed sources.
+  const holdsEntity = useMemo(() => data.nodes.some((n) => n.entity !== undefined), [data]);
+  const { sources, error: sourcesError } = useEntitySources(holdsEntity);
+  const sourcesPending = holdsEntity && sources === null && sourcesError === null;
+  const feeding = useMemo(
+    (): Feeding | null => (sources === null ? null : { sources, focus: filters.focus }),
+    [sources, filters.focus],
+  );
   const lanes = useMemo(() => {
     if (!flat || foldedOver) return null;
-    if (entityMap === null) return laneDiagram(shown, data, expanded);
+    if (entityMap === null) return laneDiagram(shown, data, expanded, null, feeding);
     if (filters.focus.length === 0)
-      return laneDiagram(entitiesOnly(shown), data, expanded, entityMap);
+      return laneDiagram(entitiesOnly(shown), data, expanded, entityMap, feeding);
     // The focus's read follows its term links: the entities it is related to come from the whole
     // graph, those the filters keep (a graph with no query is itself the whole).
     const kept = visibleGraph(
@@ -601,7 +615,13 @@ export function GraphExplorer({
       reachScope,
     );
     const related = relatedEntities(kept, filters.focus, entityMap, depth);
-    return laneDiagram(withNodes(shown, related), withNodes(data, related), expanded, entityMap);
+    return laneDiagram(
+      withNodes(shown, related),
+      withNodes(data, related),
+      expanded,
+      entityMap,
+      feeding,
+    );
   }, [
     flat,
     foldedOver,
@@ -615,6 +635,7 @@ export function GraphExplorer({
     expanded,
     entityMap,
     depth,
+    feeding,
   ]);
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
@@ -692,6 +713,7 @@ export function GraphExplorer({
     rotate: snippet ? glanceTurn : rotate,
     setRotate: snippet ? setGlanceTurn : setRotate,
     grid: snippet ? false : grid,
+    sources,
   };
 
   // A focus or a search draws a neighbourhood, to the depth chosen: "Hops from <focus>".
@@ -766,9 +788,16 @@ export function GraphExplorer({
         {t("graph3d.empty")}
       </Text>
     </div>
+  ) : lanes && sourcesPending ? (
+    // Drawn once the sources are read: the lanes are ordered by them.
+    <div className="p3d-stage g3d-empty">
+      <Loader size="sm" data-testid={`${testId}-sources-loading`} />
+    </div>
   ) : lanes ? (
     <LaneStage
       diagram={lanes}
+      sources={sources}
+      onMap={entityMap !== null}
       selected={selected}
       setSelected={select}
       hover={hover}
@@ -797,6 +826,15 @@ export function GraphExplorer({
     />
   );
 
+  const sourcesHidden = drawn.nodes.some((n) => (sources?.get(n.id)?.hidden ?? 0) > 0);
+  const sourcesNote = (sourcesError !== null || sourcesHidden) && (
+    <Text size="xs" c="orange" role="status" data-testid={`${testId}-sources-note`}>
+      {sourcesError !== null
+        ? t("graph3d.sourcesUnread", { error: sourcesError })
+        : t("graph3d.sourcesHidden")}
+    </Text>
+  );
+
   if (snippet)
     return (
       <div className="g3d-panel" data-testid={testId}>
@@ -808,6 +846,7 @@ export function GraphExplorer({
           <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
           {onExpand && <ExpandButton onClick={onExpand} testId={`${testId}-expand`} />}
         </Group>
+        {sourcesNote}
         <div className="p3d g3d-panel-view">{stage}</div>
       </div>
     );
@@ -1019,6 +1058,7 @@ export function GraphExplorer({
           />
         )}
       </Group>
+      {sourcesNote}
       <div className="p3d-body">
         {stage}
         {/* REQ-2239: hidden, the canvas takes the full width and the graph is fitted to it again
@@ -1032,6 +1072,8 @@ export function GraphExplorer({
           <GraphDetail
             graph={drawn}
             data={data}
+            sources={sources}
+            onMap={entityMap !== null}
             selected={selected}
             setHover={setHover}
             expanded={expanded}
@@ -1043,6 +1085,7 @@ export function GraphExplorer({
               setRotate(false);
               move("focus", id);
             }}
+            actionsOf={actionsOf}
             testId={testId}
           />
         </SidePanel>

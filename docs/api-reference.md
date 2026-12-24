@@ -473,14 +473,20 @@ Three generation loops (Cypher, GraphQL, SQL) run in parallel, each validated th
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` is how long the query took to run, and `route` is how it was answered: `direct` (by its source), `engine` (by the federation engine) or `cache`. Both are `null` for a branch with no query; `route` is also `null` for a JSON:API or OpenAPI row read, which its own endpoint answers.
+
 A branch that runs out of iterations returns `query: null`, `result: null` and an `error` string. Every generated query runs under the consumer's rights with Stage 2 governance applied; the service never goes around governance.
+
+#### The Ask your data page
+
+The **Ask your data** page under Explore submits its question here, within the domains and the role chosen in the question box. The send button or Cmd/Ctrl+Enter asks. The answer comes first: the SQL result, or the Cypher result when SQL has none. It is a chart when it has one category column and one numeric column, and a table otherwise. Below it, each language has a tab that says whether its query is generating, ready or not available. The first to be ready opens, unless you have chosen a language before.
 
 #### NL Group-By with Dimension Details
 

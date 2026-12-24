@@ -10,8 +10,10 @@
 
 """Every pair a discovery run proposes, measured on its data (REQ-413).
 
-For each pair a run measures (the semantic pairs in the band between the measure cutoff and the
-run's threshold, with Key value overlap chosen: :func:`provisa.discovery.runner.judged`), one query
+A run measures every pair that would start selected, whether or not Key value overlap is chosen
+(amended 2026-12-23: a declared foreign key, a key name match and a pair the model rated at or above
+the threshold), and with it chosen also the pairs from the measure cutoff up
+(:func:`provisa.discovery.runner.judged`, :func:`provisa.discovery.run.checked`). For each, one query
 counts the overlap in the engine (:func:`join_count_sql`), through the one governed pipeline as the
 person who started the run (:func:`governed_reader`). Each column's non-null values are read up to
 the run's sample size (set in the discover dialog; :data:`DISTINCT_BOUND` prefills it), as a
@@ -31,6 +33,10 @@ declared and keeps its direction. Its score is given by the measure
 A table that requires a parameter is never read (REQ-1986): the pair is measured on what its other
 column gives, and says which side was not read. A column the person cannot read is not measured
 either, and the pair says so. Such a pair's score is the model's: no values were compared.
+
+A pair starts selected only when its measure passes (:attr:`Measure.passed`): the target is a key
+and holds the run's share of the source's values. One that fails, or whose values were not
+compared, does not, however strong its other scores.
 
 A whole-number column's sample is also read as a serial key (REQ-413, amended 2026-11-30): its
 values read are unique and the column's non-null values fill at least :data:`SERIAL_DENSITY` of the
@@ -73,7 +79,9 @@ NOT_READABLE = "not_readable"
 #: The pair's query could not be read (a table of it refused or failed the read): the reason is
 #: on the measure (:attr:`Measure.unreadable`).
 UNREADABLE = "unreadable"
-Unmeasured = Literal["not_read", "not_readable", "unreadable"]
+#: The run was stopped before the pair was measured (REQ-413, amended 2026-12-23).
+STOPPED = "stopped"
+Unmeasured = Literal["not_read", "not_readable", "unreadable", "stopped"]
 
 #: The least share of the range from a whole-number column's least value to its greatest that its
 #: non-null values fill for it to be read as a serial key (REQ-413, amended 2026-11-30): dense
@@ -320,11 +328,23 @@ class Measure:
             return None
         return self.target_in_source / self.target.values
 
+    @property
+    def passed(self) -> bool | None:
+        """Whether the data bears the pair out, so it may start selected (REQ-413, amended
+        2026-12-23): the target's values are distinct and hold at least the run's share
+        (``contained_at``) of the source's. None: no values were compared, so it is not checked."""
+        contained = self.contained
+        if contained is None:
+            return None
+        return bool(self.target.distinct) and contained >= self.scoring.contained_at
+
     def cardinality(self) -> Cardinality | None:
         """Many-to-one when the target is distinct, one-to-one when both are, many-to-many when
         neither is, one-to-many when the source alone is. None: the target was not measured, or
-        it repeats and the source was not measured, so the data does not say."""
-        target, source = self.target.distinct, self.source.distinct
+        it repeats and the source was not measured, so the data does not say. A side that holds
+        no value says nothing either: an empty column is no key."""
+        target = self.target.distinct if self.target.values else None
+        source = self.source.distinct if self.source.values else None
         if target is None:
             return None
         if target:
@@ -395,6 +415,8 @@ class Measure:
             "surrogate_keys": self.surrogate_keys,
             "source_beyond_target": self.source_beyond_target,
             "target_beyond_source": self.target_beyond_source,
+            "score": self.score(),
+            "passed": self.passed,
         }
 
 
@@ -468,6 +490,13 @@ class Measurer:
             self._scoring,
             source_beyond_target=None if beyond[0] is None else int(beyond[0]),
             target_beyond_source=None if beyond[1] is None else int(beyond[1]),
+        )
+
+    def stopped(self, proposal: Proposal) -> Proposal:
+        """``proposal`` not measured, the run having been stopped before it was."""
+        side = _unmeasured(STOPPED)
+        return replace(
+            proposal, measure=Measure(side, side, None, None, self._bound, self._scoring)
         )
 
     async def pair(self, source: ColumnRef, target: ColumnRef) -> Measure:
