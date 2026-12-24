@@ -218,6 +218,26 @@ async def test_a_key_registered_a_column_at_a_time_is_registered(monkeypatch, tm
     assert world.measured.sql == []
 
 
+async def test_a_registered_column_whose_own_name_holds_a_comma_stops_no_run(monkeypatch, tmp_path):
+    """Registration stores a declared key's column by its own name, comma and all."""
+    world = await _world(monkeypatch, tmp_path)
+    await _table(world.db, 3, "sales", "visits", [("city, state", "integer", False)])
+    async with world.db.acquire() as conn:
+        await conn.execute_core(
+            insert(so.relationships).values(
+                relation_kind="related",
+                id="r0",
+                source_table_id=3,
+                source_column="city, state",
+                target_table_id=_LINES,
+                target_column="no",
+                cardinality="many-to-one",
+            )
+        )
+    _, (row,) = await _listed(world)
+    assert row["check"] == "passed"
+
+
 async def test_a_key_of_two_columns_is_a_junctions_leg_whole(monkeypatch, tmp_path):
     carrier = ForeignKey(("return_line",), "carriers", ("id",))
     world = await _world(monkeypatch, tmp_path)

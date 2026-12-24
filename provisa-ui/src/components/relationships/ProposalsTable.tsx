@@ -275,14 +275,16 @@ export function ProposalsTable({
     }
     return lines;
   };
+  // What the data said of a row, or of a junction row, the two legs it rests on.
+  const dataLines = (p: RunProposal) =>
+    p.via ? junctionLines(p) : p.measure ? measureLines(p.measure, t) : [];
   // What the Check badge of a row that can be accepted says on hover.
-  const checkReason = (p: RunProposal) =>
-    [...checkLines(p), ...(p.measure ? measureLines(p.measure, t) : [])].join(" ");
+  const checkReason = (p: RunProposal) => [...checkLines(p), ...dataLines(p)].join(" ");
   const measured = (p: RunProposal) =>
     (p.via
-      ? junctionLines(p)
+      ? dataLines(p)
       : [
-          ...(p.measure ? measureLines(p.measure, t) : []),
+          ...dataLines(p),
           p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
         ]
     )

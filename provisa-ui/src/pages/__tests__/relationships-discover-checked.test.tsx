@@ -141,6 +141,8 @@ const JUNCTION = proposal({
   check: "not_checked",
   via: { table_id: 1, source_column: "order_id", target_column: "customer_id" },
 });
+const FAILED_JUNCTION = proposal({ ...JUNCTION, id: 811, check: "failed" });
+const PASSED_JUNCTION = proposal({ ...JUNCTION, id: 812, check: "passed" });
 const UNDER = proposal({
   id: 809,
   confidence: 0.4,
@@ -204,6 +206,16 @@ describe("what starts selected has been checked against the data", () => {
     const cell = screen.getByTestId("proposal-measure-803");
     expect(cell).toHaveTextContent("3 of 4 source values in the target.");
     expect(cell).not.toHaveTextContent(FAILED);
+  });
+
+  it("names a junction row's two legs on hover, failed or passed", async () => {
+    await ended([PASSED, FAILED_JUNCTION, PASSED_JUNCTION]);
+    const failed = await hint(811);
+    expect(failed).toContain(FAILED);
+    expect(failed).toContain("Two declared foreign keys through");
+    fireEvent.mouseLeave(screen.getByTestId("proposal-check-811"));
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    expect(await hint(812)).toMatch(/^Two declared foreign keys through/);
   });
 
   it("shows a key of several columns as one row naming each", async () => {

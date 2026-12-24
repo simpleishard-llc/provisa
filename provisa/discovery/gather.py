@@ -56,7 +56,7 @@ from provisa.discovery.columns import (
     type_groups,
 )
 from provisa.discovery.context import sample_text
-from provisa.discovery.direction import Edge, Known, Sampled
+from provisa.discovery.direction import Edge, Known, Sampled, stored_pairs
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -533,7 +533,6 @@ async def known(conn: "Connection") -> Known:
     a junction relationship's two legs (the junction's key to each end's key) count as existing,
     and so does a pair once accepted: a decided pair is never proposed again. Existing pairs are
     given column by column: a key of several columns is each of its column pairs."""
-    from provisa.compiler.sql_types import key_list
     from provisa.core.schema_org import relationship_candidates as rc
     from provisa.core.schema_org import relationships as rel
 
@@ -566,8 +565,7 @@ async def known(conn: "Connection") -> Known:
     ).fetchall()
 
     def by_column(start: Any, start_cols: str, end: Any, end_cols: str) -> set[Edge]:
-        pairs = zip(key_list(start_cols), key_list(end_cols), strict=True)
-        return {(int(start), a, int(end), b) for a, b in pairs}
+        return {(int(start), a, int(end), b) for a, b in stored_pairs(start_cols, end_cols)}
 
     legs: set[Edge] = set()
     for r in existing:
@@ -578,7 +576,7 @@ async def known(conn: "Connection") -> Known:
     whole = {edge(r) for r in existing if r[2] is not None and r[3] is not None}
     whole |= {edge(r) for r in candidates if r[4] == "accepted"}
     return Known(
-        existing=whole.union(legs, *(by_column(*e) for e in whole if "," in e[1])),
+        existing=whole.union(legs, *(by_column(*e) for e in whole)),
         pending={edge(r) for r in candidates if r[4] == "suggested"},
         rejected={edge(r) for r in candidates if r[4] == "rejected"},
         relationships_ending={int(r[2]) for r in existing if r[2] is not None},

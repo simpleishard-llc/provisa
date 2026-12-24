@@ -37,7 +37,7 @@ from provisa.core.schema_org import relationship_candidates as candidates_t
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery.analyzer import RelationshipCandidate, UnpairedCandidate
 from provisa.discovery.context import hybrid, likely_coincidence
-from provisa.discovery.direction import ColumnRef, Kind, Proposal
+from provisa.discovery.direction import ColumnRef, Kind, Proposal, stored_pairs
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -229,7 +229,6 @@ async def registered_hops(conn: "Connection") -> Registered:
     a relationship between two tables, and each leg of a junction relationship (the junction's
     key referring to the end's key). A junction relationship's own two ends are joined through
     their junction, not by a hop between them, so that pair is no hop (REQ-1586)."""
-    from provisa.compiler.sql_types import key_list
     from provisa.core.schema_org import relationships as r
 
     rows = (
@@ -254,9 +253,7 @@ async def registered_hops(conn: "Connection") -> Registered:
         if row.via_table_id is None:
             hops = [
                 (int(row.source_table_id), a, int(row.target_table_id), b, row.cardinality)
-                for a, b in zip(
-                    key_list(row.source_column), key_list(row.target_column), strict=True
-                )
+                for a, b in stored_pairs(row.source_column, row.target_column)
             ]
         else:
             hops = [
@@ -265,7 +262,7 @@ async def registered_hops(conn: "Connection") -> Registered:
                     (row.via_source_column, row.source_table_id, row.source_column),
                     (row.via_target_column, row.target_table_id, row.target_column),
                 )
-                for via_col, end_col in zip(key_list(via_cols), key_list(end_cols), strict=True)
+                for via_col, end_col in stored_pairs(via_cols, end_cols)
             ]
         for start_t, start_c, end_t, end_c, cardinality in hops:
             out[frozenset({(start_t, start_c), (end_t, end_c)})] = Hop(

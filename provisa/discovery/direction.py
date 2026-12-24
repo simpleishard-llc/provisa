@@ -218,6 +218,16 @@ class Known:
         return _either_way(p.edge, self.rejected)
 
 
+def stored_pairs(start: str, end: str) -> tuple[tuple[str, str], ...]:
+    """The column pairs two ends of a stored relationship join: a key of several columns lists as
+    many on each end (REQ-1586). Ends that list different numbers are no such key but one column
+    each, one whose own name holds a comma: registration stores a declared key's column by name."""
+    from provisa.compiler.sql_types import key_list
+
+    starts, ends = key_list(start), key_list(end)
+    return tuple(zip(starts, ends, strict=True)) if len(starts) == len(ends) else ((start, end),)
+
+
 def _either_way(edge: Edge, among: set[Edge]) -> bool:
     return edge in among or (edge[2], edge[3], edge[0], edge[1]) in among
 
