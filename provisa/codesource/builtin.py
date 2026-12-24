@@ -330,7 +330,8 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     called = auth
     field = None if not auth else AUTH_CREDENTIAL.get(auth["type"])
     if auth and field is not None:
-        with sending_to("odata", url=path):  # REQ-2457
+        # REQ-2457: to the service, and to the token endpoint a client secret is exchanged at.
+        with sending_to("odata", url=path, auth=auth):
             called = {**auth, field: await resolved_credential(auth[field])}
     interpreted = await interpret(await resolved_credential(path), called, params)
     # A source saved for the first time keeps no capability or write settings yet: each is seeded.

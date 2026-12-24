@@ -96,14 +96,14 @@ def auth_of(input: Any) -> dict | None:
 
 async def read_auth(auth: dict | None, uri: str) -> dict | None:
     """``auth`` with its credential read now (a value, or the reference the form holds), for a call
-    to ``uri``."""
+    to ``uri``: there, and to the token endpoint a client secret is exchanged at."""
     from provisa.core.secrets_store import resolved_credential
     from provisa.odata_source.auth import AUTH_CREDENTIAL
 
     if auth is None:
         return None
     field = AUTH_CREDENTIAL[auth["type"]]
-    with sending_to("odata", url=uri):  # REQ-2457
+    with sending_to("odata", url=uri, auth=auth):  # REQ-2457
         return {**auth, field: await resolved_credential(auth[field])}
 
 

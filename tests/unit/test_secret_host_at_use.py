@@ -545,6 +545,7 @@ _ADDRESSES = {
     "server_address": A,
     "path": f"https://{A}/x",
     "url": f"https://{A}/x",
+    "token_url": f"https://{B}/token",
     "database": "d",
 }
 
@@ -893,3 +894,76 @@ async def test_a_built_in_openapi_source_is_written_with_no_vault_bound(held, tm
     with pytest.raises(builtin.BundleRefused, match=f"{A}.*{B}"):
         await write(B)
     assert not (tmp_path / B).exists()
+
+
+_CLIENT = {"auth_type": "oauth2_client_credentials", "client_id": "c", "client_secret": REF}
+
+
+@pytest.mark.parametrize("use", ["sap services", "odata detection", "odata code"])
+async def test_a_client_secret_is_not_posted_to_a_token_address_it_was_not_saved_for(
+    held, monkeypatch, use
+):
+    """The service is the secret's own host; the address its client secret is posted to is not."""
+    from provisa.api.admin import odata_source_admin, sap_source_admin
+    from provisa.codesource import builtin
+
+    posted: list[str] = []
+
+    def post(url, **sent):
+        posted.append(f"{url} {sent}")
+        return httpx.Response(400, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    given = {**_CLIENT, "token_url": f"https://{B}/token"}
+    with pytest.raises(HeldElsewhere, match=B):
+        if use == "sap services":
+            await sap_source_admin.list_services(
+                sap_source_admin.SapServicesInput(system_url=f"https://{A}", **given)
+            )
+        elif use == "odata detection":
+            await odata_source_admin.detect(
+                odata_source_admin.ODataSourceDetectInput(uri=f"https://{A}/odata", **given)
+            )
+        else:
+            auth = {**given, "type": given["auth_type"]}
+            del auth["auth_type"]
+            await builtin._odata_config("s", f"https://{A}/odata", {"auth": auth})
+    assert posted == []
+
+
+@pytest.mark.parametrize("host", [A, B])
+async def test_a_spec_asked_for_with_a_credential_is_asked_of_its_own_host(held, tmp_path, host):
+    import respx
+
+    from provisa.codesource import builtin
+
+    operation = {"get": {"operationId": "a", "responses": {"200": {"description": "ok"}}}}
+    document = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}}
+    document |= {"servers": [{"url": f"https://{A}/v1"}], "paths": {"/a": operation}}
+    mapping = {"auth": {"type": "bearer", "token": REF}}
+    ctx = SimpleNamespace(admin_db=held, org_id=ORG)
+
+    async def write() -> None:
+        async with bound_to_request_org():
+            await builtin._generate(
+                tmp_path / "code",
+                "s",
+                "openapi",
+                mapping,
+                f"https://{host}/openapi.json",
+                None,
+                None,
+                ctx,
+            )
+
+    with respx.mock(assert_all_called=False) as remote:
+        asked = remote.get(f"https://{host}/openapi.json").mock(
+            return_value=httpx.Response(200, json=document)
+        )
+        if host == A:
+            await write()
+            assert asked.calls[0].request.headers["authorization"] == f"Bearer {VALUE}"
+        else:
+            with pytest.raises(builtin.BundleRefused, match=f"{A}.*{B}"):
+                await write()
+            assert not asked.called
