@@ -41,6 +41,7 @@ from provisa.api._pg_catalog_views import (
 )
 from provisa.compiler.sql_literals import sql_literal
 from provisa.compiler.sql_types import TEXT_TYPES
+from provisa.core.derived_tags import TAGGED_KINDS
 from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAGS, SYSTEM_TAGS
 from provisa.dq.contract import CHECKERS
 from provisa.security.rights import GOVERNANCE_META_COLUMNS, META_DOMAIN_ID  # noqa: E402,F401
@@ -67,6 +68,15 @@ def _system_tag_rows_sql() -> str:
 # REQ-1443: the checker source types, as a SQL IN-list. Built from the constant so the view and
 # provisa.core.derived_tags cannot disagree about what a data-quality source is.
 _CHECKER_TYPES_SQL = ", ".join(f"'{name}'" for name in sorted(CHECKERS))
+
+# REQ-1443 (amended 2026-12-23): the tag of a generated view by its recorded kind, and the kinds
+# that carry one, from the same constant provisa.core.derived_tags reads.
+_GENERATED_TAG_SQL = (
+    "CASE rt.generated_kind "
+    + " ".join(f"WHEN '{kind}' THEN '{tag}'" for kind, tag in sorted(TAGGED_KINDS.items()))
+    + " END"
+)
+_TAGGED_KINDS_SQL = ", ".join(f"'{kind}'" for kind in sorted(TAGGED_KINDS))
 
 
 def _sensitive_assignments_sql() -> str:
@@ -1049,17 +1059,23 @@ def _table_limits_sql() -> str:
 def _table_details_sql() -> str:
     """REQ-2190: what a registered table's catalog entry holds that registered_tables_meta does
     not list: its modeling role and history, and its comment -- its description with the suffix
-    provisa.core.modeling_tags.append_modeling_tag writes, the role, the history and the tag ids
-    in code-point order. REQ-1986: a table that requires parameters states it in that comment,
-    after its description: which, of what type, opaque or a real column, and that it gives no
-    row count, profile or sample without them."""
-    return """
+    provisa.core.modeling_tags.append_modeling_tag writes, the role, the history and the tag ids,
+    a generated view's own (REQ-1443) among them, in code-point order. REQ-1986: a table that
+    requires parameters states it in that comment, after its description: which, of what type,
+    opaque or a real column, and that it gives no row count, profile or sample without them."""
+    return (
+        """
         CREATE OR REPLACE VIEW table_details AS
         WITH limits AS ({limits}),
         table_tags AS (
             SELECT table_id, STRING_AGG(tag_id, ', ' ORDER BY tag_id COLLATE "C") AS tags
-            FROM tag_assignments
-            WHERE object_type = 'table' AND table_id IS NOT NULL
+            FROM (
+                SELECT table_id, tag_id FROM tag_assignments
+                WHERE object_type = 'table' AND table_id IS NOT NULL
+                UNION ALL
+                SELECT rt.id, {generated_tag} FROM registered_tables rt
+                WHERE rt.generated_kind IN ({tagged_kinds})
+            ) AS carried
             GROUP BY table_id
         ),
         suffixes AS (
@@ -1081,6 +1097,9 @@ def _table_details_sql() -> str:
                END AS comment
         FROM suffixes
     """.replace("{limits}", _table_limits_sql())
+        .replace("{generated_tag}", _GENERATED_TAG_SQL)
+        .replace("{tagged_kinds}", _TAGGED_KINDS_SQL)
+    )
 
 
 def _column_details_sql() -> str:
@@ -1332,6 +1351,12 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM registered_tables rt
         JOIN sources s ON s.id = rt.source_id
         WHERE s.type IN ({_CHECKER_TYPES_SQL}) AND rt.dq_contract IS NOT NULL
+              AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
+        UNION ALL
+        SELECT {_GENERATED_TAG_SQL}, 'table', rt.source_id, rt.id, rt.table_name, rt.domain_id,
+               'table:' || CAST(rt.id AS TEXT), CAST(rt.tenant_id AS TEXT)
+        FROM registered_tables rt
+        WHERE rt.generated_kind IN ({_TAGGED_KINDS_SQL})
               AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
     """,
     # REQ-1443 clause 10: a checker table's rules, one row per check of its contract in the order
