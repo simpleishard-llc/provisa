@@ -10,10 +10,10 @@
 
 """The principal's graph session over HTTP (REQ-2176): every Cypher statement a principal sends
 here runs in its one graph session (:mod:`provisa.api.graph_session`), as on every other client,
-and its answer says when it wrote to it. The Cypher page reads what the session holds and clears
-it here."""
+and its answer says when it wrote to it. The Cypher page reads what the session holds, saves the
+script that rebuilds it (REQ-2446) and clears it here."""
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-2446
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from provisa.api import graph_session
 from provisa.api.graph_session import GraphSession
@@ -61,6 +61,16 @@ async def describe(request: Request) -> Response:
 
     async with statement(request, "") as held:
         return JSONResponse(content=await graph_session.contents(state, held.session))
+
+
+@router.get("/data/cypher/session/script")
+async def script(request: Request) -> Response:  # REQ-2446
+    """The write statements that built the principal's graph session, as one Cypher script:
+    statements in the order they ran, each ended by a semicolon, its parameters written in."""
+    from provisa.api.app import state
+
+    user_id, claims = graph_session.principal(state, request.state.identity)
+    return PlainTextResponse(await graph_session.script(state, user_id, claims))
 
 
 @router.delete("/data/cypher/session")

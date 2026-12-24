@@ -260,6 +260,7 @@ _KIND_TYPES = {
     "list<float>": "DOUBLE[]",
     "list<boolean>": "BOOLEAN[]",
     "list<string>": "VARCHAR[]",
+    **{kind: temporal.SQL_TYPES[kind] for kind in temporal.POINTS_IN_TIME},
 }
 
 
@@ -288,6 +289,7 @@ def _map_key_types(source: CypherExpr) -> dict[str, str]:
     one type, other than a string, -> that type's engine type."""
     from provisa.gql.expr_ast import ListLiteral
     from provisa.gql.expr_visitor import _literal_kind
+    from provisa.gql.temporal import constructed_kind
 
     if not isinstance(source, ListLiteral) or not all(
         isinstance(item, MapLiteral) for item in source.items
@@ -296,10 +298,12 @@ def _map_key_types(source: CypherExpr) -> dict[str, str]:
     kinds: dict[str, set[str | None]] = {}
     for item in source.items:
         for key, value in cast(MapLiteral, item).entries:
-            kinds.setdefault(key, set()).add(_literal_kind(value))
+            kinds.setdefault(key, set()).add(constructed_kind(value) or _literal_kind(value))
     found: dict[str, str] = {}
     for key, of_key in kinds.items():
         written = {k for k in of_key if k is not None and k != "list<>"}
+        if written == {"integer", "float"}:
+            written = {"float"}
         if len(written) == 1 and (only := written.pop()) in _KIND_TYPES:
             found[key] = _KIND_TYPES[only]
     return found

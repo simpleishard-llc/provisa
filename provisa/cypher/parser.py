@@ -1669,8 +1669,9 @@ def _parse_statement(query: str) -> CypherAST:
     refuse_cypher_definition(query)
     # A write reached the read parser: the write path did not read it. Its refusal says why --
     # the form it is in, or MERGE / DETACH DELETE / REMOVE -- never that writes are unsupported.
-    tokens_raw = re.findall(r"\b\w+\b", query)
-    written = next((tok.upper() for tok in tokens_raw if tok.upper() in _WRITE_KEYWORDS), None)
+    # A word inside a string or a comment writes nothing.
+    words = (m.group().upper() for m in _MASTER_RE.finditer(query) if m.lastgroup == "IDENT")
+    written = next((word for word in words if word in _WRITE_KEYWORDS), None)
     if written is not None:
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 
