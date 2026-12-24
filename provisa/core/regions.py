@@ -158,8 +158,17 @@ def validate_grant(platform: PlatformConfig, grant: RegionGrant) -> None:
     )
 
 
+def _scheme(url: str) -> str:
+    """The scheme of a store's URL, read from its value: a store is stored as its configuration
+    wrote it (config_loader), so its URL may be a reference (``${env:PROVISA_DEMO_EU_PG_URL}``)
+    whose value names the scheme."""
+    from provisa.core.secrets import resolve_secrets
+
+    return resolve_secrets(url).split(":", 1)[0].split("+", 1)[0].lower()
+
+
 def _is_embedded_duckdb(url: str) -> bool:
-    return url.split(":", 1)[0].split("+", 1)[0].lower() == "duckdb"
+    return _scheme(url) == "duckdb"
 
 
 def validate_regions(config: "ProvisaConfig") -> None:
@@ -276,7 +285,7 @@ def require_readable_elsewhere(
 
 
 def _is_postgresql(url: str) -> bool:
-    return url.split(":", 1)[0].split("+", 1)[0].lower() in ("postgresql", "postgres")
+    return _scheme(url) in ("postgresql", "postgres")
 
 
 def require_one_materialize_store(region: "OrgRegion") -> None:
@@ -301,7 +310,7 @@ def require_reachable_engine(region: str, store: StoreConfig, platform_regions: 
     (REQ-1922): the org's other regions reach each region's engine — to drop what it keeps for an
     org when the org or an environment is deleted, wherever the delete runs — and an embedded
     file is reachable only from the node that opens it. One region may still use one."""
-    scheme = store.url.split(":", 1)[0].split("+", 1)[0].lower()
+    scheme = _scheme(store.url)
     if platform_regions > 1 and scheme in _EMBEDDED_ENGINE_SCHEMES:
         raise ValueError(
             f"region {region!r} engine store {store.id!r} is an embedded {scheme} file, which "
