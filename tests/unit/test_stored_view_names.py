@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 import duckdb
 import psycopg
 import pytest
+import sqlglot
 from sqlglot import exp
 
 import provisa.api.app as app_mod
@@ -31,6 +32,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.view_expand import parsed_view
 from provisa.core import region_admin
@@ -851,3 +853,139 @@ def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside):
         {},
     )
     assert found.of("a") >= {(2, "note"), (3, "a"), (3, "b"), (3, "c")}
+
+
+# --- a name bound anew ----------------------------------------------------------------------------
+
+
+def _open_writes() -> GovernanceContext:
+    """Tables with a column ``town``, one named so and one ``alias``, served whole and written freely."""
+    gov = GovernanceContext(role_id=_READER)
+    gov.table_map = {"s.person": 1, "s.town": 2, "s.alias": 3}
+    columns = [("id", "integer"), ("town", "varchar"), ("title", "varchar")]
+    operations = ("update", "delete", "insert")
+    gov.all_columns = {t: columns for t in (1, 2, 3)}
+    gov.visible_columns = {t: None for t in (1, 2, 3)}
+    gov.can_write = True
+    gov.pk_columns = {t: ["id"] for t in (1, 2, 3)}
+    gov.write_ops = {t: frozenset(operations) for t in (1, 2, 3)}
+    gov.write_returns_rows = {t: True for t in (1, 2, 3)}
+    gov.write_refused_forms = {t: frozenset() for t in (1, 2, 3)}
+    grant = {"role": _READER, "columns": [c for c, _ in columns], "filter": None, "check": None}
+    gov.write_grants = {
+        t: {o: {"operation": o, "presets": {}, **grant} for o in operations} for t in (1, 2, 3)
+    }
+    return gov
+
+
+_ONE = "EXISTS (SELECT 1 FROM {t} x WHERE x.id = {a}.id AND x.id = 1)"
+_LARGEST = "(SELECT max(x.title || {a}.title) FROM {t} x WHERE x.id = {a}.id)"
+#: A write that returns rows with a query in it, the rows it returns and those it leaves.
+_RETURNING_WRITES = {
+    "update, where": (
+        f"UPDATE {{target}} SET title = 'set' WHERE {_ONE} RETURNING {{a}}.title",
+        [("set",)],
+        [(1, "set"), (2, "two")],
+    ),
+    "update, set": (
+        "UPDATE {target} SET title = (SELECT {a}.town || x.title FROM {t} x WHERE x.id = {a}.id) "
+        "WHERE {a}.id = 1 RETURNING {a}.title",
+        [("Aone",)],
+        [(1, "Aone"), (2, "two")],
+    ),
+    "update, returning": (
+        "UPDATE {target} SET town = 'set' WHERE {a}.id = 1 RETURNING " + _LARGEST,
+        [("oneone",)],
+        [(1, "one"), (2, "two")],
+    ),
+    "delete, where": (
+        f"DELETE FROM {{target}} WHERE {_ONE} RETURNING {{a}}.id",
+        [(1,)],
+        [(2, "two")],
+    ),
+    "delete, returning": (
+        "DELETE FROM {target} WHERE {a}.id = 1 RETURNING "
+        "(SELECT max(x.id) FROM {t} x WHERE x.id > {a}.id)",
+        [(2,)],
+        [(2, "two")],
+    ),
+    "insert, returning": (
+        "INSERT INTO {target} (id, town, title) VALUES (9, 'C', 'new') RETURNING "
+        "(SELECT max(x.id) FROM {t} x WHERE x.id < {a}.id)",
+        [(2,)],
+        [(1, "one"), (2, "two"), (9, "new")],
+    ),
+    "insert, conflict": (
+        "INSERT INTO {target} (id, town, title) VALUES (1, 'C', 'new') ON CONFLICT (id) "
+        "DO UPDATE SET title = EXCLUDED.title RETURNING (SELECT {a}.title)",
+        [("new",)],
+        [(1, "new"), (2, "two")],
+    ),
+}
+
+
+#: What a write's target is and the alias it goes by.
+_TARGETS = [("s.person", a) for a in ("alias", "town", "p")] + [("s.alias", ""), ("s.town", "")]
+
+
+@pytest.mark.parametrize(
+    "table, alias, does",
+    [
+        (table, alias, does)
+        for table, alias in _TARGETS
+        for does in _RETURNING_WRITES
+        if not (alias and does.startswith("insert"))  # an INSERT names its target itself
+    ],
+)
+@pytest.mark.parametrize("on", ["duckdb", "postgres"])
+def test_a_write_that_returns_rows_runs_whatever_its_target_is_named(
+    request, on, table, alias, does
+):
+    said, returned, left = _RETURNING_WRITES[does]
+    write = said.format(
+        t=table, a=alias or table.removeprefix("s."), target=f"{table} {alias}".strip()
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(write, read="postgres"), _open_writes())
+    if on == "duckdb":
+        con = duckdb.connect()
+        governed = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
+    else:
+        server = request.getfixturevalue("embedded_postgres")
+        at = f"host=127.0.0.1 port={server.port} user={ROLE} password={PASSWORD}"
+        con = psycopg.connect(f"{at} dbname=postgres")
+    try:
+        con.execute("CREATE SCHEMA s")
+        for name in ("s.person", "s.town", "s.alias"):
+            con.execute(
+                f"CREATE TABLE {name}(id INT PRIMARY KEY, town VARCHAR, title VARCHAR)"  # pyright: ignore[reportArgumentType]
+            )
+            con.execute(f"INSERT INTO {name} VALUES (1, 'A', 'one'), (2, 'B', 'two')")  # pyright: ignore[reportArgumentType]
+        assert con.execute(governed).fetchall() == returned  # pyright: ignore[reportArgumentType]
+        read = f"SELECT id, title FROM {table} ORDER BY id"
+        assert con.execute(read).fetchall() == left  # pyright: ignore[reportArgumentType]
+    finally:
+        if on == "postgres":
+            con.rollback()  # nothing is kept
+        con.close()
+
+
+@pytest.mark.parametrize("name", ["p", "alias"])
+@pytest.mark.parametrize(
+    "beside, expected",
+    [("(VALUES (7))", 1), ("json_each('{\"k\": 5}')", 2)],
+    ids=["without it", "with it"],
+)
+def test_one_alias_twice_reads_the_nearest_item_that_holds_the_column(name, beside, expected):
+    """DuckDB, which knows the columns of the star, reads the outer item where the nearer has none."""
+    said = (
+        f"SELECT q.a FROM s.person {name}, (SELECT {name}.id AS a FROM "
+        f"(SELECT y.* FROM s.town x CROSS JOIN {beside} y) {name}, s.town e) q WHERE {name}.id = 1"
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA s")
+        for table in ("s.person", "s.town"):
+            con.execute(f"CREATE TABLE {table}(id INT, town VARCHAR, title VARCHAR)")
+            con.execute(f"INSERT INTO {table} VALUES (1, 'A', 'one'), (2, 'B', 'two')")
+        written = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
+        assert set(con.execute(written).fetchall()) == {(expected,)}

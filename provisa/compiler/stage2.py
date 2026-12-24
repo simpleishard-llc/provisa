@@ -2681,14 +2681,45 @@ def _names_a_row(col: exp.Column, found: _Found) -> bool:
     )
 
 
+_WRITES = (exp.Insert, exp.Update, exp.Delete, exp.Merge)
+#: The clauses of a write whose queries see none of its relations.
+_READ_APART = ("with_", "from_", "using", "joins", "expression")
+
+
+def _names_written(col: exp.Column) -> set[str]:
+    """The names the relations of the write ``col`` stands in go by, where it sees them: its
+    target's, and those of what it reads beside it (a MERGE's source, an UPDATE's FROM, a DELETE's
+    USING). None of them in a query of :data:`_READ_APART`."""
+    write = col.find_ancestor(exp.Merge)  # what a WHEN of it does is written as a write too
+    if write is None:
+        write = col.find_ancestor(*_WRITES)
+    if write is None:
+        return set()
+    clause: exp.Expr = col  # pyright: ignore[reportPrivateImportUsage]
+    while clause.parent is not write:
+        assert clause.parent is not None
+        clause = clause.parent
+    if clause.arg_key in _READ_APART and col.find_ancestor(exp.Select, *_WRITES) is not write:
+        return set()
+    target = write.this.this if isinstance(write.this, exp.Schema) else write.this
+    beside = [write.args["using"]] if isinstance(write, exp.Merge) else _from_items(write)
+    return {_alias_of(item) for item in (target, *beside)}
+
+
 def _named(
     col: exp.Column,
     name: str,
 ) -> tuple[exp.Expr, list[exp.Expr], list[_Scope]] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The FROM item ``name`` is where ``col`` stands, the items nearer to it or beside its scope's
     own, and the scopes around ``col``. An item known not to have the column a qualified ``col``
-    reads is passed over for one farther out that has it, as in :func:`_resolve`."""
+    reads is passed over for one farther out that has it, as in :func:`_resolve`. None where it is
+    a relation of the write ``col`` stands in, whatever goes by that name around the write."""
     scopes = _scopes(col)
+    if name in _names_written(col):
+        scopes = [s for s in scopes if s.select.find_ancestor(*_WRITES) is not None]
+        within = [i for s in scopes for i in s.seen if _alias_of(i) == name]
+        if all(_has_column(i, col.name) is False for i in within):
+            return None
     qualified = col.args.get("table") is not None and not isinstance(col.this, exp.Star)
     first = None
     for seen in (True, False):
@@ -3072,7 +3103,8 @@ def _misread(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPriva
     elsewhere: a nearer item, or one it only stands beside, goes by the same alias or has a column
     of that name (its field, then); or the item is not known to have the column, and any other
     does; or the item, of a statement around the reference's own, goes by :data:`ITEMS_NAME`.
-    None when it is read of its item alone."""
+    None when it is read of its item alone, and where one farther out of the same name may have the
+    column the nearer is not known to: the engine, which knows, reads the first that has it."""
     alias = _folded(col.args.get("table"))
     named = _named(col, alias)
     if named is None:
@@ -3081,7 +3113,10 @@ def _misread(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPriva
     if alias.lower() == ITEMS_NAME and not any(item is i for i in scopes[0].seen):
         return item
     if not isinstance(col.this, exp.Star) and not _has_column(item, col.name):
-        others = [i for s in scopes for i in (*s.seen, *s.beside)]
+        nearer, others = others, [i for s in scopes for i in (*s.seen, *s.beside)]
+        farther = [i for i in others if not any(i is n for n in (item, *nearer))]
+        if any(_alias_of(i) == alias and _has_column(i, col.name) is not False for i in farther):
+            return None
     elsewhere = any(
         (i is not item and _alias_of(i) == alias) or _has_column(i, alias) for i in others
     )
