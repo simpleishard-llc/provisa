@@ -232,7 +232,8 @@ def test_the_answer_says_how_it_was_reached(server, role, strict):
         assert "badges" in limited["rule"]
     else:
         assert limited["rule"] is None
-        assert "badges" not in json.dumps(how) and "active" not in json.dumps(how)
+        # Nor does the statement shown beside it name the rule or the table it reads.
+        assert "badges" not in json.dumps(sql) and "active" not in json.dumps(sql)
 
 
 def test_several_roles_asked_as_one_are_each_named(server):

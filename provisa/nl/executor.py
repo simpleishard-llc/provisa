@@ -65,8 +65,8 @@ def bind_run() -> BranchRun:
 
 def _note_run(plan: Any, result: "QueryResult", statement: Any, role: str, app_state: Any) -> None:
     """Note the route ``plan``'s ``result`` was answered by, as its audit row names it, and what
-    ``statement``, the tree it governed, used. ``statement`` None: Provisa wrote it already
-    governed, and the query it was compiled from says what it used."""
+    ``statement``, the tree it governed, used. ``statement`` None: Provisa
+    compiled it from another query of the job, whose own run says what it used."""
     run = _current_run.get()
     if run is None:
         return

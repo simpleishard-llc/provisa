@@ -1183,8 +1183,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     strict_graphql: list[str] = []  # the one query strict's three languages are of
 
     def _how(target: NlTarget, query: str) -> dict | None:
-        """How ``target``'s answer was reached. Strict's SQL and Cypher are its GraphQL's, and
-        that SQL is written already governed: the GraphQL's own run says what all three used."""
+        """How ``target``'s answer was reached. Strict's SQL and Cypher are compiled from its
+        GraphQL, the one query the model wrote: that query's own run says what all three used."""
         source: NlTarget = "graphql" if strict and target in ("sql", "cypher") else target
         if source not in sent:
             return None

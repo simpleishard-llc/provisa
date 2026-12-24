@@ -223,15 +223,15 @@ async def test_the_job_records_what_it_sent_the_model(monkeypatch, failure):
 
 @pytest.mark.asyncio
 async def test_stricts_languages_share_the_account_of_its_graphql(monkeypatch):
-    """The SQL strict shows is governed already, its row rule's own tables in it: what the answer
-    used is read from the GraphQL it was compiled from."""
+    """Strict's SQL and Cypher are compiled from its GraphQL, the one query the model wrote: what
+    the answer used is that query's account, never one read again from the compiled SQL."""
     state, _schema, ctx = _state()
     graphql = "{ orders { id } }"
-    governed = sqlglot.parse_one("SELECT id FROM hr.employees", read="postgres")
+    compiled = sqlglot.parse_one("SELECT id FROM hr.employees", read="postgres")
 
     async def _chain(nl_query, role, app_state, check=None, *, scope=None, paths=""):
         assert await check("graphql", graphql, None) is None
-        assert await check("sql", "SELECT 1", governed) is None
+        assert await check("sql", "SELECT 1", compiled) is None
         return graphql, "SELECT 1", "MATCH (o:Sales:Orders) RETURN o", None
 
     async def _execute(query, target, role, app_state, *, deliver):
