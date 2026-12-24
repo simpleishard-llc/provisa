@@ -91,6 +91,8 @@ export const SIZE = {
   edge: 1,
   edgeLabel: 9,
   groupLabel: 10,
+  /** The title of a part of a lane (LanesOptions.sections). */
+  sectionLabel: 10,
   /** A diamond (the junction, the one exception to the node shape): wide enough for its name. */
   diamondWidth: 140,
   diamondHeight: 56,
@@ -170,6 +172,20 @@ export function typeIcon(type: NodeType): string {
   const look: NodeTypeLook = NODE_TYPES[type];
   return ICONS[look.icon](look.colour);
 }
+
+/** ``colour`` laid over ``on`` at ``share`` (0 to 1): a tint, both as #rrggbb. */
+export function tint(colour: string, on: string, share: number): string {
+  const part = (hex: string, i: number) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+  const mixed = [0, 1, 2].map((i) =>
+    Math.round(part(colour, i) * share + part(on, i) * (1 - share))
+      .toString(16)
+      .padStart(2, "0"),
+  );
+  return `#${mixed.join("")}`;
+}
+
+/** How much of its type's colour a source of an entity is filled with. */
+export const SOURCE_TINT = 0.3;
 
 /** The hues a group is drawn in: one per group id, the same everywhere. */
 const GROUP_HUES = [
