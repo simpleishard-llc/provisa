@@ -26,7 +26,7 @@ from types import SimpleNamespace
 import pytest
 from graphql import GraphQLField, GraphQLObjectType, GraphQLSchema, GraphQLString
 
-from provisa.api.mcp import chat
+from provisa.api.mcp import chat, statement_changes
 from provisa.executor.result import QueryResult
 from tests.unit.test_polly_command_changes import state  # noqa: F401  (fixture)
 
@@ -392,3 +392,45 @@ class TestAPageSheOpens:
 def test_her_guidance_says_where_a_write_goes():
     said = " ".join(chat._SYSTEM.split())
     assert "is never run by a tool or on opening a page" in said
+
+
+class TestAGraphqlDocumentsFragments:
+    def test_each_is_read_once(self, org, monkeypatch):
+        looked_up: list[str] = []
+
+        class _Counted(dict):
+            def get(self, key, default=None):
+                looked_up.append(key)
+                return super().get(key, default)
+
+        monkeypatch.setattr(statement_changes, "_command_fields", lambda *_a: _Counted())
+        levels = 10
+        document = " ".join(
+            [
+                "{ ...F0 ...F0 }",
+                *(
+                    f"fragment F{n} on Query {{ f{n} ...F{n + 1} ...F{n + 1} }}"
+                    for n in range(levels)
+                ),
+                f"fragment F{levels} on Query {{ f{levels} }}",
+            ]
+        )
+        statement_changes.refuse_change(org, "analyst", "graphql", document)
+        assert looked_up == [f"f{n}" for n in range(levels + 1)]
+
+    def test_a_change_in_a_nested_one_is_refused(self, org):
+        document = (
+            "mutation { ...A ...A } fragment A on Mutation { graphClear ...B } "
+            "fragment B on Mutation { archiveOrders }"
+        )
+        with pytest.raises(statement_changes.ChangeNotRun, match="archive_orders changes data"):
+            statement_changes.refuse_change(org, "analyst", "graphql", document)
+
+    def test_one_that_two_operations_share_is_judged_in_each(self, org):
+        document = (
+            'query A($s: String = "SELECT 1") { ...F } '
+            'query B($s: String = "DELETE FROM o") { ...F } '
+            "fragment F on Query { describe(sql: $s) }"
+        )
+        with pytest.raises(statement_changes.ChangeNotRun, match="DELETE changes data"):
+            statement_changes.refuse_change(org, "analyst", "graphql", document)

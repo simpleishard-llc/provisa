@@ -16,6 +16,7 @@ Run any of these commands only with the maintainer's go. They change the one clo
 | Command | What it does |
 |---|---|
 | `scripts/deploy-cloud.sh release <tag>` | Deploys the tag, for example `v0.1.0-alpha.519`, from preflight through the rollback window to the deletion of the old pair. Run again, it goes on from the phase that stopped it. |
+| `scripts/deploy-cloud.sh release-check <ref>` | Checks a release branch or a full commit sha before it is tagged, and names every reason its deploy would be refused. Read-only. |
 | `scripts/deploy-cloud.sh release-rollback` | Ends the release in flight. Inside the window it moves the disks back and switches the proxy back to the old pair. |
 | `scripts/deploy-cloud.sh release-finish` | Deletes the inactive pair and reads it back gone: the old pair after the window, or the new pair after a rollback. |
 
@@ -61,6 +62,36 @@ the Secret Manager secret `provisa-encryption-key` must be the key whose fingerp
 control plane records. A mismatch stops the release with both fingerprints and creates nothing. A
 control plane that records no key yet passes, and the new slot's first stored secret records the key
 it was given.
+
+## Before a release is published
+
+`scripts/deploy-cloud.sh release-check <ref>` runs the preflight on a branch or a full commit sha
+that has no tag yet. It starts no VM and writes nothing to the deployment. Set the same `TF_VAR_*`
+values as for the release itself, since the commit's own terraform module is checked against them.
+
+Three checks differ from the preflight, and the output says so:
+
+- The published GitHub release is not checked, because the cut makes it.
+- The demo and Zaychik images are checked by a green `build-dmg.yml` dry run on that exact commit.
+  The engine image is not checked, because only the publishing run builds it.
+- The key in Secret Manager must be a 32-byte key. Its fingerprint is not compared with the control
+  plane's, which needs the coordinator awake. The release makes that comparison before it creates
+  anything.
+
+`scripts/release_cut_gate.py` starts the "Release: cut" workflow, and only for a commit that passes:
+
+```bash
+python scripts/release_cut_gate.py --version v0.1.0-alpha.522 --sha <commit> \
+  --blockers <blocker list> --queue <job queue>
+```
+
+It refuses in any of these cases, and names each one:
+
+- The commit is not the tip of the release branch.
+- A fix marked for the version in the blocker list is missing from the release branch. The commits
+  the branch lacks are listed.
+- `release-check` fails, run with the commit's own copy of the script. A commit whose script has no
+  `release-check` is refused too.
 
 ## The deployment's encryption key
 
