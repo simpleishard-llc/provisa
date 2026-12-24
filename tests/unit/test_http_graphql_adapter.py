@@ -147,7 +147,9 @@ def _launched(
         database=database,
         extra_config={
             "sources": [sales, fares],
-            "tables": [orders, trips, *tables],
+            # A read of a table held hot is not kept for the adapter (REQ-230), and a small one is
+            # held unless its configuration says otherwise (REQ-236).
+            "tables": [{"hot": False, **table} for table in (orders, trips, *tables)],
             "roles": [
                 {
                     "id": "masked",

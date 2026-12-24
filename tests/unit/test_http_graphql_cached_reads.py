@@ -42,6 +42,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from provisa.api import kept_reads
 from provisa.cache.store import RedisCacheStore
+from provisa.cache.write_marks import MARK_PREFIX
 from provisa.executor.serialize import to_one_truncated
 from provisa.federation.query_residency import old_copy_warning
 from tests.integration.worker_boot_harness import WorkerBoot, _config
@@ -101,9 +102,19 @@ def records(server):
     return Records(server)
 
 
+def _emptied(url: str) -> None:
+    """The store at ``url`` holding no answer. Its write marks stay: rows held hot whose mark is
+    gone are read again before they answer (REQ-231)."""
+    held = redis.Redis.from_url(url)
+    for key in held.scan_iter("*"):
+        if not key.startswith(MARK_PREFIX.encode()):
+            held.delete(key)
+
+
 @pytest.fixture(autouse=True)
 def _nothing_cached(store):
-    redis.Redis.from_url(store.url()).flushall()
+    for database in range(8):  # one for each server these tests and the SQL ones start
+        _emptied(store.url(database))
 
 
 def _cached(query: str) -> str:
@@ -801,7 +812,7 @@ def federated_records(federated):
 
 @pytest.fixture
 def _no_federated_answer(store):
-    redis.Redis.from_url(store.url(4)).flushdb()
+    _emptied(store.url(4))
 
 
 @pytest.mark.usefixtures("_no_federated_answer")
