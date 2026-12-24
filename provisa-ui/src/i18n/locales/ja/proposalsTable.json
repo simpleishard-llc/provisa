@@ -11,6 +11,11 @@
     "colNote": "備考",
     "colNotAgain": "今後提案しない",
     "notAgainAria": "{{name}} を今後提案しない",
+    "check": {
+      "passed": "合格",
+      "failed": "不合格",
+      "not_checked": "未照合"
+    },
     "kind": {
       "foreign_keys": "制約",
       "semantics": "セマンティック",

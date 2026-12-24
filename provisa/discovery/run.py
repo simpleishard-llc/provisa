@@ -391,6 +391,7 @@ def _fk_proposals(found: list[RelationshipCandidate]) -> list[Proposal]:
             1.0,
             c.reasoning,
             c.suggested_name,
+            c.key,
         )
         for c in found
     ]
@@ -635,12 +636,11 @@ async def perform(
         p = read.proposal
         if p is None:
             return read
-        reverse = (p.end[0], p.end[1], p.start[0], p.start[1])
-        if p.edge in known.existing or reverse in known.existing:
+        if known.registered(p):
             return replace(read, left_out="existing")
         # REQ-413 (amended 2026-11-16): a pair marked not to be recommended again keeps that
         # decision, whatever this run's answer rated it.
-        if p.edge in known.rejected or reverse in known.rejected:
+        if known.not_again(p):
             return replace(read, left_out="rejected")
         return read
 
