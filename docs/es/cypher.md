@@ -219,11 +219,24 @@ Los algoritmos de grafos se ejecutan con los procedimientos de la biblioteca Gra
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lista sus grafos proyectados |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Elimina un grafo proyectado |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Puntúa cada nodo según las relaciones que llegan a él |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank en el que cuentan menos las relaciones de los nodos que tienen pocas |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Puntúa cada nodo según cuántos caminos más cortos entre otros nodos pasan por él |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Puntúa cada nodo según lo cerca que están los nodos que llegan a él |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Cercanía para un grafo en partes separadas: el promedio de 1 / distancia |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Cuenta las relaciones de cada nodo |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Puntúa cada nodo según las puntuaciones de los nodos que llevan a él |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Encuentra los componentes débilmente conexos: grupos de nodos sin ninguna relación entre un grupo y otro |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Encuentra los componentes fuertemente conexos: grupos en los que cada nodo puede llegar a todos los demás |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Encuentra comunidades: grupos con más relaciones internas de las que daría el azar |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Encuentra comunidades como Louvain, sin dejar ninguna mal conectada |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Encuentra comunidades dando a cada nodo la etiqueta que tiene la mayoría de sus vecinos |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Cuenta los triángulos de los que forma parte cada nodo |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Da la proporción de los vecinos de un nodo que son vecinos entre sí |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Da a cada nodo su valor de núcleo: el mayor k para el que pertenece a un grupo donde cada nodo tiene k relaciones |
 | `gds.util.asNode` | Devuelve el nodo que representa un `nodeId` |
 | `gds.util.asNodes` | Devuelve los nodos que representa una lista de valores `nodeId`, en el orden de la lista |
 
-Cada algoritmo tiene tres modos. `gds.pageRank.stream` devuelve una fila por nodo, `gds.pageRank.stats` devuelve un resumen de la ejecución y `gds.pageRank.mutate` guarda el resultado como propiedad en el grafo proyectado. `gds.wcc` tiene los mismos tres. Un procedimiento de GDS que no está en la tabla se rechaza por su nombre.
+Cada algoritmo tiene tres modos. `gds.pageRank.stream` devuelve una fila por nodo, `gds.pageRank.stats` devuelve un resumen de la ejecución y `gds.pageRank.mutate` guarda el resultado como propiedad en el grafo proyectado. Todos los algoritmos de la tabla tienen los mismos tres. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` y `gds.kcore` funcionan solo con relaciones no dirigidas, como en Neo4j: proyéctelas con `gds.graph.project` y `{orientation: 'UNDIRECTED'}`. Un procedimiento de GDS que no está en la tabla se rechaza por su nombre.
 
 Este ejemplo ordena las mascotas de la demo según sus compañeros. Envíe cada instrucción por separado. Primero, proyecte el grafo:
 
@@ -261,7 +274,7 @@ Elimine el grafo cuando termine:
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-Una proyección se lee con su rol, así que contiene solo los nodos y las relaciones que usted puede ver. Es solo suya y dura lo mismo que su [sesión de grafo](#graph-session). Contiene la estructura del grafo: los pesos de las relaciones, las propiedades semilla y el PageRank personalizado (`sourceNodes`) se rechazan.
+Una proyección se lee con su rol, así que contiene solo los nodos y las relaciones que usted puede ver. Es solo suya y dura lo mismo que su [sesión de grafo](#graph-session). Contiene la estructura del grafo: los pesos de las relaciones, las propiedades semilla y las puntuaciones personalizadas para algunos nodos (`sourceNodes`) se rechazan.
 
 ---
 

@@ -54,6 +54,20 @@ def test_page_rank_answers_the_scores_neo4j_documents():
     )
 
 
+def test_page_rank_answers_the_scores_neo4j_documents_for_a_tolerance():
+    """A change no greater than the tolerance is passed on to no other node."""
+    ranked = algorithms.page_rank(_documented(), 0.85, 20, 0.1)
+    assert ranked.did_converge
+    assert ranked.scores == pytest.approx(
+        {
+            "Home": 1.5812450669583336,
+            **dict.fromkeys(("About", "Links", "Product"), 0.5980194356381945),
+            **dict.fromkeys(("Site A", "Site B", "Site C", "Site D"), 0.23374955154166668),
+        },
+        abs=1e-12,
+    )
+
+
 @pytest.mark.parametrize("damping", [0.85, 0.5])
 def test_page_rank_with_no_dangling_node_is_networkxs_times_the_node_count(damping):
     graph = _documented()

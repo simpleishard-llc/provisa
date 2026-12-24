@@ -17,12 +17,12 @@ value directly after a credential word is hidden)."""
 
 from __future__ import annotations
 
-import time
 
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests.frozen_heap import cpu_costs
 
 DIGITS = "73914826"
 
@@ -84,12 +84,9 @@ def test_a_line_reads_in_time_linear_in_its_length():
     """Many credential words in prose, a literal naming one before each identifier: each word
     read a bounded number of times."""
 
-    def seconds(n: int) -> float:
-        line = "x 'password' token-1 " * n + "password reset to 5 " * n
-        started = time.perf_counter()
-        redaction.redact(line, "acme")
-        return time.perf_counter() - started
+    def hide(n: int) -> None:
+        redaction.redact("x 'password' token-1 " * n + "password reset to 5 " * n, "acme")
 
-    seconds(200)
-    small, large = seconds(2_000), seconds(16_000)
+    hide(200)
+    small, large = cpu_costs(hide, 2_000, 16_000, 8 * 4)
     assert large < small * 8 * 4, (small, large)

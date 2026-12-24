@@ -44,9 +44,10 @@ import {
 import { fetchContextClassification, type ContextPlace } from "../../api/contextViews";
 import { useCapability } from "../../hooks/useCapability";
 import { ContextPlaces } from "../ContextPlaces";
-import { contextPlaceTexts } from "../contextPlaceTexts";
+import { contextPlaceTexts, listedColumns } from "../contextPlaceTexts";
 import { PageTitle } from "../PageTitle";
 import { Tip } from "../Tip";
+import { ColumnsByTable } from "../detail/ColumnsByTable";
 import { DetailFields } from "../detail/DetailFields";
 import { EntityPageLink } from "../EntityLink";
 import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -76,6 +77,29 @@ interface KindsRead {
   kinds: KindRow[];
   checks: string[];
   masks: string[];
+}
+
+/** The panel's Detected in: the columns by table; a whole table, those the viewer does not read and
+ * a kind detected nowhere as the list's cell says them. */
+function DetectedColumns({
+  places,
+  hidden,
+  testId,
+}: {
+  places: ContextPlace[];
+  hidden: number;
+  testId: string;
+}) {
+  const columns = listedColumns(places);
+  const tables = places.filter((p) => p.column === null);
+  return (
+    <Stack gap="xs">
+      {columns.length > 0 && <ColumnsByTable columns={columns} testId={`${testId}-columns`} />}
+      {(columns.length === 0 || tables.length > 0 || hidden > 0) && (
+        <ContextPlaces places={tables} hidden={hidden} testId={testId} />
+      )}
+    </Stack>
+  );
 }
 
 /** The Context read answers every kind with where it was detected; one without is a defect. */
@@ -529,7 +553,8 @@ export function ClassificationKindsTab({
                 {
                   label: t("contextViews.detectedHeader"),
                   value: (
-                    <ContextPlaces
+                    <DetectedColumns
+                      key={k.id}
                       {...detectedOn(k)}
                       testId={`classification-kind-read-detected-${k.id}`}
                     />

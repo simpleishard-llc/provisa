@@ -35,7 +35,7 @@ from provisa.graph_analytics.node_numbers import ElementId, NodeId
 
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-_ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
+ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
 
 #: The configuration keys each projection reads, with their defaults. A key that only tunes how
 #: Neo4j does the work (its threads, its job id, its progress log) changes no answer here.
@@ -201,11 +201,11 @@ def _relationship_projection(spec: Any, held: set[str]) -> dict[str, tuple[str, 
                     procedure, f"relationship projection {projected!r}'s aggregation"
                 )
             orientation = str(entry.get("orientation", "NATURAL")).upper()
-            if orientation not in _ORIENTATIONS:
+            if orientation not in ORIENTATIONS:
                 raise ApiError(
                     400,
                     "gds.invalid_orientation",
-                    f"{procedure}: orientation is one of {', '.join(_ORIENTATIONS)}, "
+                    f"{procedure}: orientation is one of {', '.join(ORIENTATIONS)}, "
                     f"not {orientation!r}",
                     orientation=orientation,
                 )

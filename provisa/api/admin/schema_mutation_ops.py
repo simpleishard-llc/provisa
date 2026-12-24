@@ -640,6 +640,10 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
+                from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+                from provisa.compiler.metric_expand import MetricNotCompiled
+
+                _compiled = await MetricCheck.begin(_conn)  # REQ-2438
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
@@ -1086,6 +1090,10 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                try:  # REQ-2438: registering it again under another name breaks no metric
+                    await _compiled.require(_conn)
+                except MetricNotCompiled as _broken:
+                    raise TableSaveRefused(await metric_refusal(info, _conn, _broken))
     except TableSaveRefused as _refused:
         # The transaction rolled back: nothing of the save is stored.
         return _refused.result

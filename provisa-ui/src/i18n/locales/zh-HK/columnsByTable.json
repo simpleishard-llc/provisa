@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "搜尋資料表和欄位",
+    "searchWithRole": "搜尋資料表、欄位和角色",
+    "noMatch": "沒有符合的欄位。",
+    "open": "顯示 {{table}} 的欄位",
+    "close": "隱藏 {{table}} 的欄位",
+    "restrictedTo": "限於 <roles></roles>",
+    "count_one": "{{count}} 個欄位",
+    "count_other": "{{count}} 個欄位",
+    "countFound_one": "{{found}} / {{count}} 個欄位",
+    "countFound_other": "{{found}} / {{count}} 個欄位"
+  }
+}
