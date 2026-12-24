@@ -903,6 +903,8 @@ def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
         custom: dict[str, str] = {}
         if table.domain_id:
             custom["provisaDomain"] = table.domain_id
+            if domain_by_id[table.domain_id].tags:  # REQ-1377
+                custom["provisaDomainTags"] = ", ".join(domain_by_id[table.domain_id].tags)
         edges = relationships_by_source.get(table.ref.fqn(), [])
         if edges:
             custom["provisaRelationships"] = json.dumps(

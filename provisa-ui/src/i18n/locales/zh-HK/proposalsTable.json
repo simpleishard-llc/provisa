@@ -11,6 +11,11 @@
     "colNote": "備註",
     "colNotAgain": "不再建議",
     "notAgainAria": "不再建議 {{name}}",
+    "check": {
+      "passed": "通過",
+      "failed": "未通過",
+      "not_checked": "未檢查"
+    },
     "kind": {
       "foreign_keys": "約束",
       "semantics": "語意",

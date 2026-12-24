@@ -120,21 +120,21 @@ def _cached(sql: str, ttl: int | None = None) -> str:
     return f"-- @provisa {asked}\n{sql}"
 
 
-def _hit(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _hit(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once the cache has given Python one like it."""
     before = _state(boot)["served"]
     answer = None
     for _ in range(5):
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         assert answer.status == 200, answer
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _is_pythons(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _is_pythons(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     served = _state(boot)["served"]
-    answer = _ask(boot, *asked, **how)
+    answer = ask(boot, *asked, **how)
     assert _state(boot)["served"] == served, answer.headers
     return answer
 

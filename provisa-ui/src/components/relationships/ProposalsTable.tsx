@@ -20,7 +20,8 @@
 // match, the measured value overlap; Confidence, the model's, empty where it gave none; Jev, empty
 // where Jev gave none. A row scored by its key match alone, or a likely coincidence of two
 // surrogate ids, never starts ticked. Nor does a row whose values failed their check against the
-// data or were not checked, which says so and why (amended 2026-12-23). The threshold rows start ticked from is the
+// data or were not checked: its Check, beside the Score, says which, with why on hover (amended
+// 2026-12-23). The threshold rows start ticked from is the
 // person's own, set here. The run's actions (New run, Apply) sit in one row above the table;
 // the table scrolls under its pinned header row in the room the dialog leaves it (REQ-1587's
 // pinned list header). A many-to-many pair (neither column a key) is accepted as a shared
@@ -63,9 +64,10 @@ import {
 } from "../../pages/sql/columnFilter";
 import { measureLines } from "./pairMeasure";
 import type { ListedTable } from "../../types/admin";
+import { Tip } from "../Tip";
 import { ProposalEditDialog } from "./ProposalEditDialog";
 import type { KeyEnd } from "./keySizes";
-import { candidateName, tableRef, SHAPE_CODE } from "./relationship-types";
+import { candidateName, keyColumns, tableRef, SHAPE_CODE } from "./relationship-types";
 import { RelShapeBadge } from "./RelShape";
 import type { RelationshipShape } from "../../types/admin";
 import {
@@ -118,6 +120,13 @@ function shapeOf(p: RunProposal): RelationshipShape {
   return p.cardinality === "many-to-many" ? "shared_dimension" : "direct";
 }
 
+/** What the data said of a row (REQ-413), as its Check badge draws it. */
+const CHECK_COLOR: Record<RunProposal["check"], string> = {
+  passed: "green",
+  failed: "red",
+  not_checked: "gray",
+};
+
 /** What produced a candidate no values were compared for: the rule that proposed it, else the model. */
 const UNMEASURED_RULE_KEY: Record<DiscoveryKind, string> = {
   foreign_keys: "proposalsTable.measure.ruleForeignKeys",
@@ -151,7 +160,8 @@ export function ProposalsTable({
     const table = tableNameById[tableId] ?? String(tableId);
     const qualified = domain ? `${domain}.${table}` : table;
     // REQ-2192: a proposal naming no columns shows its table until its columns are supplied.
-    return column === null ? qualified : `${qualified}.${column}`;
+    // A key of several columns names each, in order.
+    return column === null ? qualified : `${qualified}.${keyColumns(column).join(", ")}`;
   };
   const sourceLabel = (p: RunProposal) =>
     label(p.source_table_id, p.source_column ?? state.edits.get(p.id)?.source_column ?? null);
@@ -253,10 +263,10 @@ export function ProposalsTable({
       t("proposalsTable.measure.junction.reach", { source, target, table: via }),
     ];
   };
-  // REQ-413 (amended 2026-12-23): why a row's check leaves it unticked comes first, since the cell
-  // shows three lines: it failed, or it was not checked, and why.
+  // REQ-413 (amended 2026-12-23): why a row's check leaves it unticked: it failed, or it was not
+  // checked, and why.
   const checkLines = (p: RunProposal) => {
-    if (!p.acceptable || p.check === "passed") return [];
+    if (p.check === "passed") return [];
     if (p.check === "failed") return [t("proposalsTable.measure.failed")];
     const lines = [t("proposalsTable.measure.notChecked")];
     if (p.via) lines.push(t("proposalsTable.measure.junction.notChecked"));
@@ -265,12 +275,16 @@ export function ProposalsTable({
     }
     return lines;
   };
+  // What the data said of a row, or of a junction row, the two legs it rests on.
+  const dataLines = (p: RunProposal) =>
+    p.via ? junctionLines(p) : p.measure ? measureLines(p.measure, t) : [];
+  // What the Check badge of a row that can be accepted says on hover.
+  const checkReason = (p: RunProposal) => [...checkLines(p), ...dataLines(p)].join(" ");
   const measured = (p: RunProposal) =>
     (p.via
-      ? [...checkLines(p), ...junctionLines(p)]
+      ? dataLines(p)
       : [
-          ...checkLines(p),
-          ...(p.measure ? measureLines(p.measure, t) : []),
+          ...dataLines(p),
           p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
         ]
     )
@@ -566,7 +580,23 @@ export function ProposalsTable({
                       )}
                     </Table.Td>
                     <Table.Td data-testid={`proposal-score-${p.id}`}>
-                      {p.score === null ? "" : `${percent(p.score)}%`}
+                      <Group gap={6} wrap="nowrap">
+                        {p.score === null ? "" : `${percent(p.score)}%`}
+                        {p.acceptable && (
+                          <Tip text={checkReason(p)}>
+                            <Badge
+                              size="xs"
+                              color={CHECK_COLOR[p.check]}
+                              variant="light"
+                              tabIndex={0}
+                              style={{ flexShrink: 0 }}
+                              data-testid={`proposal-check-${p.id}`}
+                            >
+                              {t(`proposalsTable.check.${p.check}`)}
+                            </Badge>
+                          </Tip>
+                        )}
+                      </Group>
                     </Table.Td>
                     <Table.Td data-testid={`proposal-key-match-${p.id}`}>
                       {p.key_match === null ? "" : `${percent(p.key_match)}%`}
