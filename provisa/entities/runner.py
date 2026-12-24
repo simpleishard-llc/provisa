@@ -212,13 +212,13 @@ class FuzzyMatchUnavailable(RuntimeError):
 
 
 class RowKeysNotRandom(RuntimeError):
-    """REQ-2394: a refresh on an engine whose own UUID is of another version than 4, which may tell
-    when or where it was made: refused by the entity's name, before a link holds one."""
+    """REQ-2394: a refresh on an engine whose own UUID is no v4 UUID of each row's own
+    (``Resolution.not_random``): refused by the entity's name, before a link holds one."""
 
     def __init__(self, entity_name: str, found: int) -> None:
         super().__init__(
             f"entity {entity_name!r} needs random row keys, and the engine made {found} that are "
-            "no version 4 UUID"
+            "no version 4 UUID of their own"
         )
 
 

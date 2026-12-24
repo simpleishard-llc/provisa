@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import itertools
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 
 import duckdb
@@ -127,7 +128,10 @@ def _links(con, store) -> dict[tuple[str, str], tuple[str, str]]:
 
 def _served_keys(con, store) -> set[str]:
     keys = {key for key, _ in _hub(con, store).values()}
-    keys |= {k for (k,) in _rows(con, store, values_table("company"), "hub_key")}
+    values = _rows(con, store, values_table("company"), "hub_key, role, value")
+    keys |= {key for key, _, _ in values}
+    # A broader entity's hub row is named by its key.
+    keys |= {value for _, role, value in values if role == "broader"}
     keys |= {k for pair in _links(con, store).values() for k in pair}
     edges = _rows(con, store, edge_table("crm"), "from_key, to_key")
     assert edges
@@ -171,6 +175,50 @@ def test_no_served_key_is_an_unkeyed_hash_of_a_value_of_its_hub(con):
     # Three hub rows and three source rows, each with a random key of its own.
     assert len(keys) == 6
     assert {uuid.UUID(k).version for k in keys} == {4}
+
+
+def test_a_broader_entitys_hub_row_is_named_by_its_random_key(con):
+    from provisa.entities.runner import map_broader
+
+    keys, store = HubKeyring(), _store(con)
+    party = replace(COMPANY, name="party")
+    plans = [
+        EntityPlan(5, COMPANY, GROUNDINGS, [], broader=["party"]),
+        EntityPlan(6, party, GROUNDINGS, []),
+    ]
+
+    async def run() -> None:
+        for plan in plans:
+            await refresh_plan(
+                plan,
+                store,
+                book=ScanBook(),
+                now="2026-12-23 10:00:00",
+                signals=Signals(),
+                keys=keys,
+            )
+        await map_broader(plans, store)
+
+    asyncio.run(run())
+    values = _rows(con, store, values_table("company"), "role, value")
+    broader = {value for role, value in values if role == "broader"}
+    assert broader == {k for (k,) in _rows(con, store, hub_table("party"), "hub_key")}
+    assert len(broader) == 3 and {uuid.UUID(k).version for k in broader} == {4}
+
+
+def test_a_key_written_twice_makes_no_link_twice(con):
+    from provisa.entities.runner import hub_keys_table, row_keys_table
+
+    keys, store = HubKeyring(), _store(con)
+    _refresh(store, keys, edges=True)
+    links = _rows(con, store, link_table("crm"), "source_column, raw_value, hub_key")
+    edges = _rows(con, store, edge_table("crm"), "from_key, to_key")
+    hubs, rows = (store_ref(store, t("company")) for t in (hub_keys_table, row_keys_table))
+    con.execute(f"INSERT INTO {hubs} SELECT * FROM {hubs}")
+    con.execute(f"INSERT INTO {rows} SELECT locator, CAST(uuid() AS VARCHAR) FROM {rows}")
+    _refresh(store, keys, edges=True)
+    assert _rows(con, store, link_table("crm"), "source_column, raw_value, hub_key") == links
+    assert _rows(con, store, edge_table("crm"), "from_key, to_key") == edges
 
 
 def test_two_orgs_with_the_same_rows_share_no_key(con):
@@ -302,11 +350,10 @@ def test_a_hub_row_under_a_key_no_identity_holds_is_no_longer_served(con):
     keys, store = HubKeyring(), _store(con)
     _refresh(store, keys)
     kept = _hub(con, store)
-    former = hashlib.md5(b"company|n||acme").hexdigest()
     con.execute(
         f"INSERT INTO {store_ref(store, hub_table('company'))} (hub_key, norm_name, retired) "
         "VALUES (?, 'former', false)",
-        [former],
+        [str(uuid.uuid4())],
     )
     _refresh(store, keys)
     assert _hub(con, store) == kept
@@ -326,9 +373,10 @@ def test_an_embedded_store_is_given_the_keys_too(con, tmp_path):
     assert {k for (k,) in broker.execute(read)} == built
 
 
-def test_a_store_whose_uuids_are_not_random_is_refused_by_name(con, monkeypatch):
-    # An engine whose UUID tells its clock and machine (MySQL's own is a version 1).
-    monkeypatch.setattr(exp, "Uuid", lambda: exp.Literal.string(str(uuid.uuid1())))
+@pytest.mark.parametrize("made", [uuid.uuid1, uuid.uuid4])
+def test_a_store_whose_uuids_are_not_each_rows_own_is_refused_by_name(con, monkeypatch, made):
+    # An engine whose UUID is a version 1 (MySQL's own), and one that makes one a statement.
+    monkeypatch.setattr(exp, "Uuid", lambda: exp.Literal.string(str(made())))
     store, book = _store(con), ScanBook()
     with pytest.raises(RuntimeError, match="'company' needs random row keys"):
         _refresh(store, HubKeyring(), book=book)

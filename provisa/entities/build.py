@@ -123,8 +123,7 @@ row locator, or a name or identifier), or is listed as unmatched. No other sourc
 role, so a key is compared with no other source's value.
 
 KEYS (REQ-2394). A hub key and a link's row key are random v4 UUIDs, each held against what it is
-the key of: neither is derived from a value, so a reader holding a key learns nothing by hashing
-values he guesses. Inside a build a hub row goes by its identity (:func:`identity_expr`: a digest
+the key of, derived from no value. Inside a build a hub row goes by its identity (:func:`identity_expr`: a digest
 of the entity and the component's least node) and a source row by its locator
 (``sql_tree.row_key_expr``); both stay in tables no reader is served.
 
@@ -2208,13 +2207,19 @@ class Resolution:
             self._t("placed", "p"),
             joins=[
                 join(
-                    table_as(self.targets.row_keys_table(self.entity.name).copy(), "k"),
+                    derived(self._one_key_each(), "k"),
                     _by(("k.locator", "p.row_key")),
                     side="LEFT",
                 )
             ],
             where=_is("p.domain_id", domain_id),
         )
+
+    def _one_key_each(self) -> exp.Select:
+        """One key for each locator the store holds a row key for, whatever wrote it twice."""
+        held = self.targets.row_keys_table(self.entity.name).copy()
+        columns = [c("locator"), _as(func("min", c("row_key")), "row_key")]
+        return query(columns, held, group=[c("locator")])
 
     def _row_keys(self) -> exp.Expr:
         """A random key for each linked source row that has none (REQ-2394)."""
@@ -2235,11 +2240,14 @@ class Resolution:
         return insert(held.copy(), ROW_KEY_COLUMNS, minted)
 
     def not_random(self) -> exp.Select:
-        """How many of the entity's row keys are no v4 UUID: any is an engine whose own UUID is
-        of another version, which may tell its row (REQ-2394)."""
+        """How many of the entity's row keys are no v4 UUID of their own: any is an engine whose
+        own UUID is of another version, which may tell its row, or is made once a statement
+        (REQ-2394)."""
         version = func("substring", c("row_key"), num(15), num(1))
+        random = case([(eq(version, lit("4")), c("row_key"))])
+        own = exp.Count(this=exp.Distinct(expressions=[random]))
         held = self.targets.row_keys_table(self.entity.name)
-        return query([count()], held.copy(), where=neq(version, lit("4")))
+        return query([exp.Sub(this=count(), expression=own)], held.copy())
 
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""
@@ -2291,16 +2299,17 @@ class Resolution:
         relationships, then (for a closed entity) the unmatched rows and (with a threshold) the
         fuzzy candidates."""
         e = self.entity
+        # The org's one key of each identity, whatever wrote it twice.
+        held = query(
+            [c("identity"), c("hub_key")],
+            self.targets.hub_keys_table(e.name).copy(),
+            distinct=True,
+        )
         keyed = query(
             _cs("i.row_key", "k.hub_key", "i.score", "i.match")
             + _cs("i.resolved", "i.rung", "i.rung_key_space"),
             self._t("idn", "i"),
-            joins=[
-                join(
-                    table_as(self.targets.hub_keys_table(e.name).copy(), "k"),
-                    _by(("k.identity", "i.identity")),
-                )
-            ],
+            joins=[join(derived(held, "k"), _by(("k.identity", "i.identity")))],
         )
         out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is

@@ -11,8 +11,7 @@
 """REQ-2394: the hub keys of an org's entities (``entity_hub_keys``, the model store's).
 
 A hub row's key is a random v4 UUID, held against the hub row's identity (``build.identity_expr``).
-It is derived from nothing: no secret is involved, and a reader holding a key learns nothing of its
-entity by hashing values. Kept once for the org: a hub is built in each region's own store, a
+It is derived from no value and no secret. Kept once for the org: a hub is built in each region's own store, a
 text scan runs beside a build, and a steward's exclusion names a hub row by its key in all of
 them, so each asks here. The first to ask for an identity's key gives it one; everyone after is
 answered that key. No key is removed, so none is given to a second identity.
