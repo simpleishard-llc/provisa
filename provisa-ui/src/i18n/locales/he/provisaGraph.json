@@ -34,6 +34,10 @@
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון",
     "includeParameterized": "לכלול טבלאות עם פרמטרים",
-    "includeViews": "לכלול תצוגות (Views)"
+    "includeViews": "לכלול תצוגות (Views)",
+    "standing": {
+      "source": "מקור של הישות",
+      "reference": "מפנה לישות"
+    }
   }
 }

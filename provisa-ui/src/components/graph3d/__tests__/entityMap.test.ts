@@ -189,6 +189,7 @@ describe("the entity map", () => {
       flipped(),
       (l) => l,
       (n) => `+${n}`,
+      (s) => s,
     );
     const lanes = text
       .split("\n")

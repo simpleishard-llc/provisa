@@ -19,6 +19,9 @@ export interface GraphLine {
   key?: boolean;
 }
 
+export const STANDINGS = ["source", "reference"] as const;
+export type Standing = (typeof STANDINGS)[number];
+
 export interface GraphNodeSpec {
   id: string;
   type: NodeType;
@@ -29,6 +32,11 @@ export interface GraphNodeSpec {
   parent?: string;
   /** Its lane, under the lanes preset. */
   lane?: string;
+  /** The part of its lane it stands in (LanesOptions.sections). */
+  section?: string;
+  /** REQ-2459 (amended 2026-12-24): what it is to the entity drawn: a source of it, drawn solid, or
+   * a thing that only refers to it, drawn as an outline. */
+  standing?: Standing;
   lines?: GraphLine[];
   /** A term's status: how far it is drawn back. */
   status?: "draft" | "deprecated" | "retired";
@@ -222,6 +230,8 @@ export function graphElements(spec: GraphSpec, detail: Detail = "all"): Element[
         description: n.description ?? "",
         ...(n.parent !== undefined ? { parent: n.parent } : {}),
         ...(n.lane !== undefined ? { lane: n.lane } : {}),
+        ...(n.section !== undefined ? { section: n.section } : {}),
+        ...(n.standing !== undefined ? { standing: n.standing } : {}),
         ...(n.status !== undefined ? { status: n.status } : {}),
         ...(n.withdrawn ? { withdrawn: "yes" } : {}),
       },
@@ -258,6 +268,10 @@ export function edgeElement(e: GraphEdgeSpec, pathIndex = 0): Element {
     classes: "pg-edge",
   };
 }
+
+/** What ``spec`` draws things as to an entity: what the legend keys beside the types. */
+export const standingsDrawn = (spec: GraphSpec): Standing[] =>
+  STANDINGS.filter((s) => spec.nodes.some((n) => n.standing === s));
 
 /** The types ``spec`` draws, in NODE_TYPES' order: what the legend keys. */
 export function typesDrawn(spec: GraphSpec): NodeType[] {
