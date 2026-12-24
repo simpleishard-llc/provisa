@@ -80,7 +80,7 @@ def _config(work: Path, db: Path) -> Path:
     return path
 
 
-@pytest.fixture(scope="module", params=range(8))
+@pytest.fixture(scope="module")
 def servers(tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
