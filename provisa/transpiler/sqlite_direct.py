@@ -35,6 +35,7 @@ from dataclasses import dataclass, replace
 import sqlglot.expressions as exp
 
 from provisa.transpiler.duckdb_keywords import DUCKDB_KEYWORDS
+from provisa.transpiler.quantified_lists import COMPARISONS, compared_with, uncast
 
 INTEGER, REAL, NUMERIC, TEXT, UNTYPED = "integer", "real", "numeric", "text", "untyped"
 #: A row's place among others, which no arithmetic on it takes past what an integer holds.
@@ -508,7 +509,10 @@ class _Statement:
             self._truth(said.expression, scopes, ctes)
         elif isinstance(said, (exp.Not, exp.Paren)):
             self._truth(said.this, scopes, ctes)
-        elif isinstance(said, (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)):
+        elif isinstance(said, COMPARISONS) and (listed := _bound_list(said)) is not None:
+            # Sent as the comparisons with its elements, each a bound value (bound_lists).
+            self._alike([_flag(said.this), listed], scopes, ctes)
+        elif isinstance(said, COMPARISONS):
             self._alike([_flag(said.this), _flag(said.expression)], scopes, ctes)
         elif isinstance(said, exp.Is) and isinstance(said.expression, exp.Null):
             self._value(said.this, scopes, ctes)
@@ -620,6 +624,15 @@ _AS_JSON = {
     UNTYPED: "an untyped column",
     _TRUTH: "a condition",
 }
+
+
+def _bound_list(comparison: exp.Expr) -> exp.Expr | None:
+    """The bound list ``comparison`` is with ANY or ALL of; None for any other comparison."""
+    compared = compared_with(comparison)
+    if compared is None:
+        return None
+    held = uncast(compared[1])
+    return held if isinstance(held, exp.Parameter) else None
 
 
 def _flag(value: exp.Expr) -> exp.Expr:

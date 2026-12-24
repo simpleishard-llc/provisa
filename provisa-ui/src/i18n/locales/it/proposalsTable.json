@@ -11,6 +11,11 @@
     "colNote": "Nota",
     "colNotAgain": "Non suggerire mai",
     "notAgainAria": "Non suggerire mai più {{name}}",
+    "check": {
+      "passed": "Superata",
+      "failed": "Non superata",
+      "not_checked": "Non verificata"
+    },
     "kind": {
       "foreign_keys": "Vincolo",
       "semantics": "Semantica",

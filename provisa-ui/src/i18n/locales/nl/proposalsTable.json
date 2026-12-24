@@ -11,6 +11,11 @@
     "colNote": "Opmerking",
     "colNotAgain": "Nooit voorstellen",
     "notAgainAria": "{{name}} nooit meer voorstellen",
+    "check": {
+      "passed": "Doorstaan",
+      "failed": "Niet doorstaan",
+      "not_checked": "Niet gecontroleerd"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantisch",

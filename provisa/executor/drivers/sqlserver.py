@@ -67,6 +67,7 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     _ACQUIRE_TIMEOUT = 10.0
     #: REQ-913: pyodbc's ``?`` by occurrence.
     bind_style = QMARK
+    runs_kept_reads = True  # REQ-2404
     #: REQ-586: SQL Server takes 1,000 rows in one VALUES and 2,100 parameters in one statement.
     load_limits = BatchLimits(rows=1000, values=2000)
 
