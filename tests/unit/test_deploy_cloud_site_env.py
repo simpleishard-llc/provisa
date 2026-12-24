@@ -195,8 +195,15 @@ def _bin(tmp_path: Path, *, pinned: str = "") -> Path:
 
 
 def _run_site_env(
-    tmp_path: Path, *, phase: str = "configured", has_sandbox: bool = True, pinned: str = ""
+    tmp_path: Path,
+    *,
+    phase: str = "configured",
+    has_sandbox: bool = True,
+    pinned: str = "",
+    plugin_changes: bool = False,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """release_site_env on the fake pair; ``plugin_changes``: the coordinator's plugin mount is not
+    yet what the checkout carries (push_plugin_mount installs it)."""
     log = tmp_path / "log"
     log.write_text("")
     bin_dir = _bin(tmp_path, pinned=pinned)
@@ -218,6 +225,12 @@ set_node_env() {{
   echo "$1=$2" >> "$f.new"
   mv "$f.new" "$f"
 }}
+# The plugin mount (test_deploy_cloud_push_order.py runs the real one): installed when not current.
+push_plugin_mount() {{
+  echo "plugin-mount $NODE" >> "$LOG"
+  PLUGIN_MOUNT_CHANGED={"1" if plugin_changes else ""}
+}}
+check_plugin_mount() {{ echo "plugin-check $NODE" >> "$LOG"; }}
 {_assignment("RELEASE_PHASES")}
 {_function("phase_index")}
 {_function("phase_reached")}
@@ -354,3 +367,40 @@ def test_the_release_arm_brings_the_values_after_configuring_and_before_verifyin
     body = arm.group(1)
     assert body.index("release_configure") < body.index("release_site_env")
     assert body.index("release_site_env") < body.index("release_verify;")
+
+
+# ---- the private plugin, carried across the recreate ----
+
+
+def test_a_pair_resumed_at_configured_without_the_plugin_mount_gets_it_and_one_recreate(tmp_path):
+    """The 519 pair at PHASE=configured: its values are already the site's (run 12 wrote them and
+    recreated the stack, which dropped the copied plugin). The resume mounts the plugin and
+    recreates the coordinator, the sandbox VM untouched, then proves the mount."""
+    _node(tmp_path, _COORD, _GOOD, {"compose-provisa-1": _GOOD})
+    _node(tmp_path, _SANDBOX, _GOOD, {"compose-provisa-sandbox-1": _GOOD})
+    done, log = _run_site_env(tmp_path, plugin_changes=True)
+    assert done.returncode == 0, done.stderr
+    assert log.index(f"plugin-mount {_COORD}") < log.index(f"restart {_COORD}")
+    assert log.index(f"restart {_COORD}") < log.index(f"plugin-check {_COORD}")
+    assert f"restart {_SANDBOX}" not in log
+    assert f"plugin-mount {_SANDBOX}" not in log
+
+
+def test_a_recreate_for_the_site_values_and_the_plugin_is_one_recreate(tmp_path):
+    _the_519_slot(tmp_path)
+    done, log = _run_site_env(tmp_path, plugin_changes=True)
+    assert done.returncode == 0, done.stderr
+    assert log.count(f"restart {_COORD}") == 1, log
+    assert log.index(f"restart {_COORD}") < log.index(f"restart {_SANDBOX}")
+    assert log.index(f"plugin-mount {_COORD}") < log.index(f"restart {_COORD}")
+
+
+def test_a_pair_whose_plugin_mount_is_current_is_not_recreated_for_it(tmp_path):
+    _node(tmp_path, _COORD, _GOOD, {"compose-provisa-1": _GOOD})
+    _node(tmp_path, _SANDBOX, _GOOD, {"compose-provisa-sandbox-1": _GOOD})
+    done, log = _run_site_env(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert f"plugin-mount {_COORD}" in log
+    assert not [line for line in log if line.startswith("restart ")], log
+    # The mount is still proven before the verifies.
+    assert f"plugin-check {_COORD}" in log

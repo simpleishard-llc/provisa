@@ -164,7 +164,7 @@ _STAND_INS = [
     "preflight_engine",
     "stage_commerce_compose",
     "preflight_commerce",
-    "push_plugins",
+    "push_plugin_mount",
     "record_startup_run",
 ]
 
@@ -242,6 +242,17 @@ def test_the_checkout_compose_is_pushed_after_the_startup_and_before_the_stack_r
     assert not any(line.startswith("record_startup_run") for line in log)
     assert not any(line.startswith("ssh_node sandbox") for line in log)
     assert "PHASE=configured" in (tmp_path / "state").read_text()
+
+
+def test_the_plugin_is_mounted_before_the_stack_is_recreated_and_never_copied_in(tmp_path):
+    # 519: the plugin copied into the containers after the recreate (push_plugins, then a docker
+    # restart) was gone at release_site_env's recreate, and verify_commerce stopped the release.
+    done, log = _configure(tmp_path, at_stack="")
+    assert done.returncode == 0, done.stderr
+    restart = _at(log, "ssh_node coord sudo systemctl restart provisa")
+    assert _at(log, "preflight_plugin") < _at(log, "push_plugin_mount") < restart
+    assert not any(line.startswith("push_plugins") for line in log), log
+    assert not any("docker restart" in line for line in log), log
 
 
 def test_a_startup_stopped_at_the_stack_is_recorded_once_the_stack_answers(tmp_path):

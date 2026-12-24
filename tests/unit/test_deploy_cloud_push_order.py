@@ -321,3 +321,156 @@ def test_the_plugin_is_mounted_from_the_host_where_a_checkout_carries_it(tmp_pat
     assert mount not in services["provisa-sandbox-regions"]["volumes"]
     without = rendered(tmp_path / "absent")
     assert all(mount not in service.get("volumes", []) for service in without.values())
+
+
+# ---- a release slot: the plugin mounted from the host, so a recreate keeps it ----
+
+
+def _mount(tmp_path: Path, plugin: Path, containers: str) -> tuple[dict, list[str], Path]:
+    """push_plugin_mount against a node that is a directory here: its shell runs the command with
+    /root and /tmp under ``tmp_path``, and scp copies into it."""
+    node = tmp_path / "node"
+    (node / "tmp").mkdir(parents=True, exist_ok=True)
+    stage = tmp_path / "stage"
+    stage.mkdir(exist_ok=True)
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "sudo").write_text('#!/usr/bin/env bash\nexec "$@"\n')
+    (bindir / "sudo").chmod(0o755)
+    done, calls = _run(
+        [
+            f"PATH={bindir}:/usr/bin:/bin",
+            f"STAGE={stage} COMMERCIAL_DIR={plugin} NODE=coord",
+            f"PLUGIN_HOST_DIR={node}/root/commercial",
+            f"PLUGIN_EXT={node}/root/extensions/commercial/docker-compose.commercial.yml",
+            f'node_containers() {{ echo "{containers}"; }}',
+            # The node's /tmp/<name> is $NODE_TMP/<name> (tmp_path itself may be under /tmp).
+            'ssh_node() { local c="$1" f; echo "ssh $1" >> "$LOG"; '
+            "for f in provisa-commercial-mount.tgz docker-compose.commercial.yml; do "
+            'c="${c//\\/tmp\\/$f/$NODE_TMP/$f}"; done; bash -c "$c"; }',
+            'scp_node() { echo "scp $2" >> "$LOG"; cp "$1" "$NODE_TMP/${2#/tmp/}"; }',
+            f"NODE_TMP={node}/tmp",
+            _function("plugin_tree_digest"),
+            _function("render_plugin_mount"),
+            _function("push_plugin_mount"),
+            "push_plugin_mount",
+            'echo "changed=$PLUGIN_MOUNT_CHANGED"',
+        ],
+        # A log of its own per run.
+        tmp_path / f"calls-{len(list(tmp_path.glob('calls-*')))}",
+    )
+    assert done.returncode == 0, done.stderr
+    changed = "changed=1" in done.stdout
+    return {"changed": changed, "stdout": done.stdout}, calls, node
+
+
+def _plugin(tmp_path: Path) -> Path:
+    plugin = tmp_path / "commercial"
+    (plugin / "provisa_commercial" / "__pycache__").mkdir(parents=True)
+    (plugin / "deploy-plugin.sh").write_text("")
+    (plugin / "provisa_commercial" / "__init__.py").write_text("")
+    (plugin / "provisa_commercial" / "billing.py").write_text("v1")
+    (plugin / "provisa_commercial" / "old.py").write_text("old")
+    (plugin / "provisa_commercial" / "__pycache__" / "billing.cpython-312.pyc").write_text("pyc")
+    return plugin
+
+
+def test_a_release_slot_mounts_the_plugin_from_its_host_on_the_services_it_runs(tmp_path):
+    """519 stopped at verify_commerce: provisa_commercial copied into the containers was gone at
+    the next recreate (release_site_env's). On a release slot, which runs the image's own code and
+    no overlay, the plugin is a host tree that an extension compose mounts, so every recreate,
+    idle-stop's included, starts the containers with it."""
+    import yaml
+
+    plugin = _plugin(tmp_path)
+    result, _calls, node = _mount(tmp_path, plugin, "compose-provisa-1 compose-provisa-ui-1")
+    assert result["changed"], result
+    tree = node / "root" / "commercial" / "provisa_commercial"
+    assert (tree / "billing.py").read_text() == "v1"
+    assert not (tree / "__pycache__").exists()
+    ext = yaml.safe_load(
+        (node / "root" / "extensions" / "commercial" / "docker-compose.commercial.yml").read_text()
+    )
+    mount = f"{tree}:/app/provisa_commercial"
+    # Only the services the node runs: an extension naming one its compose lacks stops the stack.
+    assert ext["services"] == {
+        "provisa": {"volumes": [mount]},
+        "provisa-ui": {"volumes": [mount]},
+    }
+
+
+def test_the_sandbox_tier_on_the_coordinator_gets_the_mount_too(tmp_path):
+    import yaml
+
+    containers = "compose-provisa-1 compose-provisa-ui-1 compose-provisa-sandbox-1"
+    _result, _calls, node = _mount(tmp_path, _plugin(tmp_path), containers)
+    ext = yaml.safe_load(
+        (node / "root" / "extensions" / "commercial" / "docker-compose.commercial.yml").read_text()
+    )
+    assert sorted(ext["services"]) == ["provisa", "provisa-sandbox", "provisa-ui"]
+
+
+def test_a_mount_already_on_the_node_changes_nothing_and_a_changed_plugin_is_replaced(tmp_path):
+    plugin = _plugin(tmp_path)
+    containers = "compose-provisa-1 compose-provisa-ui-1"
+    _mount(tmp_path, plugin, containers)
+    again, calls, _node = _mount(tmp_path, plugin, containers)
+    assert not again["changed"], again
+    assert not [c for c in calls if c.startswith("scp ")], calls
+    # A compiled file is not the plugin.
+    (plugin / "provisa_commercial" / "__pycache__" / "other.pyc").write_text("pyc")
+    assert not _mount(tmp_path, plugin, containers)[0]["changed"]
+    (plugin / "provisa_commercial" / "billing.py").write_text("v2")
+    (plugin / "provisa_commercial" / "old.py").unlink()
+    changed, _calls, node = _mount(tmp_path, plugin, containers)
+    assert changed["changed"], changed
+    tree = node / "root" / "commercial" / "provisa_commercial"
+    assert (tree / "billing.py").read_text() == "v2"
+    # Replaced whole: a module the plugin deleted is gone from the host.
+    assert not (tree / "old.py").exists()
+
+
+def test_a_checkout_without_the_plugin_mounts_nothing(tmp_path):
+    result, calls, node = _mount(tmp_path, tmp_path / "absent", "compose-provisa-1")
+    assert not result["changed"]
+    assert calls == []
+    assert not (node / "root").exists()
+
+
+@pytest.mark.parametrize("mounted", [True, False], ids=["mounted", "not-mounted"])
+def test_the_mount_is_proven_inside_the_api_container(tmp_path, mounted):
+    plugin = _plugin(tmp_path)
+    done, calls = _run(
+        [
+            f"COMMERCIAL_DIR={plugin} NODE=coord API_CONTAINER=compose-provisa-1",
+            "PLUGIN_HOST_DIR=/root/.provisa/commercial",
+            f'ssh_node() {{ echo "ssh $1" >> "$LOG"; {"true" if mounted else "false"}; }}',
+            _function("check_plugin_mount"),
+            "check_plugin_mount",
+        ],
+        tmp_path / "calls",
+    )
+    assert (
+        len(calls) == 1
+        and "sudo docker exec compose-provisa-1 test -f /app/provisa_commercial/" in calls[0]
+    )
+    assert "/root/.provisa/commercial/provisa_commercial/.mount-probe" in calls[0]
+    if mounted:
+        assert done.returncode == 0, done.stderr
+    else:
+        assert done.returncode == 1
+        assert "compose-provisa-1 on coord does not mount" in done.stderr
+
+
+def test_a_checkout_without_the_plugin_proves_no_mount(tmp_path):
+    done, calls = _run(
+        [
+            f"COMMERCIAL_DIR={tmp_path / 'absent'}",
+            'ssh_node() { echo "ssh $1" >> "$LOG"; }',
+            _function("check_plugin_mount"),
+            "check_plugin_mount",
+        ],
+        tmp_path / "calls",
+    )
+    assert done.returncode == 0, done.stderr
+    assert calls == []

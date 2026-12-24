@@ -570,6 +570,8 @@ def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     assert "if sandbox_on_own_vm; then" in node and "grep -vx compose-provisa-sandbox-1" in node
     restart = deploy[deploy.index("restart() {") :]
     assert 'containers="$(node_containers)"' in restart[: restart.index("\n}\n")]
+    plugins = deploy[deploy.index("render_plugin_mount() {") :]
+    assert "for c in $(node_containers); do" in plugins[: plugins.index("\n}\n")]
     plugins = deploy[deploy.index("push_plugins() {") :]
     assert 'CONTAINERS="$(node_containers)" push_commercial' in plugins[: plugins.index("\n}\n")]
     # The overlay publishes the tier on the VM's VPC address, read from the instance.
