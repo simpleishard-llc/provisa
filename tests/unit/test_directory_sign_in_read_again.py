@@ -12,8 +12,9 @@
 again, by the provider they signed in with (REQ-2440, REQ-2404, REQ-812).
 
 Each person keeps the entitlement lists they signed in with, however often they are read again, and
-loses one where it is held once it is taken away there: for Firebase and OIDC in the directory asked
-after their token, for LDAP in its own, for a local account in its row."""
+loses one entry of a list where it is held once it is taken away there: for Firebase and OIDC in the
+directory asked after their token, for LDAP in its own, for a local account in its row. A list no
+answer has any more is the one signed in with, never no list."""
 
 # Requirements: REQ-2440, REQ-2404, REQ-812
 
@@ -153,6 +154,8 @@ def test_an_open_connection_holds_what_its_person_holds(plane, person, connect, 
     assert [held() for _ in range(3)] == [_BOTH] * 3
     person.holds(_ORDERS)
     assert [held() for _ in range(2)] == [_ONE] * 2
+    person.holds()
+    assert [held() for _ in range(2)] == [_BOTH] * 2
     assert person.provider != "basic" or person._ldap.asked == []
 
 
@@ -200,4 +203,84 @@ async def test_a_running_stream_holds_what_its_person_holds(plane, person, subsc
             before = asked
             while asked < before + 2:
                 assert await tables() == _ONE
+            person.holds()
+            while await tables() != _BOTH:
+                pass
         await frames.aclose()
+
+
+# --- lists the token carries and the account does not --------------------------------------------
+
+_NESTED = {"analyst": {"tables": ["sales.orders"], "domains": ["sales"], "metrics": []}}
+
+
+class _Answers:
+    """A sign-in through a provider whose account is read again; each claim is as it is given."""
+
+    def __init__(self, token: dict[str, Any], claim: str | None, monkeypatch) -> None:
+        from provisa.auth.models import AuthIdentity
+        from provisa.auth.providers import firebase
+
+        self._record = SimpleNamespace(
+            uid=WHO, email=None, email_verified=False, display_name=None, disabled=False
+        )
+        sdk = SimpleNamespace(
+            get_user=lambda _uid: self._record, UserNotFoundError=type("Gone", (Exception,), {})
+        )
+        monkeypatch.setattr(firebase, "firebase_auth", sdk)
+        self._provider = firebase.FirebaseAuthProvider.__new__(firebase.FirebaseAuthProvider)
+        self._provider._entitlements_claim = claim
+        self.identity = AuthIdentity(WHO, None, None, ["analyst"], token, entitlements_claim=claim)
+
+    async def lists(self, account: dict[str, Any] | None) -> dict[str, dict[str, tuple[str, ...]]]:
+        """The lists in force once the account is read with these custom claims."""
+        self._record.custom_claims = account
+        self.identity = await self._provider.ask_again(self.identity)
+        return parse_idp_entitlements(self.identity.raw_claims, self.identity.entitlements_claim)
+
+
+async def test_a_list_only_the_token_carries_stays_in_force(monkeypatch):
+    person = _Answers({"uid": WHO, "lists": _NESTED, "area": "north"}, "lists", monkeypatch)
+    signed_in = {"tables": ("sales.orders",), "domains": ("sales",), "metrics": ()}
+    for account in (None, {"roles": ["steward"]}, {"lists": {}}):
+        assert await person.lists(account) == {"analyst": signed_in}
+    assert (person.identity.roles, "area" in person.identity.raw_claims) == ([], False)
+    wider = {"lists": {"analyst": {"tables": ["sales.orders", "hr.pay"]}}, "roles": ["analyst"]}
+    assert await person.lists(wider) == {
+        "analyst": {**signed_in, "tables": ("sales.orders", "hr.pay")}
+    }
+    assert person.identity.roles == ["analyst"]
+    assert await person.lists(None) == {"analyst": signed_in}
+
+
+async def test_a_list_among_the_tokens_groups_stays_in_force_and_its_groups_do_not(monkeypatch):
+    person = _Answers({"uid": WHO, "groups": ["team-a", _ORDERS]}, None, monkeypatch)
+    for _ in range(2):
+        assert await person.lists(None) == {"analyst": {"tables": ("sales.orders",)}}
+        assert "groups" not in person.identity.raw_claims
+
+
+async def test_a_list_the_sign_in_had_none_of_goes_with_the_account(monkeypatch):
+    person = _Answers({"uid": WHO}, "lists", monkeypatch)
+    assert await person.lists(None) == {}
+    assert await person.lists({"lists": _NESTED}) != {}
+    assert await person.lists(None) == {}
+
+
+async def test_a_tokens_lists_that_cannot_be_read_stay_refused(monkeypatch):
+    from provisa.entitlements.lists import EntitlementClaimError
+
+    person = _Answers({"uid": WHO, "lists": ["analyst"]}, "lists", monkeypatch)
+    for account in (None, {"lists": _NESTED}, None):
+        with pytest.raises(EntitlementClaimError):
+            await person.lists(account)
+
+
+async def test_a_directory_no_longer_configured_leaves_the_lists_it_gave(ldap, idp):  # noqa: F811
+    ldap.groups["alice"] = [_ORDERS]
+    config = _config()
+    token = idp.token({"sub": "alice", "roles": ["analyst"]})
+    identity = await build_auth_provider(config).token_validators["bearer"](token)
+    assert _tables(identity) == _ONE
+    without = {name: value for name, value in config.items() if name != "directory"}
+    assert _tables(await build_auth_provider(without).ask_again(identity)) == _ONE

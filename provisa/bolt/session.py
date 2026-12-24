@@ -27,7 +27,7 @@ from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
 from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
-from provisa.auth.standing import ListsInForce
+from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
 from provisa.bolt.websocket import BoltWriter
@@ -83,7 +83,7 @@ _TOKEN_EXPIRED = "Neo.ClientError.Security.TokenExpired"
 _AUTHORIZATION_EXPIRED = "Neo.ClientError.Security.AuthorizationExpired"
 _TERMINATED = "Neo.ClientError.Transaction.Terminated"
 _RESULT_ENDED = (
-    "the result ended when the roles or lists this session acts under changed; "
+    "the result ended when the roles, lists or attributes this session acts under changed; "
     "run the statement again"
 )
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
@@ -199,14 +199,14 @@ class _SignIn:
     last_qid: int | None = None  # the transaction's last RUN's: what qid -1 names
     next_qid: int = 0
     set_aside: dict[int, _OpenResult] = field(default_factory=dict)
-    # REQ-2404: the qids of those that ended when the roles held or the lists acted under changed:
+    # REQ-2404: the qids of those that ended when the roles held or the reach acted under changed:
     # refused by name. ``results_ended``: that is how what was open ended, and no RUN since has
     # opened another.
     ended: set[int] = field(default_factory=set)
     results_ended: bool = False
-    # REQ-2219: the lists the principal acted under when last looked at, and every role a RUN has
-    # acted as, a derived one included, whose lists those are.
-    lists: ListsInForce = field(default_factory=ListsInForce)
+    # REQ-2219: the lists and attributes the principal acted under when last looked at, and every
+    # role a RUN has acted as, a derived one included, whose lists those are.
+    reach: ReachInForce = field(default_factory=ReachInForce)
     acted_as: set[str] = field(default_factory=set)
 
 
@@ -577,33 +577,34 @@ class BoltSession:
         return _selectable(app_state, holds)
 
     async def may_pull(self) -> bool:
-        """Hold the sign-in, and the lists it acts under, before a PULL of an open result, whose
+        """Hold the sign-in, and the reach it acts under, before a PULL of an open result, whose
         rows were read as they were when it was run (REQ-2404, REQ-2219). False when the client has
         its answer: the result ended, or the session did."""
         if self.state not in (State.STREAMING, State.TX_STREAMING):
             return True  # there is no result to read: handle_pull says so
         if not await self._admitted(statement=False):
             return False
-        self._hold_to_lists()
+        self._hold_to_reach()
         if self._sign_in.results_ended:
             self.send_failure(_TERMINATED, _RESULT_ENDED)
             return False
         return True
 
-    def _hold_to_lists(self, *acting: str) -> None:
-        """End the open results once a list the principal acts under is another (REQ-2219);
-        ``acting``: the role about to be acted as. The session's org is resolved."""
+    def _hold_to_reach(self, *acting: str) -> None:
+        """End the open results once a list the principal acts under, or an attribute of theirs, is
+        another (REQ-2219, REQ-1382); ``acting``: the role about to be acted as. The session's org
+        is resolved."""
         from provisa.api.app import state as app_state
         from provisa.core.request_context import serving
         from provisa.security.meta_role import members_of
 
         signed_in = self._sign_in
         if signed_in.identity is None:
-            return  # unsecured: there is no person to hold a list
+            return  # unsecured: there is no person to hold a list or an attribute
         for role_id in acting:
             signed_in.acted_as.update(members_of(role_id))
         with serving(*self._serving()):
-            if signed_in.lists.moved(
+            if signed_in.reach.moved(
                 app_state, signed_in.identity, sorted({*signed_in.roles, *signed_in.acted_as})
             ):
                 self._end_open_results()
@@ -718,7 +719,7 @@ class BoltSession:
 
     def _end_open_results(self) -> None:
         """The results still open were read as roles the session no longer acts as, or under lists
-        that are others now: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
+        or attributes that are others now: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
         signed_in = self._sign_in
         signed_in.results_ended = True
         signed_in.ended.update(signed_in.set_aside)
@@ -1294,7 +1295,7 @@ class BoltSession:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
 
-        self._hold_to_lists(role_id)
+        self._hold_to_reach(role_id)
 
         # REQ-1194/REQ-1195: a caller requests materialization via Bolt transaction metadata — the
         # side-channel that rides RUN's `extra` map without touching the record stream. The handle is

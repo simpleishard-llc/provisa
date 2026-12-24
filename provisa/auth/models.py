@@ -106,6 +106,9 @@ class AuthIdentity:  # REQ-120
     # REQ-2404: ``time.monotonic()`` when the directory was asked for the groups joined. An open
     # connection counts its 5 seconds from here, not from its sign-in (provisa.auth.standing).
     directory_asked_at: float | None = field(default=None, compare=False, repr=False)
+    # REQ-2440: the entitlement lists the person signed in with (entitlements.lists.sign_in_lists),
+    # set once the identity has been read again (AuthProvider.ask_again); None on the sign-in's own.
+    sign_in_lists: dict | list | None = field(default=None, compare=False, repr=False)
 
 
 #: The claim a directory's groups are read as: the one the LDAP sign-in gives its own.
@@ -190,7 +193,24 @@ class AuthProvider(ABC):  # REQ-120
 
     async def ask_again(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812, REQ-2440
         """``identity`` as the provider, where it :attr:`rereads`, and the configured directory
-        hold it now. Raises as :meth:`reread` does."""
+        hold it now. Raises as :meth:`reread` does.
+
+        A list the person signed in with stays in force where the answer has none for its role and
+        kind: no list means the whole role, and an answer that leaves one out never gives more than
+        the sign-in did. A list the answer has replaces it."""
+        from provisa.entitlements.lists import SIGN_IN_LISTS_CLAIM, sign_in_lists
+
+        now = await self._answered_now(identity)
+        if now is identity:
+            return now
+        lists = identity.sign_in_lists
+        if lists is None:
+            lists = sign_in_lists(identity.raw_claims, identity.entitlements_claim)
+        claims = {**now.raw_claims, SIGN_IN_LISTS_CLAIM: lists}
+        return replace(now, raw_claims=claims, sign_in_lists=lists)
+
+    async def _answered_now(self, identity: AuthIdentity) -> AuthIdentity:
+        """What :meth:`ask_again` is answered of ``identity``, by itself."""
         now = identity.before_directory or identity
         if self.rereads:
             # The account is read again, not the credential: what the credential decided (its kind,

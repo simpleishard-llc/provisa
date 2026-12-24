@@ -33,8 +33,9 @@ A statement already running finishes under the rights it began with. An account 
 holds (LDAP, Firebase), or whose groups one does (REQ-2440), moves no stamp here when it changes
 there: the directory is asked again (:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
-keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
-token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
+keeps the connection, as a control plane that cannot be read does. An entitlement list the person
+signed in with stays in force where that answer has none (``AuthProvider.ask_again``). What only an
+issuer's signed token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
 
 # Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600, REQ-2440, REQ-2219
 
@@ -202,27 +203,31 @@ class _Watched(Standing):
         )
 
 
-class ListsInForce:
-    """The entitlement lists a connection's person acts under, as they were when last looked at
-    (REQ-2219): what a connection still has open was read under those."""
+class ReachInForce:
+    """What a connection's person reads by beside the roles acted as, as it was when last looked
+    at: the entitlement lists (REQ-2219) and the attributes a row rule compares (REQ-1382). What a
+    connection still has open was read under those."""
 
     def __init__(self) -> None:
         self._read_from: tuple[Any, ...] = ()
         self._until: datetime | None = None
         self._lists: Mapping[str, Any] = {}
+        self._attributes: Mapping[str, str] | None = None  # None: not looked at yet
 
     def moved(self, state: Any, identity: AuthIdentity, role_ids: Iterable[str]) -> bool:
-        """Whether the lists of any role looked at before, and acted as still, are others now.
-        Read in the org and environment the connection is served by, in memory. It holds for
-        every list: the identity provider's, those Provisa holds, which move no access stamp,
-        and an entry whose own date has passed."""
+        """Whether the person's attributes, or the lists of any role looked at before and acted
+        as still, are others now. Read in the org and environment the connection is served by, in
+        memory. It holds for every list and attribute: the identity provider's, those Provisa
+        holds, which move no access stamp, and an entry whose own date has passed."""
+        from provisa.auth.derived_roles import principal_of
         from provisa.entitlements import runtime
         from provisa.entitlements.lists import EntitlementClaimError, parse_idp_entitlements
 
         held = runtime.held_of(state, identity.user_id)
         roles = {role_id: state.roles.get(role_id) for role_id in role_ids}
         now = datetime.now(UTC)
-        read_from = (identity, held, *roles, *roles.values())
+        recorded = state.user_attributes.get(identity.user_id)  # None: the org records none
+        read_from = (identity, recorded, held, *roles, *roles.values())
         if (
             len(read_from) == len(self._read_from)
             and all(a is b for a, b in zip(read_from, self._read_from, strict=True))
@@ -242,10 +247,15 @@ class ListsInForce:
                 for role_id, role in roles.items()
                 if role is not None  # a qualifier with no record of its own has no lists
             }
+        attributes, _derived = principal_of(state, identity)
+        others = self._attributes is not None and self._attributes != attributes
+        self._attributes = attributes
         before, self._lists = self._lists, lists
         self._read_from = read_from
         self._until = min((r.ends_at for r in held.expiries if r.ends_at > now), default=None)
-        return any(before[role_id] != lists[role_id] for role_id in before.keys() & lists.keys())
+        return others or any(
+            before[role_id] != lists[role_id] for role_id in before.keys() & lists.keys()
+        )
 
 
 async def admit_statement(state: Any, standing: Standing, org_id: str, env: str) -> None:

@@ -480,14 +480,15 @@ _CANNOT_CONNECT_NOW = "57P03"
 
 class _ResultEnded(Exception):
     """A portal or cursor whose rows were read as roles the connection no longer acts as, or under
-    entitlement lists that are others now (REQ-2404, REQ-2219): it is told so, and never starts
-    again from its first row."""
+    entitlement lists or attributes that are others now (REQ-2404, REQ-2219, REQ-1382): it is told
+    so, and never starts again from its first row."""
 
     sqlstate = "55000"  # object_not_in_prerequisite_state
 
     def __init__(self, kind: str, name: str) -> None:
         super().__init__(
-            f'{kind} "{name}" ended when the roles or lists this connection acts under changed; '
+            f'{kind} "{name}" ended when the roles, lists or attributes this connection acts under '
+            "changed; "
             "run its statement again"
         )
 
@@ -2292,13 +2293,13 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         self.held_roles: tuple[str, ...] = ()
         # REQ-1862: named SQL cursors DECLAREd on this connection, keyed by normalized name.
         self.cursors: dict[str, _CursorState] = {}
-        # REQ-2219: the lists its person acted under at its last admitted message.
-        from provisa.auth.standing import ListsInForce
+        # REQ-2219: the lists and attributes its person acted under at its last admitted message.
+        from provisa.auth.standing import ReachInForce
 
-        self.lists = ListsInForce()
+        self.reach = ReachInForce()
         # REQ-2404: the portals bound, described or fetched from in the protocol cycle in flight,
         # whose rows are that one request's; and the portals and cursors whose result ended when
-        # the roles or lists acted under changed, until their name is bound, declared or closed again.
+        # the roles or reach acted under changed, until their name is bound, declared or closed again.
         self.cycle_portals: set[str] = set()
         self.ended_portals: set[str] = set()
         self.ended_cursors: set[str] = set()
@@ -3509,7 +3510,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         try:
             if not session.standing.holds():
                 self._sign_in_again(ctx, session)
-            self._hold_to_lists(ctx, session)
+            self._hold_to_reach(ctx, session)
             self._admit_in_env(session)
         except (Unconfirmed, TimeoutError) as exc:
             # REQ-1905: a control plane slower than the request's timeout refuses it as one that
@@ -3526,9 +3527,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             raise _SignedOut from exc
         return True
 
-    def _hold_to_lists(self, ctx: BVContext, session: "ProvisaSession") -> None:
-        """Let go of what the session holds open once a list its person acts under is another
-        (REQ-2219): it was read under the one before."""
+    def _hold_to_reach(self, ctx: BVContext, session: "ProvisaSession") -> None:
+        """Let go of what the session holds open once a list its person acts under, or an attribute
+        of theirs, is another (REQ-2219, REQ-1382): it was read under the one before."""
         from provisa.core.request_context import serving
 
         served = session.serving()
@@ -3536,7 +3537,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             return  # not signed in yet, or a minted call's: no person's lists are read for it
         _role, members, qualifiers = session.acting
         with serving(*served):
-            moved = session.lists.moved(
+            moved = session.reach.moved(
                 self._app_state(), session.identity, (*members, *qualifiers)
             )
         if moved:

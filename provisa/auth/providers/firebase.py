@@ -114,7 +114,8 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,
         # exactly as an ID token without a ``roles`` claim has none (validate_token).
         claims = record.custom_claims or {}
-        # A custom claim taken off the account since the token was issued is held no more.
+        # A custom claim taken off the account since the token was issued is held no more. An
+        # entitlement list only the token carries is kept by ask_again (REQ-2440).
         issued = {k: v for k, v in identity.raw_claims.items() if k in _ISSUED_CLAIMS}
         return AuthIdentity(
             user_id=record.uid,

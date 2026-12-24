@@ -37,6 +37,10 @@ NESTED_CLAIM_SETTING = "entitlements_claim"
 #: (``provisa:viewer:tables:``) says the list is present and empty: it means nothing of that kind.
 FLAT_PREFIX = "provisa:"
 
+#: The claim an identity read again carries the lists it signed in with under, in the nested form
+#: (REQ-2440): each is in force for a role and kind the provider's answer now has none for.
+SIGN_IN_LISTS_CLAIM = "provisa_sign_in_lists"
+
 IDP = "idp"
 PROVISA = "provisa"
 ROLE = "role"
@@ -93,7 +97,9 @@ def _flat(entry: str, out: IdpLists) -> None:
 def parse_idp_entitlements(claims: Mapping | None, nested_claim: str | None) -> IdpLists:
     """The lists a token carries, per role and kind: the claim its provider names for the nested
     form (``nested_claim``; None reads no nested lists) and every flat entry of its list claims,
-    together. A claim present but unreadable raises :class:`EntitlementClaimError`."""
+    together; for a role and kind neither speaks to, the list the person signed in with
+    (:data:`SIGN_IN_LISTS_CLAIM`). A claim present but unreadable raises
+    :class:`EntitlementClaimError`."""
     claims = claims or {}
     out: IdpLists = (
         _nested(nested_claim, claims[nested_claim])
@@ -101,12 +107,27 @@ def parse_idp_entitlements(claims: Mapping | None, nested_claim: str | None) -> 
         else {}
     )
     for name, value in claims.items():
-        if name == nested_claim or not isinstance(value, list):
+        if name in (nested_claim, SIGN_IN_LISTS_CLAIM) or not isinstance(value, list):
             continue
         for entry in value:
             if isinstance(entry, str) and entry.startswith(FLAT_PREFIX):
                 _flat(entry, out)
+    if SIGN_IN_LISTS_CLAIM in claims:
+        signed_in = _nested(SIGN_IN_LISTS_CLAIM, claims[SIGN_IN_LISTS_CLAIM])
+        for role, kinds in signed_in.items():
+            for kind, identifiers in kinds.items():
+                out.setdefault(role, {}).setdefault(kind, identifiers)
     return out
+
+
+def sign_in_lists(claims: Mapping | None, nested_claim: str | None) -> dict | list:
+    """The lists of a sign-in's ``claims``, as :data:`SIGN_IN_LISTS_CLAIM` carries them. Lists that
+    cannot be read are carried as what cannot be read either: they stay refused, never no list."""
+    try:
+        lists = parse_idp_entitlements(claims, nested_claim)
+    except EntitlementClaimError as unread:
+        return [str(unread)]
+    return {r: {k: list(ids) for k, ids in kinds.items()} for r, kinds in lists.items()}
 
 
 def _digest(value: object) -> str:

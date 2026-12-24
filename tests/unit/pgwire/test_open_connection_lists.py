@@ -8,13 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A real client on a real pgwire server, whose person's directory lists are read again while the
-connection holds statements, portals and cursors (REQ-2440, REQ-2219, REQ-589).
+"""A real client on a real pgwire server, whose person's directory lists are read again, or whose
+attributes change, while the connection holds statements, portals and cursors (REQ-2440, REQ-2219,
+REQ-1382, REQ-589).
 
 The server, the token check, the directory lookup, the sign-in and governance are the product's.
 What the governed plan says is run is run, on a DuckDB standing in for the source."""
 
-# Requirements: REQ-2440, REQ-2219, REQ-589
+# Requirements: REQ-2440, REQ-2219, REQ-1382, REQ-589
 
 from __future__ import annotations
 
@@ -29,12 +30,13 @@ import pytest
 
 from provisa.auth import directory_lookup, standing
 from provisa.compiler.names_table import context_names
+from provisa.compiler.rls import RLSContext, as_rule
 from provisa.entitlements.mask import MaskCache
 from provisa.executor.result import QueryResult
 from provisa.security.inheritance import OWN_DOMAIN_ACCESS
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 from tests.unit.test_directory_lookup import _config, idp, ldap  # noqa: F401 -- the fixtures
-from tests.unit.test_req_913_one_parse import _state
+from tests.unit.test_req_913_one_parse import CUSTOMERS, _state
 
 pytestmark = pytest.mark.unbound
 
@@ -180,7 +182,7 @@ async def test_a_governed_statement_is_current_for_the_lists_it_was_governed_und
 
 
 _REFUSED = pytest.raises(asyncpg.PostgresError, match="outside this person's entitlements")
-_ENDED = "ended when the roles or lists this connection acts under changed"
+_ENDED = "ended when the roles, lists or attributes this connection acts under changed"
 
 
 async def test_a_described_statement_is_governed_by_the_lists_held_when_it_runs(served):
@@ -215,3 +217,87 @@ async def test_an_open_cursor_ends_with_the_lists_it_was_read_under(served):
         served.holds(_ORDERS)
         with pytest.raises(asyncpg.PostgresError, match=_ENDED):
             await client.execute("FETCH 2 FROM c")
+
+
+# --- the attributes a row rule compares (REQ-1382) -----------------------------------------------
+
+_AREA = "region = current_setting('provisa.area')"
+_IN_US = [(6, "name 6")]
+
+
+@pytest.fixture
+def area(model):
+    """The role reads the rows of its person's own area; called, the org records another."""
+    model.rls_contexts["analyst"] = RLSContext(rules={CUSTOMERS: as_rule(_AREA)})
+
+    def _records(value: str) -> None:
+        model.user_attributes = {"alice": {"area": value}}
+
+    _records("EU")
+    return _records
+
+
+async def test_a_described_statement_reads_by_the_attributes_held_when_it_runs(area, served):
+    async with served.connection() as client:
+        first, second = [await client.prepare(_READ, name=f"s{n}") for n in range(2)]
+        assert [tuple(r) for r in await first.fetch()] == _ROWS
+        area("US")
+        for described in (second, first):
+            assert [tuple(r) for r in await described.fetch()] == _IN_US
+        area("EU")
+        assert [tuple(r) for r in await second.fetch()] == _ROWS
+
+
+async def test_an_open_portal_ends_with_the_attributes_it_was_read_under(area, served):
+    async with served.connection() as client, client.transaction():
+        portal = await client.cursor(_READ)
+        assert [tuple(r) for r in await portal.fetch(2)] == _ROWS[:2]
+        area("EU")  # loaded again, and the same
+        assert [tuple(r) for r in await portal.fetch(1)] == _ROWS[2:3]
+        area("US")
+        with pytest.raises(asyncpg.PostgresError, match=_ENDED):
+            await portal.fetch(2)
+
+
+async def test_an_open_cursor_ends_with_the_attributes_it_was_read_under(area, served):
+    async with served.connection() as client:
+        await client.execute(f"DECLARE c CURSOR FOR {_READ}")
+        assert await client.execute("FETCH 2 FROM c") == "FETCH 2"
+        area("US")
+        with pytest.raises(asyncpg.PostgresError, match=_ENDED):
+            await client.execute("FETCH 2 FROM c")
+
+
+async def test_a_governed_statement_is_current_for_the_values_it_was_governed_on(
+    area, model, in_the_org
+):
+    from provisa.auth.derived_roles import session_vars_scope
+    from provisa.pgwire._pipeline import govern_statement, governed_statement_is_current
+
+    model.roles["analyst"]["capabilities"] = ["query_development", "write"]
+    [customers] = [t for t in model.tables if t["id"] == CUSTOMERS]
+    customers.update(write_ops=["insert"], write_returns_rows=False, write_refused_forms=[])
+    customers["write_grants"] = [
+        {
+            "role": "analyst",
+            "operation": "insert",
+            "columns": ["id", "name", "region"],
+            "check": _AREA,
+        }
+    ]
+    insert = "INSERT INTO sales.customers (id, name, region) VALUES (7, 'n', 'EU')"
+    with session_vars_scope({"area": "EU", "team": "a"}):
+        read, write, plain = [
+            await govern_statement(sql, "analyst")
+            for sql in (_READ, insert, "SELECT o.id FROM sales.orders o")
+        ]
+        for governed in (read, write, plain):
+            assert governed_statement_is_current(governed, model)
+    with session_vars_scope({"area": "EU", "team": "b"}):  # no rule of the read's names it
+        assert governed_statement_is_current(read, model)
+    with session_vars_scope({"area": "US", "team": "a"}):
+        assert not governed_statement_is_current(read, model)
+        assert not governed_statement_is_current(write, model)
+        assert governed_statement_is_current(plain, model)
+        with pytest.raises(PermissionError):
+            await govern_statement(insert, "analyst")

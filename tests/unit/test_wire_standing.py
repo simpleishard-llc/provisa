@@ -560,7 +560,8 @@ def test_a_result_being_read_when_the_roles_change_ends_by_name(plane):
     ended = (
         "ERROR",
         "55000",
-        'portal "p" ended when the roles or lists this connection acts under changed; '
+        'portal "p" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
         "run its statement again",
     )
     for _ in range(2):
@@ -594,7 +595,8 @@ def test_a_cursor_being_read_when_the_roles_change_ends_by_name(plane):
 
     assert fetch() == (
         "55000",
-        'cursor "c" ended when the roles or lists this connection acts under changed; '
+        'cursor "c" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
         "run its statement again",
     )
     connection.handler._handle_close_cursor(connection.ctx, "CLOSE c")
@@ -643,7 +645,7 @@ def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monk
     assert connection.failures == [
         (
             "Neo.ClientError.Transaction.Terminated",
-            "the result ended when the roles or lists this session acts under changed; "
+            "the result ended when the roles, lists or attributes this session acts under changed; "
             "run the statement again",
         )
     ]
@@ -684,10 +686,36 @@ def _account(plane, *tables: str) -> None:
     plane.watched()
 
 
-@pytest.fixture(params=["the account's", "Provisa's", "an ended entry"])
+def _recorded(plane, area: str) -> None:
+    plane.write(
+        f"""UPDATE public.local_users SET attributes = '{{"area": "{area}"}}' WHERE id = '{WHO}'"""
+    )
+    plane.watched()
+
+
+@pytest.fixture(
+    params=[
+        "the account's",
+        "Provisa's",
+        "an ended entry",
+        "the account's attribute",
+        "the org's attribute",
+    ]
+)
 def lists_change(request, plane):
-    """The person's lists, held before a connection signs in; called, they are others."""
+    """The person's lists or attributes, held before a connection signs in; called, they are
+    others."""
     plane.grant("analyst")
+    if request.param == "the account's attribute":
+        _recorded(plane, "north")
+        return lambda: _recorded(plane, "south")
+    if request.param == "the org's attribute":
+        plane.state.user_attributes = {WHO: {"area": "north"}}
+
+        def _loaded() -> None:
+            plane.state.user_attributes = {WHO: {"area": "south"}}
+
+        return _loaded
     if request.param == "the account's":
         _account(plane, "sales.orders", "hr.pay")
         return lambda: _account(plane, "sales.orders")
@@ -720,7 +748,8 @@ def test_a_pgwire_connection_lets_go_of_what_it_read_under_other_lists(plane, li
     assert error[:3] == (
         "ERROR",
         "55000",
-        'portal "p" ended when the roles or lists this connection acts under changed; '
+        'portal "p" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
         "run its statement again",
     )
     connection.syncs()
@@ -756,7 +785,7 @@ def test_a_bolt_result_read_under_other_lists_ends_by_name(
     assert connection.failures == [
         (
             "Neo.ClientError.Transaction.Terminated",
-            "the result ended when the roles or lists this session acts under changed; "
+            "the result ended when the roles, lists or attributes this session acts under changed; "
             "run the statement again",
         )
     ]
@@ -788,12 +817,14 @@ def test_a_run_ends_the_result_set_aside_under_other_lists_and_answers(
 
 def test_results_go_on_when_the_same_lists_are_loaded_again(plane, monkeypatch):
     plane.state.held_entitlements = _held("sales.orders", "hr.pay")
+    plane.state.user_attributes = {WHO: {"area": "north"}}
     connection, records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst")
     other = Pgwire()
     other.binds()
     assert other.fetches(2) == [1, 2]
     other.syncs()
     plane.state.held_entitlements = _held("hr.pay", "sales.orders")
+    plane.state.user_attributes = {WHO: {"area": "north"}}
     plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
     plane.watched()
     _pulls(connection, n=-1)
