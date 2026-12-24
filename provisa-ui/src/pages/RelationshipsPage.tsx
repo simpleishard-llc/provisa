@@ -73,6 +73,7 @@ import {
   ReverseRelationshipForm,
 } from "../components/relationships/RelationshipModals";
 import { PageLoading } from "../components/PageLoading";
+import { useCapability } from "../hooks/useCapability";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
 import { domainToSqlName } from "../naming";
 import { serverMessage } from "../i18n/serverMessage";
@@ -91,11 +92,18 @@ export function RelationshipsPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { relationships: rels, loading: relsLoading, refetch: refetchRels } = useRelationships();
-  // What the ERD draws, the system's own relationships too (REQ-2187: a line opens its panel here).
-  const { relationships: allRels } = useAllRelationships();
   const { tables, loading: tablesLoading, refetch: refetchTables } = useTables();
   // REQ-2187: the ERD in the list's place, its state in the URL.
   const erd = useErdView();
+  // What the ERD draws, the system's own relationships too (REQ-2187: a line opens its panel here).
+  // REQ-1921: and the withdrawn ones, for a person who may preview them (useShowWithdrawn), whose
+  // panel names their tables' domains.
+  const mayPreview = useCapability("table_registration");
+  const includeWithdrawn = erd.on && mayPreview;
+  const { relationships: allRels, loading: allRelsLoading } = useAllRelationships({
+    includeWithdrawn,
+  });
+  const { tables: namedTables } = useTables({ includeWithdrawn });
   const { upsertRelationship } = useUpsertRelationship();
   const saveKeySizes = useSaveKeySizes();
   const { deleteRelationship } = useDeleteRelationship();
@@ -198,8 +206,11 @@ export function RelationshipsPage() {
     tables.map((t) => [t.id, tableRef(t)]),
   );
   const tableDomainById = useMemo(
-    () => Object.fromEntries(tables.map((t) => [t.id, domainToSqlName(t.domainId)])),
-    [tables],
+    () =>
+      Object.fromEntries(
+        [...namedTables, ...tables].map((t) => [t.id, domainToSqlName(t.domainId)]),
+      ),
+    [namedTables, tables],
   );
   const listableRels = listableRelationships(rels, tables);
   // REQ-2277 rule 9: a relationship is open only while the list shows its row; the ERD in the
@@ -221,7 +232,7 @@ export function RelationshipsPage() {
   const detail = useRememberedDetail(
     "relationships",
     erd.on
-      ? detailListOf(t, relsLoading ? null : allRels, (r) => String(r.id), relName, [])
+      ? detailListOf(t, allRelsLoading ? null : allRels, (r) => String(r.id), relName, [])
       : detailListOf(t, relsLoading ? null : listableRels, (r) => String(r.id), relName, [
           ...listNarrowings,
           relTypeNarrowing,

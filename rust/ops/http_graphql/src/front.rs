@@ -85,6 +85,19 @@ pub struct Cached {
     pub recorders: Vec<Option<Arc<dyn Recorder>>>,
 }
 
+/// A SQL request's answer the response cache keeps, encoded as Python last wrote it
+/// (provisa/cache/encoded.py).
+pub struct Encoded {
+    pub store: Arc<Store>,
+    /// Its entry in the store, without which none of the rest is an answer.
+    pub entry: Box<str>,
+    /// What says when it was kept.
+    pub meta: Box<str>,
+    /// The hash of its encoded forms, and the name this one has there.
+    pub beside: Box<str>,
+    pub field: Box<str>,
+}
+
 /// A kept SQL read: its one statement, and what of its answer is the same each time.
 pub struct Statement {
     pub read: Field,
@@ -103,6 +116,8 @@ pub enum Reads {
     Statement(Box<Statement>),
     /// The response cache; Python when it keeps no answer now.
     Cached(Cached),
+    /// As `Cached`, of a SQL request.
+    Encoded(Encoded),
 }
 
 /// The role's requests a second (REQ-369): the bucket it is counted in, and its limit.
@@ -125,7 +140,7 @@ pub struct Served {
 
 impl Servable for Served {
     fn cached(&self) -> bool {
-        matches!(self.reads, Reads::Cached(_))
+        matches!(self.reads, Reads::Cached(_) | Reads::Encoded(_))
     }
 
     fn closed(&self) -> bool {
@@ -134,7 +149,7 @@ impl Servable for Served {
         match &self.reads {
             Reads::Fields(fields) => fields.iter().any(closed),
             Reads::Statement(statement) => closed(&statement.read),
-            Reads::Cached(_) => false,
+            Reads::Cached(_) | Reads::Encoded(_) => false,
         }
     }
 }
@@ -223,9 +238,8 @@ pub struct Written {
 pub struct Answers {
     pub timeout: Duration,
     pub headers: Written,
-    /// Those of an answer the response cache gave, which says how old it is; None for a front
-    /// that keeps no such read.
-    pub hit: Option<Written>,
+    /// Those of an answer the response cache gave, which says how old it is.
+    pub hit: Written,
     /// Those of an answer that says something of itself.
     pub warned: Written,
 }

@@ -50,6 +50,7 @@
     "relationKindHint": "Identiteit: de bronkolom benoemt hetzelfde als de doelkolom. Opzoeking: de doelrij is een waarde van de bronrij, zoals het label van een code. Hiërarchisch: de rij aan de één-kant is de ouder van de rij aan de veel-kant. Gerelateerd: twee verschillende dingen. Een keuze bevestigt het.",
     "cardinalityOneToOne": "één-op-één",
     "resolverNote": "Onderdeel van coderesolver {{resolver}}. Zijn overeenkomstenview en zijn drie relaties worden samen gewijzigd en buiten gebruik gesteld.",
+    "withdrawnNote": "Teruggetrokken: een tabel die ze koppelt is teruggetrokken, dus geen rol leest haar totdat die tabel wordt teruggezet.",
     "changeResolver": "Coderesolver wijzigen",
     "retireResolver": "Coderesolver buiten gebruik stellen",
     "retireResolverTitle": "Coderesolver {{resolver}} buiten gebruik stellen?",

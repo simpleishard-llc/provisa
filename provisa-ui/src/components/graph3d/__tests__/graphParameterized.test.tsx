@@ -182,6 +182,7 @@ describe("REQ-2174: graphs and parameterized tables", () => {
           relationships={[]}
           domains={[]}
           checkedDomains={null}
+          opens={{ table: () => true, relationships: true }}
           onTableClick={() => undefined}
         />,
       );

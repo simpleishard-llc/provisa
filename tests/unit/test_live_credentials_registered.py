@@ -308,9 +308,13 @@ def test_the_generated_breakglass_password_is_matched(monkeypatch):
     _hidden(password)
 
 
-def test_a_workers_services_token_is_matched_until_it_is_withdrawn():
+def test_a_workers_services_token_is_matched_until_it_is_withdrawn(monkeypatch):
     from provisa.codesource import services
 
+    # Fixed: a generated token can itself spell a credential word (``...61pw``), and a statement
+    # that names one has its numbers hidden whatever is registered (REQ-2087).
+    made = "q7RkZx3mVbT_9hLdYcN2sJfGa-WuEo5iXvBn8HrKzMt"
+    monkeypatch.setattr(services, "secrets", SimpleNamespace(token_urlsafe=lambda _size: made))
     token = services.issue(services.ServiceGrant(org_id="acme", source_id="code"))
     _hidden(token)
     services.revoke(token)

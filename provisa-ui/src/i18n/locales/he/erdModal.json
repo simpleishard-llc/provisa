@@ -40,6 +40,8 @@
     "overCap": "הבחירה כוללת {{tables}} טבלאות, יותר מ-{{cap}} שהתרשים מצייר. בחרו פחות דומיינים, או סננו את הטבלאות.",
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון טבלאות",
-    "cardJoin": "צירוף"
+    "cardJoin": "צירוף",
+    "cardState": "מצב",
+    "cardNeedsReview": "לבדיקה"
   }
 }

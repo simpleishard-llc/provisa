@@ -68,15 +68,46 @@ impl Link {
         }
         let mut values = Vec::with_capacity(keys.len());
         for _ in keys {
-            let Some(length) = self.element().await? else {
-                values.push(None);
-                continue;
-            };
-            let mut value = Vec::with_capacity(usize::try_from(length).map_err(Error::other)?);
-            while self.some(usize::MAX, &mut value).await? {}
-            values.push(Some(value));
+            values.push(self.value().await?);
         }
         Ok(values)
+    }
+
+    /// The values of `key` and of `field` of the hash `hash`, read at one instant while `held` is
+    /// there. None for one it does not hold, and for both without `held`.
+    pub async fn beside(
+        &mut self,
+        held: &str,
+        key: &str,
+        (hash, field): (&str, &str),
+    ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
+        let mut out = Vec::new();
+        command(&mut out, &[b"MULTI"]);
+        command(&mut out, &[b"EXISTS", held.as_bytes()]);
+        command(&mut out, &[b"GET", key.as_bytes()]);
+        command(&mut out, &[b"HGET", hash.as_bytes(), field.as_bytes()]);
+        command(&mut out, &[b"EXEC"]);
+        self.stream.write_all(&out).await?;
+        self.stream.flush().await?;
+        self.status("MULTI", "OK").await?;
+        for _ in 0..3 {
+            self.status("a queued command", "QUEUED").await?;
+        }
+        self.count("EXEC").await?;
+        let there = match &*self.line().await? {
+            b":1" => true,
+            b":0" => false,
+            line => return Err(unexpected("EXISTS", line)),
+        };
+        let values = (self.value().await?, self.value().await?);
+        Ok(if there { values } else { (None, None) })
+    }
+
+    async fn value(&mut self) -> Result<Option<Vec<u8>>> {
+        let Some(length) = self.element().await? else { return Ok(None) };
+        let mut value = Vec::with_capacity(usize::try_from(length).map_err(Error::other)?);
+        while self.some(usize::MAX, &mut value).await? {}
+        Ok(Some(value))
     }
 
     /// Asks for `lists` whole, as they all stand at one instant, and gives the length of each.
@@ -260,6 +291,30 @@ mod tests {
             assert!(!link.idle());
             assert_eq!(link.list().await.unwrap(), 0);
             assert!(link.idle());
+        });
+    }
+
+    #[test]
+    fn what_is_kept_beside_an_entry_is_read_while_the_entry_is_there() {
+        run(async {
+            const SAID: &str = "+OK\r\n+QUEUED\r\n+QUEUED\r\n+QUEUED\r\n*3\r\n";
+            let held = |name: &str| Some(name.as_bytes().to_vec());
+            for (rest, read) in [
+                (":1\r\n$1\r\nm\r\n$2\r\nv1\r\n", (held("m"), held("v1"))),
+                (":1\r\n$1\r\nm\r\n$-1\r\n", (held("m"), None)),
+                (":0\r\n$1\r\nm\r\n$2\r\nv1\r\n", (None, None)),
+            ] {
+                let answer = Box::leak(format!("{SAID}{rest}").into_boxed_str());
+                let (mut link, mut theirs) = answered(answer.as_bytes());
+                assert_eq!(link.beside("e", "e:meta", ("e:enc", "f")).await.unwrap(), read);
+                assert!(link.idle());
+                let expected = b"*1\r\n$5\r\nMULTI\r\n*2\r\n$6\r\nEXISTS\r\n$1\r\ne\r\n\
+                    *2\r\n$3\r\nGET\r\n$6\r\ne:meta\r\n\
+                    *3\r\n$4\r\nHGET\r\n$5\r\ne:enc\r\n$1\r\nf\r\n*1\r\n$4\r\nEXEC\r\n";
+                let mut asked = vec![0; expected.len()];
+                theirs.read_exact(&mut asked).await.unwrap();
+                assert_eq!(asked, expected);
+            }
         });
     }
 

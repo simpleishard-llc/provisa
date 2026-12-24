@@ -953,6 +953,9 @@ export interface Relationship {
    * confirms it. */
   relationKind: RelationKind;
   relationKindConfirmed: boolean;
+  /** REQ-1531, REQ-020: it waits for a review: the other domain has not reviewed it, or a column it
+   * joins on changed since it was last saved. */
+  needsReview: boolean;
   // REQ-1586: junction declaration. Present only on a junction-backed edge; viaLabelSource says
   // where the exposed Cypher type name comes from (column | table | fixed).
   // The ERD keys its nodes by registered-table id, so it needs the id as well as the name

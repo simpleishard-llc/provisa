@@ -150,6 +150,7 @@ function makeRel(overrides: Partial<Relationship> = {}): Relationship {
     sameEntity: false,
     relationKind: "identity",
     relationKindConfirmed: false,
+    needsReview: false,
     withdrawn: false,
     // REQ-1586: an FK/PK relationship declares no junction.
     viaTableId: null,
