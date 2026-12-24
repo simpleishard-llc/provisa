@@ -33,7 +33,7 @@ Alias naming follows Hasura convention:
 
 from __future__ import annotations
 
-from provisa.discovery.declared_keys import READERS, ForeignKey, declared_keys
+from provisa.discovery.declared_keys import READERS, ForeignKey, declared_keys, foreign_keys
 from provisa.transpiler.catalog_read import catalog_statement
 
 # complexity-gate: allow-ble=3 reason="best-effort constraint introspection over a pluggable set of RDB drivers whose failure taxonomy is unbounded (unreachable source, missing information_schema/PRAGMA, transient driver error): govdata FK fetch, UNIQUE-constraint introspection (REQ-1093), and per-table FK auto-registration each log and return an empty/zero result so one source's metadata read never fails registration or the introspection of other tables"
@@ -86,6 +86,7 @@ WHERE tc.constraint_type = 'FOREIGN KEY'
 _PG_OUTBOUND = (
     """
 SELECT
+    tc.constraint_name      AS fk_name,
     kcu.column_name          AS fk_column,
     pk.table_name           AS ref_table,
     pk.column_name          AS ref_column
@@ -174,7 +175,7 @@ async def _pg_fks(
         catalog_statement(_PG_OUTBOUND, "postgres", driver.bind_style, (schema_name, table_name))
     )
     for row in out_rows.rows:
-        fk_col, ref_tbl, ref_col = row
+        _name, fk_col, ref_tbl, ref_col = row
         key = (table_name, fk_col, ref_tbl, ref_col)
         if key not in seen:
             seen.add(key)
@@ -213,13 +214,13 @@ async def introspect_fk_constraints(  # REQ-018, REQ-413
     source_id: str,
     schema_name: str,
     table_name: str,
-) -> list[dict]:
+) -> tuple[ForeignKey, ...]:
     """Outbound FK constraints declared directly on one table, read straight from the source's
     own information_schema/PRAGMA over its live driver connection — never the federation engine's
     attached view, which is a plain SELECT and carries no constraint metadata.
 
-    Returns [{"column_name", "referenced_table", "referenced_column"}]; empty when the source
-    exposes none or does not support constraint introspection.
+    One key per constraint, its columns together; empty when the source exposes none or does not
+    support constraint introspection.
     """
     from provisa.federation.pgwire_replica import SourceStillStartingError
 
@@ -229,19 +230,16 @@ async def introspect_fk_constraints(  # REQ-018, REQ-413
     except SourceStillStartingError:
         # A source whose bundled server has not begun listening offers no candidates yet; the
         # next discovery reads them.
-        return []
+        return ()
     if pg_driver is None:
-        return []
+        return ()
     try:
         rows = await pg_driver.execute(
             catalog_statement(
                 _PG_OUTBOUND, "postgres", pg_driver.bind_style, (schema_name, table_name)
             )
         )
-        return [
-            {"column_name": r[0], "referenced_table": r[1], "referenced_column": r[2]}
-            for r in rows.rows
-        ]
+        return foreign_keys(rows.rows)
     finally:
         if close is not None:
             await close()
@@ -283,23 +281,25 @@ async def _declared_fks(  # REQ-2170, REQ-2400
     schema_name: str,
     table_name: str,
     config_conn: "Connection",
-    foreign_keys: ForeignKeyReads,
+    reads: ForeignKeyReads,
 ) -> list[dict]:
     """The foreign keys between ``table_name`` and the other registered tables of its source,
     either way round, read by the source kind's own catalog reader (``declared_keys``): the keys
     declared on the table, and those declared on each other registered table that reference it,
     so a key is found whichever of its two tables is registered second. Each table's keys are
-    read once a pass (``foreign_keys``)."""
+    read once a pass (``reads``). A key of several columns is one row per column: registration
+    stores one relationship a column, which the catalog reads back as one key (REQ-1094)."""
     rows = [
         {
             "fk_table": table_name,
-            "fk_column": fk.column,
+            "fk_column": column,
             "ref_table": fk.referenced_table,
-            "ref_column": fk.referenced_column,
+            "ref_column": referenced,
         }
-        for fk in await foreign_keys.of(
+        for fk in await reads.of(
             source_pools, source_type_lower, source_id, schema_name, table_name
         )
+        for column, referenced in fk.pairs
     ]
     others = await config_conn.fetch(
         "SELECT schema_name, table_name FROM registered_tables"
@@ -308,17 +308,18 @@ async def _declared_fks(  # REQ-2170, REQ-2400
         table_name,
     )
     for other in others:
-        for fk in await foreign_keys.of(
+        for fk in await reads.of(
             source_pools, source_type_lower, source_id, other["schema_name"], other["table_name"]
         ):
             if fk.referenced_table == table_name:
-                rows.append(
+                rows.extend(
                     {
                         "fk_table": other["table_name"],
-                        "fk_column": fk.column,
+                        "fk_column": column,
                         "ref_table": table_name,
-                        "ref_column": fk.referenced_column,
+                        "ref_column": referenced,
                     }
+                    for column, referenced in fk.pairs
                 )
     return rows
 
