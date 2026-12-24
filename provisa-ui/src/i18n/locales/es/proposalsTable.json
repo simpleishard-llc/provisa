@@ -11,6 +11,11 @@
     "colNote": "Nota",
     "colNotAgain": "No sugerir nunca",
     "notAgainAria": "No volver a sugerir {{name}} nunca",
+    "check": {
+      "passed": "Superada",
+      "failed": "No superada",
+      "not_checked": "No comprobada"
+    },
     "kind": {
       "foreign_keys": "Restricción",
       "semantics": "Semántica",

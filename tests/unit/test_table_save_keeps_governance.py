@@ -84,16 +84,13 @@ def _stored(monkeypatch):
         def acquire(self):
             return _Conn()
 
-    async def _pool():
-        return _Pool()
-
     async def _stored_table(conn, model):  # noqa: ARG001
         return {"id": 7, "domain_id": "sales"} if model.table_name == "customers" else None
 
     async def _read_table(table_id):  # noqa: ARG001
         return _STORED
 
-    monkeypatch.setattr("provisa.api.admin.schema_helpers._get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool(), raising=False)
     monkeypatch.setattr(_hiding_guard, "stored_table", _stored_table)
     monkeypatch.setattr("provisa.api.mcp.table_edit.read_table", _read_table)
     monkeypatch.setattr(
