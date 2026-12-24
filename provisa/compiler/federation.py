@@ -30,6 +30,7 @@ from graphql import (
     GraphQLSchema,
     GraphQLString as _GraphQLString,
     GraphQLUnionType,
+    get_nullable_type,
     print_ast,
     print_schema,
 )
@@ -70,9 +71,22 @@ def _subgraph_schema(schema: GraphQLSchema) -> GraphQLSchema:
     """``schema`` as a subgraph publishes it: without Provisa's operation directives (@join,
     @route, @cached, ...). A router plans the operations it sends a subgraph itself and passes no
     client's operation directive on, and their names are the supergraph's own: Provisa's @join
-    is the name of the federation join spec, which composition cannot print back."""
+    is the name of the federation join spec, which composition cannot print back.
+
+    Every query root field is nullable: a root field the router's caller cannot see is answered
+    null (REQ-259), and a null at a non-null root field would void the whole answer."""
     kept = [d for d in schema.directives if not set(d.locations) <= _EXECUTABLE]
-    return GraphQLSchema(**{**schema.to_kwargs(), "directives": kept})
+    query = schema.query_type
+    if query is None:
+        raise ValueError("Base schema has no Query type")
+    fields = {
+        name: GraphQLField(**{**f.to_kwargs(), "type_": get_nullable_type(f.type)})
+        for name, f in query.fields.items()
+    }
+    published = GraphQLObjectType(**{**query.to_kwargs(), "fields": fields})
+    kwargs = schema.to_kwargs()
+    types = [t for t in kwargs.get("types") or () if t is not query]
+    return GraphQLSchema(**{**kwargs, "query": published, "types": types, "directives": kept})
 
 
 @dataclass

@@ -10,15 +10,27 @@
 
 """Provisa as an Apollo Federation v2 subgraph (REQ-259), served on /data/graphql.
 
-A supergraph cannot pass its caller's identity, so the subgraph is an endpoint with a declared
-role: the org's ``federation.sdl_role``. The router authenticates as an ordinary client acting as that
-role, and that role's schema -- and no other's -- carries ``_service`` and ``_entities``.
+Two roles are at work, and they are never confused:
+
+* the org's ``federation.sdl_role`` is whose schema the subgraph publishes (``_service``), so a
+  router plans against one stable schema. No request runs as it for being declared here: its
+  schema and names are read, its row filters and masks never.
+* the caller's role governs every request. The router forwards its caller's ``Authorization``
+  header, the request is authenticated as that user as any other is, and what it asks --
+  ``_entities`` or a plain root field -- is read through the same governed path as any other read
+  of that user (``endpoint._handle_query``).
+
+A router asks by the published schema, so a request can name what its caller cannot see. Such a
+request is refused by the caller's own schema; :func:`routed_read` then reads it as the router
+wrote it: what the caller's schema does not hold is taken out, the rest is validated against the
+caller's own schema and run, and each part taken out is answered null (:class:`Hidden`). Only
+selections are taken out. A condition, an order or any other argument naming what the caller
+cannot see is refused, as it is outside the router.
 
 ``_entities`` is not read with a query of its own. Each batch of representations of one type is
 rewritten into an ordinary query of that type's table, filtered to the representations' keys and
-selecting what the router asked of the type; that query runs through the same governed path as any
-other read by the role (``endpoint._handle_query``), so the role's row rules, masks and visibility
-hold. A representation whose row the role cannot see resolves to null.
+selecting what the router asked of the type. A representation whose row, type or key the caller
+cannot see resolves to null.
 """
 
 # Requirements: REQ-259
@@ -35,9 +47,12 @@ from graphql import (
     FieldNode,
     FragmentDefinitionNode,
     FragmentSpreadNode,
+    GraphQLIncludeDirective,
     GraphQLInputObjectType,
     GraphQLObjectType,
     GraphQLSchema,
+    GraphQLSkipDirective,
+    GraphQLSyntaxError,
     InlineFragmentNode,
     IntValueNode,
     ListValueNode,
@@ -50,6 +65,7 @@ from graphql import (
     SelectionSetNode,
     VariableDefinitionNode,
     VariableNode,
+    get_directive_values,
     get_named_type,
     parse_type,
     validate,
@@ -60,7 +76,16 @@ from graphql import (
 
 from provisa.api.errors import ApiError
 from provisa.compiler.federation import build_federation_schema, generate_federation_sdl
+from provisa.compiler.parser import (
+    GraphQLValidationError,
+    coerce_variable_defaults,
+    parse_query,
+)
 from provisa.core.models import FederationConfig
+from provisa.security.rights import ListedOnly, MissingDomainCapability
+
+#: How the caller's own schema refuses a document naming what the caller cannot see.
+UNSEEN = (GraphQLValidationError, MissingDomainCapability, ListedOnly)
 
 ENTITIES = "_entities"
 SERVICE = "_service"
@@ -105,6 +130,26 @@ def entity_types(schema: GraphQLSchema, ctx: Any) -> dict[str, EntityType]:
     return found
 
 
+# (org, role) -> that role's entity types, for the very surface they were read from.
+_reader_types: dict[tuple[str | None, str], tuple[Any, dict[str, EntityType]]] = {}
+
+
+@dataclass(frozen=True)
+class Reader:
+    """Whose rights a request runs under: the caller's own surface and the entity types it holds."""
+
+    surface: Any
+    types: dict[str, EntityType]
+
+
+def reader(surface: Any, org_id: str | None, role_id: str) -> Reader:
+    kept = _reader_types.get((org_id, role_id))
+    if kept is None or kept[0] is not surface:
+        kept = (surface, entity_types(surface.schema, surface.context))
+        _reader_types[(org_id, role_id)] = kept
+    return Reader(surface, kept[1])
+
+
 @dataclass
 class Federated:
     """The declared role's surface, as a subgraph: its schema with ``_service`` and
@@ -140,6 +185,131 @@ def federated(surface: Any, org_id: str | None, role_id: str) -> Federated:
     return made
 
 
+# -- what the caller cannot see of a selection ------------------------------------------------------
+
+
+@dataclass
+class Hidden:
+    """What was taken out of a selection because the caller's schema does not hold it, by response
+    key: ``keys`` here, ``within`` below a field that stays. ``emptied``: nothing of the selection
+    stayed, so it was read as a ``__typename`` nobody asked for."""
+
+    keys: list[str] = field(default_factory=list)
+    within: dict[str, Hidden] = field(default_factory=dict)
+    emptied: bool = False
+
+    def __bool__(self) -> bool:
+        return bool(self.keys or self.within or self.emptied)
+
+    def filled(self, value: Any) -> Any:
+        """``value``, the governed answer of the selection, with a null for each part taken out."""
+        if isinstance(value, list):
+            return [self.filled(v) for v in value]
+        if value is None:
+            return None
+        out = {
+            k: self.within[k].filled(v) if k in self.within else v
+            for k, v in value.items()
+            if not (self.emptied and k == "__typename")
+        }
+        return {**out, **dict.fromkeys(self.keys)}
+
+
+def _key(node: FieldNode) -> str:
+    return node.alias.value if node.alias else node.name.value
+
+
+class _Seen:
+    """Takes out of a router's selections what the caller's schema does not hold. The selections
+    returned are plain fields: fragments are expanded and @skip/@include decided, for the
+    compiler reads fields alone."""
+
+    def __init__(
+        self, surface: Any, fragments: dict[str, FragmentDefinitionNode], variables: dict
+    ) -> None:
+        self._schema = surface.schema
+        self._row_types = {meta.type_name for meta in surface.context.tables.values()}
+        self._fragments = fragments
+        self._variables = variables
+
+    def _included(self, node: SelectionNode) -> bool:
+        skip = get_directive_values(GraphQLSkipDirective, node, self._variables)
+        include = get_directive_values(GraphQLIncludeDirective, node, self._variables)
+        return not (skip and skip["if"]) and (include is None or include["if"])
+
+    def _fields(self, selections: Any, found: dict[str, list[FieldNode]]) -> None:
+        for sel in selections:
+            if not self._included(sel):
+                continue
+            if isinstance(sel, FragmentSpreadNode):
+                self._fields(self._fragments[sel.name.value].selection_set.selections, found)
+            elif isinstance(sel, InlineFragmentNode):
+                self._fields(sel.selection_set.selections, found)
+            else:
+                assert isinstance(sel, FieldNode)
+                found.setdefault(_key(sel), []).append(sel)
+
+    def of(self, selections: Any, own_type: GraphQLObjectType) -> tuple[list[FieldNode], Hidden]:
+        """The fields of ``selections`` the caller's ``own_type`` holds, and what it does not."""
+        asked: dict[str, list[FieldNode]] = {}
+        self._fields(selections, asked)
+        kept: list[FieldNode] = []
+        hidden = Hidden()
+        for key, nodes in asked.items():
+            node = nodes[0]
+            if node.name.value == "__typename":
+                kept.append(_plain(node, None))
+                continue
+            own = own_type.fields.get(node.name.value)
+            if own is None:
+                hidden.keys.append(key)
+                continue
+            if node.selection_set is None:
+                kept.append(_plain(node, None))
+                continue
+            below = get_named_type(own.type)
+            if not isinstance(below, GraphQLObjectType):
+                hidden.keys.append(key)  # a value to the caller, an object to the published schema
+                continue
+            inner, unseen = self.of(
+                [s for n in nodes if n.selection_set for s in n.selection_set.selections], below
+            )
+            if not inner:
+                if below.name not in self._row_types:
+                    hidden.keys.append(key)
+                    continue
+                # Its rows are the caller's to know of, only nothing asked of them is.
+                inner = [_field("__typename")]
+                unseen.emptied = True
+            if unseen:
+                hidden.within[key] = unseen
+            kept.append(_plain(node, SelectionSetNode(selections=tuple(inner))))
+        return kept, hidden
+
+
+def _plain(node: FieldNode, selection_set: SelectionSetNode | None) -> FieldNode:
+    """``node`` with ``selection_set``, its @skip/@include decided and dropped."""
+    return FieldNode(
+        alias=node.alias,
+        name=node.name,
+        arguments=node.arguments,
+        directives=tuple(
+            d for d in node.directives or () if d.name.value not in ("skip", "include")
+        ),
+        selection_set=selection_set,
+    )
+
+
+def _refuse_redirected(body: dict) -> None:
+    if "redirect" in body or "redirects" in body:
+        raise ApiError(
+            413,
+            "data.entities_redirected",
+            "The entities asked for are more than an inline answer holds; the router is to "
+            "ask for fewer at a time",
+        )
+
+
 # -- a request's federation field ------------------------------------------------------------------
 
 
@@ -163,6 +333,7 @@ class ServiceRead:
 class _Group:
     alias: str
     type: EntityType
+    hidden: Hidden = field(default_factory=Hidden)
     positions: list[int] = field(default_factory=list)
     keys: list[tuple[str, ...]] = field(default_factory=list)
 
@@ -173,21 +344,15 @@ class EntitiesRead:
     ``variables``), and how each answer goes back to its representation."""
 
     alias: str
-    document: DocumentNode
+    document: DocumentNode | None  # None when the caller sees none of the entities' types
     variables: dict[str, Any]
     groups: list[_Group]
     count: int
 
     def answer(self, body: dict) -> dict:
         """The ``_entities`` answer from the governed read's ``body``: each representation's row
-        with its ``__typename``, in the order given; null where the role sees no row for it."""
-        if "redirect" in body or "redirects" in body:
-            raise ApiError(
-                413,
-                "data.entities_redirected",
-                "The entities asked for are more than an inline answer holds; the router is to "
-                "ask for fewer at a time",
-            )
+        with its ``__typename``, in the order given; null where the caller sees no row for it."""
+        _refuse_redirected(body)
         data = body["data"]
         results: list[dict | None] = [None] * self.count
         for group in self.groups:
@@ -198,15 +363,119 @@ class EntitiesRead:
             for position, key in zip(group.positions, group.keys):
                 row = by_key.get(key)
                 if row is not None:
-                    results[position] = {"__typename": group.type.type_name, **row}
+                    results[position] = {
+                        "__typename": group.type.type_name,
+                        **group.hidden.filled(row),
+                    }
         return {"data": {self.alias: results}}
 
 
+@dataclass
+class FieldsRead:
+    """Root fields a router asked for, some naming what the caller cannot see: ``document`` is
+    what the caller can read of them, ``hidden`` what is answered null."""
+
+    document: DocumentNode | None  # None when the caller can read none of it
+    variables: dict[str, Any]
+    hidden: Hidden
+
+    def answer(self, body: dict) -> dict:
+        _refuse_redirected(body)
+        return {**body, "data": self.hidden.filled(body["data"])}
+
+
+def routed_read(
+    state: Any, surface: Any, role_id: str, query: str, variables: dict | None
+) -> tuple[DocumentNode, EntitiesRead | FieldsRead] | None:
+    """A request the caller's own schema refused, read by the schema the subgraph publishes: the
+    document, and the governed read it comes to under the caller's ``surface``. None when it is no
+    router's read, so the caller's own refusal stands: no subgraph is served, the published schema
+    refuses it too, it is not one query, it asks for ``_service`` (its SDL names what the declared
+    role sees, so only that role is given it), or what is left of it is not valid for the caller."""
+    from provisa.api.role_surface import role_surface
+
+    declared = subgraph(state)
+    if not declared.enabled:
+        return None
+    assert declared.sdl_role is not None  # FederationConfig: enabled names its role
+    published = role_surface(state, declared.sdl_role)
+    if published is None:
+        return None  # the declared role is no longer one of the org's: nothing is published
+    org_id = state.active_org_id
+    fed = federated(published, org_id, declared.sdl_role)
+    try:
+        document = parse_query(fed.schema, query, ctx=published.context)
+    except (*UNSEEN, GraphQLSyntaxError):
+        return None
+    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
+    if len(operations) != 1 or operations[0].operation != OperationType.QUERY:
+        return None
+    given = coerce_variable_defaults(document, variables)
+    own = reader(surface, org_id, role_id)
+    read = federation_read(document, given, fed, own)
+    if isinstance(read, ServiceRead):
+        return None
+    if read is None:
+        read = _fields_read(document, operations[0], given, own)
+    return None if read is None else (document, read)
+
+
+def _fields_read(
+    document: DocumentNode, operation: OperationDefinitionNode, variables: dict, own: Reader
+) -> FieldsRead | None:
+    schema = own.surface.schema
+    kept, hidden = _Seen(own.surface, _fragments(document), variables).of(
+        operation.selection_set.selections, schema.query_type
+    )
+    if any(node.name.value.startswith("__") for node in kept):
+        return None  # introspection beside data: no router asks it
+    if not kept:
+        return FieldsRead(None, {}, hidden)
+    body = SelectionSetNode(selections=tuple(kept))
+    rewritten, values = _operation(operation, body, variables, [], {})
+    if validate(schema, rewritten):
+        return None
+    return FieldsRead(rewritten, values, hidden)
+
+
+def _fragments(document: DocumentNode) -> dict[str, FragmentDefinitionNode]:
+    return {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
+
+
+def _operation(
+    operation: OperationDefinitionNode,
+    body: SelectionSetNode,
+    variables: dict,
+    definitions: list[VariableDefinitionNode],
+    values: dict[str, Any],
+) -> tuple[DocumentNode, dict[str, Any]]:
+    """One query of ``body``, with ``definitions`` and ``values`` and those of ``operation``'s own
+    variables that ``body`` still uses."""
+    used = _variables_used([body]) - set(values)
+    own = [d for d in operation.variable_definitions if d.variable.name.value in used]
+    given = {n: variables[n] for n in (d.variable.name.value for d in own) if n in variables}
+    return (
+        DocumentNode(
+            definitions=(
+                OperationDefinitionNode(
+                    operation=OperationType.QUERY,
+                    name=None,
+                    variable_definitions=tuple(own + definitions),
+                    directives=(),
+                    selection_set=body,
+                ),
+            )
+        ),
+        {**given, **values},
+    )
+
+
 def federation_read(
-    document: DocumentNode, variables: dict | None, fed: Federated
+    document: DocumentNode, variables: dict | None, fed: Federated, own: Reader
 ) -> ServiceRead | EntitiesRead | None:
     """What a request asks of the subgraph: ``_service``, ``_entities``, or neither (None). A
-    federation field is asked alone, as a router asks it."""
+    federation field is asked alone, as a router asks it. ``fed`` is what the subgraph publishes,
+    ``own`` the caller, whose rights the read runs under."""
     operation = next(d for d in document.definitions if isinstance(d, OperationDefinitionNode))
     roots = operation.selection_set.selections
     names = [s.name.value for s in roots if isinstance(s, FieldNode)]
@@ -223,7 +492,7 @@ def federation_read(
     alias = root.alias.value if root.alias else root.name.value
     if root.name.value == SERVICE:
         return ServiceRead(alias, root.selection_set)
-    return _entities_read(document, operation, root, alias, variables or {}, fed)
+    return _entities_read(document, operation, root, alias, variables or {}, fed, own)
 
 
 def _entities_read(
@@ -233,10 +502,9 @@ def _entities_read(
     alias: str,
     variables: dict,
     fed: Federated,
+    own: Reader,
 ) -> EntitiesRead:
-    fragments = {
-        d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)
-    }
+    fragments = _fragments(document)
     (argument,) = [a for a in root.arguments if a.name.value == "representations"]
     from provisa.compiler.sql_where import _as_list
 
@@ -273,6 +541,9 @@ def _entities_read(
                 f"Representation {position} of {type_name} has no {', '.join(missing)}",
                 position=str(position),
             )
+        entity = own.types.get(entity.type_name)
+        if entity is None:
+            continue  # the caller sees no such table, or not its key: no row to give it
         group = groups.setdefault(entity.type_name, _Group(f"e{len(groups)}", entity))
         group.positions.append(position)
         group.keys.append(tuple(str(rep[k]) for k in entity.keys))
@@ -280,16 +551,21 @@ def _entities_read(
     fields: list[FieldNode] = []
     values: dict[str, Any] = {}
     definitions: list[VariableDefinitionNode] = []
+    schema = own.surface.schema
+    seen = _Seen(own.surface, fragments, variables)
     for group in groups.values():
         entity = group.type
-        root_field = fed.surface.schema.query_type.fields[entity.root_field]
+        root_field = schema.query_type.fields[entity.root_field]
         where_type = get_named_type(root_field.args["where"].type)
         assert isinstance(where_type, GraphQLInputObjectType)
         reps = [representations[p] for p in group.positions]
         where = _key_filter(group.alias, entity, reps, where_type, values, definitions)
         distinct = len(set(group.keys))
-        selections = [s for s in asked.get(entity.type_name, []) if not _is_typename(s)]
-        selected = {s.name.value for s in selections if isinstance(s, FieldNode) and not s.alias}
+        kept, group.hidden = seen.of(
+            asked.get(entity.type_name, []), schema.type_map[entity.type_name]
+        )
+        selections = [s for s in kept if s.name.value != "__typename"]
+        selected = {s.name.value for s in selections if not s.alias}
         selections += [_field(k) for k in entity.keys if k not in selected]
         fields.append(
             FieldNode(
@@ -306,31 +582,11 @@ def _entities_read(
             )
         )
 
+    if not fields:
+        return EntitiesRead(alias, None, {}, [], len(representations))
     body = SelectionSetNode(selections=tuple(fields))
-    used_fragments = _fragments_used(body, fragments)
-    used_variables = _variables_used([body, *used_fragments])
-    kept = [
-        d
-        for d in operation.variable_definitions
-        if d.variable.name.value in used_variables and d.variable.name.value != "representations"
-    ]
-    for d in kept:
-        name = d.variable.name.value
-        if name in variables:
-            values[name] = variables[name]
-    rewritten = DocumentNode(
-        definitions=(
-            OperationDefinitionNode(
-                operation=OperationType.QUERY,
-                name=None,
-                variable_definitions=tuple(kept + definitions),
-                directives=(),
-                selection_set=body,
-            ),
-            *used_fragments,
-        )
-    )
-    errors = validate(fed.surface.schema, rewritten)
+    rewritten, values = _operation(operation, body, variables, definitions, values)
+    errors = validate(schema, rewritten)
     if errors:
         raise ApiError(
             400,
@@ -396,36 +652,6 @@ def _field(name: str) -> FieldNode:
     )
 
 
-def _is_typename(selection: SelectionNode) -> bool:
-    return isinstance(selection, FieldNode) and selection.name.value == "__typename"
-
-
-def _fragments_used(
-    node: Any, fragments: dict[str, FragmentDefinitionNode]
-) -> list[FragmentDefinitionNode]:
-    """The fragment definitions ``node`` spreads, and those they spread, in a stable order."""
-    found: dict[str, FragmentDefinitionNode] = {}
-    pending = [node]
-    while pending:
-        current = pending.pop()
-        for name in _spread_names(current):
-            if name not in found:
-                found[name] = fragments[name]
-                pending.append(fragments[name])
-    return list(found.values())
-
-
-def _spread_names(node: Any) -> list[str]:
-    names: list[str] = []
-
-    class _Spreads(Visitor):
-        def enter_fragment_spread(self, spread: FragmentSpreadNode, *_args: Any) -> None:
-            names.append(spread.name.value)
-
-    visit(node, _Spreads())
-    return names
-
-
 def _variables_used(nodes: list[Any]) -> set[str]:
     names: set[str] = set()
 
@@ -442,9 +668,15 @@ __all__ = [
     "EntitiesRead",
     "EntityType",
     "Federated",
+    "FieldsRead",
+    "Hidden",
+    "Reader",
     "ServiceRead",
+    "UNSEEN",
     "entity_types",
     "federated",
     "federation_read",
+    "reader",
+    "routed_read",
     "subgraph",
 ]
