@@ -71,6 +71,10 @@ describe("persisted Apollo cache (IndexedDB)", () => {
 
   it("a changed server model drops the snapshot, so a reload reads the server (#98)", async () => {
     const { CACHE_VERSION, client } = await loadClientModule();
+    // REQ-2252: what each role is served is read again too, for the tables' query links.
+    const { onServedSchemasChanged } = await import("../api/metaGraph");
+    const rebuilt = vi.fn();
+    const unsubscribe = onServedSchemasChanged(rebuilt);
     await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
     // The version this browser last saw; the save's response carries the next one.
     localStorage.setItem("admin-schema-version", "1");
@@ -93,7 +97,9 @@ describe("persisted Apollo cache (IndexedDB)", () => {
       // would initialize from the values the save just replaced.
       await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
       expect(localStorage.getItem("admin-schema-version")).toBe("2");
+      expect(rebuilt).toHaveBeenCalledTimes(1);
     } finally {
+      unsubscribe();
       vi.unstubAllGlobals();
     }
   });
