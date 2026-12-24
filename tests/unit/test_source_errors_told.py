@@ -19,6 +19,7 @@ import types
 
 import duckdb
 import psycopg
+import pyarrow as pa
 import pytest
 import sqlglot
 
@@ -396,5 +397,57 @@ async def test_an_engines_error_is_told_on_every_terminal(monkeypatch, otel_span
             engine.execute_engine_arrow(statement, authorization=auth)
         else:
             engine.describe_engine_sync(statement)
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    assert "hidden" not in "".join(span.to_json() for span in otel_spans.get_finished_spans())
+
+
+_TRINO_SAID = "Cannot cast 'hidden' to INT"
+
+
+class _Cursor:
+    """A Flight cursor whose statement fails as it runs, or as its rows are read."""
+
+    def __init__(self, as_read: bool) -> None:
+        self.as_read = as_read
+
+    def adbc_cancel(self) -> None: ...
+
+    def close(self) -> None: ...
+
+    def execute(self, sql: str) -> None:
+        if not self.as_read:
+            self.fail()
+
+    def fail(self) -> None:
+        raise FederationError("USER_ERROR", "INVALID_CAST_ARGUMENT", _TRINO_SAID, "20261224_1")
+
+    def fetch_arrow_table(self) -> None:
+        self.fail()
+
+    def fetch_record_batch(self) -> pa.RecordBatchReader:
+        def _batches():
+            yield pa.record_batch({"n": [1]})
+            self.fail()
+
+        return pa.RecordBatchReader.from_batches(pa.schema({"n": pa.int64()}), _batches())
+
+
+@pytest.mark.parametrize("as_read", [False, True])
+@pytest.mark.parametrize("terminal", ["table", "sync", "arrow", "stream"])
+def test_trinos_error_is_told_on_every_transport(monkeypatch, otel_spans, terminal, as_read):
+    from provisa.executor import trino_flight
+
+    monkeypatch.setattr(trino_flight, "_open_cursor", lambda conn, ctx, sql: _Cursor(as_read))
+    statement = BoundStatement("SELECT a FROM t", (), None)
+    otel_spans.clear()
+    with pytest.raises(Exception) as raised:
+        if terminal == "table":
+            trino_flight.execute_trino_flight(None, statement)
+        elif terminal == "sync":
+            _read(trino_flight.execute_trino_flight_sync(None, statement))
+        elif terminal == "arrow":
+            trino_flight.execute_trino_flight_arrow(None, statement)
+        else:
+            list(trino_flight.execute_trino_flight_stream(None, statement)[1])
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
     assert "hidden" not in "".join(span.to_json() for span in otel_spans.get_finished_spans())
