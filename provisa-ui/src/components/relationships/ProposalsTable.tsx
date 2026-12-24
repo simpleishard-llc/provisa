@@ -233,7 +233,6 @@ export function ProposalsTable({
       // REQ-413 (amended 2026-11-28): why a row at the threshold is not ticked.
       p.likely_coincidence ? t("proposalsTable.likelyCoincidence") : "",
       !p.likely_coincidence && keyMatchOnly(p) ? t("proposalsTable.keyMatchOnly") : "",
-      p.acceptable && p.check === "failed" ? t("proposalsTable.checkFailed") : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -254,9 +253,11 @@ export function ProposalsTable({
       t("proposalsTable.measure.junction.reach", { source, target, table: via }),
     ];
   };
-  // REQ-413 (amended 2026-12-23): a row not checked against the data says so first, then why.
-  const unchecked = (p: RunProposal) => {
-    if (!p.acceptable || p.check !== "not_checked") return [];
+  // REQ-413 (amended 2026-12-23): why a row's check leaves it unticked comes first, since the cell
+  // shows three lines: it failed, or it was not checked, and why.
+  const checkLines = (p: RunProposal) => {
+    if (!p.acceptable || p.check === "passed") return [];
+    if (p.check === "failed") return [t("proposalsTable.measure.failed")];
     const lines = [t("proposalsTable.measure.notChecked")];
     if (p.via) lines.push(t("proposalsTable.measure.junction.notChecked"));
     else if (p.measure === null && !p.needs_columns && p.reason !== "out_of_scope") {
@@ -266,9 +267,9 @@ export function ProposalsTable({
   };
   const measured = (p: RunProposal) =>
     (p.via
-      ? [...unchecked(p), ...junctionLines(p)]
+      ? [...checkLines(p), ...junctionLines(p)]
       : [
-          ...unchecked(p),
+          ...checkLines(p),
           ...(p.measure ? measureLines(p.measure, t) : []),
           p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
         ]

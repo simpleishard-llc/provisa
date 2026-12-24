@@ -65,10 +65,11 @@
         "reach": "Jede Zeile von {{source}} erreicht über {{table}} viele Zeilen von {{target}}.",
         "notChecked": "Einer der beiden Teile wurde nicht gemessen. Ein bereits registrierter Teil wird nicht erneut gemessen."
       },
-      "notChecked": "Nicht an den Daten geprüft, daher anfangs nicht markiert.",
-      "unreadable": "Lesen nicht möglich: {{reason}}",
+      "notChecked": "Nicht an den Daten geprüft.",
+      "unreadable": "Lesen nicht möglich ({{reason}}).",
       "stopped": "Der Lauf wurde vor der Messung gestoppt.",
-      "underMeasured": "Die Bewertung liegt unter dem Wert, ab dem dieser Lauf misst."
+      "underMeasured": "Die Bewertung liegt unter dem Wert, ab dem dieser Lauf misst.",
+      "failed": "Prüfung an den Daten nicht bestanden."
     },
     "dimensionMade": "Beim Akzeptieren entsteht die gemeinsame Dimension {{name}}, mit der beide Spalten verknüpft werden.",
     "dimensionJoined": "Beim Akzeptieren werden beide Spalten mit der gemeinsamen Dimension {{name}} verknüpft.",
@@ -79,7 +80,6 @@
     "hiddenByFilter_one": "{{count}} Zeile wird vom Filter ausgeblendet.",
     "hiddenByFilter_other": "{{count}} Zeilen werden vom Filter ausgeblendet.",
     "edit": "Bearbeiten",
-    "needsColumns": "Die Quelle nennt keine Spalten: Wählen Sie sie unter Bearbeiten, um sie zu akzeptieren.",
-    "checkFailed": "Die Werte haben die Prüfung an den Daten nicht bestanden, daher ist die Zeile anfangs nicht markiert."
+    "needsColumns": "Die Quelle nennt keine Spalten: Wählen Sie sie unter Bearbeiten, um sie zu akzeptieren."
   }
 }

@@ -66,10 +66,11 @@
         "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}.",
         "notChecked": "Uno de sus dos tramos no se midió. Un tramo ya registrado no se vuelve a medir."
       },
-      "notChecked": "No comprobada con los datos, así que no empieza marcada.",
-      "unreadable": "No se pudo leer: {{reason}}",
+      "notChecked": "No comprobada con los datos.",
+      "unreadable": "No se pudo leer ({{reason}}).",
       "stopped": "La ejecución se detuvo antes de medirla.",
-      "underMeasured": "Su puntuación está por debajo del valor desde el que mide esta ejecución."
+      "underMeasured": "Su puntuación está por debajo del valor desde el que mide esta ejecución.",
+      "failed": "No superó la comprobación con los datos."
     },
     "dimensionMade": "Al aceptarla se crea la dimensión compartida {{name}}, a la que se unen ambas columnas.",
     "dimensionJoined": "Al aceptarla, ambas columnas se unen a la dimensión compartida {{name}}.",
@@ -81,7 +82,6 @@
     "hiddenByFilter_many": "El filtro oculta {{count}} de filas.",
     "hiddenByFilter_other": "El filtro oculta {{count}} filas.",
     "edit": "Editar",
-    "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla.",
-    "checkFailed": "Sus valores no superaron la comprobación con los datos, así que no empieza marcada."
+    "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla."
   }
 }

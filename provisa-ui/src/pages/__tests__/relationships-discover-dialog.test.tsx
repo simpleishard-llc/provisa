@@ -965,7 +965,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
       "Neither column is a key.",
     );
     expect(screen.getByTestId("proposal-measure-603")).toHaveTextContent(
-      "Not checked against the data, so it does not start ticked. " +
+      "Not checked against the data. " +
         "The source was not read: its table requires a parameter. " +
         "The target is a key. Scored by the model: no values were compared.",
     );

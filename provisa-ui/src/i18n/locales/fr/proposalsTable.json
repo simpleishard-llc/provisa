@@ -66,10 +66,11 @@
         "reach": "Chaque ligne de {{source}} atteint de nombreuses lignes de {{target}} via {{table}}.",
         "notChecked": "L’un de ses deux segments n’a pas été mesuré. Un segment déjà enregistré n’est pas mesuré à nouveau."
       },
-      "notChecked": "Non vérifiée sur les données, donc pas cochée au départ.",
-      "unreadable": "Lecture impossible : {{reason}}",
+      "notChecked": "Non vérifiée sur les données.",
+      "unreadable": "Lecture impossible ({{reason}}).",
       "stopped": "L’exécution a été arrêtée avant la mesure.",
-      "underMeasured": "Son score est inférieur à la valeur à partir de laquelle cette exécution mesure."
+      "underMeasured": "Son score est inférieur à la valeur à partir de laquelle cette exécution mesure.",
+      "failed": "Échec de la vérification sur les données."
     },
     "dimensionMade": "L'accepter crée la dimension partagée {{name}}, à laquelle les deux colonnes sont jointes.",
     "dimensionJoined": "L'accepter joint les deux colonnes à la dimension partagée {{name}}.",
@@ -81,7 +82,6 @@
     "hiddenByFilter_many": "{{count}} de lignes sont masquées par le filtre.",
     "hiddenByFilter_other": "{{count}} lignes sont masquées par le filtre.",
     "edit": "Modifier",
-    "needsColumns": "Sa source ne nomme aucune colonne : choisissez-les dans Modifier pour l'accepter.",
-    "checkFailed": "Ses valeurs ont échoué à la vérification sur les données, elle n’est donc pas cochée au départ."
+    "needsColumns": "Sa source ne nomme aucune colonne : choisissez-les dans Modifier pour l'accepter."
   }
 }

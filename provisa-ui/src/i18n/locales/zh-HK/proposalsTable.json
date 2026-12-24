@@ -65,10 +65,11 @@
         "reach": "{{source}} 的每一行經由 {{table}} 關聯到 {{target}} 的多行。",
         "notChecked": "其兩段中有一段未有測量。已登記的一段不會再次測量。"
       },
-      "notChecked": "未經數據檢查，因此預設不勾選。",
-      "unreadable": "無法讀取：{{reason}}",
+      "notChecked": "未經數據檢查。",
+      "unreadable": "無法讀取（{{reason}}）。",
       "stopped": "執行在測量之前已停止。",
-      "underMeasured": "其評分低於這次執行的測量起點。"
+      "underMeasured": "其評分低於這次執行的測量起點。",
+      "failed": "未通過數據檢查。"
     },
     "dimensionMade": "接受後會建立共用維度 {{name}}，兩欄都與其關聯。",
     "dimensionJoined": "接受後，兩欄都會關聯到共用維度 {{name}}。",
@@ -79,7 +80,6 @@
     "hiddenByFilter_one": "篩選器隱藏了 {{count}} 行。",
     "hiddenByFilter_other": "篩選器隱藏了 {{count}} 行。",
     "edit": "編輯",
-    "needsColumns": "其來源未指明欄：請在「編輯」中選擇欄後再接受。",
-    "checkFailed": "其值未通過數據檢查，因此預設不勾選。"
+    "needsColumns": "其來源未指明欄：請在「編輯」中選擇欄後再接受。"
   }
 }

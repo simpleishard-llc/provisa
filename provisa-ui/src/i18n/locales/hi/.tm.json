@@ -12974,10 +12974,10 @@
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
   "hi/yourData.json::yourData.title": "Your data",
-  "hi/proposalsTable.json::proposalsTable.checkFailed": "Its values failed their check against the data, so it does not start ticked.",
-  "hi/proposalsTable.json::proposalsTable.measure.notChecked": "Not checked against the data, so it does not start ticked.",
-  "hi/proposalsTable.json::proposalsTable.measure.unreadable": "It could not be read: {{reason}}",
+  "hi/proposalsTable.json::proposalsTable.measure.notChecked": "Not checked against the data.",
+  "hi/proposalsTable.json::proposalsTable.measure.unreadable": "It could not be read ({{reason}}).",
   "hi/proposalsTable.json::proposalsTable.measure.stopped": "The run was stopped before it was measured.",
   "hi/proposalsTable.json::proposalsTable.measure.underMeasured": "Its score is under what this run measures from.",
-  "hi/proposalsTable.json::proposalsTable.measure.junction.notChecked": "One of its two legs was not measured. A leg already registered is not measured again."
+  "hi/proposalsTable.json::proposalsTable.measure.junction.notChecked": "One of its two legs was not measured. A leg already registered is not measured again.",
+  "hi/proposalsTable.json::proposalsTable.measure.failed": "Failed its check against the data."
 }

@@ -55,8 +55,8 @@ vi.mock("../../api/actions", () => ({
 
 beforeEach(resetDiscoveryMocks);
 
-const NOT_CHECKED = "Not checked against the data, so it does not start ticked.";
-const FAILED = "Its values failed their check against the data, so it does not start ticked.";
+const NOT_CHECKED = "Not checked against the data.";
+const FAILED = "Failed its check against the data.";
 
 const read = (values: number, distinct: boolean): MeasuredSide => ({
   values,
@@ -189,7 +189,7 @@ describe("what starts selected has been checked against the data", () => {
 
   it.each([
     [804, "The source was not read: its table requires a parameter."],
-    [805, "It could not be read: connection refused"],
+    [805, "It could not be read (connection refused)."],
     [806, "The run was stopped before it was measured."],
     [807, "The source holds no values."],
     [808, "One of its two legs was not measured."],
