@@ -162,8 +162,9 @@ jobs:
             if ($line -match '^\s*(url|sha256)\s*=\s*(\S+)\s*$') { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_OUTPUT }
           }
 
-      - name: Cache WSL rootfs
-        uses: actions/cache@v4
+      - name: WSL rootfs
+        id: rootfs-cache
+        uses: actions/cache/restore@v4
         with:
           path: packaging/windows/rootfs-cache
           key: wsl-rootfs-${{ steps.rootfs.outputs.url }}-${{ steps.rootfs.outputs.sha256 }}
@@ -176,6 +177,13 @@ jobs:
           WINDOWS_CERT_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
           WINDOWS_CERT_TIMESTAMP_URL: ${{ secrets.WINDOWS_CERT_TIMESTAMP_URL }}
         run: packaging/windows/build-container.ps1
+
+      - name: Save the WSL rootfs
+        if: github.ref_type != 'tag' && steps.rootfs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: packaging/windows/rootfs-cache
+          key: wsl-rootfs-${{ steps.rootfs.outputs.url }}-${{ steps.rootfs.outputs.sha256 }}
 
       - name: Rename installer
         shell: pwsh
