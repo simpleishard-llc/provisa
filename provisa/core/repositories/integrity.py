@@ -101,9 +101,8 @@ class Reference:
     """One column that refers to objects of kind ``to``.
 
     ``by`` is which attribute of the referred object the column holds (``"key"``, ``"name"``, or
-    for a table ``"view_mv_id"``, ``"schema_table"`` or ``"names"``, every name a metric may give
-    it). A DEPENDENT reference names the object the referring row is,
-    or belongs to: its kind ``of`` and the column ``owner`` holding that object's key. A PART
+    for a table ``"view_mv_id"`` or ``"schema_table"``). A DEPENDENT reference names the object the
+    referring row is, or belongs to: its kind ``of`` and the column ``owner`` holding that object's key. A PART
     reference names them only when the part is itself an object with parts of its own, which
     then go too. ``ends`` groups the columns of one row that are the ends of a link; a row all
     of whose ends are the same object is that object's reference to itself, and goes with it.
@@ -303,7 +302,7 @@ REFERENCES: tuple[Reference, ...] = (
         match=Match.MENTIONS,
         by="name",
     ),
-    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="names"),
+    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
@@ -586,6 +585,14 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     return attributes
 
 
+def _sought(reference: Reference, attributes: Mapping[str, Any]) -> Any:
+    """What ``reference``'s column holds when it refers to the object of ``attributes``: with
+    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438)."""
+    if reference.match is Match.MENTIONS_ANY:
+        return attributes["names"]
+    return attributes[reference.by]
+
+
 async def _referring_rows(
     conn: "Connection", reference: Reference, wanted: Any
 ) -> list[Mapping[str, Any]]:
@@ -788,7 +795,7 @@ async def _blocking(
         if reference.to != ref.kind or reference.standing is not Standing.DEPENDENT:
             continue
         assert reference.of is not None and reference.owner is not None
-        for row in await _referring_rows(conn, reference, attributes[reference.by]):
+        for row in await _referring_rows(conn, reference, _sought(reference, attributes)):
             if _is_its_own(reference, row, ref):
                 continue
             referrer = ObjectRef(reference.of, row[reference.owner])
