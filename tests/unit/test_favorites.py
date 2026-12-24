@@ -30,6 +30,11 @@ from provisa.api.admin import favorites_router
 from provisa.api.errors import ApiError
 from provisa.core.repositories import favorite as favorite_repo
 from provisa.core.schema_org import domains, favorites, metrics, registered_tables, sources
+from tests.unit.test_auth_middleware_multitenancy import (  # noqa: F401 (an autouse fixture)
+    _no_owner_rewrite,
+    _Pool,
+    _Provider,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -429,3 +434,147 @@ async def test_the_dev_identity_is_the_favorites_alone(api):
     assert made.status_code == 200, made.text
     assert (await api.client.get("/whoami")).json() == {"user": "anonymous"}
     assert api.seen == ["anonymous", "anonymous"]
+
+
+# --- behind the auth middleware: two people of one role, two organizations, a public visitor --------
+
+_QUERY = {"kind": "query", "label": "Orders", "language": "sql", "text": _SQL}
+_ANALYST = {
+    "id": "analyst",
+    "description": "Test role.",
+    "capabilities": ["query_development"],
+}
+
+
+@pytest.fixture
+async def deployment(control_plane, monkeypatch):
+    """Two organizations, each its own store, behind the real auth middleware and the real routing
+    of ``state.model_db``. Every signed-in person is a member of both and holds one role, analyst."""
+    from provisa.api.app import AppState
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.auth.middleware import AuthMiddleware
+    from provisa.core.db import init_schema
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from tests.pg_control_plane import SCHEMA_SQL
+
+    monkeypatch.setenv("VITE_ORG_BASE_DOMAIN", "provisa.org")
+    stores = {"default": control_plane.org(), "birch": control_plane.org("birch")}
+    await init_schema(stores["birch"], SCHEMA_SQL, org_id="birch")
+
+    state = AppState()
+    state.org_id = "default"
+    state.multitenancy = True
+    state.auth_config = {"provider": "basic"}
+    state.admin_db = control_plane.platform
+    for org_id, store in stores.items():
+        runtime = state.org_registry.get(org_id)
+        if runtime is None:
+            runtime = OrgRuntime(org_id=org_id)
+            state.org_registry._runtimes[org_id] = runtime
+        runtime.model_db = store
+        runtime.roles = {"analyst": _ANALYST}
+        runtime.settings_overrides = {"derived_roles": []}
+    monkeypatch.setattr("provisa.api.app.state", state)
+    monkeypatch.setattr(favorites_router, "_reader", lambda _request: _Reads().reader())
+
+    app = FastAPI()
+    app.include_router(favorites_router.router)
+
+    @app.exception_handler(ApiError)
+    async def _coded(_request, exc):  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse({"code": exc.code}, status_code=exc.status_code)
+
+    @app.middleware("http")
+    async def _route(request, call_next):  # pyright: ignore[reportUnusedFunction]
+        # What the server's org routing does with the org the auth middleware settled.
+        token = set_current_org(request.state.active_org_id)
+        try:
+            return await call_next(request)
+        finally:
+            reset_current_org(token)
+
+    app.add_middleware(
+        AuthMiddleware,
+        provider=_Provider(),
+        assignments_source="provisa",
+        db_pool=_Pool(
+            rows_by_table={"user_role_assignments": [{"role_id": "analyst", "domain_id": "*"}]}
+        ),
+        admin_pool=_Pool(
+            rows_by_table={
+                "orgs": [{"id": o} for o in stores],
+                "user_org_memberships": [{"org_id": o} for o in stores],
+            }
+        ),
+        multitenancy=True,
+        default_org_id="default",
+    )
+
+    async def ask(method: str, path: str, *, user: str | None, org: str, **kwargs: Any):
+        headers = {} if user is None else {"Authorization": f"Bearer tok:{user}"}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=f"http://{org}.provisa.org"
+        ) as client:
+            return await client.request(
+                method, f"/admin/favorites{path}", headers=headers, **kwargs
+            )
+
+    async def kept(org: str) -> list[tuple[int, str, str]]:
+        async with stores[org].acquire() as conn:
+            rows = await conn.execute_core(
+                select(favorites.c.id, favorites.c.user_id, favorites.c.label)
+            )
+            return [tuple(r) for r in rows.fetchall()]
+
+    return SimpleNamespace(ask=ask, kept=kept)
+
+
+async def test_two_people_of_one_role_do_not_reach_each_others_favorites(deployment):
+    made = await deployment.ask("POST", "", user="ada", org="birch", json=_QUERY)
+    assert made.status_code == 200, made.text
+    favorite = made.json()["id"]
+
+    listed = await deployment.ask("GET", "", user="bob", org="birch")
+    assert (listed.status_code, listed.json()) == (200, {"favorites": []})
+    for response in (
+        await deployment.ask("PATCH", f"/{favorite}", user="bob", org="birch", json={"label": "x"}),
+        await deployment.ask("DELETE", f"/{favorite}", user="bob", org="birch"),
+    ):
+        assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")
+    assert await deployment.kept("birch") == [(favorite, "ada", "Orders")]
+
+
+async def test_a_favorite_is_not_reached_from_another_organization(deployment):
+    """The same person, a member of both organizations, reaches in each only what they kept there."""
+    made = await deployment.ask("POST", "", user="ada", org="birch", json=_QUERY)
+    assert made.status_code == 200, made.text
+    favorite = made.json()["id"]
+
+    listed = await deployment.ask("GET", "", user="ada", org="default")
+    assert (listed.status_code, listed.json()) == (200, {"favorites": []})
+    for response in (
+        await deployment.ask(
+            "PATCH", f"/{favorite}", user="ada", org="default", json={"label": "x"}
+        ),
+        await deployment.ask("DELETE", f"/{favorite}", user="ada", org="default"),
+    ):
+        assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")
+    assert await deployment.kept("birch") == [(favorite, "ada", "Orders")]
+    assert await deployment.kept("default") == []
+
+
+async def test_a_public_visitor_keeps_no_favorites(deployment):
+    """A request with no credential on an organization's host is its public visitor (REQ-1058), one
+    identity for every visitor and no signed-in person: each act is refused, and nothing is kept."""
+    for method, path, body in (
+        ("GET", "", None),
+        ("POST", "", _QUERY),
+        ("PATCH", "/1", {"label": "x"}),
+        ("DELETE", "/1", None),
+    ):
+        response = await deployment.ask(method, path, user=None, org="birch", json=body)
+        assert (response.status_code, response.json().get("code")) == (
+            401,
+            "favorite.sign_in_required",
+        ), method
+    assert await deployment.kept("birch") == []
