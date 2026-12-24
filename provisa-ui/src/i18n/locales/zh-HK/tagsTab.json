@@ -20,6 +20,7 @@
     "scope_rls_rule": "行規則",
     "scope_role": "角色",
     "scope_metric": "指標",
+    "scope_agent": "代理",
     "scope_document": "文件",
     "scope_section": "文件章節",
     "idLabel": "標籤 ID",

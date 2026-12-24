@@ -20,6 +20,7 @@
     "scope_rls_rule": "Правило строк",
     "scope_role": "Роль",
     "scope_metric": "Метрика",
+    "scope_agent": "Агент",
     "scope_document": "Документ",
     "scope_section": "Раздел документа",
     "idLabel": "ID тега",

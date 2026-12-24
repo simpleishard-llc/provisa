@@ -20,6 +20,7 @@
     "scope_rls_rule": "Regla de fila",
     "scope_role": "Rol",
     "scope_metric": "Métrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Sección del documento",
     "idLabel": "ID de etiqueta",

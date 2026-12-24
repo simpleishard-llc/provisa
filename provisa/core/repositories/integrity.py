@@ -160,6 +160,7 @@ KINDS: dict[str, Kind] = {
     "command": Kind("tracked_functions", "name"),
     "webhook": Kind("tracked_webhooks", "name"),
     "data_product": Kind("data_products", "id"),
+    "agent": Kind("agents", "name"),  # REQ-2465
     "glossary_term": Kind("glossary_terms", "id"),
     "entity": Kind("entities", "name"),  # REQ-2281
     "entity_exclusion": Kind("entity_exclusions", "id"),  # REQ-2281
@@ -211,6 +212,8 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("registered_tables", "domain_id", "domain", "table", "id"),
     _dep("table_columns", "domain_id", "domain", "table", "table_id"),
     _dep("data_products", "domain_id", "domain", "data_product", "id"),
+    _dep("agents", "domain_id", "domain", "agent", "name"),  # REQ-2465
+    _dep("agents", "other_domains", "domain", "agent", "name", match=Match.MEMBER),
     _dep("rls_rules", "domain_id", "domain", "row_filter", "id"),
     _dep("roles", "domain_access", "domain", "role", "id", match=Match.MEMBER),
     _dep("sources", "allowed_domains", "domain", "source", "id", match=Match.MEMBER),
@@ -324,6 +327,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("tracked_functions", "visible_to", "role", "command", "name", match=Match.MEMBER),
     _dep("tracked_webhooks", "visible_to", "role", "webhook", "name", match=Match.MEMBER),
     _dep("data_products", "team_role", "role", "data_product", "id"),
+    _dep("agents", "roles", "role", "agent", "name", match=Match.MEMBER),  # REQ-2465
     # --- to a metric ---------------------------------------------------------------------------
     _dep(
         "registered_tables",
@@ -360,6 +364,10 @@ REFERENCES: tuple[Reference, ...] = (
     _part("glossary_term_refs", "command_name", "webhook"),
     _part("profiler_classifications", "command_name", "command"),
     _part("profiler_classifications", "command_name", "webhook"),
+    # REQ-2465: an agent features it: whoever removes it is told which agents do, and takes it off
+    # them first. A name is one command, whichever registry holds it (REQ-1385).
+    _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
+    _dep("agents", "commands", "webhook", "agent", "name", match=Match.MEMBER),
     # --- to a data product ---------------------------------------------------------------------
     # REQ-1634: a product's member tables and commands block it; a membership row is a part of its
     # member, and goes with it.
@@ -409,6 +417,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "rls_rule_id", "row_filter"),
     _part("tag_assignments", "role_id", "role"),
     _part("tag_assignments", "metric_name", "metric"),
+    _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
     # REQ-2185 (GRAPH RETRIEVAL): a term's embedding goes with the term.
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
@@ -1005,11 +1014,18 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
     else changes, so ``old`` is free afterwards. The caller holds the transaction.
 
     A retired source or domain is kept under a key of its own this way, which leaves its id free
-    for reuse; its restore moves it back."""
+    for reuse; its restore moves it back. A command's row has a serial beside its name, so its
+    name is changed in the row itself."""
     table = metadata.tables[KINDS[kind].table]
     key = table.c[KINDS[kind].key]
-    row = (await conn.execute_core(select(table).where(key == old))).one()._mapping
-    await conn.execute_core(table.insert().values({**row, key.name: new}))
+    # No foreign key refers to a key that is not the row's primary key, so the row can take the new
+    # one in place; a copy would hold the same serial twice.
+    in_place = key.name not in {c.name for c in table.primary_key.columns}
+    if in_place:
+        await conn.execute_core(table.update().where(key == old).values({key.name: new}))
+    else:
+        row = (await conn.execute_core(select(table).where(key == old))).one()._mapping
+        await conn.execute_core(table.insert().values({**row, key.name: new}))
     for reference in REFERENCES:
         if reference.to != kind or reference.by != "key":
             continue
@@ -1037,7 +1053,8 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
                         .where(*(c == found._mapping[c.name] for c in pk))
                         .values({column.name: [new if m == old else m for m in members]})
                     )
-    await conn.execute_core(table.delete().where(key == old))
+    if not in_place:
+        await conn.execute_core(table.delete().where(key == old))
 
 
 def _metric_names_column(expression: str, tables: set[str], columns: set[str]) -> bool:

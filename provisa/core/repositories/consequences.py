@@ -171,6 +171,7 @@ JUDGEMENTS: dict[str, Judgement] = {
     "domain": _deletion,
     "glossary_term": _glossary_term,  # REQ-2147: kept in service with nothing taken out
     "metric": _deletion,
+    "agent": _deletion,  # REQ-2465
     "reference_collection": _deletion,  # REQ-2389: its documents go with it
     "region": _deletion,
     "relationship": _deletion,

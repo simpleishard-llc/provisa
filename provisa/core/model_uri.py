@@ -55,6 +55,7 @@ RESERVED_KIND_KEYWORDS = (
     "column-rules",  # REQ-2278: the column rules keyed on a tag or a classification
     "triggers",  # REQ-2294: scheduled triggers
     "bases",  # REQ-2294: the named bases judgments cite
+    "agents",  # REQ-2465
 )
 
 _URI_SCHEME = "provisa"
@@ -119,6 +120,14 @@ def data_product_uri(
     return (
         f"{_URI_SCHEME}://{_org_segment(org_id)}"
         f"{_domain_segments(domain_id)}data-products/{_segment(product_id)}"
+    )
+
+
+def agent_uri(org_id: str | None, domain_id: str, name: str) -> str:  # REQ-1385, REQ-2465
+    """An agent, under the one domain it sits in: ``provisa://org/domain/agents/name``."""
+    return (
+        f"{_URI_SCHEME}://{_org_segment(org_id)}"
+        f"{_domain_segments(domain_id)}agents/{_segment(name)}"
     )
 
 

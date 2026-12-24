@@ -20,6 +20,7 @@
     "scope_rls_rule": "Regola di riga",
     "scope_role": "Ruolo",
     "scope_metric": "Metrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Sezione del documento",
     "idLabel": "ID tag",

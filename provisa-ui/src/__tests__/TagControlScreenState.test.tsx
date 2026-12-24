@@ -196,6 +196,7 @@ describe("TagControl on read_screen", () => {
     ["rls_rule", { rlsRuleId: 4 }, "rls_rule:4"],
     ["role", { roleId: "analyst" }, "role:analyst"],
     ["metric", { metricName: "revenue" }, "metric:revenue"],
+    ["agent", { agentName: "sales_desk" }, "agent:sales_desk"],
     ["document", { documentId: 7 }, "document:7"],
   ])("keys a %s as the tags report keys it", async (kind, props, key) => {
     mockTags = [];

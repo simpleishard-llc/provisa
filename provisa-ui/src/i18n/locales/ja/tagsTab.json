@@ -20,6 +20,7 @@
     "scope_rls_rule": "行ルール",
     "scope_role": "ロール",
     "scope_metric": "メトリクス",
+    "scope_agent": "エージェント",
     "scope_document": "ドキュメント",
     "scope_section": "ドキュメントのセクション",
     "idLabel": "タグID",

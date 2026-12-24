@@ -760,6 +760,7 @@ async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monke
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr(glossary_router, "_pool", _pool)
     monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)

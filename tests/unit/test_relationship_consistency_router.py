@@ -117,6 +117,7 @@ async def model(control_plane, monkeypatch):
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr(glossary_router, "_pool", _pool)
     monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)
@@ -408,6 +409,7 @@ async def test_each_waiting_relationship_names_its_draft_terms_the_caller_reads(
         metric=lambda row: True,
         term=lambda term_domains: "sales" in term_domains,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
     found = await relationship_checks_router.consistency(_REQUEST)

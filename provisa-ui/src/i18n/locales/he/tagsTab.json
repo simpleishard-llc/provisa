@@ -20,6 +20,7 @@
     "scope_rls_rule": "כלל שורה",
     "scope_role": "תפקיד",
     "scope_metric": "מדד",
+    "scope_agent": "סוכן",
     "scope_document": "מסמך",
     "scope_section": "סעיף במסמך",
     "idLabel": "מזהה תגית",

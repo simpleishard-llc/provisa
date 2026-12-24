@@ -20,6 +20,7 @@
     "scope_rls_rule": "Règle de ligne",
     "scope_role": "Rôle",
     "scope_metric": "Métrique",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Section de document",
     "idLabel": "ID du tag",

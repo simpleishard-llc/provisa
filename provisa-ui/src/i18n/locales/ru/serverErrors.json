@@ -1073,6 +1073,12 @@
       "product_required": "Укажите продукт данных.",
       "product_not_found": "В домене {{domain}} нет продукта данных {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "Плоскость управления недоступна",
+      "not_found": "Нет агента с именем {{name}}",
+      "invalid": "Агент недействителен: {{reason}}",
+      "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}"
+    },
     "column_rules": {
       "database_unavailable": "Плоскость управления недоступна",
       "right_not_everywhere": "Правило столбца действует во всех доменах; для него нужно право {{right}} во всех доменах",

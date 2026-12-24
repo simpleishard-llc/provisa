@@ -1073,6 +1073,12 @@
       "product_required": "Nennen Sie das Datenprodukt.",
       "product_not_found": "Domäne {{domain}} hat kein Datenprodukt {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
+      "not_found": "Kein Agent namens {{name}}",
+      "invalid": "Der Agent ist ungültig: {{reason}}",
+      "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}"
+    },
     "column_rules": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "right_not_everywhere": "Eine Spaltenregel gilt in jeder Domäne; sie erfordert {{right}} in jeder Domäne",

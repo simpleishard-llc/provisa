@@ -268,8 +268,8 @@ class CommandDeleteRefused(Exception):
 
 
 async def _delete_one(conn: "Connection", kind: str, table, name: str) -> bool:  # REQ-1918
-    """Delete one command or webhook through the dependency guard. Nothing in the model refers
-    to one today, so the guard returns nothing; what goes with it is its parts — the row filters
+    """Delete one command or webhook through the dependency guard: an agent that features it
+    blocks it and is named (REQ-2465). What goes with it is its parts — the row filters
     defined on it and its tag assignments — which no foreign key would remove. One transaction."""
     ref = ObjectRef(kind, name)
     async with conn.transaction():

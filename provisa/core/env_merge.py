@@ -272,7 +272,7 @@ _TERM_RETIRED: dict[str, Any] = {"approved": False, "deprecation_asserted": Fals
 #: The keys under which a file names a domain by its id, as one value or as a list of them: the
 #: columns :func:`provisa.core.repositories.integrity.rekey` re-points when a domain is retired.
 _DOMAIN_KEYS: frozenset[str] = frozenset({"domain_id", "parent_domain_id"})
-_DOMAIN_LISTS: frozenset[str] = frozenset({"allowed_domains", "domain_access"})
+_DOMAIN_LISTS: frozenset[str] = frozenset({"allowed_domains", "domain_access", "other_domains"})
 
 
 def merged_tree(
@@ -529,6 +529,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(
             kind_path(COMMANDS_DIR, member["command_name"]) for member in body.get("commands") or []
         )
+    elif kind == "agents":  # REQ-2465: the domains and commands it names
+        needs.update(domain_path(d) for d in (body["domain_id"], *body.get("other_domains", [])))
+        needs.update(kind_path(COMMANDS_DIR, name) for name in body.get("commands", []))
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
         # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables.

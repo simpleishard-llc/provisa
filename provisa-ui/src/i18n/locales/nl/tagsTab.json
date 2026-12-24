@@ -20,6 +20,7 @@
     "scope_rls_rule": "Rijregel",
     "scope_role": "Rol",
     "scope_metric": "Metric",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Documentsectie",
     "idLabel": "Tag-ID",

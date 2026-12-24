@@ -489,6 +489,7 @@ async def test_a_relationship_on_a_parameter_is_named_to_a_reader_of_its_tables(
                 metric=lambda row: True,
                 term=lambda domains: True,
                 command=lambda name: True,
+                agent=lambda row: True,
             )
 
         assert await relationship_readable(conn, reader(served), "pets-to-pet")

@@ -2052,6 +2052,7 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
         "rls_rule": model.rls_rule_id,  # REQ-2208
         "role": model.role_id,
         "metric": model.metric_name,
+        "agent": model.agent_name,  # REQ-2465
         "domain": model.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
     if model.object_type not in TAG_OBJECT_TYPES:
@@ -2081,6 +2082,7 @@ _CURATING_RIGHT = {
     "section": "glossary_rw",
     "rls_rule": "masking_config",
     "role": "user_management",
+    "agent": "agent_rw",  # REQ-2465
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
     "domain": "org_settings",
 }
@@ -2168,6 +2170,12 @@ async def _require_tag_assignment_right(  # REQ-1943, REQ-1944
         assert product is not None  # tag_target_domains refused a product that is not there
         require_right_in_domains(info, "data_product_rw", {product["domain_id"]})
         return
+    if object_type == "agent":  # REQ-2465: the agent's owner, in the agent's domain
+        from provisa.api.admin.domain_guard import tag_target_domains
+
+        assert command is not None  # the assignment itself, which names the agent
+        require_right_in_domains(info, "agent_rw", await tag_target_domains(conn, command))
+        return
     if object_type in ("document", "section"):
         # REQ-2208: the library's curator; tag_target_domains placed it in the document's domains.
         # A sensitive tag hides nothing on a document: no value of it is served by a column.
@@ -2215,6 +2223,7 @@ def _assignment_model(input: TagAssignmentInput) -> Any:
         rls_rule_id=input.rls_rule_id,
         role_id=input.role_id,
         metric_name=input.metric_name,
+        agent_name=input.agent_name,  # REQ-2465
         domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
     )
 
@@ -2719,6 +2728,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
             rls_rule=r["rls_rule"],
             role_id=r["role_id"],
             metric_name=r["metric_name"],
+            agent_name=r["agent_name"],  # REQ-2465
             domain_id=r["domain_id"],  # REQ-1375 (amended 2026-12-08)
             reason=r["reason"],
             expires_on=r["expires_on"],
@@ -5168,6 +5178,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            agent_name=input.agent_name,  # REQ-2465
             domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
             reason=(input.reason or "").strip() or None,
             expires_on=(input.expires_on or "").strip() or None,
@@ -5290,6 +5301,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            agent_name=input.agent_name,  # REQ-2465
             domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
         )
         problem = _assignment_target_problem(model)

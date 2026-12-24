@@ -45,6 +45,7 @@ _KEYS: dict[str, tuple[tuple[str, type], ...]] = {
     "rls_rule": (("rls_rule_id", int),),
     "role": (("role_id", str),),
     "metric": (("metric_name", str),),
+    "agent": (("agent_name", str),),  # REQ-2465
     "document": (("document_id", int),),
 }
 

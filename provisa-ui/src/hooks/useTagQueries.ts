@@ -241,6 +241,7 @@ function toAssignmentInput(input: TagAssignment) {
     rlsRuleId: input.rlsRuleId ?? null,
     roleId: input.roleId ?? null,
     metricName: input.metricName ?? null,
+    agentName: input.agentName ?? null,
     domainId: input.domainId ?? null,
     alsoTerm: input.alsoTerm ?? false,
     reason: input.reason ?? null,

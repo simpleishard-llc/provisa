@@ -20,6 +20,7 @@
     "scope_rls_rule": "Zeilenregel",
     "scope_role": "Rolle",
     "scope_metric": "Metrik",
+    "scope_agent": "Agent",
     "scope_document": "Dokument",
     "scope_section": "Dokumentabschnitt",
     "idLabel": "Tag-ID",

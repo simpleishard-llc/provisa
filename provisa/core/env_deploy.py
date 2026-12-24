@@ -46,6 +46,7 @@ from sqlalchemy import Table, delete, select
 
 from provisa.core import model_change
 from provisa.core import schema_org as org
+from provisa.core.builtin_commands import shipped_kinds
 from provisa.core.naming_rule_check import refuse_divergent_rule
 from provisa.core.env_classes import (
     BINDING_COLUMN,
@@ -967,6 +968,22 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             for order, rule in enumerate(body.get("rules") or [], start=1):
                 rows["naming_rules"].append({**rule, "id": order})
 
+        elif table == "agents":  # REQ-2465
+            own, nested = _split(body, "tags")
+            name = _name_of(path)[0]
+            rows["agents"].append(_agent(path, {**own, "name": name}, problems))
+            for domain in (own.get("domain_id"), *(own.get("other_domains") or [])):
+                named(path, "domain", domain, known_domains)
+            for role in own.get("roles") or []:
+                if role not in roles:
+                    problems.append(
+                        f"{path!r} is granted to the role {role!r}, which this environment does "
+                        "not define"
+                    )
+            for command in own.get("commands") or []:
+                named(path, "command", command, known_commands | shipped_kinds().keys())
+            rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
+
         else:
             # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
             # path.
@@ -1043,6 +1060,19 @@ def _column_rule(
     }
 
 
+def _agent(path: str, body: dict[str, Any], problems: list[str]) -> dict[str, Any]:  # REQ-2465
+    """An agent's file back into its row, held to what its admin save holds one to."""
+    from pydantic import ValidationError
+
+    from provisa.core.models import Agent
+
+    try:
+        return Agent.model_validate(body).model_dump()
+    except ValidationError as exc:
+        problems.append(f"{path!r} is not an agent: {exc.errors()[0]['msg']}")
+        return {}
+
+
 def _domain_id_of(path: str) -> str:
     """The domain a ``domain.yaml`` describes: its directory, unquoted."""
     # The root ``domain.yaml`` is the seeded no-domain row, id ``''`` -- the same row the tables
@@ -1064,6 +1094,7 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
     rel_ids: dict[str, str] | None = None,
     role_id: str | None = None,
     metric_name: str | None = None,
+    agent_name: str | None = None,
     rule_ids: dict[str, int] | None = None,
     rules_only: bool = False,
 ) -> list[dict[str, Any]]:
@@ -1102,11 +1133,21 @@ def _tags(  # noqa: C901 -- allow-complex: one branch per kind of object a tag m
                 f"it a tag may be on are its row rules (#rule:)"
             )
             continue
-        if (role_id is not None or metric_name is not None) and fragment is not None:
+        whole = (role_id, metric_name, agent_name)
+        if any(w is not None for w in whole) and fragment is not None:
             problems.append(
-                f"{path!r} carries a tag on {fragment!r}, but a role or a metric has no parts a "
-                f"fragment can name; its tag is on it itself"
+                f"{path!r} carries a tag on {fragment!r}, but a role, a metric or an agent has no "
+                f"parts a fragment can name; its tag is on it itself"
             )
+            continue
+        if agent_name is not None:  # REQ-2465
+            body |= {
+                "object_type": "agent",
+                "agent_name": agent_name,
+                "object_key": f"agent:{agent_name}",
+            }
+            body.setdefault("base_tag_id", body["tag_id"])
+            out.append(body)
             continue
         if role_id is not None:
             body |= {"object_type": "role", "role_id": role_id, "object_key": f"role:{role_id}"}

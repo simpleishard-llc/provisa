@@ -1073,6 +1073,12 @@
       "product_required": "請指定數據產品。",
       "product_not_found": "網域 {{domain}} 沒有數據產品 {{data_product}}。"
     },
+    "agents": {
+      "database_unavailable": "無法連接控制平面",
+      "not_found": "沒有名為 {{name}} 的代理",
+      "invalid": "代理無效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}"
+    },
     "column_rules": {
       "database_unavailable": "無法連接控制平面",
       "right_not_everywhere": "欄位規則作用於所有網域；需要在所有網域中擁有 {{right}}",

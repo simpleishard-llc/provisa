@@ -69,6 +69,7 @@ interface TagControlProps {
   rlsRuleId?: number;
   roleId?: string;
   metricName?: string;
+  agentName?: string; // REQ-2465
   /** REQ-1375 (amended 2026-12-08): a domain's tags, or a table's domain, through which the table
    *  is technical while that domain is. */
   domainId?: string;
@@ -130,6 +131,7 @@ export function TagControl({
   rlsRuleId,
   roleId,
   metricName,
+  agentName,
   domainId,
   readOnly,
   onChanged,
@@ -186,6 +188,8 @@ export function TagControl({
         return a.roleId === roleId;
       case "metric":
         return a.metricName === metricName;
+      case "agent":
+        return a.agentName === agentName;
       case "document":
         return a.documentId === documentId;
       case "section":
@@ -210,6 +214,7 @@ export function TagControl({
     rls_rule: rlsRuleId,
     role: roleId,
     metric: metricName,
+    agent: agentName,
     document: documentId,
     section: `${documentId}-${sectionHeading ?? `p${sectionPage}`}`,
   }[objectType];
@@ -232,6 +237,7 @@ export function TagControl({
     rls_rule: known(rlsRuleId) ? `rls_rule:${rlsRuleId}` : null,
     role: known(roleId) ? `role:${roleId}` : null,
     metric: known(metricName) ? `metric:${metricName}` : null,
+    agent: known(agentName) ? `agent:${agentName}` : null,
     document: known(documentId) ? `document:${documentId}` : null,
     section: !known(documentId)
       ? null
@@ -297,6 +303,7 @@ export function TagControl({
     rlsRuleId: objectType === "rls_rule" ? rlsRuleId : undefined,
     roleId: objectType === "role" ? roleId : undefined,
     metricName: objectType === "metric" ? metricName : undefined,
+    agentName: objectType === "agent" ? agentName : undefined,
   });
   const buildInput = (tagId: string): TagAssignment => ({ tagId, ...buildTarget() });
 
