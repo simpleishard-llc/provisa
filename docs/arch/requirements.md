@@ -29567,3 +29567,15 @@ Proposed 2026-12-23 (relates to [REQ-2155](#REQ-2155), [REQ-2246](#REQ-2246), [R
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2470 · Chat UI {#REQ-2470}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+From the maintainer's design idea of 2026-12-24, as recommended by the lead (relates to [REQ-2455](#REQ-2455), [REQ-1174](#REQ-1174), [REQ-2114](#REQ-2114)). POLLY WORKS ON INDEPENDENT PARTS AT ONCE. (1) LOOKUPS TOGETHER: when one reply of the model asks for several tools that only read, they run at the same time, up to a fixed number, and their results go back in the order asked. A tool that changes something runs alone and in its order. (2) HELPERS: for a request whose plan has two or more steps that do not need each other's results, Polly may give each such step to a helper: a separate conversation with the model that holds only that step's task and what it needs, and returns a short result with the queries behind it. Polly puts the results together and answers. A request with one line of work uses no helper. (3) READ ONLY: a helper has only the tools that read, never one that changes the model or data, asks the person something or moves the page. Changes stay with Polly, in order, with the confirmations they have now. (4) SAME RIGHTS, SAME BUDGET: a helper acts as the same person, role and domains, and what it spends counts against the same limits. A helper starts no helper, and the number at work at once and the rounds of each are fixed. (5) SHOWN IN THE PLAN: several steps may be running at once, and each shows its own result. A helper that fails shows its step as failed with the reason, and the others go on. Stopping the answer stops every helper.
+
+**Code:** —
+
+**Tests:** —
