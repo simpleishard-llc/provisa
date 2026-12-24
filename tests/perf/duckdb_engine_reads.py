@@ -353,16 +353,30 @@ pub unsafe extern "C" fn driver_run(
     count as i64
 }
 
-/// One statement with no answer read, on the driver's first connection: 0, or -1 and why.
+/// `sql` prepared once and read before and after `change`, which the driver's second connection
+/// runs: both answers in `out`, or -1 and why.
 #[no_mangle]
-pub unsafe extern "C" fn driver_query(sql: *const c_char, why: *mut c_char, room: usize) -> i64 {
+pub unsafe extern "C" fn driver_kept(sql: *const c_char, change: *const c_char, out: *mut c_char, room: usize) -> i64 {
     let held = HELD.lock().unwrap();
-    let Some(held) = held.as_ref() else { return said("not loaded".into(), why, room) };
-    let mut result = DuckResult { held: [0; 3], pointers: [std::ptr::null_mut(); 3] };
-    let state = (held.api.query)(held.free[0] as P, sql, &mut result);
-    let error = if state != 0 { Some(text((held.api.result_error)(&mut result))) } else { None };
-    (held.api.destroy_result)(&mut result);
-    match error { Some(text) => said(text, why, room), None => 0 }
+    let Some(held) = held.as_ref() else { return said("not loaded".into(), out, room) };
+    let api = &held.api;
+    let mut statement = match prepared(api, held.free[0] as P, CStr::from_ptr(sql)) {
+        Ok(statement) => statement,
+        Err(why) => return said(why, out, room),
+    };
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    let answer = read(api, statement, None, Some(&mut first)).and_then(|_| {
+        let mut result = DuckResult { held: [0; 3], pointers: [std::ptr::null_mut(); 3] };
+        let state = (api.query)(held.free[1] as P, change, &mut result);
+        let refused = (state != 0).then(|| text((api.result_error)(&mut result)));
+        (api.destroy_result)(&mut result);
+        match refused { Some(why) => Err(why), None => read(api, statement, None, Some(&mut second)) }
+    });
+    (api.destroy_prepare)(&mut statement);
+    match answer {
+        Ok(rows) => { said(format!("{} then {}", first.concat(), second.concat()), out, room); rows as i64 }
+        Err(why) => said(why, out, room),
+    }
 }
 """
 
@@ -400,7 +414,7 @@ class Driver:
         self._lib = ctypes.CDLL(str(library))
         self._lib.driver_expects.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
         self._lib.driver_expects(os.fsencode(_duckdb.__file__), pool)
-        for name in ("driver_answer", "driver_run", "driver_query"):
+        for name in ("driver_answer", "driver_run", "driver_kept"):
             getattr(self._lib, name).restype = ctypes.c_int64
         con.execute(f"LOAD '{library}'")
 
@@ -418,10 +432,12 @@ class Driver:
             raise RuntimeError(out.value.decode())
         return rows, out.value.decode()
 
-    def query(self, sql: str) -> None:
-        why = ctypes.create_string_buffer(4096)
-        if self._lib.driver_query(sql.encode(), why, ctypes.c_size_t(4096)) != 0:
-            raise RuntimeError(why.value.decode())
+    def kept(self, sql: str, change: str) -> str:
+        """What one prepared ``sql`` answers before and after ``change``."""
+        out = ctypes.create_string_buffer(4096)
+        if self._lib.driver_kept(sql.encode(), change.encode(), out, ctypes.c_size_t(4096)) < 0:
+            raise RuntimeError(out.value.decode())
+        return out.value.decode()
 
     def run(self, sql: str, value: int | None, threads: int, keep: bool, s: float) -> list[float]:
         """Each call's milliseconds."""
@@ -863,9 +879,24 @@ def answer(boot: Any, request: tuple[str, dict, dict]) -> dict[str, Any]:
     return body
 
 
+def host_cpu() -> float:
+    """The CPU seconds the whole machine has spent."""
+    import psutil
+
+    times = psutil.cpu_times()
+    return sum(times) - times.idle - getattr(times, "iowait", 0.0)
+
+
 def quiet(boot: Any) -> None:
-    """Wait for the server to have nothing left of an earlier cell: the adapter's records are
-    written after it has answered, by Python."""
+    """Wait for the server to have nothing left of an earlier cell (the adapter's records are
+    written after it has answered, by Python), and up to a minute for the machine's other work to
+    leave ten of its sixteen CPUs. What the machine did in each cell is in its row (``busy``)."""
+    calm = time.monotonic() + 60
+    while time.monotonic() < calm:
+        before = host_cpu()
+        time.sleep(0.5)
+        if host_cpu() - before < 3.0:
+            break
     spent = process_cpu(boot.worker_pids()[0])
     deadline = time.monotonic() + 120
     while True:
@@ -1031,12 +1062,13 @@ class Load:
                 0,
                 0.5,
                 window_s,
-                {"server": server, "pg": family_cpu(self.pg)},
+                {"server": server, "pg": family_cpu(self.pg), "host": host_cpu},
                 during,
             )
         if row["errors"] or row["timeouts"]:
             raise RuntimeError(f"{request} at {clients}: {row}")
-        row["load"] = os.getloadavg()[0]
+        # The CPUs the whole machine kept busy meanwhile, this measurement's own included.
+        row["busy"] = row["cpu_ms_per_request"].pop("host") * row["rps"] / 1000
         if threads:
             python = {int(t): n for t, n in seen(boot)["threads"].items()}
             before, after = threads
@@ -1096,7 +1128,7 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
                 for clients in CLIENTS:
                     quiet(boot)
                     row = load.step(boot, request, clients, args.window)
-                    keep = ("connections", "rps", "p50_ms", "p99_ms", "requests", "load")
+                    keep = ("connections", "rps", "p50_ms", "p99_ms", "requests", "busy")
                     held = {k: row[k] for k in keep}
                     cpu = {f"{k}_cpu_ms": v for k, v in row["cpu_ms_per_request"].items()}
                     say(
@@ -1104,8 +1136,13 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
                         {**cell, **held, **cpu, "thread_ms": row.get("thread_ms")},
                         results,
                     )
-            if any(d != next(iter(data.values())) for d in data.values()):
-                raise RuntimeError(f"{shape}/{protocol}/{rows}: the servers' answers differ")
+            # A finding about the engines, not a fault of the measurement: said, with the run going on.
+            first = data["duckdb", True]
+            for (server, python), other in data.items():
+                if other != first:
+                    cell = {"shape": shape, "protocol": protocol, "rows": rows, "server": server}
+                    texts = json.dumps(first)[:300], json.dumps(other)[:300]
+                    say("differs", {**cell, "duckdb": texts[0], "other": texts[1]}, results)
 
 
 def py_spy() -> str:
@@ -1133,6 +1170,9 @@ def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> 
                 out = args.out / f"{shape}-{protocol}-{rows}-{clients}-{kind}.raw"
                 command = ["sudo", "-n", py_spy(), "record", "--pid", str(pid), *flags]
                 command += ["--rate", str(RATE), "--duration", str(SECONDS), "--threads"]
+                # Pausing the server's hundred threads for each sample is ten times its own work:
+                # read as they run, a few stacks come back cut short (``cut short`` in the steps).
+                command += ["--nonblocking"]
                 command += ["--format", "raw", "--output", str(out)]
                 spy: list[subprocess.Popen] = []
 
@@ -1142,6 +1182,7 @@ def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> 
                         subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                     )
 
+                quiet(boot)
                 starts = threading.Thread(target=begin)
                 starts.start()
                 row = load.step(boot, request, clients, SECONDS + 2.5)
@@ -1157,7 +1198,10 @@ def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> 
 #: Each step of a request on its own thread, and what names it: a pattern of the frames, tried from
 #: the innermost out (``function (file)``). The first frame that names a step is the sample's.
 STEPS: list[tuple[str, str]] = [
-    ("rows to Python", r"\((provisa/executor/drivers/duckdb_arrow|provisa/core/ir_arrow)\.py"),
+    (
+        "rows to Python",
+        r"\((provisa/executor/drivers/duckdb_arrow|provisa/core/ir_(arrow|types))\.py",
+    ),
     ("encoding", r"\(provisa/(executor/json_encoders|api/json_response|cache/parts)\.py"),
     ("encoding", r"StreamedDocument|_StreamedField\.rows\.<locals>\.push|_json_answer"),
     ("records", r"\(provisa/(audit|observability|api/otel|otel_compat|core/trace)|audit"),
@@ -1167,7 +1211,10 @@ STEPS: list[tuple[str, str]] = [
     ("DuckDB: run", r"^DuckDBPyRelation\.(to_arrow_\w+|_submit) \(duckdb/"),
     ("DuckDB: run", r"_OpenStream\.batches|answered_batches"),
     ("freshness", r"\(provisa/(federation/(query_residency|materialize_broker|store_\w+))"),
-    ("freshness", r"_copy_store_table|landed_direct|land_direct|_have_resident|AskedAtHead"),
+    (
+        "freshness",
+        r"_copy_store_table|landed_direct|land_direct|_have_resident|AskedAtHead|direct_tables",
+    ),
     ("statement written", r"\(provisa/transpiler/|_prepared|_stored_reads|_store_reads"),
     ("statement written", r"_source_type_catalogs"),
     ("connection and cursor", r"_CatalogGate|file_locks|_cursor|_OpenStream|_stream_ended"),
@@ -1178,6 +1225,9 @@ STEPS: list[tuple[str, str]] = [
     ("rights and kept plan", r"_govern|govern_|\(provisa/(compiler|security|auth|cache)/"),
     ("rights and kept plan", r"RateLimit|_OrgRouting|HighSecurity|_prepare_|_compile"),
     ("the rest of the pipeline", r"\(provisa/(pgwire|federation|executor|api/data)/"),
+    ("rights and kept plan", r"_plan\.py|mask"),
+    # The request's event loop itself: a chunked answer goes to the accepting loop message by message.
+    ("request thread's event loop", r"^ConnectionLoop\._run_body"),
     ("receive and answer", r"\((fastapi|starlette|uvicorn|anyio|pydantic|asyncio|provisa)/"),
 ]
 #: A sample with one of these anywhere is the step's, whatever is under it.
@@ -1197,15 +1247,16 @@ def steps(raw: str) -> dict[str, Any]:
         frames = stack.split(";")
         thread = re.sub(r"thread \(\d+\): |[-_]?\d+$", "", frames[0])
         threads[thread] += int(count)
+        inner = [f for f in frames[1:] if not re.search(r"\((threading|queue)\.py", f)]
         # Waiting for its next request, a request thread is in none.
-        if thread != "provisa-request" or not any("_serve (" in f for f in frames):
+        if thread != "provisa-request" or all("_RequestThread._main" in f for f in inner):
             continue
         step = next((n for n, named in WHOLE if re.search(named, stack)), None)
         for frame in reversed(frames[1:]):
             if step is not None:
                 break
             step = next((name for name, named in STEPS if re.search(named, frame)), None)
-        said[step or "other"] += int(count)
+        said[step or "cut short"] += int(count)
         if step is None:
             other[" < ".join(frames[-3:][::-1])[:200]] += int(count)
     return {
@@ -1259,6 +1310,18 @@ def lifetime(library: Path, results: list[dict[str, Any]]) -> None:
                     con.execute("SET SESSION search_path = 'main'"),
                     rust.answer("SELECT current_setting('search_path')::VARCHAR", None),
                 )[-1]
+            ),
+            "a kept prepared read of a table replaced since": tried(
+                lambda: rust.kept(
+                    "SELECT n FROM made_after",
+                    "CREATE OR REPLACE TABLE made_after AS SELECT 9::BIGINT AS n",
+                )
+            ),
+            "the same, its column's type changed": tried(
+                lambda: rust.kept(
+                    "SELECT n FROM made_after",
+                    "CREATE OR REPLACE TABLE made_after AS SELECT 'nine' AS n",
+                )
             ),
             "SET GLOBAL TimeZone": tried(
                 lambda: (
