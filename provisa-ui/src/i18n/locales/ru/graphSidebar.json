@@ -19,6 +19,7 @@
     "sessionDownload": "Скачать сессию как скрипт Cypher",
     "sessionLabelTip": "{{nodes}} узлов в сессии, помечено узлов модели: {{tagged}}",
     "sessionTypeTip": "Связей в сессии: {{count}}",
+    "noStatement": "Для {{name}} нечего выполнять: в выбранных доменах нет ничего, что можно прочитать без аргументов.",
     "loading": "Загрузка…",
     "noLabelsFound": "Метки не найдены",
     "noRelTypesFound": "Типы связей не найдены",

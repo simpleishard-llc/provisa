@@ -43,6 +43,7 @@ OPERATIONS = (
     "http_graphql",
     "listener",
     "mysqlexec",
+    "sqliteexec",
     "freshness",
 )
 PROBE = (

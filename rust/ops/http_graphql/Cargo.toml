@@ -15,7 +15,7 @@ name = "ops_http_graphql"
 crate-type = ["rlib"]
 
 [features]
-python = ["dep:pyo3", "dep:json_encoder", "ops_audit/python", "ops_bind/python", "ops_freshness/python", "ops_pgexec/python", "ops_plans/python", "ops_redis/python", "ops_token/python"]
+python = ["dep:pyo3", "dep:json_encoder", "ops_audit/python", "ops_bind/python", "ops_freshness/python", "ops_pgexec/python", "ops_plans/python", "ops_redis/python", "ops_sqliteexec/python", "ops_token/python"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
@@ -26,11 +26,10 @@ ops_freshness = { path = "../freshness" }
 ops_pgexec = { path = "../pgexec" }
 ops_plans = { path = "../plans" }
 ops_redis = { path = "../redis" }
+ops_runtime = { path = "../runtime" }
+ops_sqliteexec = { path = "../sqliteexec" }
 ops_token = { path = "../token" }
 
 # As the listener, whose thread it runs on (Windows has none).
 [target.'cfg(unix)'.dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
-
-[dev-dependencies]
-ops_runtime = { path = "../runtime" }

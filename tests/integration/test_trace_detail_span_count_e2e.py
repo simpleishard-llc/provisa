@@ -102,6 +102,7 @@ def _start(work: Path, org: str, detail: str | None) -> _Traced:
     """An isolated ``test``-instance server (own ports, own SQLite control plane) exporting OTLP
     to a receiver in this process. ``detail`` None leaves the trace detail at its default."""
     from tests.integration.isolated_server import IsolatedServer
+    from tests.integration.worker_boot_harness import model_settled
     from provisa.core.port_lease import lease_ports
 
     # Pinned leases, never reissued: the MCP port is bound by the server only once it has started,
@@ -130,11 +131,16 @@ def _start(work: Path, org: str, detail: str | None) -> _Traced:
         await_grpc=True,
         config=str(_config(work)),
         control_plane="own",
+        app="tests.settled_main:app",
         env=env,
     )
     try:
         srv.start(timeout=240)
+        # The first types recorded of its sources' columns are a change of the model (REQ-2320),
+        # and an answer is kept for the model it was read under.
+        model_settled(srv.base_url)
     except BaseException:
+        srv.stop_process()
         receiver.stop()
         raise
     return _Traced(srv, receiver, mcp_port)

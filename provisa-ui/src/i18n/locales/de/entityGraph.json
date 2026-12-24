@@ -26,6 +26,9 @@
       "moreOf": "Mehr {{type}}",
       "moreEdges": "Mehr anzeigen",
       "hint": "Doppelklicken Sie auf einen Datensatz, um ihn zu erweitern oder zu reduzieren",
+      "noRelationships": "{{entity}} hat keine Beziehungen zu anderen Entitäten.",
+      "addRelationship": "Fügen Sie eine auf der Seite „Beziehungen“ hinzu.",
+      "noConnections": "{{name}} ist mit keinem anderen Datensatz verbunden.",
       "pickHint": "Wählen Sie einen Datensatz oder eine Linie, um die Details zu sehen.",
       "fromRelationship": "Aus Beziehung"
     }
