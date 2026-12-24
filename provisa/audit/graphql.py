@@ -213,15 +213,19 @@ def audit_graphql_request(
     ``outcome`` is what the request's own terminal noted (``provisa.audit.context``): the route
     its fields were answered by, why, the sources and data they were answered from, and the rows
     returned. A request whose statement already wrote a row of its own — an action field's
-    governed statement — is not recorded a second time: that row is the request's record. At
+    governed statement — is not recorded a second time: that row is the request's record, unless
+    a write of the request was refused after it: this row is then its denial (REQ-1386). At
     Guaranteed it is: ``start`` (:func:`start_graphql_request`) is in the log, and this row is its
     outcome (REQ-2410)."""
     identity = current_audit_identity()
     if identity is None:
         return
-    refused = status_code == 403  # noqa: PLR2004 - HTTP Forbidden
-    if start is None and outcome is not None and outcome.statements_audited and not refused:
-        # The rows its statements wrote are of what they answered; a refusal is in none of them.
+    if (
+        start is None
+        and outcome is not None
+        and outcome.statements_audited
+        and not outcome.refusal_left
+    ):
         return
     ctx = surface.context
     ok = status_code == 200  # noqa: PLR2004 - HTTP OK

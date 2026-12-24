@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.audit.context import (
     AuditIdentity,
     current_audit_identity,
-    request_records_itself,
+    refusal_left_to_the_request,
 )
 from provisa.audit.level import query_log_on
 from provisa.audit.start import open_start
@@ -555,7 +555,7 @@ def write_refusals_recorded(
     try:
         yield
     except PermissionError:
-        if is_write(tree) and not request_records_itself():  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+        if is_write(tree) and not refusal_left_to_the_request():  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
             # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
             now(write_denial(query_text, role_id, tree, gov_ctx, state))
         raise

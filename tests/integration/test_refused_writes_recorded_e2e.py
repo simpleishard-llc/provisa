@@ -29,6 +29,7 @@ from tests.integration.test_write_admission_every_surface import (
     _SEED,
     _SURFACES,
     _copy_in,
+    _http,
     _pgwire,
     _sql_http,
     server,  # noqa: F401 - the module's fixture
@@ -144,6 +145,13 @@ def test_a_refused_read_is_one_denial(server, log):  # noqa: F811
     accepted, answer = _sql_http(server, "east_reader", "SELECT * FROM duckdb_secrets()")
     assert not accepted, answer
     assert [(role, by) for role, by, _ in log.denials(1)] == [("east_reader", "http")]
+
+
+def test_a_mutation_refused_when_compiled_is_one_denial(server, source, log):  # noqa: F811
+    mutation = "mutation { s__deleteOrders(where: {id: {eq: 2}}) { affected_rows } }"
+    status, answer = _http(server, "region_only", "POST", "/data/compile", {"query": mutation})
+    assert status == 403 and "not permitted to delete" in answer, (status, answer)
+    assert log.denials(1) == [("region_only", "http", True)]
 
 
 def test_a_write_refused_on_the_extended_protocol_is_one_denial(server, source, log):  # noqa: F811

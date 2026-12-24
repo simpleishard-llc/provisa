@@ -123,6 +123,24 @@ async def test_a_write_its_route_refuses(governed, recorded, monkeypatch, path):
 
 @pytest.mark.asyncio
 @_every_path
+async def test_a_repeated_write_outside_the_selected_domains(governed, recorded, monkeypatch, path):
+    """The selection is asked of each use of a governed statement, kept or governed anew."""
+    from provisa.compiler import stage2
+
+    monkeypatch.setattr(stage2, "govern", lambda tree, *_args, **_named: tree)
+    runtime = SimpleNamespace(unbound_sources=frozenset(), env="prod", mutation_handling="direct")
+    governed.state._active_runtime = lambda: runtime
+    governed.state.source_pools = SimpleNamespace(has=lambda _source_id: False)
+    await _PATHS[path](governed, _WRITE)
+    recorded.clear()
+    monkeypatch.setattr("provisa.security.selected_domains.refuse_outside", _refuse)
+    with pytest.raises(PermissionError, match="said so"):
+        await _PATHS[path](governed, _WRITE)
+    _one_denial(recorded)
+
+
+@pytest.mark.asyncio
+@_every_path
 async def test_a_write_its_source_cannot_take_is_no_denial(governed, recorded, monkeypatch, path):
     """Refused whatever the role holds: nothing was denied to it."""
 
@@ -155,7 +173,7 @@ async def test_a_read_is_no_denial(governed, recorded, path):
 # --- a COPY's rows -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("refused_at", [1, 2], ids=["its columns", "its rows"])
+@pytest.mark.parametrize("refused_at", [0, 1, 2], ids=["its role", "its columns", "its rows"])
 def test_a_refused_bulk_load(monkeypatch, recorded, refused_at):
     from provisa.api import org_runtime, role_surface
     from provisa.compiler import write_admission
@@ -184,7 +202,9 @@ def test_a_refused_bulk_load(monkeypatch, recorded, refused_at):
     state = SimpleNamespace(roles={}, surfaces={"r": None}, model_stamp=1)
     monkeypatch.setattr(copy_handler, "state", state)
     monkeypatch.setattr(org_runtime, "sources_of", lambda _state: None)
-    monkeypatch.setattr(copy_handler, "_find_table_meta", lambda *_a: (table, ["id"]))
+    # a role with no schema is refused before the table is found
+    find = (lambda *_a: (table, ["id"])) if refused_at else _refuse
+    monkeypatch.setattr(copy_handler, "_find_table_meta", find)
     monkeypatch.setattr(write_admission, "admit_rows", _admit)
     monkeypatch.setattr(governed_plan, "role_governance", lambda *_a: None)
     monkeypatch.setattr(rights, "require_role", lambda *_a: None)
@@ -202,7 +222,7 @@ def test_a_refused_bulk_load(monkeypatch, recorded, refused_at):
     said = "COPY orders FROM STDIN"
     with pytest.raises(PermissionError, match="said so"):
         handler._handle_copy_from(ctx, said, None, "orders", None, "text", "r")
-    assert recorded == [(403, said, [7], "r")]
+    assert recorded == [(403, said, [7] if refused_at else [], "r")]
 
 
 # --- a GraphQL document's own fields -------------------------------------------------------------
@@ -222,3 +242,20 @@ def test_a_mutation_the_role_is_not_offered(monkeypatch, recorded, query, denial
         with graphql.unoffered_writes_recorded(query, "r", ctx, SimpleNamespace(model_stamp=1)):
             _refuse()
     assert recorded == [(403, query, [7], "r")] * denials
+
+
+@pytest.mark.asyncio
+async def test_a_generated_mutation_the_role_is_not_offered(monkeypatch, recorded):
+    """The natural-language runner validates the document it was given itself."""
+    from graphql import GraphQLSchema
+
+    from provisa.audit import graphql
+    from provisa.nl.executor import _compile_and_execute_graphql
+
+    monkeypatch.setattr(graphql, "document_table_ids", lambda _query, _ctx: [7])
+    monkeypatch.setattr("provisa.compiler.parser.parse_query", _refuse)
+    state = SimpleNamespace(schemas={"r": GraphQLSchema()}, contexts={"r": object()}, model_stamp=1)
+    query = "mutation { deleteOrders { affected_rows } }"
+    with audit_identity_scope("ada", "http"), pytest.raises(PermissionError, match="said so"):
+        await _compile_and_execute_graphql(query, "r", state, None)
+    assert recorded == [(403, query, [7], "r")]

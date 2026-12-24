@@ -211,6 +211,8 @@ class RequestAudit:
     reads: list["StatementRead"] = field(default_factory=list)
     # Rows already written for statements this request ran (an action field's governed statement).
     statements_audited: int = 0
+    # A write of the request was refused, and its denial left to the request's own row (REQ-1386).
+    refusal_left: bool = False
     # REQ-203: a statement of the request was approved by a remembered answer of the approval
     # service, not by asking it.
     approval_remembered: bool = False
@@ -269,10 +271,15 @@ def note_statement_read(read: StatementRead) -> None:
         outcome.reads.append(read)
 
 
-def request_records_itself() -> bool:
-    """Whether the work running now is part of a request whose own row records how it ended, a
-    refusal of one of its statements included (:class:`RequestAudit`)."""
-    return _current_request_audit.get() is not None
+def refusal_left_to_the_request() -> bool:
+    """Whether the work running now is part of a request whose own row records how it ended
+    (:class:`RequestAudit`): the refusal of its write is then noted there, for that row to be the
+    denial."""
+    outcome = _current_request_audit.get()
+    if outcome is None:
+        return False
+    outcome.refusal_left = True
+    return True
 
 
 def note_statement_audited() -> None:
