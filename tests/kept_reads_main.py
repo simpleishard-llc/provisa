@@ -33,7 +33,7 @@ from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
 
 # Why a read was not kept, in the server's log.
-for _front in ("http_graphql", "http_sql"):
+for _front in ("http_graphql", "http_sql", "http_cypher"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
