@@ -35,6 +35,11 @@ span attributes (``_Plan.audit_again``, under the principal bound now), a fresh 
 trace detail (no debug window open), and whether a source it reads has moved since its model was
 read (``_Plan.refuse_moved``).
 
+A view with a load management window is read only within it, judged on every request (REQ-2066): a
+statement that reads one, directly or through another view or a Class, is never kept
+(:func:`_reads_windowed_view`). Any other is, until the next window of a stored view opens
+(:class:`_Kept`).
+
 Only a plain read is kept (:func:`_keeps`): one routed DIRECT to its source, its rows streamed
 from the terminal, that writes nothing, opts into no response cache, lands nothing, reads no
 replica, stored view or hot table in a table's place, binds no row-level key, and carries no tier
@@ -43,11 +48,12 @@ the plan say (:func:`_serves`: an approval hook, high security, a commercial tie
 window, a provisioned shard to wake, a domain selection, a rebuild) takes the full path every
 time."""
 
-# Requirements: REQ-2404, REQ-1877
+# Requirements: REQ-2404, REQ-1877, REQ-2066
 
 from __future__ import annotations
 
 import dataclasses
+import time
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import model_epochs
@@ -164,10 +170,33 @@ NOT_KEPT = (
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class _Kept:
+    """A kept plan, and when it ends (epoch seconds): as the window of a stored view opens, that
+    view may answer the statement in its tables' place (``mv.load_window.readable_now``), and no
+    epoch moves to say so. None: no window is to open."""
+
+    plan: _Plan
+    valid_until: float | None
+
+
+def _reads_windowed_view(plan: _Plan, state: Any) -> bool:
+    """Whether ``plan``'s statement reads a view that declares a load management window, directly
+    or through another view or a Class (``mv.load_window.windowed_reach``): a window opens and
+    closes with the hour, so each request of it is judged (REQ-2066)."""
+    from provisa.mv.load_window import windowed_reach
+
+    reached = windowed_reach(state)
+    if not reached:
+        return False
+    if plan.read_table_ids is None or plan.views_expanded is None:
+        return True  # what it reads is not known
+    return not (reached.isdisjoint(plan.read_table_ids) and reached.isdisjoint(plan.views_expanded))
+
+
 def _keeps(plan: Any, state: Any) -> bool:
     """Whether ``plan`` is a plain read another request of the same key may be given."""
     from provisa.entitlements.runtime import names_anyone
-    from provisa.mv.load_window import has_windowed_views
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
 
@@ -179,8 +208,7 @@ def _keeps(plan: Any, state: Any) -> bool:
         return False
     if plan.role_id is None or names_anyone(state, plan.role_id):
         return False  # REQ-2219: a person's own lists may narrow the role
-    # REQ-2066: a view is read only within its window, judged on every call.
-    return not has_windowed_views(state)
+    return not _reads_windowed_view(plan, state)
 
 
 def keep(kept_at: PlanSlot | None, plan: Any, state: Any) -> None:
@@ -189,7 +217,10 @@ def keep(kept_at: PlanSlot | None, plan: Any, state: Any) -> None:
     to its terminal, which records on it what the run did."""
     if kept_at is None or not _keeps(plan, state):
         return
-    kept_at.keep(dataclasses.replace(plan, warnings=list(plan.warnings)))
+    from provisa.mv.load_window import until_a_window_opens
+
+    own = dataclasses.replace(plan, warnings=list(plan.warnings))
+    kept_at.keep(_Kept(own, until_a_window_opens(state)))
 
 
 def served(kept_at: PlanSlot | None, user_id: str, statement: str) -> _Plan | None:
@@ -198,9 +229,11 @@ def served(kept_at: PlanSlot | None, user_id: str, statement: str) -> _Plan | No
     ``statement`` the text as the client said it, which its audit record names."""
     if kept_at is None:
         return None
-    template = kept_at.cached()
-    if template is None:
-        return None
+    kept: _Kept | None = kept_at.cached()
+    if kept is None or (kept.valid_until is not None and time.time() >= kept.valid_until):
+        return None  # planned in full, and kept in its place
+    template = kept.plan
+    assert template.audit_again is not None  # _keeps()
     from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity
     from provisa.otel_compat import clear_trace_detail
     from provisa.pgwire._pipeline import _mint_stamp

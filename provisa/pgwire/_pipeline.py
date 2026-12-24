@@ -464,6 +464,10 @@ class _Plan:
     # registered command as it was prepared holds that caller's rows of it, and no text of it says
     # so. False until the planner says it is.
     shared: bool = field(default=False)
+    # REQ-2066, REQ-2404: the registered views the statement reads through their expansion
+    # (_Governed.views_read): ``table_ids`` are the expanded statement's and name none of them.
+    # None: the planner did not say.
+    views_expanded: tuple[int, ...] | None = field(default=None)
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
@@ -3639,6 +3643,7 @@ async def _route_bounded(
         plan.list_limit = governed.gov_ctx.list_limit
     plan.session_read = governed.settings_read  # REQ-2404
     plan.shared = governed.shared  # REQ-2404
+    plan.views_expanded = governed.views_read  # REQ-2066, REQ-2404
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan
