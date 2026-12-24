@@ -10,7 +10,7 @@
 
 """The read-only Tags and Classification pages of the Context group (REQ-2259).
 
-* ``GET /admin/context/tags`` -- per tag, the tables and columns it is applied to, what
+* ``GET /admin/context/tags`` -- per tag, the tables, columns and domains it is applied to, what
   depends on it: the row filters keyed on it and the classification kinds whose acceptance
   assigns it.
 * ``GET /admin/context/classification`` -- each classification kind and the columns it was
@@ -21,8 +21,9 @@
   states (REQ-1387, COVERAGE STATES), for Context Health's Coverage card.
 
 All are gated on ``glossary_read``. Only the tables and columns the caller reads are named
-(:func:`provisa.api.admin.read_rights.reader_for_request`, REQ-2152); one it does not is counted
-and never named. Editing stays where it is: the tags in Admin, the decisions in the table editor.
+(:func:`provisa.api.admin.read_rights.reader_for_request`, REQ-2152), and only the domains whose
+tags it reads (:func:`provisa.api.admin.schema_query.readable_tag_assignments`); one it does not
+is counted and never named. Editing stays where it is: the tags in Admin, the decisions in the table editor.
 """
 
 # Requirements: REQ-2259, REQ-1387
@@ -84,23 +85,32 @@ def tag_usages(
     row_filters: dict[str, int],
     sensitive_kinds: list[dict],
     readable: ColumnReadable,
+    on_domains: Iterable[dict],
+    reaches: Callable[[str], bool],
 ) -> list[dict]:  # REQ-2259
-    """Per tag, where it is applied on tables and columns (named when readable, else counted)
+    """Per tag, where it is applied on tables, columns and domains (named when readable, else counted)
     and what depends on it: the number of row filters keyed on it and the classification kinds
     whose acceptance assigns it (``sensitive_kinds``, each with its id, label and whether it is
     custom: a custom kind's label is the org's, a shipped one's is translated by its id).
-    ``assignments`` are table and column assignments with ``base_tag_id``."""
+    ``assignments`` are table and column assignments with ``base_tag_id``; ``on_domains`` the
+    domain ones (REQ-1375), each named where the caller ``reaches`` its domain."""
     by_tag: dict[str, list[dict]] = {}
     for a in assignments:
         by_tag.setdefault(a["base_tag_id"], []).append(a)
+    domains_of: dict[str, list[str]] = {}
+    for a in on_domains:
+        domains_of.setdefault(a["base_tag_id"], []).append(a["domain_id"])
     out = []
     for tag_id in tag_ids:
         named, hidden = placed(by_tag.get(tag_id, []), readable)
+        tagged = domains_of.get(tag_id, [])
+        reached = sorted({d for d in tagged if reaches(d)})
         out.append(
             {
                 "id": tag_id,
                 "usages": named,
-                "hiddenUsages": hidden,
+                "domains": reached,
+                "hiddenUsages": hidden + len({d for d in tagged if not reaches(d)}),
                 "rowFilters": row_filters.get(tag_id, 0),
                 "classificationKinds": sensitive_kinds if tag_id == CLASSIFICATION_TAG else [],
             }
@@ -148,6 +158,7 @@ async def tags_in_context(request: Request) -> dict:
     _require_glossary_read(request)
     require_active_org_id(request)
     from provisa.api.admin.read_rights import reader_for_request
+    from provisa.api.admin.schema_query import readable_tag_assignments
     from provisa.core.repositories import tag as tag_repo
     from provisa.core.schema_org import rls_rules
     from provisa.profiler import classifications
@@ -157,11 +168,16 @@ async def tags_in_context(request: Request) -> dict:
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         tags = await tag_repo.list_all(_conn)
+        assigned = await tag_repo.list_assignments(_conn)
         assignments = [
             a
-            for a in await tag_repo.list_assignments(_conn)
+            for a in assigned
             if a["object_type"] in ("table", "column") and a["table_id"] is not None
         ]
+        on_domains = [a for a in assigned if a["object_type"] == "domain"]
+        reached = {
+            a["domain_id"] for a in await readable_tag_assignments(request, _conn, on_domains)
+        }
         filters = (
             await _conn.execute_core(
                 select(rls_rules.c.tag_id, func.count())
@@ -181,6 +197,8 @@ async def tags_in_context(request: Request) -> dict:
             {r[0]: r[1] for r in filters},
             sensitive,
             reader.column,
+            on_domains,
+            reached.__contains__,
         )
     }
 

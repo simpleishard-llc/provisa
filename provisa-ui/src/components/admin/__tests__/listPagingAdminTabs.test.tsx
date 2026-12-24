@@ -80,6 +80,10 @@ vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
   useDeleteDomain: () => ({ deleteDomain: vi.fn() }),
   useDeleteDomains: () => vi.fn(),
 }));
+vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useTagQueries")>()),
+  useTagAssignments: () => ({ tagAssignments: [], loading: false }),
+}));
 vi.mock("../settingsCards", () => ({
   ApolloSubgraphCard: () => null,
   DomainModeCard: () => null,

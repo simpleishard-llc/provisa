@@ -23,7 +23,11 @@ export const DERIVED_TAGS = [
   "data_quality",
   "entity_links",
   "library",
+  "parameterized",
 ] as const;
+
+/** The tag of a table a read must give a parameter (amended 2026-12-24). */
+export const PARAMETERIZED_TAG = "parameterized";
 
 /** The tags of the views Provisa generates for a domain. */
 export const GENERATED_TAGS = ["entity_links", "library"] as const;
@@ -39,6 +43,9 @@ type Tagged = Pick<RegisteredTable, "derivedTags">;
 /** The tags saying Provisa generated the table. */
 export const generatedTagsOf = (table: Tagged) =>
   GENERATED_TAGS.filter((tag) => table.derivedTags.includes(tag));
+
+/** Whether the server tagged the table as one a read must give a parameter. */
+export const requiresParameters = (table: Tagged) => table.derivedTags.includes(PARAMETERIZED_TAG);
 
 /** Whether the filter's `value` keeps the table. */
 function keeps(value: string, table: Tagged): boolean {

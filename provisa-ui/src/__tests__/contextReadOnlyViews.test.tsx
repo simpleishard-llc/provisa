@@ -100,6 +100,7 @@ const USES = {
     {
       id: "pii",
       usages: [{ tableId: 2, tableRef: "crm.public.customers", column: "email" }],
+      domains: [],
       hiddenUsages: 3,
       rowFilters: 0,
       classificationKinds: [
@@ -110,6 +111,7 @@ const USES = {
     {
       id: "finance",
       usages: [{ tableId: 1, tableRef: "erp.public.ledger", column: null }],
+      domains: [],
       hiddenUsages: 0,
       rowFilters: 2,
       classificationKinds: [],
