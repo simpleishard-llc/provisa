@@ -150,7 +150,11 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # write reads is that dialect's to say (_WriteReads). A table with no entry is judged by the
     # strictest of them.
     dialects: dict[int, str] = field(default_factory=dict)
-    # REQ-1494: per table, the columns this role reads as fakes (by the name a statement uses),
+    # The tables read from what they were materialized as, whose columns there have the SQL
+    # convention's names (sql_rewrite.materialized_tables): of any other the source holds each
+    # column by its stored name (_source_column).
+    materialized: frozenset[int] = frozenset()
+    # REQ-1494: per table, the columns this role reads as fakes (by physical name),
     # each read through the table's faked projection; and the fingerprint naming the platform key
     # the engine computes them under.
     fake_columns: dict[int, dict[str, Any]] = field(default_factory=dict)
@@ -946,6 +950,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     _with_member_reads(gov, rls_context)
     _bind_fakes(gov)
     gov.kept = dict(ctx.kept)  # REQ-1942
+    gov.materialized = _materialized(ctx, tables, source_types)
     gov.pk_columns = dict(getattr(ctx, "pk_columns", None) or {})  # REQ-039
     from provisa.compiler.sql_rewrite import published_columns
     from provisa.compiler.sql_validator import approved_joins
@@ -1426,11 +1431,25 @@ def _joined_as_read(gov: GovernanceContext) -> None:
         }
 
 
+def _materialized(
+    ctx: CompilationContext, tables: list[dict], source_types: dict[str, str] | None
+) -> frozenset[int]:  # REQ-301
+    """``GovernanceContext.materialized``: by the compilation's record of each table's source, and
+    by ``source_types`` where a view reads a table the role's compilation does not hold."""
+    from provisa.compiler.complexity import api_source_types
+    from provisa.compiler.sql_rewrite import materialized_tables
+
+    held = materialized_tables(ctx)
+    if not source_types:
+        return held
+    api_backed = {source for source, kind in source_types.items() if kind in api_source_types()}
+    return held | {t["id"] for t in tables if t.get("source_id") in api_backed}
+
+
 def _bind_fakes(gov: GovernanceContext) -> None:  # REQ-1494
     """The role's faked columns, by table, and the fingerprint of the key they are computed
     under. A faked column is read through its table's faked projection, never substituted per
     reference."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.fakes.checks import family
     from provisa.fakes.kinds import parse
     from provisa.fakes.read_sql import Column
@@ -1445,9 +1464,8 @@ def _bind_fakes(gov: GovernanceContext) -> None:  # REQ-1494
     for (tid, col_name), (rule, dtype) in gov.masking_rules.items():
         if rule.mask_type != MaskType.fake:
             continue
-        name = apply_sql_name(col_name)
-        gov.fake_columns.setdefault(tid, {})[name] = Column(
-            name,
+        gov.fake_columns.setdefault(tid, {})[col_name] = Column(
+            col_name,
             dtype,
             family(dtype),
             parse(rule.fake),
@@ -1740,9 +1758,19 @@ def _relation(node: exp.Expr | None) -> _Relation | None:  # pyright: ignore[rep
 
 
 def _key_name(physical: str) -> str:
+    return f"{KEY_MARK}{physical}"
+
+
+def _source_column(gov_ctx: GovernanceContext, tid: int, physical: str, alias: str) -> exp.Column:
+    """The column ``physical`` of table ``tid`` read of the table itself, under ``alias``: by the
+    name the table holds it under, bound already (:data:`RULE_NAME_AS_JUDGED`), so no later step
+    reads the name as one another column is published under."""
     from provisa.compiler.naming import apply_sql_name
 
-    return f"{KEY_MARK}{apply_sql_name(physical)}"
+    name = apply_sql_name(physical) if tid in gov_ctx.materialized else physical
+    column = exp.column(name, table=alias, quoted=True)
+    column.meta[RULE_NAME_AS_JUDGED] = True
+    return column
 
 
 def _key_identifier(name: str) -> exp.Identifier:
@@ -1855,8 +1883,6 @@ def _governed_relation(
     under their internal names (:data:`KEY_MARK`), which no star, whole-row read, NATURAL or USING
     join ever includes. ``reads``: what the statement reads, where only the columns it reads are
     to be projected (:func:`_columns_read`); None projects them all."""
-    from provisa.compiler.naming import apply_sql_name
-
     alias = _alias_for(tbl)
     given = tbl.args.get("alias")
     renamed = list(given.args.get("columns") or []) if given is not None else []
@@ -1889,6 +1915,13 @@ def _governed_relation(
     types = dict(gov_ctx.all_columns.get(tid, []))
     computed_as: dict[str, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
 
+    def held(physical: str) -> exp.Column:
+        """The column ``physical`` of what the relation reads: the table, or the level of the
+        chain below, which gives each column by its physical name."""
+        if current is None:
+            return _source_column(gov_ctx, tid, physical, SOURCE_NAME)
+        return exp.column(physical, table=SOURCE_NAME, quoted=True)
+
     def read_as(physical: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
         """The column ``physical`` as the role reads it, what a computed column of the table is
         computed from (REQ-2378); None for one the relation does not expose."""
@@ -1901,7 +1934,7 @@ def _governed_relation(
         # document instead, and the routed statement reads the path there,
         # sql_rewrite.read_document_paths); a SQL database's table is read as it stores it
         # (_read_stored), the path extracted from its JSON column.
-        value = exp.column(apply_sql_name(physical), table=SOURCE_NAME, quoted=True)
+        value = held(physical)
         entry = gov_ctx.masking_rules.get((tid, physical))
         if entry is None or _is_fake(entry[0]):
             return value
@@ -1974,17 +2007,14 @@ def _governed_relation(
         _pass_up_chain(source, name)
     carried_keys: dict[str, str] = {}
     for physical in sorted(keys):
-        sql_name = apply_sql_name(physical)
-        real = f"__real_{sql_name}" if members is not None and physical in members else sql_name
-        carried_keys[physical] = _key_name(physical)
-        projections.append(
-            exp.alias_(
-                exp.column(real, table=SOURCE_NAME, quoted=True),
-                _key_name(physical),
-                quoted=True,
-                copy=False,
-            )
+        differs = members is not None and physical in members
+        real = (
+            exp.column(f"__real_{physical}", table=SOURCE_NAME, quoted=True)
+            if differs
+            else held(physical)
         )
+        carried_keys[physical] = _key_name(physical)
+        projections.append(exp.alias_(real, _key_name(physical), quoted=True, copy=False))
     # Every projection and the SELECT were built here, for this relation alone: the builders
     # take them as they are, uncopied (``source`` is never copied by ``from_``). A value kept in
     # ``computed_as`` is read again only through ``projected``, which copies it.
@@ -2085,72 +2115,27 @@ def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceCo
     extraction from its JSON column (PostgreSQL's ``->``/``->>``; the engine's transpile writes
     its own).
 
-    The row's own read (under :data:`SOURCE_NAME`) exposes each column by the name every level
-    above reads it by (the SQL convention's); the row rule there reads the row by its stored names
-    (rls.qualified_filter), as it reads the table where no derived table stands in for it, and each
-    such reference is read of the derived table by the name it exposes the column under
-    (:func:`_row_rule_reads_stored`). A read of the table inside the rule's subquery, under the
-    rule's alias, exposes each column by its registered name, the one the rule's guard judged the
-    rule by (REQ-263, ``_stored``): the rule reads that relation as it reads the table itself."""
-    from provisa.compiler.naming import apply_sql_name
-
+    It exposes each column by its stored name: the one every level above reads the table by
+    (:func:`_source_column`), and the one a read of the table inside the rule's subquery, under
+    the rule's alias, was judged by (REQ-263, ``_stored``). The row rule over the row's own read
+    (under :data:`SOURCE_NAME`) may name a column by any of its names, which the lowering resolves
+    on the table alone, so each is named here as the derived table exposes it."""
     paths = gov_ctx.stored_paths[tid]
     for node in [t for t in body.find_all(exp.Table) if _same_table(t, tbl)]:
         alias = _alias_for(node)
-        own = alias == SOURCE_NAME
-        if own:
-            _row_rule_reads_stored(node, alias, tid, gov_ctx)
+        holder = node.find_ancestor(exp.Select) if alias == SOURCE_NAME else None
+        if holder is not None:
+            _name_as_stored(holder, alias, tid, gov_ctx)
         stored: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         for physical, _ in gov_ctx.all_columns.get(tid, []):
-            name = apply_sql_name(physical) if own else physical
             if physical in paths:
                 source, keys = paths[physical]
-                read_from = exp.column(
-                    apply_sql_name(source) if own else source, table=alias, quoted=True
-                )
-                if not own:
-                    read_from.meta[RULE_NAME_AS_JUDGED] = True
-                stored.append(exp.alias_(_extracted(read_from, keys), name, quoted=True))
+                read_from = _source_column(gov_ctx, tid, source, alias)
+                stored.append(exp.alias_(_extracted(read_from, keys), physical, quoted=True))
             else:
-                column = exp.column(name, table=alias, quoted=True)
-                if not own:
-                    # Read as the rule's guard judged it: the lowering renames none of its names.
-                    column.meta[RULE_NAME_AS_JUDGED] = True
-                stored.append(column)
+                stored.append(_source_column(gov_ctx, tid, physical, alias))
         read = exp.select(*stored).from_(_plain(node, alias))
         node.replace(_derived(read, alias))
-
-
-def _row_rule_reads_stored(
-    node: exp.Table, alias: str, tid: int, gov_ctx: GovernanceContext
-) -> None:  # REQ-151, REQ-263, REQ-039
-    """Each reference of the row rule applied over ``node`` -- the row's table under ``alias``,
-    about to be read through a derived table (:func:`_read_stored`) -- to a column of the row,
-    read of that derived table by the name it exposes, IN PLACE.
-
-    The rule names the row's columns by their stored names, each qualified by ``alias``
-    (rls.qualified_filter qualifies the rule's bare columns, those it qualifies by its table's
-    name, and each bare one inside a subquery of the rule its guard judged the row's). The derived
-    table exposes each column by the name the levels above read it by (the SQL convention's), so
-    a stored name that differs would name nothing there and the engine would refuse every read.
-    Each is named as the derived table exposes it: the row's column, on every level whose rule
-    reads the row here. A column of a subquery keeps its mark (RULE_NAME_AS_JUDGED), so the
-    lowering leaves the name as given."""
-    from provisa.compiler.naming import apply_sql_name
-
-    holder = node.find_ancestor(exp.Select)
-    if holder is None:
-        return
-    exposed = {physical: apply_sql_name(physical) for physical, _ in gov_ctx.all_columns[tid]}
-    for column in holder.find_all(exp.Column):
-        if not isinstance(column.this, exp.Identifier):
-            continue
-        if column.args.get("db") or column.args.get("catalog") or column.table != alias:
-            continue
-        name = exposed.get(column.name)
-        if name is None or name == column.name:
-            continue
-        column.set("this", exp.to_identifier(name, quoted=True))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:
@@ -2420,9 +2405,10 @@ def _query_columns(query: exp.Expr) -> list[str] | None:  # pyright: ignore[repo
         if not isinstance(e, (exp.Star, exp.Column)):
             return None
         of = _folded(e.args.get("table")) if isinstance(e, exp.Column) else ""
-        for item in _items_shown(query, query):
-            if of and _alias_of(item) != of:
-                continue
+        covered = [i for i in _items_shown(query, query) if not of or _alias_of(i) == of]
+        if of and not covered:
+            return None  # an item of a statement around it
+        for item in covered:
             relation = _relation(item)
             held = (
                 _item_columns(item)
@@ -2593,12 +2579,35 @@ def _has_column(item: exp.Expr, name: str) -> bool | None:  # pyright: ignore[re
     columns = _item_columns(item)
     if columns is not None:
         return name.lower() in columns
+    given = _names_given(item)
+    if given is not None:
+        return name.lower() in given
     # A function of one column gives it its own name; one of several says none.
     of = item.this if isinstance(item, exp.Lateral) else item
     function = not isinstance(of, (exp.Subquery, exp.Table)) or not isinstance(
         of.this, (exp.Identifier, exp.Query)
     )
     return True if function and _alias_of(item) == name.lower() else None
+
+
+def _names_given(item: exp.Expr) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Every name, in lower case, an engine gives the columns of a VALUES list or of a function
+    of one scalar column that names none itself; None for any other item."""
+    of = item.this if isinstance(item, (exp.Lateral, exp.Subquery)) else item
+    if isinstance(of, exp.Values):
+        width = len(of.expressions[0].expressions)
+        return {f"column{i + 1}" for i in range(width)} | {f"col{i}" for i in range(width)}
+    if not names_its_column(item):
+        return None
+    if isinstance(of, exp.Table):
+        of = of.this
+    if isinstance(of, exp.GenerateSeries):
+        return {_alias_of(item), "generate_series"}
+    # A list may hold rows, each of whose fields is a column; one of literals holds none.
+    held = of.expressions[0] if isinstance(of, exp.Unnest) else None
+    if isinstance(held, exp.Array) and all(isinstance(e, exp.Literal) for e in held.expressions):
+        return {_alias_of(item), "unnest"}
+    return None
 
 
 def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> bool:
@@ -3097,6 +3106,10 @@ def _expand_stars(
                     if i.args.get("alias") is not None
                     and _folded(i.args["alias"].this) == qualifier
                 ]
+                if not covered:
+                    # An item of a statement around this one (``LATERAL (SELECT x.*)``).
+                    outer = _item_named(expr, qualifier)
+                    covered = [] if outer is None else [outer]
             else:
                 expanded.append(expr)
                 continue
@@ -3346,16 +3359,13 @@ def _project_faked(
     carried: dict[str, tuple[exp.Expr, exp.Expr]] | None = None,
 ) -> exp.Subquery:  # REQ-1494
     """Put the faked projection of ``tbl`` in its place, under the same alias."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.fakes.checks import family
     from provisa.fakes.projection import faked_projection
 
     alias = _alias_for(tbl)
     base = tbl.copy()
     base.set("alias", None)
-    columns = [
-        (apply_sql_name(name), dtype, family(dtype)) for name, dtype in gov_ctx.all_columns[tid]
-    ]
+    columns = [(name, dtype, family(dtype)) for name, dtype in gov_ctx.all_columns[tid]]
     assert gov_ctx.fake_fingerprint is not None  # bound with the faked columns
     projection = faked_projection(
         base,
@@ -3365,6 +3375,7 @@ def _project_faked(
         gov_ctx.fake_fingerprint,
         _row_filter(gov_ctx, tid, alias),
         None if carried is None else {n: base_expr for n, (base_expr, _) in carried.items()},
+        lambda name: _source_column(gov_ctx, tid, name, alias),
     )
     subquery = _derived(projection, alias)
     tbl.replace(subquery)
@@ -3372,16 +3383,16 @@ def _project_faked(
 
 
 def _row_columns(gov_ctx: GovernanceContext, tid: int, alias: str) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """Every column of ``tid``'s row read under ``alias``, each by name: a level of the chain
+    """Every column of ``tid``'s row read of the table under ``alias``, each given by its physical
+    name, which is how each level of the chain reads the one below: a level of the chain
     names the columns it reads off the table, never ``*``, so the relation of the table an engine
     reads gives each as it serves it (a path column, sql_rewrite.read_document_paths) and the
     columns no level above reads are dropped (governed_relation.keep_read)."""
-    from provisa.compiler.naming import apply_sql_name
-
-    return [
-        exp.column(apply_sql_name(name), table=alias, quoted=True)
-        for name, _ in gov_ctx.all_columns.get(tid, [])
-    ]
+    row: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    for name, _ in gov_ctx.all_columns.get(tid, []):
+        column = _source_column(gov_ctx, tid, name, alias)
+        row.append(column if column.name == name else exp.alias_(column, name, quoted=True))
+    return row
 
 
 def _with_carried(
@@ -3408,7 +3419,6 @@ def _project_kept(
     """Put ``tbl`` -- or ``faked``, its faked projection already in its place -- with its change
     log applied in its place, under the same alias. The row filter reads the table's rows and the
     log's versions alike."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.core.env_changes import LOG_ROW, overlay
 
     alias = _alias_for(tbl)
@@ -3428,10 +3438,10 @@ def _project_kept(
     applied = overlay(
         base,
         log,
-        [apply_sql_name(k) for k in key],
-        # Each column by the name the row is read by, and by its stored name, which the log
-        # keeps it under (kept_mutations.keep).
-        [(apply_sql_name(name), name) for name, _ in gov_ctx.all_columns[tid]],
+        key,
+        # The row gives each column by its stored name, which the log keeps it under too
+        # (kept_mutations.keep).
+        [(name, name) for name, _ in gov_ctx.all_columns[tid]],
         None if rls is None else _stored_names(_own_rule(gov_ctx, tid, rls, LOG_ROW), tid, gov_ctx),
         # REQ-1620: the same flags and real values over a written row's version.
         None
@@ -3451,20 +3461,38 @@ def _stored_names(expr: exp.Expr, tid: int, gov_ctx: GovernanceContext) -> exp.E
     version read by its stored name, which the log keeps it under (kept_mutations.keep): a name
     the column is published under or its SQL convention's name (REQ-1676) is renamed to it, as a
     read of the table itself is lowered to it."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.core.env_changes import LOG_ROW
 
-    stored = {name.lower(): name for name, _ in gov_ctx.all_columns[tid]}
-    renamed = {
-        **{apply_sql_name(name).lower(): name for name in stored.values()},
-        **gov_ctx.published.get(tid, {}),
-        **stored,
-    }
     expr = expr.copy()
-    for column in expr.find_all(exp.Column):
-        if column.table == LOG_ROW and column.name.lower() in renamed:
-            column.set("this", exp.to_identifier(renamed[column.name.lower()], quoted=True))
+    _name_as_stored(expr, LOG_ROW, tid, gov_ctx)
     return expr
+
+
+def _name_as_stored(
+    expr: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    alias: str,
+    tid: int,
+    gov_ctx: GovernanceContext,
+) -> None:
+    """Each column ``expr`` reads of ``alias``, a relation giving table ``tid``'s columns by their
+    stored names, named by its stored name, IN PLACE. A stored name is that column's; then a
+    published one, then the SQL convention's (REQ-1676), as a read of the table is lowered."""
+    from provisa.compiler.naming import apply_sql_name
+
+    held = {name for name, _ in gov_ctx.all_columns[tid]}
+    renamed = {
+        **{apply_sql_name(name).lower(): name for name in held},
+        **gov_ctx.published.get(tid, {}),
+        **{name.lower(): name for name in held},
+    }
+    for column in expr.find_all(exp.Column):
+        if column.table != alias or column.name in held:
+            continue
+        if column.args.get("db") or not isinstance(column.this, exp.Identifier):
+            continue
+        name = renamed.get(column.name.lower())
+        if name is not None:
+            column.set("this", exp.to_identifier(name, quoted=True))
 
 
 def _differing_members(tid: int, gov_ctx: GovernanceContext) -> list[str] | None:  # REQ-1620
@@ -3500,7 +3528,6 @@ def _member_carried(
     (``__m_<i>``, its own row filter) and the real value of each column the members read
     differently (``__real_<name>``) -- each as an expression over ``alias`` and over a change log's
     version (``env_changes.LOG_ROW``)."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.core.env_changes import LOG_ROW
 
     reads = gov_ctx.member_reads[tid]
@@ -3516,10 +3543,9 @@ def _member_carried(
             exp.paren(_own_rule(gov_ctx, tid, flag, LOG_ROW)),
         )
     for name in differing:
-        sql_name = apply_sql_name(name)
-        carried[f"__real_{sql_name}"] = (
-            exp.column(sql_name, table=alias, quoted=True),
-            exp.column(sql_name, table=LOG_ROW, quoted=True),
+        carried[f"__real_{name}"] = (
+            _source_column(gov_ctx, tid, name, alias),
+            exp.column(name, table=LOG_ROW, quoted=True),
         )
     return carried
 
@@ -3546,7 +3572,6 @@ def _project_members(
     admit it. A faked treatment reads the faked value; any other reads the real one. Masks are
     applied here, at the table, before any join or aggregate reads the column; an approved join
     reads the real key (REQ-603)."""
-    from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.rls import HIDDEN
     from provisa.security.masking import MaskType
 
@@ -3555,9 +3580,9 @@ def _project_members(
     carried = carried or _member_carried(tid, differing, gov_ctx, alias)
     if current is not None:
         # The level below gives every column of the row and then ``carried``, by name.
+        given = [name for name, _ in gov_ctx.all_columns.get(tid, [])]
         scan: exp.Select = exp.select(
-            *_row_columns(gov_ctx, tid, alias),
-            *(exp.column(n, table=alias, quoted=True) for n in carried),
+            *(exp.column(n, table=alias, quoted=True) for n in [*given, *carried]),
         ).from_(_derived(current.this, alias))
     else:
         scan = _with_carried(
@@ -3570,21 +3595,20 @@ def _project_members(
     keys = {c1 for (t1, _t2, c1, _c2) in gov_ctx.join_keys if t1 == tid}
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for name, _dtype in gov_ctx.all_columns.get(tid, []):
-        sql_name = apply_sql_name(name)
         if name not in differing:
-            projections.append(exp.column(sql_name, quoted=True))
+            projections.append(exp.column(name, quoted=True))
             continue
-        real = f"__real_{sql_name}"
+        real = f"__real_{name}"
         treatments = reads.columns[name]
 
-        def _value(member: int, real: str = real, sql_name: str = sql_name) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+        def _value(member: int, real: str = real, name: str = name) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
             rank, rule, dtype = treatments[member]
             if rank == HIDDEN:
                 return exp.Null()
             if rule is None:
                 return exp.column(real, quoted=True)
             if rule.mask_type == MaskType.fake:
-                return exp.column(sql_name, quoted=True)  # the faked projection's value
+                return exp.column(name, quoted=True)  # the faked projection's value
             return mask_expression(rule, exp.column(real, quoted=True), dtype)
 
         whens, rest = _member_branches(reads, name)
@@ -3598,7 +3622,7 @@ def _project_members(
             ],
             default=exp.Null() if rest is None else _value(rest),
         )
-        projections.append(exp.alias_(case, sql_name, quoted=True))
+        projections.append(exp.alias_(case, name, quoted=True))
         if name in keys:
             projections.append(exp.alias_(exp.column(real, quoted=True), real, quoted=True))
     subquery = _derived(exp.select(*projections).from_(_derived(scan, alias)), alias)
@@ -3870,9 +3894,12 @@ def _registered_column(
         tids = list(alias_to_tid.values())
     for tid in tids:
         registered = registered_name(gov_ctx, tid, col.name)
-        for name, dtype in gov_ctx.all_columns.get(tid, []):
-            if registered in (name, apply_sql_name(name)):
-                return tid, name, dtype
+        columns = gov_ctx.all_columns.get(tid, [])
+        # A stored name is that column's, whatever another's is by the SQL convention.
+        for form in (str, apply_sql_name):
+            for name, dtype in columns:
+                if registered == form(name):
+                    return tid, name, dtype
     return None
 
 
@@ -3932,21 +3959,11 @@ def _expand_star(
         for col_name, _ in cols:
             if vis is not None and col_name not in vis:
                 continue
-            # REQ-301: the physical column as materialized (e.g. an API-backed table's
-            # engine-cache CTE) is canonicalized via apply_sql_name, same as the compiled
-            # (GraphQL/Cypher) path's ctx.physical_to_sql — reference it under that name here
-            # too, or an OpenAPI-sourced camelCase catalog name (photoUrls) never matches the
-            # snake_case CTE column it was materialized under (photo_urls).
-            sql_col_name = apply_sql_name(col_name)
             # The answer names the column as the catalog publishes it (physical_to_sql: its alias
             # or its convention name). A column the compiler records no published name for (a
-            # context not built for this role's tables) is named as it is referenced -- today's
-            # convention name (REQ-301).
-            out_name = gov_ctx.published_name.get((tid, col_name), sql_col_name)
-            col_expr = exp.Column(
-                this=exp.Identifier(this=sql_col_name, quoted=True),
-                table=exp.Identifier(this=alias, quoted=True),
-            )
+            # context not built for this role's tables) has its convention name (REQ-301).
+            out_name = gov_ctx.published_name.get((tid, col_name), apply_sql_name(col_name))
+            col_expr = _source_column(gov_ctx, tid, col_name, alias)
             entry = gov_ctx.masking_rules.get((tid, col_name))
             if entry and not _is_fake(entry[0]):
                 rule, col_dtype = entry
@@ -3961,7 +3978,7 @@ def _expand_star(
                 )
             else:
                 read = _as_read(col_expr, col_expr, {alias: tid}, gov_ctx) if final else col_expr
-                if read is col_expr and out_name == sql_col_name:
+                if read is col_expr and out_name == col_expr.name:
                     result.append(col_expr)
                 else:
                     read.meta[_GOVERNED] = True
@@ -4059,7 +4076,7 @@ def _served_returning(target: exp.Table, tid: int, gov_ctx: GovernanceContext) -
     for physical, dtype in gov_ctx.all_columns.get(tid, []):
         if not _served(gov_ctx, tid, physical):
             continue
-        value: exp.Expr = exp.column(apply_sql_name(physical), table=alias, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
+        value: exp.Expr = _source_column(gov_ctx, tid, physical, alias)  # pyright: ignore[reportPrivateImportUsage]
         entry = gov_ctx.masking_rules.get((tid, physical))
         if entry is not None:
             if _is_fake(entry[0]):

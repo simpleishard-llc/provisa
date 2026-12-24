@@ -20,7 +20,8 @@ from provisa.core.domain_policy import trusted_mark
 #: The mark on each column of a row rule's subquery as the rule's guard judged it
 #: (``rls.qualified_filter``): the published-name lowering leaves it as written
 #: (``sql_rewrite._lower_column_aliases``), so the engine reads the name the guard admitted
-#: (REQ-263, REQ-039).
+#: (REQ-263, REQ-039). Each column governance reads of a table by the name the table holds it
+#: under carries it too (``stage2._source_column``).
 RULE_NAME_AS_JUDGED = trusted_mark("provisa_rule_name_as_judged")  # REQ-039: keyed
 
 #: The mark on each bare column of a row rule's subquery its guard judged the row's: no relation

@@ -252,6 +252,69 @@ def _read_by_two_members(gov: GovernanceContext) -> None:
     }
 
 
+@pytest.mark.parametrize("in_a_view", [False, True], ids=["statement", "view body"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        (
+            "SELECT id AS a FROM s.emp y, "
+            "(SELECT * FROM (VALUES (1)) y WHERE y.id IS NOT NULL) region ORDER BY region",
+            1,
+        ),
+        ("SELECT (SELECT e.label FROM (VALUES (1)) e) AS a FROM s.emp e", "E-label"),
+        ("SELECT (SELECT e.label FROM generate_series(1, 1) e) AS a FROM s.emp e", "E-label"),
+        ("SELECT (SELECT e.label FROM unnest(ARRAY['k']) e) AS a FROM s.emp e", "E-label"),
+        ("SELECT (SELECT e.e FROM generate_series(7, 7) e) AS a FROM s.emp e", 7),
+        ("SELECT (SELECT e.col0 FROM (VALUES (7)) e) AS a FROM s.emp e", 7),
+    ],
+)
+def test_a_name_an_item_does_not_hold_is_the_outer_items(on_duckdb, sql, expected, in_a_view):
+    """DuckDB reads ``e.label`` of the nearest item ``e`` that holds a ``label``."""
+    if in_a_view:
+        sql = f'SELECT * FROM ({sql}) AS "{VIEW_MARK}v"'
+    governed = stage2.apply_governance(sqlglot.parse_one(sql, read="postgres"), _gov())
+    assert on_duckdb(governed) == [(expected,)]
+
+
+def _title_not_served() -> GovernanceContext:
+    gov = _gov()
+    gov.visible_columns = {1: None, 2: frozenset({"id", "region", "addr"})}
+    return gov
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT q.region AS a FROM s.dept x, LATERAL (SELECT x.*) q",
+        "SELECT q.region AS a FROM s.dept x CROSS JOIN LATERAL (SELECT x.*) q",
+        "SELECT q.title AS a FROM s.dept x, LATERAL (SELECT x.*) q",
+        "SELECT q.* FROM s.dept x, LATERAL (SELECT x.*) q",
+        "SELECT * FROM (SELECT q.region AS a FROM s.dept x, LATERAL (SELECT x.*) q) w",
+    ],
+)
+@pytest.mark.parametrize("engine", ["on_duckdb", "on_postgres"])
+def test_the_star_of_an_outer_item_is_its_served_columns(engine, body, request):
+    """``title``, published as ``region``, is not served to the reader of the view."""
+    said = f'SELECT * FROM ({body}) AS "{VIEW_MARK}v"'
+    try:
+        governed = stage2.apply_governance(
+            sqlglot.parse_one(said, read="postgres"), _title_not_served()
+        )
+        found = request.getfixturevalue(engine)(governed)
+    except (PermissionError, NameNotBound, duckdb.Error, psycopg.Error):
+        return  # refused, by governance or by the engine
+    assert "D-title" not in str(found)
+
+
+@pytest.mark.parametrize("in_a_view", [False, True], ids=["statement", "view body"])
+def test_the_star_of_an_outer_item_names_what_it_publishes(rows, in_a_view):
+    said = "SELECT q.region AS a, q.label AS b FROM s.dept x, LATERAL (SELECT x.*) q"
+    if in_a_view:
+        said = f'SELECT * FROM ({said}) AS "{VIEW_MARK}v"'
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="postgres"), _gov())
+    assert rows(governed) == [("D-title", "D-region")]
+
+
 @pytest.mark.parametrize("rule", [_faked, _read_by_two_members])
 @pytest.mark.parametrize("engine", ["on_duckdb", "on_postgres"])
 def test_a_field_is_read_through_a_table_with_its_own_rules(engine, rule, request, monkeypatch):
