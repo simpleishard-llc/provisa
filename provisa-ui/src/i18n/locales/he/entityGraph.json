@@ -26,6 +26,9 @@
       "moreOf": "עוד {{type}}",
       "moreEdges": "הצגת עוד",
       "hint": "לחיצה כפולה על רשומה מרחיבה או מכווצת אותה",
+      "noRelationships": "לישות {{entity}} אין קשרים לישויות אחרות.",
+      "addRelationship": "הוסיפו קשר בדף הקשרים.",
+      "noConnections": "{{name}} אינה מחוברת לאף רשומה אחרת.",
       "pickHint": "בחרו רשומה או קו כדי לראות את הפרטים.",
       "fromRelationship": "מהקשר"
     }

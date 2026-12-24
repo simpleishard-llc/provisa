@@ -122,10 +122,17 @@ async def test_a_source_with_no_schemas_reads_the_filters_table(
     predicate,  # noqa: F811
 ):
     """SQLite's statements name no schema, where a CTE would be read for the table."""
+    from provisa.transpiler.sqlite_direct import FileDeclared
     from provisa.transpiler.router import Route, RouteDecision
 
     async def _to_sqlite(exec_sql, *_args, **_named):
-        decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="sqlite", reason="t")
+        decision = RouteDecision(
+            route=Route.DIRECT,
+            source_id="pg",
+            dialect="sqlite",
+            reason="t",
+            declared=FileDeclared({}, 0),  # REQ-1660: read, of no types
+        )
         return exec_sql, decision, False, {"pg"}, (), {}
 
     two.mod._optimize_and_route.side_effect = _to_sqlite
