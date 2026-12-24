@@ -2531,6 +2531,24 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> list[str]
     return names or None if columns is None else names + columns[len(names) :]
 
 
+def _gives_several(output: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the select item ``output``, no star, may give several columns, of names of its own:
+    DuckDB's ``COLUMNS(...)`` and its ``unnest(..., recursive := true)``."""
+    return output.find(exp.Columns) is not None or any(
+        call.expressions for call in output.find_all(exp.Explode)
+    )
+
+
+def _items_starred(select: exp.Select, star: exp.Expr) -> list[exp.Expr] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM items of ``select`` its item ``star`` stands for the columns of; None where they
+    are not known: a form that picks columns, or an item of a statement around ``select``."""
+    if not isinstance(star, (exp.Star, exp.Column)):
+        return None
+    of = _folded(star.args.get("table")) if isinstance(star, exp.Column) else ""
+    covered = [i for i in _items_shown(select, select) if not of or _alias_of(i) == of]
+    return None if of and not covered else covered
+
+
 def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The output columns of ``query`` (see :func:`_item_columns`)."""
     while isinstance(query, (exp.SetOperation, exp.Subquery)):
@@ -2540,14 +2558,13 @@ def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> list[st
     columns: list[str] = []
     for e in query.expressions:
         if not e.is_star:
+            if _gives_several(e):
+                return None
             columns.append(e.output_name.lower())
             continue
-        if not isinstance(e, (exp.Star, exp.Column)):
+        covered = _items_starred(query, e)
+        if covered is None:
             return None
-        of = _folded(e.args.get("table")) if isinstance(e, exp.Column) else ""
-        covered = [i for i in _items_shown(query, query) if not of or _alias_of(i) == of]
-        if of and not covered:
-            return None  # an item of a statement around it
         for item in covered:
             relation = _relation(item)
             held = (
@@ -2763,9 +2780,14 @@ def _has_column(item: exp.Expr, name: str, names_of: _NamesOf | None = None) -> 
 
 
 def _names_given(item: exp.Expr) -> set[str] | None:  # pyright: ignore[reportPrivateImportUsage]
-    """Every name, in lower case, an engine gives the columns of a VALUES list or of a function
-    of one scalar column that names none itself; None for any other item."""
+    """Every name, in lower case, an engine gives the columns of a VALUES list, of a function of
+    one scalar column that names none itself, or of a derived table with a star over one; None for
+    any other item."""
     of = item.this if isinstance(item, (exp.Lateral, exp.Subquery)) else item
+    if isinstance(of, exp.Subquery):
+        of = of.this  # LATERAL (<query>)
+    if isinstance(of, exp.Select) and not item.alias_column_names:
+        return _names_starred(of)
     if isinstance(of, exp.Values):
         width = len(of.expressions[0].expressions)
         return {f"column{i + 1}" for i in range(width)} | {f"col{i}" for i in range(width)}
@@ -2780,6 +2802,28 @@ def _names_given(item: exp.Expr) -> set[str] | None:  # pyright: ignore[reportPr
     if isinstance(held, exp.Array) and all(isinstance(e, exp.Literal) for e in held.expressions):
         return {_alias_of(item), "unnest"}
     return None
+
+
+def _names_starred(select: exp.Select) -> set[str] | None:
+    """Every name, in lower case, an engine gives the outputs of ``select`` (:func:`_names_given`)."""
+    names: set[str] = set()
+    for e in select.expressions:
+        if not e.is_star:
+            if _gives_several(e):
+                return None
+            names.add(e.output_name.lower())
+            continue
+        covered = _items_starred(select, e)
+        if covered is None:
+            return None
+        for item in covered:
+            relation = _relation(item)
+            columns = _item_columns(item) if relation is None else relation.physical
+            held = _names_given(item) if columns is None else columns
+            if held is None:
+                return None
+            names |= {name.lower() for name in held}
+    return names
 
 
 def _hides(relation: _Relation, col: exp.Column, gov_ctx: GovernanceContext) -> bool:

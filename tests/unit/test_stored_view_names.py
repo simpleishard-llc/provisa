@@ -969,11 +969,26 @@ def test_a_write_that_returns_rows_runs_whatever_its_target_is_named(
         con.close()
 
 
+def _answered_by_duckdb(governed):
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA s")
+        for table in ("s.person", "s.town"):
+            con.execute(f"CREATE TABLE {table}(id INT, town VARCHAR, title VARCHAR)")
+            con.execute(f"INSERT INTO {table} VALUES (1, 'A', 'one'), (2, 'B', 'two')")
+        written = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
+        return set(con.execute(written).fetchall())
+
+
 @pytest.mark.parametrize("name", ["p", "alias"])
 @pytest.mark.parametrize(
     "beside, expected",
-    [("(VALUES (7))", 1), ("json_each('{\"k\": 5}')", 2)],
-    ids=["without it", "with it"],
+    [
+        ("(VALUES (7))", 1),
+        ("json_each('{\"k\": 5}')", 2),
+        ("(SELECT unnest({'id': 2}, recursive := true))", 2),
+        ("(SELECT COLUMNS('^id$') + 1 FROM s.town WHERE id = 1)", 2),
+    ],
+    ids=["without it", "a function", "a struct", "columns picked"],
 )
 def test_one_alias_twice_reads_the_nearest_item_that_holds_the_column(name, beside, expected):
     """DuckDB, which knows the columns of the star, reads the outer item where the nearer has none."""
@@ -982,10 +997,15 @@ def test_one_alias_twice_reads_the_nearest_item_that_holds_the_column(name, besi
         f"(SELECT y.* FROM s.town x CROSS JOIN {beside} y) {name}, s.town e) q WHERE {name}.id = 1"
     )
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
-    with duckdb.connect() as con:
-        con.execute("CREATE SCHEMA s")
-        for table in ("s.person", "s.town"):
-            con.execute(f"CREATE TABLE {table}(id INT, town VARCHAR, title VARCHAR)")
-            con.execute(f"INSERT INTO {table} VALUES (1, 'A', 'one'), (2, 'B', 'two')")
-        written = sqlglot.transpile(governed, read="postgres", write="duckdb")[0]
-        assert set(con.execute(written).fetchall()) == {(expected,)}
+    assert _answered_by_duckdb(governed) == {(expected,)}
+
+
+@pytest.mark.parametrize("name", ["p", "alias"])
+def test_an_outer_item_read_by_several_queries_is_read_by_each(name):
+    said = (
+        f"SELECT (SELECT {name}.title FROM (VALUES (7)) {name}) AS b, q.a FROM s.person {name}, "
+        f"(SELECT {name}.id AS a FROM (SELECT y.* FROM s.town x CROSS JOIN (VALUES (7)) y) {name}, "
+        f"s.town e) q WHERE {name}.id = 1"
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == {("one", 1)}
