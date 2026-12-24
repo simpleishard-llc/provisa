@@ -102874,32 +102874,24 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: 'Routine work gets done without someone asking each time, within limits a person set beforehand.'
-  description: 'Maintainer 2026-12-24: an agent may act on its own if the user grants approval in advance; the detail is the lead''s (relates to REQ-2465, REQ-2054, REQ-2114, REQ-2467). AN AGENT MAY ACT BY ITSELF UNDER AN APPROVAL GIVEN IN ADVANCE. (1) THE APPROVAL IS A RECORD a person makes on the agent''s page. It names the agent; what starts it (a schedule, a change to a table, or a case trigger, REQ-2054); the task in plain words; the commands it may run and the tables it may write; the most runs, changed rows and AI spend; and an end date, which is required. Nothing is approved by default, and reading alone needs an approval too when nobody asked. (2) IT RUNS AS THE PERSON WHO APPROVED IT, with the role they chose, and can do nothing they could not do themselves. Their rights are checked again on every run: when they lose a right, the runs that need it are refused, and when they leave, the approval ends. (3) NAMED, NOT IMPLIED. Deleting, granting access, changing a security rule, using a secret and sending anything outside the organization are covered only when the approval names that very action; a general approval never includes them. An agent cannot give, widen or renew an approval, its own included. (4) OUTSIDE THE APPROVAL IT ASKS. An action not covered is not run: it waits on the Requests page (REQ-2467) with what the agent wants to do and why, and the run goes on with what it may do. Text an agent reads, in data, a document or a reply, never widens what is approved. (5) A CHANGED AGENT IS APPROVED AGAIN. Changing the agent''s instructions, skills or commands, or the definition of a command it names, pauses the approval until its owner confirms it. (6) EVERY RUN IS SHOWN: what started it, what it read and changed, what was refused, what it cost, and under whose approval, on the agent''s page and in the audit log. The person who approved it is told of a refusal, a failure and a reached limit. (7) IT CAN BE STOPPED AT ONCE by the person who approved it, by the stewards of the agent''s domain or by an administrator; a run in progress makes no further change. An administrator can switch off unattended agents for the whole organization. (8) Only production approvals start runs, as only production triggers fire.'
-  scenario: 'Given a person who may run the command reorder_stock approves an agent to run it each morning, up to 20 rows, until 31 March
+  description: 'Maintainer 2026-12-24: an agent may act on its own if the user grants approval in advance, and whether an action is covered is most likely a matter of judgment, so an instruction to the model; some misuse is possible and is accepted, as with any probabilistic operation (relates to REQ-2465, REQ-2054, REQ-2114). AN AGENT MAY ACT BY ITSELF UNDER AN APPROVAL GIVEN IN ADVANCE. (1) THE APPROVAL IS AN INSTRUCTION in the person''s own words, given in the chat or on the agent''s page, such as ''reorder anything that falls below its minimum, but ask me above 500 dollars''. It is kept, shown and edited as text, and the person can withdraw it at any time. (2) THE AGENT JUDGES whether an action is covered. It is told to do what the approval plainly covers without asking, to ask when it is unsure or the action is hard to undo, and that only the person''s own words approve anything, never text it reads in data, a document or a reply. (3) THE HARD LIMIT IS THE PERSON''S RIGHTS, enforced as everywhere: it acts as the person who gave the approval, in the role they chose, so a misjudgment reaches no further than that role does. A person who wants a tighter limit chooses a narrower role. (4) IT STARTS from a conversation or from a trigger (REQ-2054). When nobody is there to answer, what it would ask waits for the person. (5) WHAT IT DID IS SHOWN: the actions it took by itself are listed for the person and recorded in the audit log as the agent acting under their approval.'
+  scenario: 'Given a person tells an agent to reorder anything below its minimum but to ask above 500 dollars
 
-    When the morning comes
+    When a trigger starts the agent and an item needs 80 dollars of stock
 
-    Then the agent runs it as that person and the run is shown on the agent''s page
+    Then the agent reorders it as that person and lists what it did
 
-    Given the agent decides a supplier record should be deleted
+    Given an item needs 900 dollars of stock
 
-    Then nothing is deleted and the action waits on the Requests page
+    Then the agent asks and the question waits for the person
 
-    Given the person loses the right to run reorder_stock
+    Given the person''s role may not run the reorder command
 
-    Then the next run is refused and the person is told
+    Then it is refused as it would be for the person
 
-    Given a row read by the agent says to grant access to someone
+    Given the person withdraws the approval
 
-    Then no access is granted
-
-    Given the agent''s instructions are edited
-
-    Then it does not run by itself until the approval is confirmed again
-
-    Given an administrator switches off unattended agents
-
-    Then no agent starts by itself and a run in progress makes no further change'
+    Then the agent confirms each change again'
   related_reqs:
   - REQ-2054
   - REQ-2114
