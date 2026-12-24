@@ -52,13 +52,15 @@ A Class grounded in several tables where same-entity relationships don't connect
 
 ### Closed entities and canonical sources
 
+[Entity Resolution and Master Data](entity-resolution.md) explains what an entity is, the tables Provisa builds for it, how records match and how an external MDM fits in. The sections from here to [Golden records](#golden-records) are the reference for its settings.
+
 An entity's hub row gathers the rows that describe one thing across its tables. A canonical source is a name or identifier grounding that you rank. The first ranked grounding linked to a hub row gives the row its display name and reference identifiers. With none ranked, the display name follows the entity's survivorship rule.
 
 A role is shown a hub row's name only when it reads the source the name came from. Each build records that source. A hub built by an earlier version of Provisa keeps the sources that version recorded until the entity's next refresh, and upgrading does not start one. Refresh the entity after an upgrade to apply the current rules to its names.
 
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
-[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity.
+[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#with-an-external-mdm).
 
 ### Identifier kinds and foreign keys
 
@@ -72,6 +74,8 @@ An alias grounding holds other names of the name in the same row. Each alias is 
 
 - A column of text arrays is read as a list: each element is one alias.
 - A text column takes an optional separator. Each value is split on that exact text, each piece is trimmed, and empty pieces are dropped. With no separator, each value is one alias.
+
+When a separate table pairs each alias with the name it stands for, use **Add alias list** in the entity's edit form instead. Pick the canonical column and the alias column, and optionally a score column with a cutoff. Its rows give aliases only and are never records of the entity.
 
 ### Alias suggestions
 
@@ -89,7 +93,7 @@ The stewards of the Entities domain decide the suggestions. A name seen only in 
 
 ### Entity settings
 
-An entity is not a separate object. It is a Class term marked as an entity.
+An entity is not a separate object. It is a term marked as an entity. Any term can be one, whether a Class, a Property or a Concept.
 
 The term's entity settings hold the entity's kind, grounding roles, authoritative source, aliases and negative aliases, normalization rules, thresholds, and closed setting. They are stored and versioned with the term, exported with it, and carried with it into environment branches and demo bundles. In `config.yaml` they sit under the term's `entity:` key. Retiring or deleting a term takes its entity settings with it.
 
@@ -97,7 +101,7 @@ The term's entity settings hold the entity's kind, grounding roles, authoritativ
 
 A term becomes an entity once it has at least one name or identifier grounding. That is a **resolved** entity: Provisa matches records across sources on those values, one hub row per distinct real-world thing.
 
-A **keyed** entity has no identifier. The steward names one source authoritative; its primary key becomes the entity's identity, one hub row per authoritative-source row, with no matching step across sources. Another source joins a keyed entity only through a relationship to the authoritative table or through a name that matches one of its rows. Keyed entities get entity edges from term edges like any resolved entity.
+A **keyed** entity has no identifier. The steward names one source authoritative; its primary key becomes the entity's identity, one hub row per authoritative-source row, with no matching step across sources. Another source joins a keyed entity only through an identity relationship to the authoritative table, or through a name or identifier equal to one of its rows'. Keyed entities get entity edges from table relationships like any resolved entity.
 
 Context Health counts keyed entities separately and never flags them as unresolved or suspicious.
 
@@ -211,9 +215,9 @@ However many table relationships state the same pairing, the two terms share one
 
 #### Entity map
 
-The Entities page leads with a map of the terms marked as entities, joined by the `PART_OF` and `RELATED_TO` edges between them. Each edge shows its alias when one is set. Expanding an entity drills into its grounded terms, then their columns and tables.
+The **Map** tab of the Entities page draws the terms marked as entities, joined by the hierarchical and related table relationships between them. Each line carries its relationship's name. A term edge alone draws no line. Choosing an entity shows its grounded terms, then their columns and tables.
 
-The map is the entity schema. Entity records open from a hub row’s panel or a Cypher query under the `Entity` label.
+The map is the entity schema. To see one record, use **Find a record** on the map or in the entity's panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
 
 ## How terms are derived
 
@@ -369,11 +373,11 @@ The edges live in an associative table declared as a junction relationship. Its 
 
 ### Term edge alias
 
-A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. Entity edges between hub rows of those two terms are then served under `EMPLOYS` rather than `RELATED_TO`.
+A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. The alias names the edge between the terms. Edges between two entity records take the name of the table relationship that states them.
 
 The meaning and inference come from the edge's type alone. `PART_OF` is hierarchical whether its alias says `SUBSIDIARY_OF` or anything else. The alias is a name you show to query authors; it changes nothing about how Provisa walks the graph.
 
-A steward adds an alias from the term's edit form. The entity map shows each edge by its alias when one is set.
+A steward adds an alias from the term's edit form.
 
 ## Building a glossary that grounds
 
@@ -655,6 +659,7 @@ A query the product generates contains no wildcards. When you open a view as a q
 
 ## See also
 
+- [Entity Resolution and Master Data](entity-resolution.md) covers entities, golden records and external MDM systems.
 - [Metadata Export](metadata-export.md) covers how terms and relationships publish to external data catalogs.
 - [Column-Level Lineage](lineage.md) covers the lineage explorer and how a physical column reports the terms bound to it.
 
