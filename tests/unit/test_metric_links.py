@@ -20,6 +20,7 @@ import pytest
 from provisa.api.admin._metric_links import MetricLinks
 from provisa.api.admin.catalog_scope import CatalogScope
 from provisa.api.admin.read_rights import DependentsReader
+from provisa.compiler.metric_expand import expression_references
 
 pytestmark = pytest.mark.unit
 
@@ -140,3 +141,10 @@ def test_the_views_composed_from_it_are_those_the_reader_is_answered():
 
     assert named(_links()) == [(4, "revenue_by_status")]
     assert named(_links(whole=True)) == [(4, "revenue_by_status"), (5, "revenue_by_payer")]
+
+
+@pytest.mark.parametrize("column", ["date", "type", "year", "user", "order", '"order"'])
+def test_a_column_named_by_a_keyword_is_found_in_the_text(column):
+    text = f"SUM(orders.{column}::numeric) FILTER (WHERE orders.{column} > 0)"
+    named = [text[a:b] for a, b, _table, _column in expression_references("m", text)]
+    assert named == ["orders", column, "orders", column]
