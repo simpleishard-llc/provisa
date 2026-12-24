@@ -64,6 +64,7 @@ from tests.unit.test_http_graphql_adapter import (
     _send,
     _set,
     _signed_in,
+    _kept,
     _state,
     _with_stats,
     _write,
@@ -838,6 +839,26 @@ def federated_records(federated):
 @pytest.fixture
 def _no_federated_answer(store):
     _emptied(store.url(4))
+
+
+def test_a_direct_read_of_a_table_a_join_made_hot_stays_the_adapters(federated, federated_records):
+    """REQ-236, REQ-2404: ``orders`` is held for the engine's joins, and a statement that reads it
+    alone goes straight to its source: the adapter answers it, before a join and after it, and its
+    record names no table held in memory."""
+    query = "{ s__orders(%s) { id region } }" % ORDERED
+    _kept(federated, query)
+    federated_records.settled()
+    served = _state(federated)["served"]
+    for _ in range(3):
+        assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 3
+    assert _ask(federated, FEDERATED["a landed table joined to a source"]).status == 200
+    assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 4
+    records = federated_records.take(10)
+    joined = [r for r in records if "in_memory" in (r["data_age"] or {})]
+    assert len(joined) == 2  # the join's own two, of the ten
+    assert {r["route"] for r in records if r not in joined} == {"direct"}
 
 
 @pytest.mark.usefixtures("_no_federated_answer")
