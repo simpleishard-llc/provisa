@@ -10,10 +10,10 @@
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { ActionIcon, Stack, Text } from "@mantine/core";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Stack, Text } from "@mantine/core";
 import { matchesSearch, searchItems } from "../../lib/searchItems";
 import { FilterInput } from "../admin/FilterInput";
+import { RowToggle } from "../collapsible/RowToggle";
 import { EntityLink } from "../EntityLink";
 import { EmptyState } from "../list/EmptyState";
 import { useCut } from "../list/useCut";
@@ -226,20 +226,14 @@ function TableLine({
 }) {
   const { t } = useTranslation();
   const label = t(open ? "columnsByTable.close" : "columnsByTable.open", { table: table.name });
-  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <>
-      <ActionIcon
-        variant="subtle"
-        color="gray"
-        size="xs"
-        aria-label={label}
-        aria-expanded={open}
-        onClick={onToggle}
-        data-testid={`${testId}-toggle-${table.id}`}
-      >
-        <Chevron size={14} aria-hidden />
-      </ActionIcon>
+      <RowToggle
+        open={open}
+        label={label}
+        onToggle={onToggle}
+        testId={`${testId}-toggle-${table.id}`}
+      />
       <Line text={table.name} className="columns-by-table__name">
         <EntityLink kind="table" id={table.id}>
           {table.name}
