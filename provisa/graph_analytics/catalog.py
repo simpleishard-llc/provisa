@@ -86,7 +86,7 @@ def _projection(row: Any) -> Projection:
     )
 
 
-def _session() -> Any:
+def bound_session() -> Any:
     """The caller's graph session, bound for the statement that calls a procedure."""
     from provisa.api import graph_session
 
@@ -103,7 +103,7 @@ def _session() -> Any:
 
 def _named(name: str) -> Any:
     """The row of the caller's projection ``name``."""
-    return (rows.c.user_id == _session().user_id) & (rows.c.name == name)
+    return (rows.c.user_id == bound_session().user_id) & (rows.c.name == name)
 
 
 def _not_found(name: str) -> ApiError:
@@ -125,7 +125,7 @@ async def names(state: Any) -> list[str]:
     """The names of the caller's projections, in the order they were made."""
     query = (
         select(rows.c.name)
-        .where(rows.c.user_id == _session().user_id)
+        .where(rows.c.user_id == bound_session().user_id)
         .order_by(rows.c.created_at, rows.c.name)
     )
     async with state.tenant_db.acquire() as conn:
@@ -150,7 +150,7 @@ async def get(state: Any, name: str) -> Projection:
 async def add(state: Any, projection: Projection) -> None:
     """Hold ``projection``; refused by name when one of its name is held, or when the graph session
     it was made in was ended by another statement meanwhile: it would outlive that session."""
-    held = _session()
+    held = bound_session()
     refuse_shared_visitor(held.user_id)  # every other visitor would read it
     async with state.tenant_db.acquire() as conn, conn.transaction():
         if not held.locked:
