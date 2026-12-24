@@ -354,14 +354,17 @@ async def land(
     from provisa.api.admin._metric_compile import MetricCheck
     from provisa.compiler.metric_expand import MetricNotCompiled
 
-    async with conn.in_schema(schema):
-        compiled = await MetricCheck.begin(conn)
-    await _apply(conn, ordered, schema, rows, delta)
-    await _resync_sequences(conn, ordered, schema)
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
     try:
-        async with conn.in_schema(schema):
-            await compiled.require(conn, saved=brought)
+        # The check and the writes it judges are one transaction, a caller's own or this one, so
+        # a refusal leaves nothing written whoever calls.
+        async with conn.transaction():
+            async with conn.in_schema(schema):
+                compiled = await MetricCheck.begin(conn)
+            await _apply(conn, ordered, schema, rows, delta)
+            await _resync_sequences(conn, ordered, schema)
+            async with conn.in_schema(schema):
+                await compiled.require(conn, saved=brought)
     except MetricNotCompiled as refused:
         raise DeployError(
             [

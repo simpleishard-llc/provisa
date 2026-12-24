@@ -17,6 +17,7 @@ the model one uses, is refused by the metric's name and stores nothing, whicheve
 from __future__ import annotations
 
 import copy
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -112,7 +113,9 @@ async def _metrics(db) -> dict[str, str]:
 
 def _refused(result, *names: str) -> None:
     assert (result.success, result.code) == (False, NOT_COMPILED), result.message
-    assert result.params == {"metrics": ", ".join(names)}
+    # The reader's language words the refusal from its params: the metrics, and why each fails.
+    why = re.sub(r"metric '([^']+)' does not compile against the model: ", r"\1: ", result.message)
+    assert result.params == {"metrics": ", ".join(names), "reasons": why}
     assert all(f"metric '{n}'" in result.message for n in names)
 
 

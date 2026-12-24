@@ -750,7 +750,10 @@ class MetricNotCompiled(ModelNotServable):  # REQ-2438
 
     def __init__(self, broken: Mapping[str, str]) -> None:
         self.broken = dict(broken)
-        self.params = {"metrics": ", ".join(self.broken)}
+        self.params = {
+            "metrics": ", ".join(self.broken),
+            "reasons": "; ".join(f"{name}: {why}" for name, why in self.broken.items()),
+        }
         super().__init__(
             "; ".join(
                 f"metric {name!r} does not compile against the model: {why}"
