@@ -510,10 +510,11 @@ async def test_each_transport_is_crawled_with_its_links_and_its_sign_in(db, root
 
 def _request() -> Request:
     fake = types.SimpleNamespace(
+        headers={},
         state=types.SimpleNamespace(
             identity=types.SimpleNamespace(user_id="alice", roles=[], acting_roles=[]),
             active_org_id="default",
-        )
+        ),
     )
     return cast("Request", fake)
 

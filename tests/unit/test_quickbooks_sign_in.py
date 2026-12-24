@@ -331,7 +331,8 @@ class TestComplete:
 
 
 def _request() -> Any:
-    return SimpleNamespace(state=SimpleNamespace(identity=SimpleNamespace(user_id=USER)))
+    identity = SimpleNamespace(user_id=USER)
+    return SimpleNamespace(headers={}, state=SimpleNamespace(identity=identity))
 
 
 @pytest.fixture

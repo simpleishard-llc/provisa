@@ -93,6 +93,10 @@ NOT_SEARCHED: dict[tuple[str, str], str] = {
         "a PDF's text lines, compressed, kept so a steward's reading-profile correction is applied "
         "without the file; a document's content, never resolved as a reference"
     ),
+    ("graph_projections", "graph"): (
+        "the nodes and relationships a principal projected in its graph session; data, never "
+        "resolved as a reference, and gone when the session ends"
+    ),
     # --- the platform plane ---
     ("secrets_store", "value"): "the vault's own envelope: the secrets themselves",
     ("org_code_bundles", "archive"): (

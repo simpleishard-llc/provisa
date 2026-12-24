@@ -486,10 +486,11 @@ def test_the_github_client_sends_the_token_and_holds_every_request_to_the_egress
 
 def _request() -> Request:
     fake = types.SimpleNamespace(
+        headers={},
         state=types.SimpleNamespace(
             identity=types.SimpleNamespace(user_id="alice", roles=[], acting_roles=[]),
             active_org_id="default",
-        )
+        ),
     )
     return cast("Request", fake)
 
