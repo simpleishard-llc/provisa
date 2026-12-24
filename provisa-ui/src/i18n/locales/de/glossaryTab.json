@@ -214,7 +214,6 @@
     "impactTablesLost_other": "Agents verlieren ihren Pfad zu {{count}} Tabellen.",
     "impactNone": "Die Verankerung keines Begriffs ändert sich, und Agents erreichen dieselben Tabellen.",
     "impactLoading": "Ermittle, was sich dadurch ändert…",
-    "stewardshipOnHealth": "Die Stewardship-Übersicht befindet sich unter Kontextzustand",
     "stewardshipTitle": "Stewardship-Übersicht",
     "agentVisibleTitle": "Begriffe, die Agents sehen können",
     "waitingTitle": "Eine Freigabe bis zum Datenzugriff",

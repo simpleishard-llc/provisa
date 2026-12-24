@@ -1789,24 +1789,14 @@ def _get_tables_from_select(
     tables are governed when their own SELECT node is visited.
     """
 
-    def _is_inside_subquery(node: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        current = node.parent
-        while current is not None and current is not select_node:
-            if isinstance(current, exp.Subquery):
-                return True
-            current = current.parent
-        return False
-
     results: list[tuple[exp.Table, int | None]] = []
     from_clause = select_node.args.get("from_") or select_node.args.get("from")
-    if from_clause:
-        for tbl in from_clause.find_all(exp.Table):
-            if not _is_inside_subquery(tbl):
-                results.append((tbl, _table_id_for_node(tbl, gov_ctx)))
-    for join in select_node.args.get("joins") or []:
-        for tbl in join.find_all(exp.Table):
-            if not _is_inside_subquery(tbl):
-                results.append((tbl, _table_id_for_node(tbl, gov_ctx)))
+    for item in [*([from_clause] if from_clause else []), *(select_node.args.get("joins") or [])]:
+        # A subquery is not walked into: each SELECT of a statement is asked for its tables, so
+        # walking the ones it holds reads a nested statement again at every level.
+        for node in item.walk(prune=lambda n: isinstance(n, exp.Subquery)):
+            if isinstance(node, exp.Table):
+                results.append((node, _table_id_for_node(node, gov_ctx)))
     return results
 
 

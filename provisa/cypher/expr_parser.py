@@ -162,6 +162,7 @@ _sstring = pp.QuotedString("'", esc_char="\\", unquote_results=False).set_parse_
 _dstring = pp.QuotedString('"', esc_char="\\", unquote_results=False).set_parse_action(
     lambda t: _unescaped(str(t[0])[1:-1])
 )
+_quoted_name = pp.QuotedString("`", esc_quote="``")
 _string = (_sstring | _dstring).set_parse_action(lambda t: Literal(t[0], "string"))
 _true = pp.CaselessKeyword("TRUE").set_parse_action(lambda: Literal(True, "boolean"))
 _false = pp.CaselessKeyword("FALSE").set_parse_action(lambda: Literal(False, "boolean"))
@@ -353,8 +354,9 @@ def _build_grammar() -> pp.ParserElement:
     )
 
     # map literal: { key: value, ... }
-    # A map key is a name, keyword or not ({start: a, end: b}), or a quoted string.
-    map_entry = pp.Group((_ident_any | _sstring) + pp.Suppress(":") + expr)
+    # A map key is a name, keyword or not ({start: a, end: b}), one in backticks, or a quoted
+    # string.
+    map_entry = pp.Group((_ident_any | _quoted_name | _sstring) + pp.Suppress(":") + expr)
     map_lit = (_LBRC + pp.Optional(pp.DelimitedList(map_entry)) + _RBRC).set_parse_action(
         lambda t: MapLiteral([(str(e[0]), _e(e[1])) for e in t])
     )

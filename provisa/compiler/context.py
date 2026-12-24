@@ -235,7 +235,13 @@ def _register_table_in_ctx(
 
     for m in t.metrics:
 
-        def _resolve(col_name: str, _t: "_TableInfoProto" = t, _name: str = m["name"]) -> str:
+        def _resolve(
+            said: str,
+            _t: "_TableInfoProto" = t,
+            _name: str = m["name"],
+            _columns: Mapping[str, str] = m["columns"],
+        ) -> str:
+            col_name = _columns.get(said.lower(), said)  # one the table lacks is refused below
             if col_name.lower() not in _t.column_metadata:
                 raise ValueError(
                     f"metric {_name!r}: column {col_name!r} is not a column of "
@@ -244,7 +250,7 @@ def _register_table_in_ctx(
             return ctx.written(_t.table_id, col_name)
 
         ctx.metric_exprs[(t.table_id, m["name"])] = inline_metric_sql(
-            m["name"], m["expression"], t.table_name, _resolve
+            m["name"], m["expression"], m["read_as"], _resolve
         )
 
     ctx.pk_columns[t.table_id] = [

@@ -84,6 +84,7 @@ from provisa.api.app_loaders import (
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
+    compile_model_metrics,
     lower_view_sql,
     _register_user_views_in_state,
     register_view_definitions,
@@ -2219,6 +2220,11 @@ async def _load_and_build(
     await _require_org_serves_here(state.org_id)  # REQ-1922
     await _refuse_boot_lane_conflict()
     await _bind_region_stores(state.org_id, PROD, initialise=apply)
+    # REQ-1882: the thread that writes this org's audit log runs before a request has a record for
+    # it. Its record store is final only here, once the org's region is bound.
+    from provisa.audit.writer import audit_writer
+
+    audit_writer().store(state.record_db)
     if apply:
         from provisa.api.model_reload import prune_region_state
 
@@ -3497,6 +3503,11 @@ async def _build_org_runtime(
                     )
 
         await run_lifecycle_work(_wire_org_lifecycle(), name=f"org-lifecycle:{key}")
+        # REQ-1882: as the boot does for the deployment's org, before the runtime serves a request.
+        # Last, for the writer of a store that no registered runtime names is let go in a minute.
+        from provisa.audit.writer import audit_writer
+
+        audit_writer().store(rt.record_db)
     except BaseException:
         # A failed (or cancelled) build registers nothing, and the runtime it was to replace is
         # dropped too: the next request rebuilds from scratch, which is also what makes a failed
@@ -4133,7 +4144,8 @@ async def _rebuild_schemas_impl(
         withdrawn_relationships = await _fetch_relationships(_pg, withdrawn=True)
         # REQ-204, REQ-247: read from this build's own rows, before the tables it generates join
         # them. A withdrawn table's too: its steward's preview reads it (REQ-1921).
-        _hooked_tables = hooked_tables([*tables, *withdrawn_tables])
+        _registered_tables = [*tables, *withdrawn_tables]
+        _hooked_tables = hooked_tables(_registered_tables)
         _assert_domain_table_unique(tables)
         relationships = await _fetch_relationships(_pg)
 
@@ -4651,6 +4663,14 @@ async def _rebuild_schemas_impl(
     from provisa.compiler.names_table import NamesClashRefused
     from provisa.core.repositories import model_names as _model_names
 
+    # REQ-2438: before the contexts, which refuse a metric of one table by itself: every metric
+    # that does not compile is named, one composed of it included.
+    compile_model_metrics(
+        state,
+        {m.name: m for m in _metric_models},
+        _registered_tables,
+        [*relationships, *withdrawn_relationships],
+    )
     try:
         _checked = _build_and_register_schemas(
             roles=roles,

@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "Search tables and columns",
+    "searchWithRole": "Search tables, columns and roles",
+    "noMatch": "No column matches.",
+    "open": "Show the columns of {{table}}",
+    "close": "Hide the columns of {{table}}",
+    "restrictedTo": "restricted to <roles></roles>",
+    "count_one": "{{count}} column",
+    "count_other": "{{count}} columns",
+    "countFound_one": "{{found}} of {{count}} column",
+    "countFound_other": "{{found}} of {{count}} columns"
+  }
+}
