@@ -84,6 +84,7 @@ from provisa.api.app_loaders import (
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
+    compile_model_metrics,
     lower_view_sql,
     _register_user_views_in_state,
 )
@@ -4129,7 +4130,8 @@ async def _rebuild_schemas_impl(
         withdrawn_relationships = await _fetch_relationships(_pg, withdrawn=True)
         # REQ-204, REQ-247: read from this build's own rows, before the tables it generates join
         # them. A withdrawn table's too: its steward's preview reads it (REQ-1921).
-        _hooked_tables = hooked_tables([*tables, *withdrawn_tables])
+        _registered_tables = [*tables, *withdrawn_tables]
+        _hooked_tables = hooked_tables(_registered_tables)
         _assert_domain_table_unique(tables)
         relationships = await _fetch_relationships(_pg)
 
@@ -4702,6 +4704,8 @@ async def _rebuild_schemas_impl(
     from provisa.core.limits import longest_request_timeout
     from provisa.security.meta_role import publish_with_meta_roles
 
+    # Before the views: a build it fails leaves each view's build as the model in force has it.
+    compile_model_metrics(state, _registered_tables, withdrawn_relationships)
     lower_view_sql(state)
     # Before the model is in force: which views' stored rows are of the definitions it gives them.
     from provisa.mv.view_rebuild import settle_recorded

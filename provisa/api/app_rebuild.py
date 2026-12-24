@@ -582,6 +582,23 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     )
 
 
+def compile_model_metrics(  # REQ-2438
+    state: Any, registered: list[dict], withdrawn_relationships: list[dict]
+) -> None:
+    """Compile every metric of the model being built, beside its views and before it is in force:
+    one that no longer compiles fails the build, naming it, and the model in force stays.
+
+    ``registered``: every registered table, those the build withdraws (REQ-1921) or leaves out of
+    its schemas among them -- such a metric is answered again when its table is served."""
+    from provisa.compiler.metric_expand import compile_metrics
+
+    compile_metrics(
+        state.metrics,
+        [*registered, *state.class_tables.values()],
+        [*state.relationships, *withdrawn_relationships],
+    )
+
+
 def lower_view_sql(state: Any) -> None:
     """Lower every view's SQL of the model being built against the model-wide context the build
     made for exactly this (api/app_loaders.py) -- never a role's -- before the model is in force:

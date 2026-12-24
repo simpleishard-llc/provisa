@@ -41,6 +41,7 @@ async def _load_registries(
     Tables are keyed by table_name with ``id`` = the registered_tables row id, matching the
     integer table ids the relationship rows carry (same shape as the pgwire pipeline's
     metric-query expansion)."""
+    from provisa.compiler.metric_dimensions import metric_table_entries, tables_by_name
     from provisa.core.repositories import metric as metric_repo
     from provisa.core.repositories import relationship as relationship_repo
     from provisa.core.repositories import table as table_repo
@@ -59,13 +60,7 @@ async def _load_registries(
         )
         for r in metric_rows
     }
-    tables = {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t["columns"]],
-        }
-        for t in await table_repo.list_all(conn)
-    }
+    tables = metric_table_entries(tables_by_name(await table_repo.list_all(conn)))
     relationships = await relationship_repo.list_all(conn)
     return metrics, tables, relationships
 

@@ -30,6 +30,7 @@ hard, named error — never a silent passthrough.
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
@@ -675,16 +676,23 @@ class _JoinPlan:
             self.joins[target] = (target, _equals(base, base_col, target, target_col))
         return exp.column(dim, table=target)
 
+    def _relation(self, name: str, alias: str) -> exp.Table:
+        """The table ``name``, read as ``alias``: by the name SQL serves it under, where its entry
+        states one (``served``) that is not the name the metric gives it."""
+        served = self._tables[name].get("served")
+        if served is None or served == name:
+            return exp.table_(name, alias=alias if alias != name else None)
+        return exp.table_(exp.to_identifier(served, quoted=served != served.lower()), alias=alias)
+
     def build_select(
         self,
         select_items: list[exp.Expr],
         group_items: list[exp.Expr],
         where: exp.Expr | None,
     ) -> exp.Select:
-        out = exp.select(*select_items).from_(exp.table_(self.root))
+        out = exp.select(*select_items).from_(self._relation(self.root, self.root))
         for alias, (name, on) in self.joins.items():
-            relation = exp.table_(name, alias=alias if alias != name else None)
-            out = out.join(relation, on=on, join_type="inner")
+            out = out.join(self._relation(name, alias), on=on, join_type="inner")
         if where is not None:
             out = out.where(where)
         if group_items:
@@ -713,6 +721,86 @@ def _metric_base_tables(
             if t not in base:
                 base.append(t)
     return base
+
+
+def reads_metric(tree: Expr) -> bool:
+    """Whether ``tree`` reads the reserved ``metrics`` schema."""
+    return any(t.db == METRICS_SCHEMA for t in tree.find_all(exp.Table))
+
+
+class MetricNotCompiled(ValueError):  # REQ-2438
+    """Metrics the model being built no longer compiles, each named with why."""
+
+
+def compile_metrics(  # REQ-2438
+    metrics: Mapping[str, "Metric"],
+    tables: Sequence[Mapping[str, Any]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> None:
+    """Compile every metric against the model's registered ``tables`` as a query of it is
+    (:func:`expand_metric_query`), and refuse, naming each, those that do not compile."""
+    from provisa.compiler.metric_dimensions import table_names
+
+    named: dict[str, list[Mapping[str, Any]]] = {}
+    for table in tables:
+        for name in table_names(table):
+            named.setdefault(name, []).append(table)
+    broken = []
+    for name, metric in metrics.items():
+        try:
+            _compile_metric(name, metric, dict(metrics), named, relationships)
+        except ValueError as exc:
+            broken.append(f"metric {name!r} does not compile against the model: {exc}")
+    if broken:
+        raise MetricNotCompiled("; ".join(broken))
+
+
+def _compile_metric(
+    name: str,
+    metric: "Metric",
+    metrics: dict[str, "Metric"],
+    named: Mapping[str, Sequence[Mapping[str, Any]]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> None:
+    """Compile one metric. A name tables of several domains hold (REQ-433) is whichever of them a
+    reader is served, so the metric compiles when it does over one of them."""
+    from provisa.compiler.metric_dimensions import metric_table_entries
+
+    columns = list(inlined_metric_expression(name, metric.expression, metrics).find_all(exp.Column))
+    read = _expression_tables(name, exp.Tuple(expressions=[c.copy() for c in columns]))
+    for table in read:
+        if table not in named:
+            raise ValueError(f"unknown semantic table {table!r}")
+    refused: ValueError | None = None
+    for chosen in itertools.product(*(named[table] for table in read)):
+        over = dict(zip(read, chosen))
+        try:
+            for column in columns:
+                if column.name.lower() not in _column_names(over[column.table]):
+                    raise ValueError(f"table {column.table!r} has no column {column.name!r}")
+            expand_metric_query(
+                metric_semantic_statement(name, []),
+                metrics,
+                metric_table_entries(over),
+                relationships,
+            )
+            return
+        except ValueError as exc:
+            refused = exc
+    assert refused is not None  # every table named is registered, so one choice was tried
+    raise refused
+
+
+def _column_names(table: Mapping[str, Any]) -> set[str]:
+    """Every name a metric may give a column of the registered ``table``, in lower case."""
+    from provisa.compiler.naming import apply_sql_name
+
+    return {
+        said.lower()
+        for c in table["columns"]
+        for said in (c["column_name"], apply_sql_name(c["column_name"]), c.get("alias"))
+        if said
+    }
 
 
 def expand_metric_query(  # REQ-1317
