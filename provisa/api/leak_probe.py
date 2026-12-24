@@ -186,7 +186,7 @@ def _down_from_modules(
     places: dict[int, int] = {}
     for place, holder in _looked(reached, gone):  # goes on over what is appended below
         for held in gc.get_referents(holder):
-            if id(held) in passed or not gc.is_tracked(held):
+            if id(held) in passed or not (gc.is_tracked(held) or id(held) in wanted):
                 continue
             passed.add(id(held))
             if id(held) in wanted:
@@ -211,6 +211,8 @@ def _up_to_unseen(
     names. One pass over the objects not ``reached`` finds what refers to each, and one walk goes
     up from all of ``missed`` together: a bit for each says whose holder an object is."""
     objects = gc.get_objects()
+    # A tuple of plain values is listed no more after a collection, and still held.
+    objects.extend(target for target in missed if not gc.is_tracked(target))
     referrers: dict[int, list[int]] = {id(o): [] for o in objects if id(o) not in reached}
     wanted = set(map(id, missed))
     starts: dict[int, int] = {}
@@ -394,6 +396,7 @@ async def _asked(request: Request, worker: Executor, read: Callable[[threading.E
     finally:
         gone.set()
         left.cancel()
+        await asyncio.wait((left,))  # ended before the process's tasks are counted
 
 
 def mount(app: Any) -> None:

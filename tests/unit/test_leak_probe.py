@@ -369,6 +369,21 @@ def test_an_object_only_cycles_and_a_hidden_holder_keep_is_told_with_every_hidde
     assert told[0].endswith("Near.runtime") and told[1].endswith("Far.near"), told
 
 
+def test_an_object_the_collector_lists_no_more_is_still_told_with_what_holds_it(monkeypatch):
+    """A collection stops listing a tuple of plain values, which a sample may have taken before."""
+    import gc
+
+    from provisa.core import held_sizes
+
+    kept = tuple([1, 2])
+    gc.collect()
+    assert not gc.is_tracked(kept)
+    (told,) = leak_probe._all_holders([kept], (), leak_probe.threading.Event())
+    assert told and told[0].startswith("unseen x") and told[0].endswith("builtins.tuple"), told
+    monkeypatch.setitem(held_sizes.__dict__, "_pair_of_test", kept)
+    assert leak_probe.holders(kept) == ["module provisa.core.held_sizes['_pair_of_test']"]
+
+
 class _StoppedWalk:
     """A heap that never ends: a walk over it is over only when it stops itself."""
 
