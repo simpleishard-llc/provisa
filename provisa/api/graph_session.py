@@ -482,7 +482,9 @@ async def _rows_of(state: Any, session: TempSession, name: str) -> list[dict[str
 async def contents(state: Any, session: TempSession) -> dict[str, Any]:
     """The session's labels, each with how many of its ephemeral nodes carry it and how many
     model nodes it tags; its relationship types, each with how many relationships it has; and
-    whether it holds nothing."""
+    whether it holds nothing, a gds projection (REQ-2448) included."""
+    from provisa.graph_analytics import catalog
+
     g = store.graph(session)
     labelled = await _rows_of(state, session, store.NODE_LABELS)
     tagged = Counter(r["label"] for r in labelled if r[store.NODE_ID] not in g.node_keys)
@@ -494,7 +496,7 @@ async def contents(state: Any, session: TempSession) -> dict[str, Any]:
             {"label": x, "nodes": nodes[x], "tagged_model_nodes": tagged[x]} for x in labels
         ],
         "types": [{"type": t, "relationships": rels[t]} for t in sorted(g.types | set(rels))],
-        "empty": g.empty and not session.tables,
+        "empty": g.empty and not session.tables and not await catalog.names(state),
     }
 
 

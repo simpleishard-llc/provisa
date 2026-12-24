@@ -62,7 +62,7 @@ Provisa מתרגמת תת-קבוצה של openCypher ל-SQL דרך המודול 
 | `EXISTS { MATCH … }` | ✓ | תת-שאילתת `EXISTS (SELECT 1 FROM …)` מתואמת |
 | `COUNT { MATCH … }` | ✓ | תת-שאילתת `(SELECT count(*) FROM …)` מתואמת |
 | `COLLECT { MATCH … RETURN x }` | ✓ | תת-שאילתת `ARRAY(SELECT x FROM …)` מתואמת |
-| `id(n)` | ✓ | נפתר לעמודת ה-ID המוגדרת של ה-node |
+| `id(n)` | ✓ | המזהה השלם הקבוע של הצומת: זה ש-Bolt שולח עבורו ושפרוצדורת GDS מחזירה כ-`nodeId`. אין שני צמתים עם אותו מזהה, יהיו התוויות שלהם אשר יהיו. המפתח הוא מאפיין (`n._id`). `elementId(n)` הוא אותו מזהה כטקסט |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | נפתר בזמן קומפילציה למחרוזת-ליטרל `'REL_TYPE'`; ללא עמודת runtime |
@@ -221,6 +221,7 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | נותנת ציון לכל צומת לפי הקשרים שמובילים אליו |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מוצאת את הרכיבים הקשירים בחולשה: קבוצות של צמתים שאין קשר בין קבוצה אחת לאחרת |
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
+| `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 
 לכל אלגוריתם שלושה מצבים. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.wcc` אותם שלושה מצבים. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
 

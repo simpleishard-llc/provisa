@@ -52,6 +52,7 @@ def served(dbs, monkeypatch):
     state = _state(dbs, h)
     state.multitenancy = False
     state.user_attributes = {}
+    h.state.model_db = state.model_db  # where a model node's number is registered
     monkeypatch.setattr(appmod, "state", state)
     return state, h
 
@@ -85,8 +86,10 @@ def _executing(h: Session):
                 bound = graph_session.bound()
                 assert bound is not None
                 bound.wrote = True
-            return (*seam.rows_of(made), None)
-        rows = await h.read(cypher, params)
+            return (*await seam.rows_of(made, h.state, held, h.model), None)
+        rows = await seam.identified(
+            await h.read(cypher, params), h.state, held, seam.label_map(h.model, held)
+        )
         columns = list(rows[0]) if rows else []
         return columns, [list(r.values()) for r in rows], None
 
