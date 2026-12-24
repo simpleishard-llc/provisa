@@ -37,6 +37,7 @@ from provisa.gql.label_map import (
     JunctionMapping,
     NodeMapping,
     is_session_node,
+    own_id_column,
 )
 from provisa.gql.ir import ReturnClause
 from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
@@ -133,7 +134,7 @@ def node_identity(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyri
 def node_key(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``alias``'s ``_id``: its key column, or for a compound key its identity."""
     if len(nm.key_columns) <= 1:
-        return _key_column(alias, nm.id_column)
+        return _key_column(alias, own_id_column(nm))
     return node_identity(alias, nm)
 
 

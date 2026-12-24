@@ -19,6 +19,7 @@ import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react
 import { Tip } from "../../components/Tip";
 import { SqlExplorerButton } from "../../components/SqlExplorerButton";
 import { ActionIcon, Badge, Box, Button, Group, Table, Text } from "@mantine/core";
+import { isPlatformSource } from "../../lib/platformSources";
 import type { NavigateFunction } from "react-router-dom";
 import type { RegisteredTable, DataProduct, Relationship, Source } from "../../types/admin";
 import type { ReplicaBuild } from "../../api/admin";
@@ -164,6 +165,9 @@ export function TableReadView({
 }: TableReadViewProps) {
   const { t } = useTranslation();
   const [section, setSection] = useTableSection(sectionIn, onSectionChange);
+  // The platform's own table, which the ERD's click opens (REQ-2187), is read here, never changed.
+  const platformTable = isPlatformSource(table.sourceId);
+  const registrar = !hidingOnly && !platformTable;
   // The same topics as the column editor. A caller who may change only how columns are hidden
   // is not offered Testing, here as in the editor.
   const shownTabs = COLUMN_TABS.filter((topic) => !(topic === "testing" && hidingOnly));
@@ -206,7 +210,7 @@ export function TableReadView({
                 : t("tableReadView.openInExplorerButton")}
             </SqlExplorerButton>
           )}
-          {table.viewSql && onEditDefinition && !hidingOnly && (
+          {table.viewSql && onEditDefinition && registrar && (
             <Tip text={t("tableReadView.editDefinitionTitle")}>
               <Button
                 data-testid="table-read-view-edit-definition"
@@ -219,7 +223,7 @@ export function TableReadView({
               </Button>
             </Tip>
           )}
-          {table.canDeployToDb && !hidingOnly && (
+          {table.canDeployToDb && registrar && (
             <Tip text={t("tableReadView.deployToDbTitle")}>
               <Button
                 data-testid="table-read-view-deploy"
@@ -260,7 +264,7 @@ export function TableReadView({
               <Eye size={14} />
             </ActionIcon>
           </Tip>
-          {!hidingOnly && (
+          {registrar && (
             <Tip text={t("tableReadView.profileTitle")}>
               <ActionIcon
                 aria-label={
@@ -320,24 +324,26 @@ export function TableReadView({
           )}
           {/* REQ-1958: the editor opens for a caller who is not shown the grant lists and masks
               too; it shows none of them and its save names none, so the store keeps them. */}
-          <ActionIcon
-            aria-label={t("tableReadView.editButtonLabel", { name: table.tableName })}
-            data-testid="table-read-view-edit"
-            onClick={(e) => {
-              e.stopPropagation();
-              startEditing(table);
-            }}
-          >
-            <Pencil size={14} />
-          </ActionIcon>
-          {!hidingOnly && onDuplicate && (
+          {!platformTable && (
+            <ActionIcon
+              aria-label={t("tableReadView.editButtonLabel", { name: table.tableName })}
+              data-testid="table-read-view-edit"
+              onClick={(e) => {
+                e.stopPropagation();
+                startEditing(table);
+              }}
+            >
+              <Pencil size={14} />
+            </ActionIcon>
+          )}
+          {registrar && onDuplicate && (
             <PanelDuplicate
               name={table.tableName}
               onDuplicate={() => onDuplicate(table)}
               testId="table-read-view-duplicate"
             />
           )}
-          {!hidingOnly && (
+          {registrar && (
             <PanelWithdraw
               name={table.tableName}
               withdrawn={table.withdrawn}
@@ -350,7 +356,7 @@ export function TableReadView({
               testId="table-read-view"
             />
           )}
-          {!hidingOnly && (
+          {registrar && (
             <PanelDelete
               itemKey={table.id}
               title={t("tableReadView.deleteTitle", { name: table.tableName })}
@@ -404,7 +410,7 @@ export function TableReadView({
           <>
             <QualityRead table={table} source={source} />
             {/* REQ-2123 (amended): a profiler's member opens its runs here as in the editor. */}
-            {table.profilerSourceId && !hidingOnly && <ProfileRunsButton table={table} />}
+            {table.profilerSourceId && registrar && <ProfileRunsButton table={table} />}
             {profileColumnsTable && <LatestProfilePanel profileTable={profileColumnsTable} />}
             {(() => {
               const p = tableProfiles[table.id];
@@ -753,6 +759,7 @@ export function TableReadView({
                               tableId={table.id}
                               columnName={c.columnName}
                               piiTerm={c.piiTerm}
+                              readOnly={platformTable}
                             />
                           </Table.Td>
                           {tab === "naming" && (
