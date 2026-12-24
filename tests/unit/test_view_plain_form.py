@@ -23,8 +23,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 from sqlglot import exp
 
+from provisa.compiler.naming import apply_sql_name
 from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, read_rule
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.transform_view_rules import ViewNotPlain, reader_rows, rule_input
@@ -178,6 +180,16 @@ def _ids(cases: list[dict]) -> list[str]:
     return [case["sql"] for case in cases]
 
 
+def _outputs(case: dict) -> list[str]:
+    """The outputs ``case``'s definition gives; where it says ``refused`` alone, those named in
+    the list of its first SELECT, else ``id``."""
+    if "from" in case:
+        return list(case["from"])
+    first = sqlglot.parse_one(case["sql"], read="postgres").find(exp.Select)
+    assert first is not None  # each case is a query
+    return list(dict.fromkeys(e.alias_or_name for e in first.expressions if e.alias)) or ["id"]
+
+
 _TRACED = [case for case in _CASES if "from" in case]
 _REFUSED = [case for case in _CASES if case.get("refused")]
 
@@ -204,6 +216,7 @@ def test_an_output_is_never_read_in_clear_by_a_role_narrowed_on_what_it_is_compu
                 )
             except PermissionError as refused:
                 assert "[V003]" in str(refused)
+                assert "gives no one output" not in str(refused)  # refused for its form
             else:
                 assert output not in _clear(read), (output, table_id, column)
 
@@ -212,18 +225,19 @@ def test_an_output_is_never_read_in_clear_by_a_role_narrowed_on_what_it_is_compu
 @pytest.mark.parametrize("case", _REFUSED, ids=_ids(_REFUSED))
 def test_a_definition_that_may_read_any_table_is_refused_to_a_role_narrowed_on_one(case, by):
     model = case["model"]
-    gov = _narrow(_gov(model, ["id"]), 1, _MODELS[model]["masked"], by)
-    with pytest.raises(PermissionError, match="V003"):
+    gov = _narrow(_gov(model, _outputs(case)), 1, _MODELS[model]["masked"], by)
+    with pytest.raises(ViewNotPlain) as refused:
         _read(case["sql"], gov, model=model, views=case.get("views"))
+    assert "gives no one output" not in str(refused.value)  # refused for its form
 
 
 @pytest.mark.parametrize("case", _CASES, ids=_ids(_CASES))
 def test_a_role_nothing_narrows_reads_every_definitions_rows_as_stored(case):
-    outputs = list(case.get("from") or ["id"])
+    outputs = _outputs(case)
     read = _read(
         case["sql"], _gov(case["model"], outputs), model=case["model"], views=case.get("views")
     )
-    assert _clear(read) == set(outputs)
+    assert _clear(read) == {apply_sql_name(name) for name in outputs}
     assert not read.args.get("where")
 
 
@@ -427,3 +441,18 @@ def test_a_name_that_is_one_columns_only_in_one_letter_case_is_refused(definitio
 def test_a_view_column_its_definition_does_not_give_is_refused():
     with pytest.raises(ViewNotPlain, match="no one output for its column 'gone'"):
         _masked("SELECT id FROM fx.emp", "id", "gone")
+
+
+def test_a_column_named_through_its_tables_schema_is_refused():
+    """Two tables of one name: an engine may read ``fx.emp.ssn`` as the other's."""
+    gov = _narrow(_gov("emp", ["x"]), 1, "ssn", "masked")
+    del gov.table_map["emp"]
+    gov.table_map["hr.emp"] = 9
+    gov.all_columns[9] = [("id", "integer"), ("ssn", "varchar")]
+    for read, joined in (("fx", "hr"), ("hr", "fx")):
+        for given in (f"{read}.emp.ssn", "emp.ssn", "ssn"):
+            definition = (
+                f"SELECT {given} AS x FROM {joined}.emp JOIN {read}.emp ON fx.emp.id = hr.emp.id"
+            )
+            with pytest.raises(ViewNotPlain):
+                _read(definition, gov)

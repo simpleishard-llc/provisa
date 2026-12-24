@@ -46,13 +46,13 @@ from __future__ import annotations
 
 import functools
 import itertools
-import re
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlglot import Dialect, exp
 from sqlglot.errors import ParseError
+from sqlglot.generators.postgres import PostgresGenerator
 from sqlglot.parsers.postgres import PostgresParser
 from sqlglot.tokens import TokenType
 
@@ -402,11 +402,28 @@ def _call_of(call: exp.Expr) -> tuple[str, list[exp.Expr]] | None:  # pyright: i
     for a node that is no call of a function by name."""
     if isinstance(call, exp.Anonymous):
         quoted = isinstance(call.this, exp.Identifier)
-        return (call.name if quoted else call.name.lower()), call.expressions
+        name = call.name if quoted else call.name.lower()
+        return name, [value for given in call.expressions for value in _given_by(given)] + [
+            ordered.this
+            for within in [call.parent]
+            if isinstance(within, exp.WithinGroup) and within.this is call
+            for ordered in within.expression.expressions
+        ]
     if type(call) not in _SPOKEN_CALLS:
         return None
     name, parts = _SPOKEN_CALLS[type(call)]
     return name, [call.args[part] for part in parts if call.args.get(part) is not None]
+
+
+def _given_by(argument: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The values an ``argument`` gives as it is written: ``DISTINCT a``, ``a ORDER BY b``, ``*``."""
+    if isinstance(argument, exp.Star):
+        return []
+    if isinstance(argument, exp.Distinct):
+        return argument.expressions
+    if isinstance(argument, exp.Order):
+        return _given_by(argument.this)
+    return [argument]
 
 
 def _grammars(call: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -422,7 +439,7 @@ def _own_type(kind: exp.DataType) -> bool:
     """Whether a type is PostgreSQL's own: any other's cast is a user's function."""
     from provisa.pgcatalog_core.types import OIDS_BY_NAME  # noqa: PLC0415
 
-    return isinstance(kind.this, exp.Interval) or _type_name(kind) in OIDS_BY_NAME
+    return _type_name(kind) in OIDS_BY_NAME
 
 
 _TYPE_WORDS = {
@@ -433,10 +450,21 @@ _TYPE_WORDS = {
 
 
 def _type_name(kind: exp.DataType) -> str:
-    """The name of type ``kind`` in PostgreSQL's pg_type, an array by its element's."""
-    written = kind.sql(dialect="postgres").lower()
-    bare = re.sub(r"\(.*?\)|\[.*?\]", "", written).removeprefix("pg_catalog.").strip()
-    return _TYPE_WORDS.get(bare, bare)
+    """The name in PostgreSQL's pg_type of type ``kind``, as sqlglot writes it for PostgreSQL, an
+    array by its element's; a type of another schema by both names."""
+    if isinstance(kind, (exp.ObjectIdentifier, exp.PseudoType)):  # oid, regclass, record
+        return kind.name.lower()
+    if _is_array(kind) and kind.expressions:
+        return _type_name(kind.expressions[0])
+    if isinstance(kind.this, exp.Interval):
+        return "interval"
+    if kind.this != exp.DType.USERDEFINED:
+        name = (PostgresGenerator.TYPE_MAPPING.get(kind.this) or kind.this.value).lower()
+        return _TYPE_WORDS.get(name, name)
+    named = kind.args["kind"]
+    parts = [part.name for part in named.flatten()] if isinstance(named, exp.Dot) else [named]
+    names = [part if isinstance(part, str) else part.name for part in parts]
+    return ".".join(names[1:] if names[0].lower() == "pg_catalog" else names)
 
 
 #: Types PostgreSQL turns into one another by itself where a call takes the other, in the order it
@@ -487,8 +515,11 @@ _NODE_TYPES: tuple[tuple[tuple[type, ...], frozenset[str]], ...] = (
 )
 
 
+_OF = "\0"
+
+
 def _of(relation: str, column: str) -> str:
-    return f"{_key(relation)}\0{_key(column)}"
+    return f"{_key(relation)}{_OF}{_key(column)}"
 
 
 def _types(node: exp.Expr, columns: _Types) -> frozenset[str]:  # pyright: ignore[reportPrivateImportUsage]
@@ -622,6 +653,10 @@ def _unknown_call(
     """Why ``tree`` may read any table (REQ-2131, amended 2026-12-22): a call it makes of a
     function, operator or type that is neither PostgreSQL's own nor registered. A name no relation
     gives, read of a row (``e.f``, ``(e).f``), is such a call: PostgreSQL reads it as ``f(e)``."""
+    from provisa.transpiler.server_functions import (  # noqa: PLC0415
+        refused_in_a_governed_statement,
+    )
+
     types = _tree_types(tree, commands, columns)
     pivots = tree.find(exp.Pivot) is not None  # its columns are named by the rows
 
@@ -646,8 +681,9 @@ def _unknown_call(
             or _grammars(node, _GRAMMAR_CALLS)
         ):
             return False
-        overloads = _functions().get(called[0], [])
-        return not overloads or (all(o.scalar for o in overloads) and not _fitting(node, types))
+        if refused_in_a_governed_statement(called[0], True) is not None:
+            return True  # it runs SQL it is given, or reads the server's own
+        return not _fitting(node, types)
 
     found = next((node for node in tree.walk() if unknown(node)), None)
     if found is None:
@@ -663,8 +699,10 @@ def _tree_types(
     columns: _Types,
 ) -> dict[str, set[str]]:
     """``columns`` with those ``tree`` itself names: the outputs of the code commands it calls, and
-    of its nested queries, each of the type of what it is computed from."""
-    types = {name: set(held) for name, held in columns.items()}
+    of its nested queries, each of the type of what it is computed from. Two queries of one may
+    read two relations by one name, so a column of a nested one is of every type its name has."""
+    nested = any(query is not tree for query in tree.find_all(exp.Query))
+    types = {n: set(held) for n, held in columns.items() if not (nested and _OF in n)}
     for table in tree.find_all(exp.Table):
         if _command_called(table, commands):
             for column in commands[table.this.name.lower()].get("output_columns") or []:
@@ -673,7 +711,9 @@ def _tree_types(
         types.setdefault(_key(column.name), set())
     for alias in reversed(list(tree.find_all(exp.Alias, exp.TableAlias))):  # innermost first
         if isinstance(alias, exp.Alias):
-            types.setdefault(_key(alias.alias), set()).update(_types(alias.this, types))
+            name, value = _key(alias.alias), alias.this
+            if name in types or not isinstance(value, exp.Column) or _key(value.name) != name:
+                types.setdefault(name, set()).update(_types(value, types))
             continue
         body = alias.parent.this if isinstance(alias.parent, (exp.CTE, exp.Subquery)) else None
         outputs = body.expressions if isinstance(body, exp.Select) else []
@@ -681,7 +721,11 @@ def _tree_types(
             told = at < len(outputs) and not outputs[at].is_star
             computed = _types(outputs[at].unalias(), types) if told else {_UNTOLD}
             types.setdefault(_key(column.name), set()).update(computed)
-            types[_of(alias.name, column.name)] = {*computed}
+            if not nested:
+                types[_of(alias.name, column.name)] = {*computed}
+    for relation in tree.find_all(exp.Table, exp.Subquery):
+        if (row := _key(relation.alias_or_name)) in types:
+            types[row].add(_UNTOLD)  # the relation's whole row, read by its name
     return types
 
 
@@ -1051,6 +1095,14 @@ def narrowing(
     found = sorted(_table_name(t, gov) for t in reads.tables if narrows(t))
     if found:
         return ", ".join(repr(name) for name in found)
+    ruled = {t for t, rule in gov.rls_rules.items() if rule != ORG_SCOPED_SIGNALS_RULE}
+    ruled |= {t for t, _ in gov.masking_rules} | {
+        t
+        for t in {*gov.visible_columns, *gov.member_reads}
+        if t not in gov.rls_rules and narrowed(t, gov)
+    }
+    if not ruled:
+        return ""
     lowered = {name.lower(): command for name, command in commands.items()}
 
     def known(body: _Body) -> bool:
@@ -1066,13 +1118,7 @@ def narrowing(
 
     if not reads.unregistered and all(known(body) for body in reads.bodies):
         return ""
-    ruled = {t for t, rule in gov.rls_rules.items() if rule != ORG_SCOPED_SIGNALS_RULE}
-    ruled |= {t for t, _ in gov.masking_rules} | {
-        t
-        for t in {*gov.visible_columns, *gov.member_reads}
-        if t not in gov.rls_rules and narrowed(t, gov)
-    }
-    return "tables it may read" if ruled else ""
+    return "tables it may read"
 
 
 def _column_types(
