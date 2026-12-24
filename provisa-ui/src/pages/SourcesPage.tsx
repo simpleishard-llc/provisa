@@ -100,6 +100,7 @@ import { QDRANT, qdrantHints } from "./sources/qdrant";
 import { CODE_SOURCE_TYPES, codeMappingJson } from "./sources/codeSource";
 import { SPARK, sparkHints } from "./sources/spark";
 import { fetchConnectors, type Connector } from "../api/connectors";
+import { changesTables } from "../api/servedTables";
 import {
   connectorChose,
   connectorFields,
@@ -1174,7 +1175,7 @@ export function SourcesPage() {
             : sourceType === "grpc"
               ? `/admin/grpc-remote/refresh/${sourceId}`
               : `/admin/sources/graphql-remote/${sourceId}/refresh`;
-      const resp = await fetch(url, { method: "POST" });
+      const resp = await changesTables(fetch(url, { method: "POST" }));
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("Schema refresh", resp.status)));
@@ -1243,16 +1244,18 @@ export function SourcesPage() {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
-      const resp = await fetch("/admin/dbt/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...dbt.specBody(),
-          source_id: form.id,
-          description: form.description,
-          command_line: dbt.commandLine,
+      const resp = await changesTables(
+        fetch("/admin/dbt/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...dbt.specBody(),
+            source_id: form.id,
+            description: form.description,
+            command_line: dbt.commandLine,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("dbt register", resp.status)));
@@ -1278,26 +1281,28 @@ export function SourcesPage() {
         form.type in BRAND_CARRIER &&
         !brandCredentialTyped(form.type, authFields);
       if (!keepsStored) {
-        const resp = await fetch("/admin/openapi/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            form.type in BRAND_CARRIER
-              ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
-                // spec and the address are the brand's, and no tables are registered by adding it.
-                openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
-              : {
-                  ...(openapiSpecMode === "inline"
-                    ? { spec_content: openapiSpecInline }
-                    : { spec_path: openapiSpecPath }),
-                  base_url: openapiBaseUrl || undefined,
-                  source_id: form.id,
-                  domain_id: "",
-                  auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-                  cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
-                },
-          ),
-        });
+        const resp = await changesTables(
+          fetch("/admin/openapi/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              form.type in BRAND_CARRIER
+                ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
+                  // spec and the address are the brand's, and no tables are registered by adding it.
+                  openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
+                : {
+                    ...(openapiSpecMode === "inline"
+                      ? { spec_content: openapiSpecInline }
+                      : { spec_path: openapiSpecPath }),
+                    base_url: openapiBaseUrl || undefined,
+                    source_id: form.id,
+                    domain_id: "",
+                    auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+                    cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
+                  },
+            ),
+          }),
+        );
         if (!resp.ok) {
           const body = await resp.json().catch(() => ({ detail: resp.statusText }));
           throw new Error(serverMessage(body, requestFailed("OpenAPI register", resp.status)));
@@ -1326,26 +1331,28 @@ export function SourcesPage() {
       // itself with the real SourceType, "grpc_remote" — the same pattern
       // register_graphql_remote_source uses), so there is no separate createSource call here,
       // matching handleGraphqlRegister just above.
-      const resp = await fetch("/admin/grpc-remote/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source_id: form.id,
-          proto_path: grpcProtoPath,
-          server_address: grpcServerAddress,
-          namespace: grpcNamespace,
-          domain_id: "",
-          import_paths: grpcImportPaths
-            ? grpcImportPaths
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
-          tls: grpcTls,
-          auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-          cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+      const resp = await changesTables(
+        fetch("/admin/grpc-remote/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_id: form.id,
+            proto_path: grpcProtoPath,
+            server_address: grpcServerAddress,
+            namespace: grpcNamespace,
+            domain_id: "",
+            import_paths: grpcImportPaths
+              ? grpcImportPaths
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : [],
+            tls: grpcTls,
+            auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+            cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("gRPC register", resp.status)));
@@ -1370,33 +1377,35 @@ export function SourcesPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const resp = await fetch("/admin/sources/graphql-remote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          form.type in BRAND_CARRIER
-            ? {
-                // REQ-1923: a branded source sends its brand and a credential; the endpoint
-                // is the brand's, and no tables are registered by adding it.
-                source_id: form.id,
-                brand: form.type,
-                setup: brandSetup,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: { type: "bearer", token: authFields.token ?? "" },
-                description: form.description,
-              }
-            : {
-                source_id: form.id,
-                url: form.host,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: authType !== "none" ? { type: authType, ...authFields } : null,
-                cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
-                description: form.description,
-              },
-        ),
-      });
+      const resp = await changesTables(
+        fetch("/admin/sources/graphql-remote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            form.type in BRAND_CARRIER
+              ? {
+                  // REQ-1923: a branded source sends its brand and a credential; the endpoint
+                  // is the brand's, and no tables are registered by adding it.
+                  source_id: form.id,
+                  brand: form.type,
+                  setup: brandSetup,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: { type: "bearer", token: authFields.token ?? "" },
+                  description: form.description,
+                }
+              : {
+                  source_id: form.id,
+                  url: form.host,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: authType !== "none" ? { type: authType, ...authFields } : null,
+                  cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
+                  description: form.description,
+                },
+          ),
+        }),
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("GraphQL register", resp.status)));

@@ -303,7 +303,7 @@ describe("the golden record", () => {
     golden.adoptGoldenRecords.mockResolvedValue({});
     api.fetchEntityRecord.mockResolvedValue(BOB);
     await userEvent.click(screen.getByTestId("entity-golden-adopt"));
-    await userEvent.type(await screen.findByTestId("golden-name"), "golden_customer");
+    expect(await screen.findByTestId("golden-name")).toHaveValue("golden_customer");
     await userEvent.click(screen.getByTestId("golden-save"));
     expect(await screen.findByTestId("entity-record-adopted")).toBeInTheDocument();
     expect(golden.adoptGoldenRecords).toHaveBeenCalledWith("customer", {
