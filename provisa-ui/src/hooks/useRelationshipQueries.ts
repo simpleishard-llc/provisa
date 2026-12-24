@@ -18,6 +18,7 @@ import {
   JoinThrough as JOIN_THROUGH_MUTATION,
 } from "./admin.graphql";
 import { firstLoad } from "./firstLoad";
+import { useShownTableQueries } from "./useTableQueries";
 
 const NO_RELATIONSHIPS: Relationship[] = [];
 
@@ -68,9 +69,10 @@ export function useJoinThroughPlan(ids: readonly string[]) {
 
 /** Create the joined relationship under `id`; both relationship lists are read again. */
 export function useJoinThrough() {
+  const refetchTables = useShownTableQueries();
   const [join, { loading }] = useMutation<{ joinThrough: MutationResult }>(JOIN_THROUGH_MUTATION, {
     // By name: each list read again with its own variables, wherever it is shown.
-    refetchQueries: ["RelationshipsQuery", "AllRelationshipsQuery"],
+    refetchQueries: () => ["RelationshipsQuery", "AllRelationshipsQuery", ...refetchTables()],
     awaitRefetchQueries: true,
   });
   return {
@@ -92,10 +94,11 @@ export interface RelationshipOutcome {
 /** REQ-1914: several relationships created in one action, each by createRelationship's own body
  * on the server, the schema built once after the last. */
 export function useCreateRelationships() {
+  const refetchTables = useShownTableQueries();
   const [createRelationships, { loading }] = useMutation<{
     createRelationships: RelationshipOutcome[];
   }>(CreateRelationships, {
-    refetchQueries: [{ query: RELATIONSHIPS_QUERY }],
+    refetchQueries: () => [{ query: RELATIONSHIPS_QUERY }, ...refetchTables()],
     awaitRefetchQueries: true,
   });
   return {
