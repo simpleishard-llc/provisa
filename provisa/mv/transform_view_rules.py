@@ -802,12 +802,16 @@ class _Lineage:
 
     def _name_tested(self, column: exp.Column, scope: _Scope) -> Lineage:
         """What ``column`` of a condition derives from. One that names a select item is read as that
-        item where no column has its name, and in a HAVING by some engines before a column."""
+        item where no column has its name, and in a HAVING by some engines before a column; one of a
+        relation is no item inside an aggregate of a HAVING (``stage2._aggregated_in_having``)."""
+        grouped = isinstance(column.find_ancestor(exp.Having, exp.Query), exp.Having)
+        over = column.find_ancestor(exp.AggFunc, exp.Having)
+        if column.table and grouped and isinstance(over, exp.AggFunc):
+            scope = replace(scope, named={})
         item = None if column.table else scope.named.get(_key(column.name))
         if item is None:
             return self._column(column, scope)
         if any(self._find(relation, column)[1] for _, relation in scope.items):
-            grouped = isinstance(column.find_ancestor(exp.Having, exp.Query), exp.Having)
             return self._column(column, scope) | (item if grouped else _NOTHING)
         held = (self._find(r, column)[0] for around in scope.around() for _, r in around.items)
         return item.union(*(h for h in held if h is not None))

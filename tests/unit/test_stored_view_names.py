@@ -1498,3 +1498,17 @@ async def test_a_view_whose_rows_no_masked_column_chooses_is_read(engine, monkey
     run = engine(view.columns)
     stored = await view.build(run)
     assert len(await view.read(run, stored, masked=("title",))) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_an_aggregate_of_a_having_tests_the_relation_it_names(engine, monkeypatch):
+    definition = (
+        "SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT d.title AS note, "
+        "'x' AS k FROM s.dept d GROUP BY d.title HAVING max(alias.note) = 'n' AND alias.key = 1) q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    whole = await view.read(run, stored)
+    assert whole and await view.read(run, stored, masked=("title",)) == whole
