@@ -102609,7 +102609,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     ordinary domain, which may be tagged technical (REQ-1375) so that they stay out of the ontology and of Context
     Health. (11) REFERENCES ARE CHECKED: renaming a command or domain updates the assistants that name it, and removing
     one says which assistants use it. (12) Its text reaches a model, so creating, editing or importing one is a
-    right of its own, and an import shows the text before it is saved.'
+    right of its own, and an import shows the text before it is saved. (Amended 2026-12-24, lead, on the maintainer''s suggestion that day:) THE FEATURE IS CALLED AGENTS. What this requirement and REQ-2466 to REQ-2469 call an assistant is named an agent wherever a person or a program meets it: the section Agents, the address provisa://org/domain/agents/name, the config, the API, the package and the docs. Nothing else of it changes: it answers when asked and does not act by itself. Polly keeps her name. AN AI CLIENT FROM OUTSIDE IS NOT CALLED AN AGENT in the product any more, so that one word has one meaning: the glossary and Context Health label Visible to agents becomes Visible to AI, and text that means a connecting program says AI client or MCP client.'
   scenario: |
     Given an assistant tech_exec in the domain technology, granted to the role vp_technology, with two featured commands
     When a vp_technology user opens its chat page
