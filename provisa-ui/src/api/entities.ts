@@ -452,7 +452,7 @@ export interface EntityTerm {
   definition: string | null;
   domains: string[];
   /** The tables it is grounded in that the caller is served, by the names SQL serves them by. */
-  tables: string[];
+  tables: { table_id: number; name: string }[];
   hidden_tables: number;
   /** The entity in service that holds its name; null: none. */
   entity: string | null;

@@ -22,7 +22,7 @@
 // timestamp or boolean column, and no foreign key. Amended 2026-12-24: + Entity on the Entities page
 // opens the same form (MakeEntityForm) in its detail panel, on the term picked there.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Text } from "@mantine/core";
@@ -38,6 +38,7 @@ import { useAuth } from "../../context/AuthContext";
 import { entityLink } from "../../lib/entityHref";
 import { Tip } from "../Tip";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { PanelBody } from "../list/PanelBody";
 import { usePanelDirty } from "../list/panelLeave";
 import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
@@ -115,15 +116,16 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
 export function MakeEntityForm({
   termId,
   what,
-  panel = false,
+  above,
   onCancel,
   onMade,
 }: {
   termId: number;
   /** What is being made, for the question asked on leaving a panel with a changed form. */
   what: string;
-  /** The form is a detail panel's content: its Save and Cancel are in the panel's head. */
-  panel?: boolean;
+  /** Given where the form is a detail panel's body, its Save and Cancel in the panel's head: what
+   * the panel holds above it. */
+  above?: ReactNode;
   onCancel: () => void;
   onMade: (name: string) => void;
 }) {
@@ -204,7 +206,7 @@ export function MakeEntityForm({
     }
   };
 
-  return (
+  const form = (
     <FormLayout data-testid="term-entity-form">
       <FormField size="full">
         <Text fz="sm" c="dimmed">
@@ -248,7 +250,7 @@ export function MakeEntityForm({
         </FormField>
       )}
       <FormFooter
-        panel={panel}
+        panel={above !== undefined}
         onSave={save}
         saving={saving}
         onCancel={onCancel}
@@ -256,5 +258,12 @@ export function MakeEntityForm({
         saveProps={{ "data-testid": "term-entity-submit", disabled: listing === null }}
       />
     </FormLayout>
+  );
+  if (above === undefined) return form;
+  return (
+    <PanelBody>
+      {above}
+      {form}
+    </PanelBody>
   );
 }

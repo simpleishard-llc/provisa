@@ -27,7 +27,10 @@ const TERMS = [
     name: "vessel",
     definition: "A ship we insure, by its name or IMO number.",
     domains: ["pet-store"],
-    tables: ["pet_store.vessels", "pet_store.insured_vessels"],
+    tables: [
+      { table_id: 1, name: "pet_store.vessels" },
+      { table_id: 2, name: "pet_store.insured_vessels" },
+    ],
     hidden_tables: 0,
     entity: null,
     refusal: null,
@@ -51,7 +54,7 @@ const TERMS = [
     name: "party",
     definition: "Someone we deal with.",
     domains: ["pet-store"],
-    tables: ["pet_store.customers"],
+    tables: [{ table_id: 3, name: "pet_store.customers" }],
     hidden_tables: 2,
     entity: "party",
     refusal: {

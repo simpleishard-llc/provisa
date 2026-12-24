@@ -2559,14 +2559,14 @@ async def test_a_term_offered_for_an_entity_makes_one(served):
 
 
 async def test_the_terms_for_an_entity_name_only_the_tables_the_caller_is_served(served):
-    term_id, _ids = served
+    term_id, ids = served
     [party] = await _entity_terms()
     assert party == {
         "term_id": term_id,
         "name": "party",
         "definition": "Someone we deal with",
         "domains": ["billing", "crm"],
-        "tables": ["crm.customers"],
+        "tables": [{"table_id": ids["customers"], "name": "crm.customers"}],
         "hidden_tables": 1,
         "entity": None,
         "refusal": None,

@@ -17,7 +17,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Group, Loader, Stack, Table, Text } from "@mantine/core";
+import { Alert, Button, Group, Loader, Table, Text } from "@mantine/core";
 import { ArrowLeft } from "lucide-react";
 import { fetchEntityTerms, type EntityTerm } from "../../api/entities";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
@@ -26,6 +26,8 @@ import { MakeEntityForm } from "../../components/admin/TermEntityAction";
 import { termLabel } from "../../components/admin/termLabel";
 import { FormFooter } from "../../components/form/FormLayout";
 import { EmptyState } from "../../components/list/EmptyState";
+import { CountStrip } from "../../components/list/CountStrip";
+import { FilterLine } from "../../components/list/FilterLine";
 import { ListRow } from "../../components/list/ListTable";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
@@ -54,23 +56,16 @@ export function NewEntityPanel({
     setPicked(term);
     onPicked(term === null ? null : term.name);
   };
+  if (picked === null)
+    return <TermPicker search={search} setSearch={setSearch} onPick={pick} onCancel={onCancel} />;
   return (
-    <PanelBody data-testid="new-entity">
-      {picked === null ? (
-        <TermPicker search={search} setSearch={setSearch} onPick={pick} onCancel={onCancel} />
-      ) : (
-        <>
-          <AnotherTerm onClick={() => pick(null)} />
-          <MakeEntityForm
-            panel
-            termId={picked.term_id}
-            what={t("termEntity.makeTitle", { name: picked.name })}
-            onCancel={onCancel}
-            onMade={(name) => void onMade(name)}
-          />
-        </>
-      )}
-    </PanelBody>
+    <MakeEntityForm
+      above={<AnotherTerm onClick={() => pick(null)} />}
+      termId={picked.term_id}
+      what={t("termEntity.makeTitle", { name: picked.name })}
+      onCancel={onCancel}
+      onMade={(name) => void onMade(name)}
+    />
   );
 }
 
@@ -132,10 +127,11 @@ function TermPicker({
       (term) => [
         term.name,
         term.definition,
-        ...term.tables,
+        ...term.tables.map((table) => table.name),
         ...term.domains,
         hiddenTables(term),
         reasonOf(term),
+        term.refusal === null ? null : fixOf(term),
       ],
     ),
   ];
@@ -145,17 +141,28 @@ function TermPicker({
       ? t("entitiesPage.hiddenSources", { count: term.hidden_tables })
       : null;
   }
+  /** What the link beside a refusal says. */
+  function fixOf(term: EntityTerm): string {
+    return term.entity !== null
+      ? t("termEntity.open", { name: term.entity })
+      : t("entitiesPage.pickOpenTerm");
+  }
   return (
-    <Stack gap="sm">
+    <PanelBody data-testid="new-entity">
       <Text fz="sm" c="dimmed">
         {t("entitiesPage.pickIntro")}
       </Text>
-      <FilterInput
-        value={search}
-        onChange={setSearch}
-        placeholder={t("entitiesPage.pickSearch")}
-        testId="new-entity-search"
-        remember={false}
+      <FilterLine
+        filter={
+          <FilterInput
+            value={search}
+            onChange={setSearch}
+            placeholder={t("entitiesPage.pickSearch")}
+            testId="new-entity-search"
+            remember={false}
+          />
+        }
+        counts={terms !== null && <CountStrip items={shown} testId="new-entity-counts" />}
       />
       {problem !== null && (
         <Alert color="red" data-testid="new-entity-problem">
@@ -163,7 +170,14 @@ function TermPicker({
         </Alert>
       )}
       {terms === null && problem === null && <Loader size="xs" />}
-      {terms !== null && (
+      {terms !== null && terms.length > 0 && shown.length === 0 && (
+        <EmptyState
+          message={t("glossaryTab.noMatch")}
+          action={undoNarrowingAction(t, terms, narrowings)}
+          testId="new-entity-none"
+        />
+      )}
+      {shown.length > 0 && (
         <SortGroupTable
           testPrefix="new-entity-terms"
           testId="new-entity-terms"
@@ -177,21 +191,12 @@ function TermPicker({
             {
               key: "grounded",
               label: t("glossaryTab.colGroundedTo"),
-              sortValue: (term) => term.tables.join(", "),
+              sortValue: (term) => term.tables.map((table) => table.name).join(", "),
             },
           ]}
           headers={[{ col: "term" }, { col: "grounded" }]}
           colSpan={2}
           rowKey={(term) => term.term_id}
-          empty={
-            shown.length === 0 && terms.length > 0 ? (
-              <EmptyState
-                message={t("glossaryTab.noMatch")}
-                action={undoNarrowingAction(t, terms, narrowings)}
-                testId="new-entity-none"
-              />
-            ) : undefined
-          }
           render={(term) => (
             <ListRow
               key={term.term_id}
@@ -211,30 +216,22 @@ function TermPicker({
                 {term.refusal !== null && (
                   <Text fz="xs" data-testid={`new-entity-reason-${term.term_id}`}>
                     {reasonOf(term)}{" "}
-                    {term.entity !== null ? (
-                      <EntityLink
-                        kind="entity"
-                        id={term.entity}
-                        testId={`new-entity-fix-${term.term_id}`}
-                      >
-                        {t("termEntity.open", { name: term.entity })}
-                      </EntityLink>
-                    ) : (
-                      <EntityLink
-                        kind="term"
-                        id={term.term_id}
-                        testId={`new-entity-fix-${term.term_id}`}
-                      >
-                        {t("entitiesPage.pickOpenTerm")}
-                      </EntityLink>
-                    )}
+                    <EntityLink
+                      kind={term.entity !== null ? "entity" : "term"}
+                      id={term.entity ?? term.term_id}
+                      testId={`new-entity-fix-${term.term_id}`}
+                    >
+                      {fixOf(term)}
+                    </EntityLink>
                   </Text>
                 )}
               </Table.Td>
               <Table.Td>
                 {term.tables.map((table) => (
-                  <Text key={table} fz="xs">
-                    {table}
+                  <Text key={table.table_id} fz="xs">
+                    <EntityLink kind="table" id={table.table_id}>
+                      {table.name}
+                    </EntityLink>
                   </Text>
                 ))}
                 {term.hidden_tables > 0 && (
@@ -249,7 +246,7 @@ function TermPicker({
       )}
       {terms !== null && <NoTermFits name={search.trim()} />}
       <FormFooter panel onCancel={onCancel} />
-    </Stack>
+    </PanelBody>
   );
 }
 

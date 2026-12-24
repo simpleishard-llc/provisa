@@ -245,7 +245,7 @@ async def list_entity_terms(
 
     def listed(term: dict) -> dict[str, Any]:
         refusal = refusals[term["id"]]
-        held = tables.get(term["id"], {}).values()
+        held = tables.get(term["id"], {})
         taken = (
             refusal.params["name"]
             if refusal is not None and refusal.code == "entity.name_taken"
@@ -256,8 +256,11 @@ async def list_entity_terms(
             "name": term["name"],
             "definition": term["definition"],
             "domains": term["domains"],
-            "tables": sorted(label for label in held if label is not None),
-            "hidden_tables": sum(label is None for label in held),
+            "tables": [
+                {"table_id": table_id, "name": label}
+                for label, table_id in sorted((v, k) for k, v in held.items() if v is not None)
+            ],
+            "hidden_tables": sum(label is None for label in held.values()),
             "entity": taken if taken in in_service else None,
             "refusal": None
             if refusal is None

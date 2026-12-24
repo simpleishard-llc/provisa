@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntitySummary, EntityTerm } from "../../../api/entities";
+import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 import { grounding } from "../../../test-utils/termGrounding";
 import { navDomains } from "../../../test-utils/navDomains";
 
@@ -44,13 +45,14 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 }));
 
 import { EntitiesPage } from "../EntitiesPage";
+import { NewEntityPanel } from "../NewEntityPanel";
 
 const term = (over: Partial<EntityTerm>): EntityTerm => ({
   term_id: 1,
   name: "vessel",
   definition: "A ship",
   domains: ["crm"],
-  tables: ["crm.vessels"],
+  tables: [{ table_id: 11, name: "crm.vessels" }],
   hidden_tables: 0,
   entity: null,
   refusal: null,
@@ -72,7 +74,7 @@ const PARTY = term({
   term_id: 3,
   name: "party",
   definition: "Someone we deal with",
-  tables: ["crm.customers"],
+  tables: [{ table_id: 12, name: "crm.customers" }],
   hidden_tables: 2,
   entity: "party",
   refusal: {
@@ -229,6 +231,14 @@ describe("+ Entity on the Entities page", () => {
     await openPicker();
     expect(screen.queryByTestId("new-entity-create-term")).toBeNull();
     expect(screen.getByTestId("new-entity-no-term")).toHaveTextContent("glossary_rw");
+  });
+
+  it("finds a term by every text its row shows", async () => {
+    render(<NewEntityPanel onPicked={vi.fn()} onCancel={vi.fn()} onMade={vi.fn()} />);
+    await screen.findByTestId("new-entity-terms");
+    await expectFilterFindsEveryCell(screen.getByTestId("new-entity-search"), () =>
+      screen.getByTestId("new-entity-terms"),
+    );
   });
 
   it("reads the terms of the domains in view", async () => {

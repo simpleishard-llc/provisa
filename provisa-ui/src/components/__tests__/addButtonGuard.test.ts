@@ -32,7 +32,6 @@ const OWN_ADD: ReadonlyArray<[string, string]> = [
   ["pages/security/SecurityRlsPage.tsx", "toggle-rule-form"],
   ["pages/library/LibraryPage.tsx", "reflib-add"],
   ["components/admin/GlossaryTab.tsx", "glossary-new-btn"],
-  ["pages/context/EntitiesPage.tsx", "entities-add"],
   ["components/admin/TagsTab.tsx", "tags-create-button"],
   ["components/admin/SecretsTab.tsx", "secrets-add"],
   ["components/admin/LocalUsersTab.tsx", "local-user-add"],
