@@ -1,0 +1,331 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""An error a source raises names what failed and holds no value of a row (REQ-2087, REQ-2152).
+
+Each statement runs through the pipeline on two databases, PostgreSQL's or a DuckDB file's, whose
+rows differ only in what the role may not read: a column it is not served, or a row its rules
+filter out. What it is told, and what the log keeps, is the same for both, and names no value of
+either."""
+
+# Requirements: REQ-2087, REQ-2152
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import traceback
+from typing import Any, NamedTuple
+from unittest.mock import AsyncMock, patch
+
+import duckdb
+import psycopg
+import pytest
+
+from provisa.api.engine_error_names import client_text
+from provisa.compiler.rls import RLSContext, RuleMap, read_rule
+from provisa.executor.pool import SourcePool
+from provisa.pgwire.server import _sqlstate_of
+from tests.embedded_pg import PASSWORD, ROLE
+from tests.governed_pg import governed_database
+from tests.unit import test_mutation_answers_by_role as served_by_role
+
+_DB = "test_source_error_no_row_value"
+_TYPES = {"id": "integer", "name": "varchar", "note": "varchar", "region": "varchar"}
+_CREATE = (
+    "CREATE TABLE public.people (id integer PRIMARY KEY, name varchar, note varchar,"
+    " region varchar NOT NULL CHECK (region <> 'bad'), UNIQUE (name, region))"
+)
+#: What the role may not read: the name of every row, and all of the row whose region is south.
+_HIDDEN = ("q50", "z99")
+
+
+def _insert(hidden: str) -> str:
+    return (
+        f"INSERT INTO public.people VALUES (1, '{hidden}', '7', 'north'),"
+        f" (2, '{hidden}b', '8', 'north'), (3, '{hidden}c', '{hidden}', 'south'),"
+        f" (4, '{hidden}', '9', 'east')"
+    )
+
+
+_ROLES: dict[str, tuple[set[str], dict]] = {
+    "whole": (set(), {}),
+    "hidden": ({"name"}, {}),
+    "ruled": ({"name"}, {}),
+}
+
+
+@pytest.fixture(scope="module")
+def database(embedded_postgres):
+    return governed_database(embedded_postgres, _DB).dsn
+
+
+@pytest.fixture(params=["postgresql", "duckdb"])
+def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
+    """A function that serves the table, holding ``hidden`` where the role may not read."""
+    import provisa.api.app as app_mod
+    from provisa.pgwire import governed_plan
+
+    bind_org("org-a")
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
+    monkeypatch.setattr(served_by_role, "_TYPES", _TYPES)
+    monkeypatch.setattr(served_by_role, "_ROLES", _ROLES)
+    on_pg = request.param == "postgresql"
+
+    async def serve(hidden: str, preset: str | None = None) -> Any:
+        path = str(tmp_path / f"{hidden}.duckdb")
+        if on_pg:
+            with psycopg.connect(database, autocommit=True) as conn:
+                conn.execute("DROP TABLE IF EXISTS public.people")
+                conn.execute(_CREATE)
+                conn.execute(_insert(hidden).encode())
+        else:
+            with duckdb.connect(path) as conn:
+                conn.execute("CREATE SCHEMA public")
+                conn.execute(_CREATE)
+                conn.execute(_insert(hidden))
+        pool = SourcePool()
+        host, port = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
+        name = _DB if on_pg else path
+        await pool.add("shop", request.param, host, port, name, ROLE, PASSWORD, made_at=0)
+        served = served_by_role._Served(request.param, pool, "public", preset, None)
+        # A rule the engines join by: the statement's own condition is met on every row first.
+        rule = read_rule(
+            "id + 0 IN (SELECT k.id FROM public.people AS k WHERE k.region <> 'south')"
+        )
+        served.state.rls_contexts["ruled"] = RLSContext(
+            rules=RuleMap({served_by_role._TABLE_ID: rule})
+        )
+        monkeypatch.setattr(app_mod, "state", served.state, raising=False)
+        served.kind, served.pool = request.param, pool  # type: ignore[attr-defined]
+        return served
+
+    return serve
+
+
+class _Kept(NamedTuple):
+    """What is kept for the operator: the log and the spans."""
+
+    log: pytest.LogCaptureFixture
+    spans: Any
+
+
+@pytest.fixture
+def kept(caplog, otel_spans) -> _Kept:
+    return _Kept(caplog, otel_spans)
+
+
+async def _executed(served: Any, sql: str, role: str) -> None:
+    """``sql`` as SQL over HTTP, gRPC, REST and MCP have it run."""
+    from provisa.api.data import table_written
+    from provisa.pgwire import _pipeline
+
+    with patch.object(table_written, "after_table_written", AsyncMock()):
+        plan = await _pipeline._govern_and_route(sql, role)
+        await _pipeline._execute_plan(plan, served.state)
+
+
+async def _streamed(served: Any, sql: str, role: str) -> None:
+    """``sql`` as pgwire and Flight SQL read it: a stream, drained on a thread of its own."""
+    from provisa.federation.runtime import EngineRuntime
+    from provisa.pgwire import _pipeline
+
+    plan = await _pipeline._govern_and_route(sql, role)
+    statement = plan.bound_statement(served.state.source_pools)
+
+    def _drained() -> None:
+        stream = EngineRuntime.execute_native_stream(
+            None,  # type: ignore[arg-type]  # the terminal reads nothing of the engine
+            plan.handles(served.state),
+            plan.source_id,  # type: ignore[arg-type]
+            statement,
+            run=asyncio.run,
+        )
+        for _ in stream.batches():
+            pass
+
+    await asyncio.to_thread(_drained)
+
+
+async def _asked(served: Any, field: str, role: str) -> None:
+    """The GraphQL mutation ``field``, as the endpoint answers it."""
+    await served.ask(role, f"mutation {{ {field} }}")
+
+
+async def _failure(run: Any, served: Any, statement: str, role: str, kept: _Kept) -> tuple:
+    """What is told of ``statement``'s failure: the error's class, its text, the SQLSTATE pgwire
+    answers it with, its whole traceback as a log prints it, and the log with the spans."""
+    kept.log.clear()
+    kept.spans.clear()
+    with kept.log.at_level(logging.DEBUG):
+        with pytest.raises(Exception) as raised:
+            await run(served, statement, role)
+        logging.getLogger("test").error("failed", exc_info=raised.value)
+    exc = raised.value
+    detail = getattr(exc, "detail", None)
+    text = client_text(str(detail if detail is not None else exc))
+    printed = "".join(traceback.format_exception(exc))
+    spans = "".join(span.to_json() for span in kept.spans.get_finished_spans())
+    return type(exc).__name__, text, _sqlstate_of(exc), printed, kept.log.text + spans
+
+
+async def _same_for_both(
+    shop: Any, run: Any, statement: str, role: str, kept: _Kept, preset: str | None = None
+) -> tuple[Any, str, str]:
+    """The failure of ``statement``, which must be one failure whatever the hidden values are."""
+    told = []
+    for hidden in _HIDDEN:
+        served = await shop(hidden, preset)
+        name, text, sqlstate, printed, logged = await _failure(run, served, statement, role, kept)
+        await served.pool.close_all()
+        for value in _HIDDEN:
+            assert value not in text, text
+            assert value not in printed, printed
+            assert value not in logged, logged
+        told.append((name, text, sqlstate))
+    assert told[0] == told[1]
+    return served, told[0][1], told[0][2]
+
+
+#: Each write that fails on a row, what it is told on each database, and PostgreSQL's code of it.
+_WRITES = {
+    "not null": (
+        "UPDATE public.people SET region = NULL WHERE id = 1",
+        'null value in column "region" of relation "people" violates not-null constraint',
+        "23502",
+    ),
+    "check": (
+        "UPDATE public.people SET region = 'bad' WHERE id = 1",
+        ('new row for relation "people" violates check constraint "people_region_check"', None),
+        "23514",
+    ),
+    "upsert": (
+        "INSERT INTO public.people (id, region) VALUES (2, 'k')"
+        " ON CONFLICT (id) DO UPDATE SET region = 'bad'",
+        ('new row for relation "people" violates check constraint "people_region_check"', None),
+        "23514",
+    ),
+    "unique over a column not served": (
+        "UPDATE public.people SET region = 'east' WHERE id = 1",
+        'duplicate key value violates a unique constraint of relation "people"',
+        "23505",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _WRITES)
+async def test_a_refused_write_names_the_constraint_and_no_row(shop, case, kept):
+    sql, expected, code = _WRITES[case]
+    served, text, sqlstate = await _same_for_both(shop, _executed, sql, "hidden", kept)
+    if isinstance(expected, tuple):  # DuckDB gives a CHECK no name
+        unnamed = 'new row for relation "people" violates a check constraint'
+        expected = expected[0] if served.kind == "postgresql" else unnamed
+    assert text == expected if served.kind == "postgresql" else text.endswith(expected)
+    assert "name" not in text.replace("relation", "")
+    assert sqlstate == code or served.kind == "duckdb"
+
+
+async def test_a_merge_that_fails_names_no_row(shop, kept):
+    sql = (
+        "MERGE INTO public.people AS t USING (SELECT 1 AS id) AS s ON t.id = s.id"
+        " WHEN MATCHED THEN UPDATE SET region = 'bad'"
+    )
+    _, text, _ = await _same_for_both(shop, _executed, sql, "hidden", kept)
+    assert 'relation "people" violates' in text
+
+
+async def test_a_role_served_every_column_is_told_the_constraint_by_name(shop, kept):
+    sql = _WRITES["unique over a column not served"][0]
+    served, text, _ = await _same_for_both(shop, _executed, sql, "whole", kept)
+    if served.kind == "postgresql":  # DuckDB names no constraint
+        assert text == ('duplicate key value violates unique constraint "people_name_region_key"')
+
+
+@pytest.mark.parametrize(
+    ("preset", "field"),
+    [
+        (None, 'updatePeople(set: {region: "bad"}, where: {id: {eq: 1}}) { affected_rows }'),
+        (
+            "hasura_graphql",
+            'update_people(_set: {region: "bad"}, where: {id: {_eq: 1}}) { affected_rows }',
+        ),
+        (
+            "hasura_graphql",
+            'update_people(_set: {region: "east"}, where: {id: {_eq: 1}}) { affected_rows }',
+        ),
+    ],
+)
+async def test_a_graphql_mutation_that_fails_names_no_row(shop, preset, field, kept):
+    _, text, _ = await _same_for_both(shop, _asked, field, "hidden", kept, preset)
+    assert 'relation "people"' in text and "constraint" in text
+
+
+#: Statements whose own condition meets the row the role's rule filters out, before the rule.
+_MEETS_HIDDEN_ROW = [
+    "DELETE FROM public.people AS t WHERE CAST(note AS int) = 1",
+    "UPDATE public.people SET note = 'x' WHERE CAST(note AS int) = 1",
+]
+#: The same of a read, on PostgreSQL: DuckDB runs no condition that can fail before a read's rule.
+_READ_MEETS_HIDDEN_ROW = "SELECT id FROM public.people WHERE CAST(note AS int) = 1"
+
+
+@pytest.mark.parametrize("sql", _MEETS_HIDDEN_ROW)
+async def test_an_error_met_on_a_filtered_row_tells_nothing_of_it(shop, sql, kept):
+    _, text, _ = await _same_for_both(shop, _executed, sql, "ruled", kept)
+    assert "INT32" in text or "integer" in text
+
+
+@pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
+@pytest.mark.parametrize("run", [_executed, _streamed])
+async def test_an_error_a_read_meets_on_a_filtered_row_tells_nothing_of_it(shop, run, kept):
+    _, text, sqlstate = await _same_for_both(shop, run, _READ_MEETS_HIDDEN_ROW, "ruled", kept)
+    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+
+
+async def test_an_error_met_past_a_streams_first_batch_tells_nothing_of_the_row(shop, kept):
+    """The last row fails, long after the stream was opened."""
+    sql = (
+        "SELECT CAST(CASE WHEN g.n = 199999 THEN p.region ELSE '1' END AS int) AS x"
+        " FROM generate_series(1, 200000) AS g(n) CROSS JOIN public.people AS p WHERE p.id = 1"
+    )
+    served = await shop("q50")
+    _, text, _, printed, logged = await _failure(_streamed, served, sql, "hidden", kept)
+    assert "north" not in text + printed + logged
+
+
+async def _loaded(served: Any, value: str, role: str) -> None:
+    """A bulk load (``COPY ... FROM STDIN``) of a row whose region is ``value``."""
+    rows = [(8, "ok"), (9, value)]
+    handles = served.state.source_pools.of(None)
+    served_to = served.state.contexts[role]
+    await handles.load("shop", "public", "people", ["id", "region"], rows, served=served_to)
+
+
+async def test_a_bulk_load_that_fails_names_no_row(shop, kept):
+    _, text, _ = await _same_for_both(shop, _loaded, "bad", "hidden", kept)
+    assert 'relation "people" violates' in text
+
+
+async def _passed_through(served: Any, sql: str, role: str) -> None:
+    """``sql`` as pgwire forwards it to a PostgreSQL source, its rows never decoded."""
+    from provisa.federation.runtime import EngineRuntime
+
+    runtime = EngineRuntime.__new__(EngineRuntime)
+    stream = runtime.execute_pg_passthrough(
+        served.state.source_pools.of(None), "shop", sql, [], [0], described_oids=None
+    )
+    for _ in stream.batches():
+        pass
+
+
+@pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
+async def test_a_forwarded_read_that_fails_names_no_row(shop, kept):
+    sql = "SELECT CAST(name AS int) AS n FROM public.people"
+    _, text, sqlstate = await _same_for_both(shop, _passed_through, sql, "hidden", kept)
+    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")

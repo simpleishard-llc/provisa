@@ -572,8 +572,13 @@ def failed_statement(
     if sqlstate is None:
         step, failed, said = message.partition(" failed: ")
         return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
+    from provisa.security.source_errors import told
+
     kind = psycopg.errors._class_for_state(sqlstate)
-    return kind(strip_severity(message), info=dict(fields), encoding="utf-8")
+    # REQ-2087: told as the driver's own error is.
+    raised = told(kind(strip_severity(message), info=dict(fields), encoding="utf-8"))
+    assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
+    return raised
 
 
 def trailing_limit(text: str) -> int | str | None:

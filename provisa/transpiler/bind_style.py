@@ -240,6 +240,10 @@ class BoundStatement:
     #: through :meth:`wrapped`, and runs that render instead. None for a statement a driver
     #: composes itself.
     lowered: exp.Expr | None = field(default=None, compare=False, repr=False)
+    #: What the role the statement runs for is served (its ``CompilationContext``), whose names an
+    #: error of the statement is told in (``security.source_errors``, REQ-2152); None for a
+    #: statement of Provisa's own.
+    served: Any = field(default=None, compare=False, repr=False)
 
     @property
     def writes(self) -> bool:
@@ -270,7 +274,7 @@ class BoundStatement:
             raise TypeError(
                 "a statement a driver composed itself has no tree to wrap; it is run as written"
             )
-        return self.rerender(wrap)
+        return replace(self.rerender(wrap), served=self.served)
 
     @property
     def parameters(self) -> list[object] | dict[str, object]:

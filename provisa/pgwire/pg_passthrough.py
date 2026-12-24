@@ -279,9 +279,12 @@ def _error_fields(payload: bytes) -> dict[bytes, str]:
 
 
 def _source_failure(payload: bytes) -> PassthroughFailure:
-    """An ErrorResponse as the source's error: its SQLSTATE (C) and its message (M)."""
+    """An ErrorResponse as the source's error: its SQLSTATE (C) and its message (M), without a
+    value the source quotes in it (``security.source_errors``, REQ-2087)."""
+    from provisa.security.source_errors import postgres_said
+
     fields = _error_fields(payload)
-    return PassthroughFailure(fields.get(b"M", "unknown Postgres error"), fields.get(b"C"))
+    return PassthroughFailure(postgres_said(fields), fields.get(b"C"))
 
 
 def _kept_statement_unusable(payload: bytes) -> bool:

@@ -240,6 +240,11 @@ class StreamingQueryResult:  # REQ-028
         assert self._batches is not None  # asked of a stream just opened
         self._batches = AskedAtHead(self._batches, ask)
 
+    def read_through(self, wrap: Callable[[Iterator[Any]], Iterator[Any]]) -> None:
+        """Pull the source's batches through ``wrap`` of them (``security.source_errors``)."""
+        assert self._batches is not None  # asked of a stream just opened
+        self._batches = wrap(self._batches)
+
     def _tally(self, batch: Any) -> None:
         self.stats.row_count += len(batch)
 

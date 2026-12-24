@@ -34,6 +34,7 @@ from provisa.transpiler.bind_style import BindStyle, BoundStatement
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.compiler.sql_types import CompilationContext
     from provisa.transpiler.transpile import Lowered
 
 # Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-586, REQ-1914
@@ -351,9 +352,12 @@ class SourceHandles:  # REQ-1914
         table: str,
         columns: Sequence[str],
         rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+        *,
+        served: CompilationContext | None = None,
     ) -> None:  # REQ-586
         """Write ``rows`` into a table of the source in bulk (:meth:`DirectDriver.load`): all of
-        them, or none where the source can roll back."""
+        them, or none where the source can roll back. ``served``: what the role whose load it is
+        is served, whose names a failure is told in (REQ-2152)."""
         from provisa.federation.file_locks import FileLocked, UnprotectedWrite
 
         load = RowLoad(
@@ -363,6 +367,7 @@ class SourceHandles:  # REQ-1914
             rows,
             lower=lambda insert: self.lowered(source_id, insert),
             style=self.bind_style(source_id),
+            served=served,
         )
         driver = self.get(source_id)
         try:

@@ -939,9 +939,14 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     # REQ-1093: each table's declared UNIQUE constraints, by id (_visible_unique_constraints).
     declared_unique: dict[int, list[dict]] = {}
+    registered: dict[int, frozenset[str]] = {}
     for tbl in si.tables:
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
+        registered.setdefault(tbl["id"], frozenset(c["column_name"] for c in tbl["columns"]))
     for t in tables:
+        ctx.unserved_columns[t.table_id] = registered[t.table_id] - {
+            col["column_name"] for col in t.visible_columns
+        }  # REQ-2152
         _register_table_in_ctx(t, ctx, si, physical_map, declared_unique)
     marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
