@@ -11,6 +11,11 @@
     "colNote": "Примечание",
     "colNotAgain": "Никогда не предлагать",
     "notAgainAria": "Никогда больше не предлагать {{name}}",
+    "check": {
+      "passed": "Пройдена",
+      "failed": "Не пройдена",
+      "not_checked": "Не проверена"
+    },
     "kind": {
       "foreign_keys": "Ограничение",
       "semantics": "Семантика",
