@@ -291,16 +291,20 @@ async def test_an_error_a_read_meets_on_a_filtered_row_tells_nothing_of_it(shop,
 
 #: Expressions that fail on the filtered row's value alone, with a message that quotes it.
 _REFUSES_HIDDEN = {
-    "regclass": ("postgresql", "CAST(note AS regclass)", ("undefined table", "42P01")),
+    "regclass": (
+        "postgresql",
+        "CAST(note AS regclass)",
+        ("undefined table (SQLSTATE 42P01)", "42P01"),
+    ),
     "tsquery": (
         "postgresql",
         "to_tsquery('simple', note || repeat(' x', length(note) - 1))",
-        ("syntax error", "42601"),
+        ("syntax error (SQLSTATE 42601)", "42601"),
     ),
     "setting": (
         "postgresql",
         "current_setting(note, length(note) = 1)",
-        ("undefined object", "42704"),
+        ("undefined object (SQLSTATE 42704)", "42704"),
     ),
     "time zone": (
         "duckdb",
@@ -339,10 +343,16 @@ def _altered(shop: Any, dsn: str, *ddl: str) -> Any:
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        ("EXECUTE 'SELECT ' || NEW.name;", ("undefined column", "42703")),
-        ("PERFORM NEW.name::regclass;", ("undefined table", "42P01")),
-        ("PERFORM to_tsquery('simple', NEW.name || ' x');", ("syntax error", "42601")),
-        ("PERFORM set_config(NEW.name, '1', true);", ("undefined object", "42704")),
+        ("EXECUTE 'SELECT ' || NEW.name;", ("undefined column (SQLSTATE 42703)", "42703")),
+        ("PERFORM NEW.name::regclass;", ("undefined table (SQLSTATE 42P01)", "42P01")),
+        (
+            "PERFORM to_tsquery('simple', NEW.name || ' x');",
+            ("syntax error (SQLSTATE 42601)", "42601"),
+        ),
+        (
+            "PERFORM set_config(NEW.name, '1', true);",
+            ("undefined object (SQLSTATE 42704)", "42704"),
+        ),
     ],
 )
 async def test_a_triggers_own_statement_tells_no_value(shop, database, body, expected, kept):

@@ -28,6 +28,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import grpc
@@ -638,6 +639,7 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
     pool = state.source_pools.of(sources_of(state))
     # REQ-913: the call is a tree, written for the source's driver with its values.
     statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
+    statement = replace(statement, of_a_role=True)  # REQ-2152: its body's names are the source's
     return await pool.execute(src_id, statement)
 
 

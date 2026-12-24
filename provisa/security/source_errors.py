@@ -336,7 +336,18 @@ _OF_A_TYPE = re.compile(
     r"(?:invalid input syntax for type|value is out of range for type|value too long for type"
     r"|cannot cast jsonb \w+ to type) [\w ]+(?:\(\d+(?:,-?\d+)?\))?(?:\[\])*"
 )
-#: Words, and a type's size: what a message PostgreSQL wrote holds beside its quoted value.
+#: PostgreSQL's sentences of a value, its quoted value out, that name nothing of it: an extension's
+#: or a function's own can write one with no quotes around it, so no other is told.
+_OF_A_VALUE = re.compile(
+    r"division by zero|(?:smallint|integer|bigint|date|timestamp|interval) out of range"
+    r"|value (?:overflows numeric format|out of range: (?:over|under)flow)|numeric field overflow"
+    r"|negative substring length not allowed|malformed (?:array|range|multirange|record) literal"
+    r"|date/time field value out of range|invalid input value for enum [\w.]+"
+    r"|more than one row returned by a subquery used as an expression"
+    r"|new row violates check option for view"
+    r"|cannot take (?:logarithm of (?:zero|a negative number)|square root of a negative number)"
+)
+#: Words, and a type's size: what a message Provisa's own macros raise holds beside its quoted value.
 _WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\(\d+(?:, ?\d+)?\)|\[\]|\(\))?(?:, | |/|\.|; |$))+")
 
 
@@ -471,7 +482,7 @@ def told(
     name of the source's is told."""
     if _own_values(statement):
         return exc
-    names = _Names(statement, of_a_role)
+    names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
     said = _told_alone(exc, names) if _of_a_database(exc) else exc
     if said is exc:
         _tell_what_led_to(exc, names)
@@ -504,7 +515,7 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     if marked is not None:
         # An error a catalog macro raised (pg_error.raising): its mark stays, which is what tells
         # PostgreSQL's code to the client.
-        said = _postgres_words(marked.sqlstate, str(marked), routine=False)
+        said = _postgres_words(marked.sqlstate, str(marked), (_WORDS,))
         return _made(exc, f"{MARK} {marked.sqlstate}: {said}{END}", None)
     diag = getattr(exc, "diag", None)
     if diag is not None and getattr(diag, "sqlstate", None):
@@ -643,11 +654,12 @@ _FIELDS = {
 }
 
 
-def postgres_said(fields: Mapping[bytes, str]) -> str:
+def postgres_said(fields: Mapping[bytes, str], statement: BoundStatement) -> str:
     """The message of a PostgreSQL ErrorResponse read off the wire (its fields by their codes),
-    as :func:`told` tells the error psycopg raises for it, a role's statement having met it."""
+    as :func:`told` tells the error psycopg raises for it, the role's ``statement`` having met
+    it."""
     named = {name: fields.get(code) for code, name in _FIELDS.items()}
-    return _postgres_said(named, _Names(of_a_role=True))
+    return _postgres_said(named, _Names(statement, of_a_role=True))
 
 
 def _told_postgres(exc: Exception, fields: Mapping[str, str | None], names: _Names) -> Exception:
@@ -697,7 +709,10 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
             other=other,
         )
         return _said(_served(failed, names))
-    return _postgres_words(sqlstate, message, routine=bool(fields["context"]))
+    # One raised inside another statement or an input function (its context) has words that are not
+    # known to be PostgreSQL's: only a type's refusal is read.
+    told_as = (_OF_A_TYPE,) if fields["context"] else (_OF_A_TYPE, _OF_A_VALUE)
+    return _postgres_words(sqlstate, message, told_as)
 
 
 #: PostgreSQL's refusal of a table or a function, which it raises as it starts the statement.
@@ -723,9 +738,9 @@ def _domain_named(fields: Mapping[str, str | None], names: _Names) -> bool:
     if fields["context"]:
         return False  # a routine's own cast
     statement, domain = names.statement, fields["datatype_name"]
-    if statement is None or statement.served is None:
-        return True
-    return domain is not None and _names(statement.text, domain)
+    if not names.of_a_role and (statement is None or statement.served is None):
+        return True  # a statement of Provisa's own
+    return domain is not None and statement is not None and _names(statement.text, domain)
 
 
 #: What PostgreSQL adds of a key: its columns, the values, and the other table of a foreign key.
@@ -741,30 +756,31 @@ def _key_of(detail: str) -> tuple[tuple[str, ...] | None, str | None]:
     return covers, None if other is None else other["table"]
 
 
-def _postgres_words(sqlstate: str, message: str, *, routine: bool) -> str:
+def _postgres_words(sqlstate: str, message: str, told_as: tuple[re.Pattern[str], ...]) -> str:
     """PostgreSQL's ``message`` without the value it quotes. It writes a value of a row between
     quotes, the value's own quotes as they are: everything from the first to the last goes, and
-    what is left must be words. ``routine``: it was raised inside another statement or an input
-    function, whose words are not known to be PostgreSQL's: only a type's refusal is read."""
+    what is left must be one of ``told_as``."""
     if sqlstate[:2] in _POSTGRES_WORDS:
         opened, closed = message.find('"'), message.rfind('"')
         if opened != -1:
             head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
             message = f"{head} {tail}".strip()
-        if (_OF_A_TYPE if routine else _WORDS).fullmatch(message):
+        if any(sentence.fullmatch(message) for sentence in told_as):
             return message
     failed = _failed(message, sqlstate) if sqlstate[:2] == "23" else None
     return _words_of(sqlstate) if failed is None else _said(failed)
 
 
 def _words_of(sqlstate: str) -> str:
-    """The words of a SQLSTATE's condition name (``invalid text representation``)."""
+    """The words of a SQLSTATE's condition name, and the SQLSTATE (``undefined table (SQLSTATE
+    42P01)``)."""
     from provisa.executor.drivers.postgresql import condition_name
 
     name = condition_name(sqlstate)
     if name is None:  # a code of a source's own: it names itself
         return f"the source refused the statement (SQLSTATE {sqlstate})"
-    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.rstrip("_")).lower()
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.rstrip("_")).lower()
+    return f"{words} (SQLSTATE {sqlstate})"
 
 
 def _condition(exc: Exception, sqlstate: str | None) -> str:

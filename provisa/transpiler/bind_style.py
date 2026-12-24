@@ -244,6 +244,9 @@ class BoundStatement:
     #: error of the statement is told in (``security.source_errors``, REQ-2152); None for a
     #: statement of Provisa's own.
     served: Any = field(default=None, compare=False, repr=False)
+    #: The statement is a role's, and what the role is served is not at hand where it is written:
+    #: an error of it tells no name of the source's.
+    of_a_role: bool = field(default=False, compare=False, repr=False)
 
     @property
     def writes(self) -> bool:
@@ -274,7 +277,7 @@ class BoundStatement:
             raise TypeError(
                 "a statement a driver composed itself has no tree to wrap; it is run as written"
             )
-        return replace(self.rerender(wrap), served=self.served)
+        return replace(self.rerender(wrap), served=self.served, of_a_role=self.of_a_role)
 
     @property
     def parameters(self) -> list[object] | dict[str, object]:

@@ -338,8 +338,9 @@ def test_a_source_error_while_fetching_is_postgresql_s_sqlstate_and_message():
             ("BES", _BIND_OK + _msg(b"E", _DOMAIN_CHECK) + _READY),
         ]
     )
+    sql = "SELECT CAST('x' AS conformance.fixture_domain)"
     try:
-        cursor = open_passthrough(pg.borrow, "SELECT 1", [], [0], [23]).cursor
+        cursor = open_passthrough(pg.borrow, sql, [], [0], [23]).cursor
         with pytest.raises(PassthroughFailure) as raised:
             cursor.fetch(10_000)
     finally:

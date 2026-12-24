@@ -19,6 +19,7 @@ import dataclasses
 import functools
 import re
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
@@ -2505,6 +2506,9 @@ class Lowered:  # REQ-913
     #: every identifier (:func:`identifies`) would write ``"all_tables"``, which names no
     #: dictionary view on an engine folding to upper case.
     dictionary: bool = False
+    #: What the role it runs for is served, which each statement bound of it carries
+    #: (:attr:`BoundStatement.served`).
+    served: Any = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
     def identify(self) -> bool:
@@ -2555,7 +2559,7 @@ class Lowered:  # REQ-913
                 lowered=tree,
             )
         _traced(self.dialect, bound.text)
-        return bound
+        return bound if self.served is None else dataclasses.replace(bound, served=self.served)
 
     def numbered(self, count: int) -> Written:
         """The statement written once with its ``count`` values as ``$1``, ``$2`` ..., as

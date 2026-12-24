@@ -26,6 +26,7 @@ import sqlglot
 from provisa.core import pg_error
 from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
+from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import SourceBatches, postgres_said, source_errors, told
 from provisa.transpiler.bind_style import BoundStatement
@@ -157,6 +158,11 @@ def test_an_error_no_value_caused_is_told_as_it_is(raised):
     assert told(raised) is raised
 
 
+def _role(sql: str) -> BoundStatement:
+    """A role's statement whose served names are not at hand."""
+    return BoundStatement(sql, (), None, of_a_role=True)
+
+
 def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
     codes = {"detail": b"D", "context": b"W", "position": b"P", "routine": b"R", "table": b"t"}
     codes |= {"internal": b"p", "query": b"q", "file": b"F"}
@@ -187,7 +193,12 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
             _postgres("22P02", 'invalid input value for enum mood: "hidden"'),
             "invalid input value for enum mood",
         ),
-        (_postgres("22023", "hidden: 42"), "invalid parameter value"),
+        (
+            _postgres("22023", "no such person hidden"),
+            "invalid parameter value (SQLSTATE 22023)",
+        ),
+        (_postgres("22003", "integer out of range"), None),
+        (_postgres("22023", "hidden: 42"), "invalid parameter value (SQLSTATE 22023)"),
         (
             _postgres("P0001", "no such person hidden", routine="exec_stmt_raise"),
             "a routine of the source refused the statement (SQLSTATE P0001)",
@@ -200,24 +211,33 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
             _postgres(
                 "42P01", 'relation "hidden" does not exist', context="SQL statement 'hidden'"
             ),
-            "undefined table",
+            "undefined table (SQLSTATE 42P01)",
         ),
-        (_postgres("42P01", 'relation "hidden" does not exist'), "undefined table"),
+        (
+            _postgres("42P01", 'relation "hidden" does not exist'),
+            "undefined table (SQLSTATE 42P01)",
+        ),
         (
             _postgres(
                 "42703", 'column "hidden" does not exist', internal="8", query="SELECT hidden"
             ),
-            "undefined column",
+            "undefined column (SQLSTATE 42703)",
         ),
         (
             _postgres(
                 "42601", 'syntax error at or near "hidden"', position="3", context="type name"
             ),
-            "syntax error",
+            "syntax error (SQLSTATE 42601)",
         ),
-        (_postgres("42601", 'syntax error in tsquery: "hidden x"'), "syntax error"),
-        (_postgres("XX000", 'parse error near "hidden"'), "internal error"),
-        (_postgres("08003", 'connection "hidden" not available'), "connection does not exist"),
+        (
+            _postgres("42601", 'syntax error in tsquery: "hidden x"'),
+            "syntax error (SQLSTATE 42601)",
+        ),
+        (_postgres("XX000", 'parse error near "hidden"'), "internal error (SQLSTATE XX000)"),
+        (
+            _postgres("08003", 'connection "hidden" not available'),
+            "connection does not exist (SQLSTATE 08003)",
+        ),
         (_postgres("42P01", 'relation "x" does not exist', position="15"), None),
         (_postgres("57014", "canceling statement due to statement timeout"), None),
         (_postgres("40P01", "deadlock detected", detail="hidden"), "deadlock detected"),
@@ -323,7 +343,7 @@ def test_a_refusal_names_what_the_statement_names():
     quoted = BoundStatement("SELECT f('hidden') FROM t", (), None, lowered=None)
     assert told(raised, named) is raised
     for statement in (quoted, None):
-        assert str(told(raised, statement)) == "insufficient privilege"
+        assert str(told(raised, statement)) == "insufficient privilege (SQLSTATE 42501)"
 
 
 def test_duckdbs_error_of_the_statement_itself_is_told_as_it_is():
@@ -343,7 +363,7 @@ def test_the_refusal_of_a_number_json_cannot_hold_is_still_recognised():
         _postgres("22P02", held),
     ):
         assert non_finite_refusal(told(raised)) is not None
-    assert NON_FINITE in postgres_said({b"C": "22P02", b"M": held})
+    assert NON_FINITE in postgres_said({b"C": "22P02", b"M": held}, _role("SELECT 1 FROM t"))
     repeated = duckdb.ConversionException(
         "Conversion Error: Could not convert string 'x' to INT32\n\n"
         "LINE 1: SELECT error('json.non_finite_number')"
@@ -428,10 +448,16 @@ def test_a_value_of_any_size_is_read_past():
     assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
 
 
-def test_the_wires_domain_is_named_as_postgresql_names_it():
+def test_a_domain_is_named_to_a_role_whose_statement_names_it():
     message = 'value for domain shop.mood violates check constraint "mood_check"'
     fields = {b"C": "23514", b"M": message, b"s": "shop", b"d": "mood", b"n": "mood_check"}
-    assert postgres_said(fields) == message
+    unnamed = "a value violates a check constraint"
+    assert postgres_said(fields, _role("SELECT CAST($1 AS shop.mood)")) == message
+    assert postgres_said(fields, _role("SELECT 1 FROM t")) == unnamed
+    raised = _postgres("23514", message, domain="mood", constraint="mood_check")
+    for said in (told(raised, of_a_role=True), told(raised, _role("SELECT 1 FROM t"))):
+        assert str(said) == unnamed
+    assert told(raised) is raised
 
 
 def test_a_streams_batches_are_told_and_end_as_they_do():
@@ -449,7 +475,9 @@ def test_a_streams_batches_are_told_and_end_as_they_do():
 
 def test_the_wires_error_is_told_as_the_drivers_is():
     fields = {b"C": "22P02", b"M": 'invalid input syntax for type integer: "hidden"'}
-    assert postgres_said(fields) == "invalid input syntax for type integer"
+    assert (
+        postgres_said(fields, _role("SELECT 1 FROM t")) == "invalid input syntax for type integer"
+    )
 
 
 async def test_a_new_driver_is_told_for_by_being_one():
@@ -608,3 +636,13 @@ def test_trinos_error_is_told_on_every_transport(monkeypatch, otel_spans, termin
             list(trino_flight.execute_trino_flight_stream(None, statement)[1])
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
     assert "hidden" not in "".join(span.to_json() for span in otel_spans.get_finished_spans())
+
+
+def test_the_adapters_error_of_the_statement_is_told_as_the_drivers_is():
+    """The compiled adapter gives the SQLSTATE apart from the other fields."""
+    said = 'relation "x" does not exist'
+    fields = [(ord("M"), said.encode()), (ord("P"), b"8")]
+    raised = failed_statement("42P01", f"ERROR:  {said} at character 8", fields)
+    assert (str(raised), raised.sqlstate) == (f"{said} at character 8", "42P01")
+    raised = failed_statement("42P01", f"ERROR:  {said}", fields[:1])
+    assert str(raised) == "undefined table (SQLSTATE 42P01)"

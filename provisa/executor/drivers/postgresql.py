@@ -583,11 +583,13 @@ def failed_statement(
         return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
     from provisa.security.source_errors import told
 
+    info: dict[int, bytes | None] = {
+        ord("C"): sqlstate.encode(),
+        **dict(fields),
+    }  # the adapter gives it on its own
     kind = psycopg.errors._class_for_state(sqlstate)
     # REQ-2087: told as the driver's own error is.
-    raised = told(
-        kind(strip_severity(message), info=dict(fields), encoding="utf-8"), of_a_role=True
-    )
+    raised = told(kind(strip_severity(message), info=info, encoding="utf-8"), of_a_role=True)
     assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
     return raised
 
