@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 import pytest
 import sqlglot
+from sqlglot import exp
 
 from provisa.compiler.rls import RuleMap, read_rule
 from provisa.compiler.stage2 import GovernanceContext
@@ -313,6 +314,18 @@ def test_a_by_source_merge_reads_a_source_by_its_name(pg, carried):
             governed = statement.sql(dialect="postgres")
         done = (pg if carried else _Duck()).written(governed, _TABLES)
         return [r[0] for r in done.after["sales.customer"]]
+
+    # A table of the same name in another schema is not the target either.
+    merge = (
+        "MERGE INTO sales.customer AS t USING hr.customer ON t.id = hr.customer.id AND "
+        "hr.customer.region = 'e' WHEN NOT MATCHED BY SOURCE THEN DELETE"
+    )
+    statement = sqlglot.parse_one(merge, read="postgres")
+    on = _carry_by_source(statement).args["using"].find(exp.Join).args["on"]
+    assert {c.sql() for c in on.find_all(exp.Column) if c.args.get("db")} == {
+        "hr.customer.id",
+        "hr.customer.region",
+    }
 
     assert left("q") == [2]
     assert left("x2") == []  # the target's own value, which that name does not read

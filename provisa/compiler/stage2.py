@@ -4294,8 +4294,8 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
         if col is not None and targets and col.name in SERVED_WITH_EVERY_TABLE:
             continue
         if col is not None and targets and (col.table or reads.target_registers(col.name)):
-            if isinstance(reads.write, exp.Merge) and not col.table:
-                # Every other name was given its column's before (_name_target_columns).
+            if _REGISTERED not in col.meta:
+                # Left as written until its relation was known (_name_target_columns).
                 _name_as_registered(reads, col, bool(reads.write.meta.get(STORED_NAMES)))
             _target_column(reads.target, col, reads.tid, reads.gov_ctx)
             if col.table:

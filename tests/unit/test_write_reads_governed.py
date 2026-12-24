@@ -250,7 +250,7 @@ def test_returning_refuses_by_name_what_it_cannot_answer(sql, said):
 _TABLE_ID, _OTHER_ID = 7, 8
 #: ``title`` is published under the stored name of another column, itself published as ``label``.
 _ITEM = {"id": None, "title": "region", "region": "label", "note": None, "pin": None}
-_TAG = {"id": None, "code": None, "pin": None}
+_TAG = {"id": "code_id", "code": None, "pin": None}
 _CREATE = [
     "CREATE SCHEMA IF NOT EXISTS shop",
     "DROP TABLE IF EXISTS shop.item",
@@ -385,7 +385,7 @@ def shop(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
         with engine_memory.connect(path, read_only=True) as conn:
             return conn.execute(read).fetchall()
 
-    return SimpleNamespace(run=run, items=items, served=served)
+    return SimpleNamespace(run=run, items=items, served=served, kind=request.param)
 
 
 _CONDITIONS = [
@@ -395,8 +395,8 @@ _CONDITIONS = [
     "item.region = 'a'",
     "REGION = 'a'",
     "LABEL = 'a'",
-    "region = 'a' AND id IN (SELECT t.id FROM shop.tag t)",
-    "label = 'a' AND EXISTS (SELECT 1 FROM shop.tag t WHERE t.id = item.id)",
+    "region = 'a' AND id IN (SELECT t.code_id FROM shop.tag t)",
+    "label = 'a' AND EXISTS (SELECT 1 FROM shop.tag t WHERE t.code_id = item.id)",
 ]
 
 
@@ -434,6 +434,62 @@ async def test_an_insert_writes_the_columns_it_names(shop):
     assert read == [("r", "l")]
 
 
+async def test_a_conflict_update_names_the_columns_a_select_does(shop):
+    """``code_id`` is the name the key is published under."""
+    run = shop.run
+    head = "INSERT INTO shop.tag (code_id, code) VALUES (2, 'new') ON CONFLICT (code_id) DO UPDATE"
+    _, rows = await run(
+        f"{head} SET code = EXCLUDED.code || EXCLUDED.code_id RETURNING code_id, code"
+    )
+    assert rows == [(2, "new2")]
+    _, read = await run("SELECT code_id, code FROM shop.tag ORDER BY code_id")
+    assert read == [(1, "t1"), (2, "new2")]
+
+
+_SOURCE = "(SELECT 1 AS id, 'q' AS region)"
+
+
+@pytest.mark.parametrize("name", ["region", "label"])
+async def test_a_name_another_relation_has_too_is_read_as_the_targets(shop, name):
+    run = shop.run
+    _, ((shown,),) = await run(f"SELECT {name} FROM shop.item WHERE id = 1")
+    head = f"UPDATE shop.item SET note = 'x' FROM {_SOURCE} AS s WHERE s.id = item.id"
+    for listed, rows in ((name, [(shown,)]), (f"{name}, s.region AS q", [(shown, "q")])):
+        names, back = await run(f"{head} RETURNING {listed}")
+        assert (names[0], back) == (name, rows)
+
+
+@pytest.mark.parametrize("name", ["region", "label"])
+async def test_a_merge_names_the_columns_a_select_does(shop, name):
+    """In its ON, a WHEN, a SET and an INSERT's list, by themselves and by the target's name."""
+    if shop.kind == "postgresql":
+        returning = ""  # PostgreSQL 16's MERGE returns nothing
+    else:
+        returning = f" RETURNING {name}"
+    run = shop.run
+    read = f"SELECT id, {name}, note FROM shop.item ORDER BY id"
+    _, before = await run(read)
+    held = next(v for i, v, _ in before if i == 1)
+    merge = f"MERGE INTO shop.item AS i USING (SELECT 1 AS n, '{held}' AS v) AS s ON "
+    for on, when in (
+        (f"i.id = s.n AND i.{name} = s.v", "WHEN MATCHED"),
+        ("i.id = s.n", f"WHEN MATCHED AND {name} = s.v"),
+        ("i.id = s.n", f"WHEN MATCHED AND i.{name} = s.v"),
+    ):
+        await run(f"{merge}{on} {when} THEN UPDATE SET note = 'hit'")
+        _, after = await run(read)
+        assert after == [(1, held, "hit"), *before[1:]]
+        await run("UPDATE shop.item SET note = 'n1' WHERE id = 1")
+    _, back = await run(f"{merge}i.id = s.n WHEN MATCHED THEN UPDATE SET {name} = 'set'{returning}")
+    assert not returning or back == [("set",)]
+    await run(
+        f"MERGE INTO shop.item AS i USING (SELECT 9 AS n) AS s ON i.id = s.n "
+        f"WHEN NOT MATCHED THEN INSERT (id, {name}) VALUES (s.n, 'in')"
+    )
+    _, after = await run(read)
+    assert [r[:2] for r in after] == [(1, "set"), *(r[:2] for r in before[1:]), (9, "in")]
+
+
 async def test_returning_names_and_reads_columns_as_a_select_does(shop):
     run = shop.run
     listed = "region, label, region || label AS q"
@@ -454,14 +510,14 @@ async def test_a_column_the_role_is_not_served_is_refused(shop):
         "DELETE FROM shop.item WHERE title = 'a'",
         "UPDATE shop.item SET note = title",
         "UPDATE shop.item SET note = 'x' RETURNING title",
-        "DELETE FROM shop.item WHERE title = 'a' AND id IN (SELECT t.id FROM shop.tag t)",
+        "DELETE FROM shop.item WHERE title = 'a' AND id IN (SELECT t.code_id FROM shop.tag t)",
     ):
         with pytest.raises(PermissionError, match="V003"):
             await run(sql, "blind")
     assert items() == _ITEMS
 
 
-@pytest.mark.parametrize("more", ["", " AND id IN (SELECT t.id FROM shop.tag t)"])
+@pytest.mark.parametrize("more", ["", " AND id IN (SELECT t.code_id FROM shop.tag t)"])
 async def test_a_name_reads_one_column_in_a_select_and_a_write(shop, more):
     """``region`` is a name of two columns, one of which this role is not served."""
     run, items = shop.run, shop.items
@@ -502,9 +558,9 @@ async def test_the_pipeline_writes_nothing_read_from_an_unserved_value(shop, sql
 
 async def test_returning_beside_another_table_by_the_pipeline(shop):
     run, items = shop.run, shop.items
-    write = "DELETE FROM shop.item AS i USING shop.tag AS t WHERE i.id = t.id AND i.id = 2"
+    write = "DELETE FROM shop.item AS i USING shop.tag AS t WHERE i.id = t.code_id AND i.id = 2"
     names, rows = await run(f"{write} RETURNING *", "reader")
-    assert names == ["id", "region", "label", "note", "id", "code"]
+    assert names == ["id", "region", "label", "note", "code_id", "code"]
     assert rows == [(2, "b", "a", "n2", 2, "t2")]
     assert [r[0] for r in items()] == [1, 3]
 

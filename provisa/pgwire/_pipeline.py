@@ -4380,7 +4380,13 @@ def _carry_by_source(statement: Any, marked: Any = None) -> Any:
     on = statement.args["on"].copy()
     for column in on.find_all(exp.Column):
         named = folded(column.table)
-        if named in own or (column.args.get("db") and named == folded(target.name)):
+        schema = column.args.get("db")
+        if schema is not None:
+            # Named with its schema, it is the target's where the schema is too.
+            targets = (folded(schema.name), named) == (folded(target.db), folded(target.name))
+        else:
+            targets = named in own
+        if targets:
             column.set("table", _ident(_MERGE_TARGET))
             column.set("db", None)  # an unaliased target is named schema-qualified
             column.set("catalog", None)

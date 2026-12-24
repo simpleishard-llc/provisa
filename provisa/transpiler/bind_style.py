@@ -259,7 +259,7 @@ class BoundStatement:
         if isinstance(tree, exp.Command):
             return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
         led = tree.args.get("with_")
-        if led is not None and any(not isinstance(c.this, exp.Query) for c in led.expressions):
+        if led is not None and any(isinstance(c.this, exp.DML) for c in led.expressions):
             return True  # a write whose returned rows a query reads (stage2._read_returned)
         return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
 
