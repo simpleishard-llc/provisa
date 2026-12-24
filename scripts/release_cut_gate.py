@@ -24,7 +24,8 @@ holds, and every refusal is printed before it exits 2:
   ``version<TAB>job<TAB>why``; the job's last queue row says ``landed <sha> [on <branch>]`` (main
   when it names none). The fix is on the branch when its commit is in the branch's history, when a
   commit there was cherry-picked (``-x``) from its landing merge, or when each commit it landed is
-  there in either way. A fix that is not is named with the commits the branch lacks;
+  there in either way. A fix that is not is named with the commits the branch lacks. One ported
+  by other means is marked by the job that ported it, whose row names the release branch;
 - the commit's own ``scripts/deploy-cloud.sh release-check <sha>`` passes, run from a temporary
   worktree of that commit, as the release's deploy runs from a checkout of its tag. A commit whose
   script has no such arm is refused. It reads the deployment's variables as the deploy does
@@ -47,6 +48,7 @@ GITHUB_REPO = "simpleishard-llc/provisa"
 CUT_WORKFLOW = "release-cut.yml"
 _LANDED = re.compile(r"^landed ([0-9a-f]{7,40})(?: on (\S+))?", re.I)
 _PICKED = re.compile(r"\(cherry picked from commit ([0-9a-f]{40})\)")
+_LANDER_MERGE = re.compile(r"^Merge commit '[0-9a-f]{40}'")
 _ARM = "release-check"
 
 
@@ -113,18 +115,26 @@ def _line(repo: Path, base: str) -> str:
     raise GateRefused(f"origin has no {base}, where the fix landed")
 
 
-def _landing(repo: Path, fix: str, line: str) -> str:
-    """The commit of ``line``'s first-parent history that brought ``fix`` in: the oldest one that
-    holds it. Every later one holds it too, so it is found by halving."""
-    commits = _required(repo, "rev-list", "--first-parent", line).split()
-    newest, oldest = 0, len(commits) - 1
-    while newest < oldest:
-        middle = (newest + oldest + 1) // 2
-        if _holds(repo, fix, commits[middle]):
-            newest = middle
-        else:
-            oldest = middle - 1
-    return commits[newest]
+def _landing_merge(repo: Path, fix: str, line: str) -> str | None:
+    """The lander's merge of ``fix`` into ``line`` ("Merge commit '<fix>'"), or None when the fix
+    became the branch's tip itself, a fast-forward. A branch that later merges that tip has the fix
+    as its second parent too, and its subject names the branch, not the fix."""
+    for row in _required(repo, "rev-list", "--merges", "--parents", line, f"^{fix}").splitlines():
+        merge, _, *merged = row.split()
+        if fix in merged and fix in _required(repo, "log", "-1", "--format=%s", merge):
+            return merge
+    return None
+
+
+def _before_fast_forward(repo: Path, fix: str) -> str:
+    """The commit of the branch a fast-forwarded fix landed on, before it: what the fix last merged
+    of it, or the lander's merge the fix was started on."""
+    newest = _required(repo, "rev-list", "--first-parent", "--merges", "-n", "1", fix)
+    if not newest:
+        raise GateRefused(f"cannot tell which commits {fix[:10]} landed")
+    if _LANDER_MERGE.match(_required(repo, "log", "-1", "--format=%s", newest)):
+        return newest
+    return f"{newest}^2"
 
 
 def missing_commits(repo: Path, fix: str, base: str, release: str, picked: set[str]) -> list[str]:
@@ -135,13 +145,13 @@ def missing_commits(repo: Path, fix: str, base: str, release: str, picked: set[s
     line = _line(repo, base)
     if not _holds(repo, fix, line):
         raise GateRefused(f"{fix[:10]} is not on {base}, where its row says it landed")
-    landing = _landing(repo, fix, line)
-    if picked & {landing, fix}:
+    landing = _landing_merge(repo, fix, line)
+    if landing in picked:
         return []
-    # A commit made on the branch itself is the whole fix; a merge brought in its branch's own.
-    own = [fix]
-    if landing != fix:
-        own = _required(repo, "rev-list", "--reverse", "--no-merges", fix, f"^{landing}^1").split()
+    before = f"{landing}^1" if landing else _before_fast_forward(repo, fix)
+    own = _required(repo, "rev-list", "--reverse", "--no-merges", fix, f"^{before}").split()
+    if not own:
+        raise GateRefused(f"cannot tell which commits {fix[:10]} landed")
     return [
         _required(repo, "log", "-1", "--format=%h %s", commit)
         for commit in own

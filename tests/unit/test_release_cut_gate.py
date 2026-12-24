@@ -87,7 +87,8 @@ class _Repo:
         commits = [self.commit(s, **{f"{job}-{i}": s}) for i, s in enumerate(subjects)]
         _git(self.work, "checkout", "-q", on)
         self.commit(f"meanwhile {job}", **{f"other-{job}": "x"})
-        _git(self.work, "merge", "-q", "--no-ff", "-m", f"land {job}", f"fix/{job}")
+        # As the lander merges: the tested commit, by its sha, with Git's own subject.
+        _git(self.work, "merge", "-q", "--no-ff", "--no-edit", commits[-1])
         merge = _git(self.work, "rev-parse", "HEAD")
         self.commit(f"after {job}", **{f"after-{job}": "x"})
         self.mark(job, f"landed {commits[-1][:10]} on {on} 2026-12-23")
@@ -175,6 +176,46 @@ def test_a_fix_with_one_commit_left_behind_names_that_commit(repo):
 def test_a_landing_merge_picked_whole_is_on_the_release(repo):
     _, merge = repo.land("key-fix", "fix: the key", "test: the key")
     repo.pick("-x", "-m", "1", merge)
+    done = repo.run()
+    assert done.returncode == 0, done.stderr
+    assert repo.cuts() == _CUT
+
+
+def _fast_forward(repo: _Repo, *, merge_main: bool) -> list[str]:
+    """A fix that became main's tip itself, on a main another branch has fast-forwarded too, so its
+    first-parent line is not the order the fixes landed in."""
+    repo.land("before", "fix: another job's")
+    if merge_main:
+        _git(repo.work, "checkout", "-q", "-b", "fix/key-fix", "main~2")
+    else:
+        _git(repo.work, "reset", "-q", "--hard", "HEAD~1")
+        _git(repo.work, "checkout", "-q", "-b", "fix/key-fix", "main")
+    commits = [repo.commit(s, **{s[-3:]: s}) for s in ("fix: the key", "test: the key")]
+    if merge_main:
+        _git(repo.work, "merge", "-q", "-m", "Merge main into fix/key-fix", "main")
+    tip = _git(repo.work, "rev-parse", "HEAD")
+    _git(repo.work, "checkout", "-q", "main")
+    _git(repo.work, "merge", "-q", "--ff-only", tip)
+    # A later branch merges the tip the fix is: no landing of the fix.
+    _git(repo.work, "checkout", "-q", "-b", "fix/later", "HEAD~1")
+    repo.commit("fix: later", later="x")
+    _git(repo.work, "merge", "-q", "-m", "Merge main into fix/later", "main")
+    _git(repo.work, "checkout", "-q", "main")
+    _git(repo.work, "merge", "-q", "--ff-only", "fix/later")
+    repo.blockers.write_text("")
+    repo.mark("key-fix", f"landed {tip[:10]} on main 2026-12-20")
+    return commits
+
+
+@pytest.mark.parametrize("merge_main", [True, False])
+def test_a_fast_forwarded_fix_is_its_own_commits_alone(repo, merge_main):
+    """The deployment key fix of 2026-12-20 was main's tip itself: its landing is no merge of it."""
+    commits = _fast_forward(repo, merge_main=merge_main)
+    done = repo.run()
+    assert done.returncode == 2
+    assert "fix: the key" in done.stderr and "test: the key" in done.stderr
+    assert "another job's" not in done.stderr and "meanwhile" not in done.stderr
+    repo.pick("-x", *commits)
     done = repo.run()
     assert done.returncode == 0, done.stderr
     assert repo.cuts() == _CUT
