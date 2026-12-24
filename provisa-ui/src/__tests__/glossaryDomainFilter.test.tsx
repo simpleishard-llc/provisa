@@ -172,6 +172,23 @@ describe("glossary domain filter", () => {
     );
   });
 
+  // REQ-2281 (amended 2026-12-24): + Entity on the Entities page leads here when no term fits.
+  it("opens the new-term form on the name a link gives, and drops it from the address", async () => {
+    render(<GlossaryTab />, {
+      initialEntries: ["/context/ontology?panel=terms&newTerm=cargo+hold"],
+    });
+    expect(await screen.findByTestId("glossary-add-name-input")).toHaveValue("cargo hold");
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+    await waitFor(() => expect(screen.queryByTestId("glossary-add-name-input")).toBeNull());
+  });
+
+  it("opens no new-term form from a link for a reader who may not add a term", async () => {
+    auth.capabilities = ["glossary_read"];
+    render(<GlossaryTab />, { initialEntries: ["/context/ontology?newTerm=cargo"] });
+    await screen.findByTestId("glossary-item-1");
+    expect(screen.queryByTestId("glossary-add-name-input")).toBeNull();
+  });
+
   // REQ-1592: "*" is the whole org, and it is the org's glossary owner who admits a term to it.
   it("offers the enterprise scope to the org's glossary owner alone", async () => {
     render(<GlossaryTab />);

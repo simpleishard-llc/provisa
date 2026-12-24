@@ -2706,7 +2706,6 @@
   "ja/entitiesPage.json::entitiesPage.edgesTitle": "Edges",
   "ja/entitiesPage.json::entitiesPage.edit": "Edit",
   "ja/entitiesPage.json::entitiesPage.empty": "No entities yet.",
-  "ja/entitiesPage.json::entitiesPage.emptyOntology": "Make one from a term's panel on the Ontology page.",
   "ja/entitiesPage.json::entitiesPage.exclusionHidden": "A link in a domain you cannot read",
   "ja/entitiesPage.json::entitiesPage.exclusionLink": "{{value}} in {{place}}",
   "ja/entitiesPage.json::entitiesPage.exclusionWhole": "Whole entity {{key}}",
@@ -13050,5 +13049,15 @@
   "ja/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
-  "ja/yourData.json::yourData.title": "Your data"
+  "ja/yourData.json::yourData.title": "Your data",
+  "ja/entitiesPage.json::entitiesPage.newTitle": "New entity",
+  "ja/entitiesPage.json::entitiesPage.emptyReadOnly": "A role with the table_registration right in the Entities domain makes entities.",
+  "ja/entitiesPage.json::entitiesPage.pickIntro": "An entity is made from a glossary term. Choose the term; its groundings become the entity's sources.",
+  "ja/entitiesPage.json::entitiesPage.pickSearch": "Search glossary terms",
+  "ja/entitiesPage.json::entitiesPage.anotherTerm": "Choose another term",
+  "ja/entitiesPage.json::entitiesPage.pickOpenTerm": "Open the term",
+  "ja/entitiesPage.json::entitiesPage.pickNoTerm": "No term fits? An entity needs a term first.",
+  "ja/entitiesPage.json::entitiesPage.pickCreate": "Create a term in the glossary",
+  "ja/entitiesPage.json::entitiesPage.pickCreateNamed": "Create the term \"{{name}}\" in the glossary",
+  "ja/pageCommands.json::pageCommands.addEntity": "Make an entity from a glossary term, so its records are matched across sources."
 }

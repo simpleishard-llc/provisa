@@ -61,7 +61,6 @@ const NOT_YET_CONVERTED: readonly string[] = [
   "pages/SecurityPage.tsx",
   "pages/SourcesPage.tsx",
   "pages/TeamPage.tsx",
-  "pages/context/EntitiesPage.tsx",
   "pages/context/EntityAliasReview.tsx",
   "pages/context/GlossaryPage.tsx",
   "pages/context/SearchResults.tsx",

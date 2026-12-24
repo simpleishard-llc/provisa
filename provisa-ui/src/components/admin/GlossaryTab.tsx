@@ -79,6 +79,7 @@ import {
 } from "../../api/glossary";
 import { useCapability } from "../../hooks/useCapability";
 import { useDomainFilter } from "../../context/DomainFilterContext";
+import { NEW_TERM_PARAM } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
 import type {
   GlossaryTermDetail,
@@ -523,6 +524,18 @@ export function GlossaryTab() {
 
   // "+ New term" opens the form empty, whatever term is open or was duplicated and cancelled.
   const openNewTerm = () => setNewTerm({ name: "", definition: "", domains: [] });
+  // REQ-2281 (amended 2026-12-24): a link names a term to create (NEW_TERM_PARAM): the same form,
+  // its name filled in. The address keeps it until the form is closed.
+  const linkedTerm = useDialogParam(NEW_TERM_PARAM);
+  const newTermSeed =
+    newTerm ??
+    (canEdit && linkedTerm.value !== null
+      ? { name: linkedTerm.value, definition: "", domains: [] }
+      : null);
+  const closeNewTerm = () => {
+    setNewTerm(null);
+    if (linkedTerm.value !== null) linkedTerm.close();
+  };
   // Duplicate, from a term's panel: the same form filled with the term's definition and domains
   // under "<name>-copy" (editable; a name that exists is refused on save by the create). Not
   // copied: its links (columns, tables, relationships) and its reviews.
@@ -1020,14 +1033,14 @@ export function GlossaryTab() {
         </>
       )}
 
-      {newTerm !== null && (
+      {newTermSeed !== null && (
         <NewTermDialog
-          from={newTerm}
+          from={newTermSeed}
           domainOptions={addDomainOptions}
           domainsEnabled={domainsEnabled}
-          onClose={() => setNewTerm(null)}
+          onClose={closeNewTerm}
           onCreated={async (id) => {
-            setNewTerm(null);
+            closeNewTerm();
             await refreshList();
             setSelectedId(id);
           }}
