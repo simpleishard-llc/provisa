@@ -47,9 +47,11 @@ describe("ApolloSubgraphCard", () => {
 
   it("says that every name the role sees can be found out by any user", async () => {
     render(<ApolloSubgraphCard />);
-    const role = await screen.findByRole("combobox", { name: /schema of role/i });
-    expect(role).toHaveAccessibleDescription(
-      /any signed-in user can find out by asking that a table, column or relationship this role sees exists/i,
+    expect(await screen.findByTestId("apollo-subgraph-sdl-role")).toHaveAttribute(
+      "aria-description",
+      expect.stringContaining(
+        "Any signed-in user can find out by asking that a table, column or relationship this role sees exists",
+      ),
     );
   });
 
