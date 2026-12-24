@@ -298,9 +298,10 @@ test.describe("Open as query", () => {
       .getByText("All", { exact: true })
       .click({ timeout: 60_000 });
     await expect(page.getByTestId("ontology-include-parameterized")).not.toBeChecked();
-    await expect(page.getByTestId("ontology-parameterized-hidden")).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(page.getByTestId("ontology-include-parameterized")).toHaveAccessibleName(
+      /\(\d+\)$/,
+      { timeout: 60_000 },
+    );
 
     await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled({ timeout: 60_000 });
     await page.getByTestId("ontology-open-as-query").click();
