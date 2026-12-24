@@ -11,12 +11,13 @@
 """What an open pgwire or Bolt connection and a running stream hold once their sign-in is read
 again, by the provider they signed in with (REQ-2440, REQ-2404, REQ-812).
 
-Each person keeps the entitlement lists they signed in with, however often they are read again, and
-loses one entry of a list where it is held once it is taken away there: for Firebase and OIDC in the
-directory asked after their token, for LDAP in its own, for a local account in its row. A list no
-answer has any more is the one signed in with, never no list."""
+What is read again is what a new sign-in would be given now, no more and no less. An entry taken
+away where it is held is gone: for Firebase and OIDC in the directory asked after their token, for
+LDAP in its own, for a local account in its row. With the last one gone, the list Provisa holds for
+the person or the role's default applies. A Firebase token that says what the account does not hold
+ends the sign-in."""
 
-# Requirements: REQ-2440, REQ-2404, REQ-812
+# Requirements: REQ-2440, REQ-2404, REQ-812, REQ-2219, REQ-1382
 
 from __future__ import annotations
 
@@ -32,7 +33,9 @@ import pytest
 from provisa.auth import directory_lookup, standing
 from provisa.auth.ldap_directory import LdapDirectory
 from provisa.auth.wiring import build_auth_provider
-from provisa.entitlements.lists import parse_idp_entitlements
+from provisa.core.request_context import current_session_vars
+from provisa.entitlements import runtime
+from provisa.entitlements.lists import effective_lists, parse_idp_entitlements
 from tests.unit.test_directory_lookup import (  # noqa: F401 -- the fixtures
     _ORDERS,
     _PAY,
@@ -45,6 +48,7 @@ from tests.unit.test_wire_standing import (  # noqa: F401 -- the fixtures
     PASSWORD,
     WHO,
     Pgwire,
+    _held,
     connect,
     plane,
 )
@@ -54,6 +58,10 @@ _BOTH, _ONE = ("hr.pay", "sales.orders"), ("sales.orders",)
 
 class _SignIn:
     """The person ``WHO``, an analyst, who signs in through one provider."""
+
+    #: Firebase's: the claims of the token signed in with, and the account.
+    token: dict[str, Any]
+    record: SimpleNamespace
 
     def __init__(self, provider: str, plane, ldap, idp) -> None:  # noqa: F811
         self.provider, self._plane, self._ldap, self._idp = provider, plane, ldap, idp
@@ -100,6 +108,8 @@ def person(request, plane, ldap, idp, monkeypatch) -> _SignIn:  # noqa: F811
         email=None,
         email_verified=False,
         display_name=None,
+        photo_url=None,
+        phone_number=None,
         disabled=False,
         custom_claims=claims,
     )
@@ -118,6 +128,7 @@ def person(request, plane, ldap, idp, monkeypatch) -> _SignIn:  # noqa: F811
     bound = SimpleNamespace(bound=True, unbind=lambda: None)
     monkeypatch.setattr(LdapDirectory, "_connect", lambda _self, _dn, _password: bound)
     person = _SignIn(request.param, plane, ldap, idp)
+    person.token, person.record = token, record
     person.holds(_ORDERS, _PAY)
     return person
 
@@ -155,7 +166,7 @@ def test_an_open_connection_holds_what_its_person_holds(plane, person, connect, 
     person.holds(_ORDERS)
     assert [held() for _ in range(2)] == [_ONE] * 2
     person.holds()
-    assert [held() for _ in range(2)] == [_BOTH] * 2
+    assert [held() for _ in range(2)] == [()] * 2
     assert person.provider != "basic" or person._ldap.asked == []
 
 
@@ -204,83 +215,254 @@ async def test_a_running_stream_holds_what_its_person_holds(plane, person, subsc
             while asked < before + 2:
                 assert await tables() == _ONE
             person.holds()
-            while await tables() != _BOTH:
+            while await tables() != ():
                 pass
         await frames.aclose()
 
 
-# --- lists the token carries and the account does not --------------------------------------------
-
-_NESTED = {"analyst": {"tables": ["sales.orders"], "domains": ["sales"], "metrics": []}}
-
-
-class _Answers:
-    """A sign-in through a provider whose account is read again; each claim is as it is given."""
-
-    def __init__(self, token: dict[str, Any], claim: str | None, monkeypatch) -> None:
-        from provisa.auth.models import AuthIdentity
-        from provisa.auth.providers import firebase
-
-        self._record = SimpleNamespace(
-            uid=WHO, email=None, email_verified=False, display_name=None, disabled=False
-        )
-        sdk = SimpleNamespace(
-            get_user=lambda _uid: self._record, UserNotFoundError=type("Gone", (Exception,), {})
-        )
-        monkeypatch.setattr(firebase, "firebase_auth", sdk)
-        self._provider = firebase.FirebaseAuthProvider.__new__(firebase.FirebaseAuthProvider)
-        self._provider._entitlements_claim = claim
-        self.identity = AuthIdentity(WHO, None, None, ["analyst"], token, entitlements_claim=claim)
-
-    async def lists(self, account: dict[str, Any] | None) -> dict[str, dict[str, tuple[str, ...]]]:
-        """The lists in force once the account is read with these custom claims."""
-        self._record.custom_claims = account
-        self.identity = await self._provider.ask_again(self.identity)
-        return parse_idp_entitlements(self.identity.raw_claims, self.identity.entitlements_claim)
+def _signed_in(connection) -> Any:
+    session = connection.session
+    return (session if isinstance(connection, Pgwire) else session._sign_in).identity
 
 
-async def test_a_list_only_the_token_carries_stays_in_force(monkeypatch):
-    person = _Answers({"uid": WHO, "lists": _NESTED, "area": "north"}, "lists", monkeypatch)
-    signed_in = {"tables": ("sales.orders",), "domains": ("sales",), "metrics": ()}
-    for account in (None, {"roles": ["steward"]}, {"lists": {}}):
-        assert await person.lists(account) == {"analyst": signed_in}
-    assert (person.identity.roles, "area" in person.identity.raw_claims) == ([], False)
-    wider = {"lists": {"analyst": {"tables": ["sales.orders", "hr.pay"]}}, "roles": ["analyst"]}
-    assert await person.lists(wider) == {
-        "analyst": {**signed_in, "tables": ("sales.orders", "hr.pay")}
-    }
-    assert person.identity.roles == ["analyst"]
-    assert await person.lists(None) == {"analyst": signed_in}
+@pytest.mark.unbound
+@pytest.mark.parametrize("without_it", ["the role's default", "the list Provisa holds"])
+def test_with_the_last_entry_gone_the_next_list_in_rank_applies(
+    plane,  # noqa: F811
+    person,
+    connect,  # noqa: F811
+    clock,
+    without_it,
+):
+    """On an open connection as at a new sign-in, one entry after the other."""
+    plane.state.auth_config.update(person.config)
+    plane.grant("analyst")
+    plane.watched()
+    defaults = {"tables": ["hr.staff"]}
+    if without_it == "the list Provisa holds":
+        plane.state.held_entitlements = _held("hr.leave")
+    connection = connect(person.secret)
+
+    def in_force(of) -> tuple[str, tuple[str, ...]]:
+        identity = _signed_in(of)
+        idp_lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+        held = runtime.held_of(plane.state, identity.user_id)
+        tables = effective_lists("analyst", idp_lists, held, defaults)["tables"]
+        return tables.origin, tuple(sorted(tables.identifiers))
+
+    def now() -> tuple[str, tuple[str, ...]]:
+        clock[0] += 60
+        assert connection.asks() == "served"
+        assert in_force(connection) == in_force(connect(person.secret))
+        return in_force(connection)
+
+    assert now() == ("idp", _BOTH)
+    person.holds(_ORDERS)
+    assert now() == ("idp", _ONE)
+    person.holds()
+    after = ("role", ("hr.staff",)) if "default" in without_it else ("provisa", ("hr.leave",))
+    assert [now(), now()] == [after] * 2
 
 
-async def test_a_list_among_the_tokens_groups_stays_in_force_and_its_groups_do_not(monkeypatch):
-    person = _Answers({"uid": WHO, "groups": ["team-a", _ORDERS]}, None, monkeypatch)
-    for _ in range(2):
-        assert await person.lists(None) == {"analyst": {"tables": ("sales.orders",)}}
-        assert "groups" not in person.identity.raw_claims
-
-
-async def test_a_list_the_sign_in_had_none_of_goes_with_the_account(monkeypatch):
-    person = _Answers({"uid": WHO}, "lists", monkeypatch)
-    assert await person.lists(None) == {}
-    assert await person.lists({"lists": _NESTED}) != {}
-    assert await person.lists(None) == {}
-
-
-async def test_a_tokens_lists_that_cannot_be_read_stay_refused(monkeypatch):
-    from provisa.entitlements.lists import EntitlementClaimError
-
-    person = _Answers({"uid": WHO, "lists": ["analyst"]}, "lists", monkeypatch)
-    for account in (None, {"lists": _NESTED}, None):
-        with pytest.raises(EntitlementClaimError):
-            await person.lists(account)
-
-
-async def test_a_directory_no_longer_configured_leaves_the_lists_it_gave(ldap, idp):  # noqa: F811
+async def test_a_directory_no_longer_configured_gives_no_list(ldap, idp):  # noqa: F811
     ldap.groups["alice"] = [_ORDERS]
     config = _config()
     token = idp.token({"sub": "alice", "roles": ["analyst"]})
     identity = await build_auth_provider(config).token_validators["bearer"](token)
     assert _tables(identity) == _ONE
     without = {name: value for name, value in config.items() if name != "directory"}
-    assert _tables(await build_auth_provider(without).ask_again(identity)) == _ONE
+    assert _tables(await build_auth_provider(without).ask_again(identity)) == ()
+
+
+# --- a Firebase token and the account's custom claims ---------------------------------------------
+
+_firebase = pytest.mark.parametrize("person", ["firebase"], indirect=True)
+_OUTDATED = "the account no longer holds what this connection signed in with; sign in again"
+_READ = {
+    "an attribute": {"area": "north"},
+    "a Hasura attribute": {"https://hasura.io/jwt/claims": {"x-hasura-area": "north"}},
+    "a list among its groups": {"groups": ["team", _PAY]},
+    "nested lists": {"reach": {"analyst": {"tables": ["hr.pay"]}}},
+    "a claim a role is mapped from": {"teams": ["fraud"]},
+}
+
+
+def _reads_claims(person: _SignIn) -> None:
+    person.config["firebase"] = {"project_id": "p", "entitlements_claim": "reach"}
+    rule = {"type": "contains", "claim": "teams", "value": "fraud", "role": "analyst"}
+    person.config["role_mapping"] = [rule]
+
+
+def _connected(plane, person, connect):  # noqa: F811
+    plane.state.auth_config.update(person.config)
+    plane.grant("analyst")
+    plane.watched()
+    return connect(person.secret)
+
+
+def _told(connection) -> list[tuple]:
+    """What the client is told by the next statement, which ends the connection."""
+    if isinstance(connection, Pgwire):
+        from provisa.pgwire.server import _SignedOut
+
+        with pytest.raises(_SignedOut):
+            connection.handler._admitted(connection.ctx)
+        connection.syncs()
+        return connection.errors
+    assert not asyncio.run(connection.session._admitted())
+    return connection.failures
+
+
+@_firebase
+@pytest.mark.unbound
+@pytest.mark.parametrize("claims", _READ.values(), ids=_READ)
+@pytest.mark.parametrize("had", [True, False], ids=["taken off since", "never on it"])
+def test_a_claim_the_account_does_not_have_ends_the_connection(
+    plane,  # noqa: F811
+    person,
+    connect,  # noqa: F811
+    clock,
+    claims,
+    had,
+):
+    _reads_claims(person)
+    person.token.update(claims)
+    if had:
+        person.record.custom_claims = {"roles": ["analyst"], **claims}
+    connection = _connected(plane, person, connect)
+    clock[0] += 5
+    if had:
+        assert connection.asks() == "served"
+        person.record.custom_claims = {"roles": ["analyst"]}
+        clock[0] += 5
+    code = ("FATAL", "28000") if connect is Pgwire else ("Neo.ClientError.Security.TokenExpired",)
+    assert _told(connection) == [(*code, _OUTDATED)]
+
+
+@_firebase
+@pytest.mark.unbound
+def test_a_role_claim_taken_off_the_account_ends_the_connection(plane, person, connect, clock):  # noqa: F811
+    connection = _connected(plane, person, connect)
+    person.record.custom_claims = None
+    clock[0] += 5
+    assert [told[-1] for told in _told(connection)] == [_OUTDATED]
+
+
+@_firebase
+@pytest.mark.unbound
+def test_what_no_right_rests_on_ends_nothing(plane, person, connect, clock):  # noqa: F811
+    """A claim Provisa reads for nothing, one Firebase issues itself, and one the account was given
+    after the sign-in and has lost again."""
+    _reads_claims(person)
+    person.token.update(badges=["blue"], theme={"dark": True}, provider_id="anonymous")
+    person.token["firebase"] = {"sign_in_provider": "anonymous"}
+    connection = _connected(plane, person, connect)
+    given = {"roles": ["analyst"], "area": "north"}
+    for claims in (given, {"roles": ["analyst"]}, given):
+        person.record.custom_claims = claims
+        clock[0] += 5
+        assert connection.asks() == "served"
+        assert _signed_in(connection).raw_claims.get("area") == claims.get("area")
+
+
+@_firebase
+async def test_the_profile_read_again_is_the_accounts(person):
+    person.token.update(
+        email="old@x.test", email_verified=True, name="Old", picture="p", phone_number="+1"
+    )
+    provider = build_auth_provider(person.config)
+    signed_in = await person.signs_in()
+    person.record.email, person.record.display_name = "new@x.test", "New"
+    now = await provider.ask_again(signed_in)
+    profile = ("email", "email_verified", "name", "picture", "phone_number")
+    assert {claim: now.raw_claims[claim] for claim in profile if claim in now.raw_claims} == {
+        "email": "new@x.test",
+        "email_verified": False,
+        "name": "New",
+    }
+    assert (now.email, now.email_verified) == ("new@x.test", False)
+    person.record.email = None
+    assert "email" not in (await provider.ask_again(now)).raw_claims
+
+
+_ACTS_AS_ANALYST = {"area": "north", "user_id": WHO, "role": "analyst", "acting_roles": "analyst"}
+
+
+@pytest.fixture
+def frames_of(plane, subscribing, monkeypatch):  # noqa: F811
+    """The frames of a stream opened for a person, each telling the area its read compares."""
+    from provisa.auth.derived_roles import session_vars_scope
+
+    async def _area(*_args, **_kwargs):
+        return {"data": {"vars": current_session_vars.get()}}
+
+    monkeypatch.setattr("provisa.api.data.endpoint._handle_query", _area)
+
+    async def opened(person: _SignIn, source: str):
+        with session_vars_scope(_ACTS_AS_ANALYST):  # as the middleware binds them
+            response = await subscribing(
+                source, {}, person.config, await person.signs_in(), plane.state.admin_db
+            )
+        frames = response.body_iterator.__aiter__()
+
+        async def frame() -> dict:
+            return json.loads(str(await frames.__anext__()).removeprefix("data: "))
+
+        return frame
+
+    return opened
+
+
+@_firebase
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_a_running_stream_compares_the_attributes_its_person_has(person, frames_of, source):
+    person.token["area"] = "north"
+    person.record.custom_claims = {"roles": ["analyst"], "area": "north"}
+    frame = await frames_of(person, source)
+    async with asyncio.timeout(20):
+        assert (await frame())["data"]["vars"] == _ACTS_AS_ANALYST
+        person.record.custom_claims = {"roles": ["analyst"], "area": "south"}
+        while (now := (await frame())["data"]["vars"])["area"] == "north":
+            pass
+    assert {name: now[name] for name in _ACTS_AS_ANALYST} == {**_ACTS_AS_ANALYST, "area": "south"}
+
+
+@_firebase
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_a_claim_the_account_does_not_have_ends_the_stream(person, frames_of, source):
+    person.token["area"] = "north"
+    frame = await frames_of(person, source)
+    async with asyncio.timeout(20):
+        while "errors" not in (last := await frame()):
+            pass
+    assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_sign_in_expired"
+
+
+@_firebase
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_an_account_that_no_longer_signs_in_ends_the_stream(person, frames_of, source):
+    frame = await frames_of(person, source)
+    person.record.disabled = True
+    async with asyncio.timeout(20):
+        while "errors" not in (last := await frame()):
+            pass
+    assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_role_lost"
+
+
+@pytest.mark.parametrize(("region", "held"), [("eu", True), ("us", False)])
+def test_a_stream_acts_as_a_derived_role_while_its_attribute_gives_it(region, held):
+    from provisa.auth.derived_roles import session_vars_scope
+    from provisa.auth.models import AuthIdentity
+    from provisa.security.rights import META_PREFIX
+    from provisa.subscriptions.owner import ReadsAs
+
+    acting = f"{META_PREFIX}analyst+region+region__eu"
+    state = SimpleNamespace(
+        user_attributes={},
+        settings_overrides={"derived_roles": [{"attribute": "region", "description": "Region"}]},
+        meta_qualifiers={acting: ("region", "region__eu")},
+    )
+    with session_vars_scope({"role": acting, "region": "eu"}):
+        reads = ReadsAs()
+    identity = AuthIdentity(WHO, None, None, ["analyst"], {"region": region})
+    assert reads.now(state, identity) is held

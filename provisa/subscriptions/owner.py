@@ -27,10 +27,11 @@ held.
 
 What is asked again may name other entitlement lists than the request carried (REQ-2219). The reads
 of a sink or stream are made as its :class:`ReadsAs`, which the same check brings up to date: the
-next read is narrowed by the lists held now.
+next read is narrowed by the lists held now, and a row rule compares the attributes the person has
+now (REQ-1382).
 """
 
-# Requirements: REQ-812, REQ-2440
+# Requirements: REQ-812, REQ-2440, REQ-1382
 
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
+from provisa.core.request_context import current_session_vars
 from provisa.entitlements.lists import idp_lists_hash, parse_idp_entitlements
 from provisa.entitlements.runtime import bound_request, bound_request_scope
 
@@ -73,8 +75,9 @@ class OwnerRoleLost(OwnerRightEnded):
 
 
 class OwnerSignInExpired(OwnerRightEnded):
-    """The sign-in a sink or stream was started under expired, and its provider cannot be asked
-    what the identity holds now."""
+    """The sign-in a sink or stream was started under expired, and only a new one says what the
+    identity holds now: its provider cannot be asked, or its token says what the account does not
+    hold (REQ-2440)."""
 
     code = "subscribe.owner_sign_in_expired"
 
@@ -119,29 +122,42 @@ def owner_of(raw_request: Any, state: Any, role_id: str) -> Owner:
 
 class ReadsAs:  # REQ-2219, REQ-2440
     """The person bound to the request that starts a sink or stream, whose entitlement lists narrow
-    each of its reads. Held rather than left to the context: a read waiting for changes runs in the
+    each of its reads and whose attributes its row rules compare. Held rather than left to the context: a read waiting for changes runs in the
     context of when it began, which the check cannot reach."""
 
     def __init__(self) -> None:
         self._person = bound_request()
+        self._session_vars = current_session_vars.get()
 
-    def now(self, identity: Any) -> None:
-        """The lists are ``identity``'s from the next read on."""
-        if self._person is None:
-            return
-        lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
-        self._person = replace(self._person, idp=lists, idp_hash=idp_lists_hash(lists))
+    def now(self, state: Any, identity: Any) -> bool:
+        """The lists and attributes are ``identity``'s from the next read on. False when it acts as
+        a derived role (REQ-2057) those attributes no longer give it."""
+        from provisa.auth.derived_roles import principal_of, principal_session_vars
+        from provisa.security.meta_role import is_meta_role_id
+
+        attributes, derived = principal_of(state, identity)
+        role_id = self._session_vars.get("role")
+        if role_id is not None and is_meta_role_id(role_id):
+            if not set(state.meta_qualifiers.get(role_id, ())) <= derived.keys():
+                return False
+        self._session_vars = principal_session_vars(identity.user_id, attributes, role_id)
+        if self._person is not None:
+            lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+            self._person = replace(self._person, idp=lists, idp_hash=idp_lists_hash(lists))
+        return True
 
     @contextmanager
     def scope(self) -> Iterator[None]:
         """Bind the person for one read."""
-        with bound_request_scope(self._person):
+        from provisa.auth.derived_roles import session_vars_scope
+
+        with session_vars_scope(self._session_vars), bound_request_scope(self._person):
             yield
 
 
 async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
-    """Whether ``owner`` still holds every role it acts as; ``reads`` is narrowed by the lists the
-    sign-in names now, where it was asked again."""
+    """Whether ``owner`` still holds every role it acts as; ``reads`` is made by the lists and
+    attributes the sign-in has now, where it was asked again."""
     from provisa.auth.bearer import auth_active
 
     if not auth_active(state, "subscriptions"):
@@ -158,12 +174,12 @@ async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
             identity = await _sign_in_now(state, owner)
         elif identity.before_directory is not None:
             # REQ-2440: the control plane holds the roles, and the directory the lists.
-            identity = await _provider(state).ask_again(identity)
+            identity = await _asked_again(_provider(state), owner)
     held = {a.role_id for a in await held_assignments(state, identity, owner.org_id)}
     if not set(owner.roles) <= held:
         return False
     if reads is not None and identity is not owner.identity:
-        reads.now(identity)
+        return reads.now(state, identity)
     return True
 
 
@@ -171,6 +187,21 @@ def _provider(state: Any) -> Any:
     from provisa.auth.wiring import build_auth_provider
 
     return build_auth_provider(state.auth_config, admin_pool=getattr(state, "admin_db", None))
+
+
+async def _asked_again(provider: Any, owner: Owner) -> Any:
+    """``owner``'s identity as its provider and the directory hold it now. An account that no longer
+    signs in holds no role (:class:`OwnerRoleLost`); one whose token says what it does not hold must
+    sign in again (:class:`OwnerSignInExpired`)."""
+    from provisa.auth.models import SignInAgain
+
+    try:
+        return await provider.ask_again(owner.identity)
+    except SignInAgain as outdated:
+        raise OwnerSignInExpired() from outdated
+    except ValueError as gone:
+        # A provider raises ValueError for an account that no longer signs in, as sign-in does.
+        raise OwnerRoleLost(owner.roles) from gone
 
 
 async def _sign_in_now(state: Any, owner: Owner) -> Any:
@@ -190,16 +221,12 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
         return identity
     provider = _provider(state)
     if provider.rereads:
-        try:
-            return await provider.ask_again(identity)
-        except ValueError as gone:
-            # A provider raises ValueError for an account that no longer signs in, as sign-in does.
-            raise OwnerRoleLost(owner.roles) from gone
+        return await _asked_again(provider, owner)
     if _now() >= identity.raw_claims["exp"]:
         raise OwnerSignInExpired()
     if state.auth_config.get("directory") or identity.before_directory:
         # REQ-2440: the token cannot be asked again; the directory its groups came of can.
-        return await provider.ask_again(identity)
+        return await _asked_again(provider, owner)
     return identity
 
 

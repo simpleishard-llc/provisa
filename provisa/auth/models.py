@@ -106,9 +106,9 @@ class AuthIdentity:  # REQ-120
     # REQ-2404: ``time.monotonic()`` when the directory was asked for the groups joined. An open
     # connection counts its 5 seconds from here, not from its sign-in (provisa.auth.standing).
     directory_asked_at: float | None = field(default=None, compare=False, repr=False)
-    # REQ-2440: the entitlement lists the person signed in with (entitlements.lists.sign_in_lists),
-    # set once the identity has been read again (AuthProvider.ask_again); None on the sign-in's own.
-    sign_in_lists: dict | list | None = field(default=None, compare=False, repr=False)
+    # REQ-2440: the claims of the token signed in with, set once the account has been read again
+    # (AuthProvider.reread) and ``raw_claims`` are the account's; None while they are the token's.
+    token_claims: dict | None = field(default=None, compare=False, repr=False)
 
 
 #: The claim a directory's groups are read as: the one the LDAP sign-in gives its own.
@@ -142,6 +142,11 @@ class RoleAssignment:  # REQ-120
     domain_id: str
     # REQ-2077: when the grant ends; None for one that does not. No part of which grant it is.
     expires_at: datetime | None = field(default=None, compare=False)
+
+
+class SignInAgain(ValueError):  # REQ-2440
+    """The credential signed in with says of the account what the account does not hold: only a new
+    sign-in says what the person holds now."""
 
 
 class DirectoryUnreachable(Exception):  # REQ-812
@@ -184,33 +189,17 @@ class AuthProvider(ABC):  # REQ-120
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """``identity`` as the provider holds it now: its roles read again at the source. Raises
-        ValueError, as sign-in does, when the account no longer signs in, and
-        :class:`DirectoryUnreachable` when the source cannot be asked. Only a provider whose
-        :attr:`rereads` is true answers."""
+        ValueError, as sign-in does, when the account no longer signs in, :class:`SignInAgain`
+        when what it holds cannot be told without a new sign-in, and :class:`DirectoryUnreachable`
+        when the source cannot be asked. Only a provider whose :attr:`rereads` is true answers."""
         raise NotImplementedError(
             f"auth provider {self.provider_name!r} cannot re-read a signed-in identity"
         )
 
     async def ask_again(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812, REQ-2440
         """``identity`` as the provider, where it :attr:`rereads`, and the configured directory
-        hold it now. Raises as :meth:`reread` does.
-
-        A list the person signed in with stays in force where the answer has none for its role and
-        kind: no list means the whole role, and an answer that leaves one out never gives more than
-        the sign-in did. A list the answer has replaces it."""
-        from provisa.entitlements.lists import SIGN_IN_LISTS_CLAIM, sign_in_lists
-
-        now = await self._answered_now(identity)
-        if now is identity:
-            return now
-        lists = identity.sign_in_lists
-        if lists is None:
-            lists = sign_in_lists(identity.raw_claims, identity.entitlements_claim)
-        claims = {**now.raw_claims, SIGN_IN_LISTS_CLAIM: lists}
-        return replace(now, raw_claims=claims, sign_in_lists=lists)
-
-    async def _answered_now(self, identity: AuthIdentity) -> AuthIdentity:
-        """What :meth:`ask_again` is answered of ``identity``, by itself."""
+        hold it now: what a new sign-in would be given, no more and no less. Raises as
+        :meth:`reread` does."""
         now = identity.before_directory or identity
         if self.rereads:
             # The account is read again, not the credential: what the credential decided (its kind,

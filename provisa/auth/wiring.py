@@ -115,7 +115,11 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         from provisa.auth.providers.firebase import FirebaseAuthProvider
 
         fb = auth_config.get("firebase", {})
-        return FirebaseAuthProvider(fb, entitlements_claim=nested_claim_name(fb))
+        return FirebaseAuthProvider(
+            fb,
+            entitlements_claim=nested_claim_name(fb),
+            mapped_claims=[rule["claim"] for rule in auth_config.get("role_mapping", [])],
+        )
     if provider_name == "keycloak":
         from provisa.auth.providers.keycloak import KeycloakAuthProvider
 

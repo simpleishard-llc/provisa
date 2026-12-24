@@ -759,24 +759,33 @@ async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_re
 
 
 async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(monkeypatch):
-    """What Firebase itself says in a token stands as it was said (REQ-2440)."""
+    """What Firebase itself says in a token stands as it was said; a claim the account lost cannot
+    be told from one it never had, and needs a new sign-in (REQ-2440)."""
     from types import SimpleNamespace
 
+    from provisa.auth.models import SignInAgain
     from provisa.auth.providers import firebase as fb_mod
     from provisa.auth.providers.firebase import FirebaseAuthProvider
 
     said = {"sub": "ada", "uid": "ada", "exp": 9, "firebase": {"sign_in_provider": "password"}}
-    now = {"roles": ["analyst"]}
+    now = {
+        "roles": ["analyst"],
+        "groups": ["provisa:analyst:tables:sales.orders"],
+        "reach": {"analyst": {"tables": []}},
+        "area": "north",
+    }
     record = SimpleNamespace(
         uid="ada",
         email=None,
         email_verified=False,
         display_name=None,
+        photo_url=None,
+        phone_number=None,
         disabled=False,
         custom_claims=now,
     )
     provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
-    provider._entitlements_claim = "reach"
+    provider._entitlements_claim, provider._mapped_claims = "reach", frozenset()
     monkeypatch.setattr(fb_mod, "firebase_auth", SimpleNamespace(get_user=lambda _uid: record))
     identity = AuthIdentity(
         user_id="ada",
@@ -791,10 +800,12 @@ async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(mo
         },
         entitlements_claim="reach",
     )
-    assert (await provider.reread(identity)).raw_claims == {**said, **now}
-    record.custom_claims = None
     again = await provider.reread(identity)
-    assert (again.raw_claims, again.roles) == (said, [])
+    assert (again.raw_claims, again.roles) == ({**said, **now}, ["analyst"])
+    for lost in ("roles", "groups", "reach"):
+        record.custom_claims = {name: value for name, value in now.items() if name != lost}
+        with pytest.raises(SignInAgain):
+            await provider.reread(again)
 
 
 async def test_a_firebase_account_that_is_gone_is_still_a_refusal(monkeypatch):

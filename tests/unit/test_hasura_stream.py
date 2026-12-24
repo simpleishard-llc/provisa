@@ -542,8 +542,8 @@ async def test_a_stream_waiting_for_rows_reads_as_the_lists_its_owner_check_foun
             return {"data": {"order_lines_stream": []}}
         return {"errors": [{"message": "read as the lists held now"}]}  # ends the stream
 
-    async def check(_state, _owner, reads):
-        reads.now(person("sales.orders"))
+    async def check(state, _owner, reads):
+        reads.now(state, person("sales.orders"))
 
     doc = parse(
         "subscription { order_lines_stream(batch_size: 4,"

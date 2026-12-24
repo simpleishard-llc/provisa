@@ -33,9 +33,11 @@ A statement already running finishes under the rights it began with. An account 
 holds (LDAP, Firebase), or whose groups one does (REQ-2440), moves no stamp here when it changes
 there: the directory is asked again (:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
-keeps the connection, as a control plane that cannot be read does. An entitlement list the person
-signed in with stays in force where that answer has none (``AuthProvider.ask_again``). What only an
-issuer's signed token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
+keeps the connection, as a control plane that cannot be read does. What it
+answers is what a new sign-in would be given, no more and no less (``AuthProvider.ask_again``); a
+Firebase token that says what the account does not hold ends the connection
+(:class:`SignInOutdated`). What only an issuer's signed token says (OIDC, SAML) cannot be asked
+again; it holds until the token ends."""
 
 # Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600, REQ-2440, REQ-2219
 
@@ -89,8 +91,20 @@ class SignInExpired(SignInEnded):
 
     sqlstate = "28000"
 
+    def __init__(
+        self,
+        message: str = "the credential this connection signed in with has expired; sign in again",
+    ) -> None:
+        super().__init__(message)
+
+
+class SignInOutdated(SignInExpired):  # REQ-2440
+    """The credential a connection signed in with says of the account what it does not hold."""
+
     def __init__(self) -> None:
-        super().__init__("the credential this connection signed in with has expired; sign in again")
+        super().__init__(
+            "the account no longer holds what this connection signed in with; sign in again"
+        )
 
 
 class EnvironmentEnded(SignInEnded):
@@ -414,6 +428,7 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
             if gone.reason == "expired":
                 raise SignInExpired from gone
             raise SignInEnded from gone
+    from provisa.auth.models import SignInAgain
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
@@ -422,6 +437,8 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
         return identity
     try:
         return await provider.ask_again(identity)
+    except SignInAgain as outdated:
+        raise SignInOutdated from outdated
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone

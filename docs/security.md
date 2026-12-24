@@ -653,7 +653,11 @@ Taking away a role grant, a membership, an account or a personal access token ho
 
 A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
 
-Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until the token it signed in with expires, or, signed in with a password, until it disconnects. A session token works until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. What happens to a pgwire or Bolt connection already open depends on whether Provisa can ask the provider again:
+
+- **LDAP and Firebase accounts, and groups from `auth.directory`,** are read again by the first statement once 5 seconds have passed since the last read. The connection then holds what a new sign-in would be given: its roles, entitlement lists and attributes. If the account no longer signs in, the connection is closed.
+- **A Firebase token carrying a custom claim that the account does not have** closes the connection, and the error says to sign in again. Put roles, lists and attributes in the [account's custom claims](sources.md#authentication).
+- **Other OIDC, OAuth and SAML sign-ins** can't be asked again. The connection goes on until the token expires, and so does a session token. To stop either sooner, remove the user's membership or grants in Provisa.
 
 ### Surfaces and credentials
 

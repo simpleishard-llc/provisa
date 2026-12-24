@@ -12,11 +12,18 @@
 
 from __future__ import annotations
 
-from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
+import logging
+from collections.abc import Collection
+
+from provisa.auth.attributes import idp_attributes
+from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable, SignInAgain
 from provisa.auth.token_check import proven_until
 from provisa.core.secrets import resolve_secrets
+from provisa.entitlements.lists import flat_entries
 
-# Requirements: REQ-120, REQ-121
+# Requirements: REQ-120, REQ-121, REQ-2440
+
+log = logging.getLogger(__name__)
 
 firebase_admin = None
 credentials = None
@@ -34,12 +41,35 @@ except ImportError:
     _HAS_FIREBASE = False
 
 
-#: The claims an ID token carries of Firebase's own: those no custom claim may be named (the Admin
-#: SDK's reserved claims), and the account's profile. Every other one is a custom claim.
-_ISSUED_CLAIMS = frozenset(
+#: The claims an ID token carries of the sign-in: Firebase's own, which no custom claim may be
+#: named (the Admin SDK's reserved claims), and the account's id.
+_SIGN_IN_CLAIMS = frozenset(
     "acr amr at_hash aud auth_time azp c_hash cnf exp firebase iat iss jti nbf nonce sub "
-    "uid user_id email email_verified name picture phone_number".split()
+    "uid user_id".split()
 )
+
+#: The claims an ID token carries of the account's profile.
+_PROFILE_CLAIMS = frozenset("email email_verified name picture phone_number".split())
+
+
+def _said_of_the_sign_in(token: dict) -> dict:
+    """The claims of ``token`` that Firebase issued for the sign-in itself."""
+    said = {name: value for name, value in token.items() if name in _SIGN_IN_CLAIMS}
+    if token.get("firebase", {}).get("sign_in_provider") == "anonymous" and "provider_id" in token:
+        said["provider_id"] = token["provider_id"]  # Firebase's own, in an anonymous token alone
+    return said
+
+
+def _profile(record) -> dict:
+    """The profile claims a token issued now for the account ``record`` carries: each it has."""
+    profile = {
+        "name": record.display_name,
+        "picture": record.photo_url,
+        "phone_number": record.phone_number,
+    }
+    if record.email is not None:
+        profile.update(email=record.email, email_verified=record.email_verified is True)
+    return {name: value for name, value in profile.items() if value is not None}
 
 
 class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
@@ -48,7 +78,13 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
     provider_name: str = "firebase"
     rereads = True  # REQ-812: the Admin SDK reads a user's record and custom claims
 
-    def __init__(self, firebase_config: dict, entitlements_claim: str | None = None) -> None:
+    def __init__(
+        self,
+        firebase_config: dict,
+        entitlements_claim: str | None = None,
+        mapped_claims: Collection[str] = (),
+    ) -> None:
+        """``mapped_claims``: the claims the deployment's role mapping rules read."""
         if not _HAS_FIREBASE:
             raise ImportError("firebase-admin is required: pip install provisa[firebase]")
         project_id = firebase_config.get("project_id")
@@ -61,6 +97,7 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         )
         self._project_id = project_id
         self._entitlements_claim = entitlements_claim  # REQ-2219
+        self._mapped_claims = frozenset(mapped_claims)  # REQ-120
         if not firebase_admin._apps:  # type: ignore[union-attr]
             cred = (
                 credentials.Certificate(service_account_key)  # type: ignore[union-attr]
@@ -97,8 +134,9 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         )
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
-        """The Firebase user behind ``identity``, its custom claims read again through the Admin
-        SDK: the ``roles`` claim an ID token carries is one of them."""
+        """The Firebase user behind ``identity``, its profile and custom claims read again through
+        the Admin SDK: the ``roles`` claim an ID token carries is one of them. :class:`SignInAgain`
+        when the token carries a custom claim Provisa reads that the account does not have."""
         import asyncio
 
         try:
@@ -114,17 +152,44 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,
         # exactly as an ID token without a ``roles`` claim has none (validate_token).
         claims = record.custom_claims or {}
-        # A custom claim taken off the account since the token was issued is held no more. An
-        # entitlement list only the token carries is kept by ask_again (REQ-2440).
-        issued = {k: v for k, v in identity.raw_claims.items() if k in _ISSUED_CLAIMS}
+        token = identity.raw_claims if identity.token_claims is None else identity.token_claims
+        said = _said_of_the_sign_in(token)
+        # REQ-2440: what a token says beyond the account (a claim taken off it since, or one only
+        # the token was ever given) cannot be asked again, and is not guessed.
+        beyond = sorted(
+            name
+            for name, value in token.items()
+            if name not in claims
+            and name not in said
+            and name not in _PROFILE_CLAIMS
+            and self._is_read(name, value)
+        )
+        if beyond:
+            log.warning(
+                "Firebase user %r must sign in again: the account's custom claims do not have %s, "
+                "which its token carries",
+                identity.user_id,
+                ", ".join(beyond),
+            )
+            raise SignInAgain("the account's custom claims are not those of its token")
         return AuthIdentity(
             user_id=record.uid,
             email=record.email,
             email_verified=record.email_verified is True,
             display_name=record.display_name,
             roles=claims.get("roles", []),
-            raw_claims={**issued, **claims},
+            raw_claims={**said, **_profile(record), **claims},
             entitlements_claim=self._entitlements_claim,
+            token_claims=token,
+        )
+
+    def _is_read(self, name: str, value: object) -> bool:
+        """Whether Provisa reads the custom claim ``name`` for a role, a list or an attribute."""
+        return (
+            name in ("roles", self._entitlements_claim)
+            or name in self._mapped_claims
+            or bool(flat_entries(value))
+            or bool(idp_attributes({name: value}))
         )
 
 
