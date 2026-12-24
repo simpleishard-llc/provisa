@@ -27,7 +27,8 @@ from sqlalchemy import select
 
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.models import Agent
-from provisa.core.repositories.integrity import ObjectRef, remove_parts
+from provisa.core.repositories.consequences import Change, admit_delete, assess
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import agents, domains, roles, tracked_functions, tracked_webhooks
 
 if TYPE_CHECKING:
@@ -44,6 +45,18 @@ class AgentReferenceUnknown(ValueError):
         super().__init__(
             f"agent {agent!r} names the {kind} {', '.join(map(repr, unknown))}, "
             "which does not exist"
+        )
+
+
+class AgentDeleteRefused(ValueError):
+    """An agent that may not be deleted because other objects refer to it; ``dependents`` lists
+    them."""
+
+    def __init__(self, agent: str, dependents: list[Dependent]) -> None:
+        self.dependents = dependents
+        super().__init__(
+            f"agent {agent!r} is still referred to by: "
+            + ", ".join(f"{d.ref.kind} {d.ref.id}" for d in dependents)
         )
 
 
@@ -76,6 +89,12 @@ async def upsert(conn: "Connection", agent: Agent) -> None:
     """Create the agent, or replace its definition. :class:`AgentReferenceUnknown` when it names a
     domain, a role or a command that does not exist."""
     await _refuse_unknown(conn, agent)
+    assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"agent {agent.name!r}: the consequences gate did not pass its save "
+            f"({assessment.verdict.value})"
+        )
     model_change.name(  # REQ-1524
         "upsert", model_change.uri(model_uri.agent_uri, agent.domain_id, agent.name)
     )
@@ -99,14 +118,16 @@ async def list_all(conn: "Connection") -> list[dict]:
 
 
 async def delete(conn: "Connection", name: str) -> bool:
-    """Delete one agent with its tags; False when there is none. Nothing refers to an agent. The
-    caller holds the transaction."""
+    """Delete one agent with its tags; False when there is none. It passes the consequences gate
+    (REQ-1969); no kind of object refers to an agent. The caller holds the transaction."""
     held = await get(conn, name)
     if held is None:
         return False
     model_change.name(  # REQ-1524
         "delete", model_change.uri(model_uri.agent_uri, held["domain_id"], name)
     )
-    await remove_parts(conn, ObjectRef("agent", name))
+    ref = ObjectRef("agent", name)
+    await admit_delete(conn, ref, lambda blocking: AgentDeleteRefused(name, blocking))
+    await remove_parts(conn, ref)
     await conn.execute_core(_delete(agents).where(agents.c.name == name))
     return True

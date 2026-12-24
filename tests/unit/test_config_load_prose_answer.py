@@ -212,7 +212,12 @@ async def test_a_withdrawn_table_is_not_read(org):
 async def test_a_dry_run_registers_nothing_and_samples_nothing(org, monkeypatch):
     async def report(_config):
         return import_router.ImportDryRunReport(
-            changes=True, unchanged=0, sections={}, unreachable_change_feeds=[], not_run=[]
+            changes=True,
+            unchanged=0,
+            sections={},
+            unreachable_change_feeds=[],
+            agents=[],
+            not_run=[],
         )
 
     monkeypatch.setattr(import_router, "_dry_run_report", report)

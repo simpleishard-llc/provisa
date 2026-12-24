@@ -717,6 +717,7 @@ _OBJECT = {
             "rls_rule",
             "role",
             "metric",
+            "agent",
             "document",
             "section",
         ],
