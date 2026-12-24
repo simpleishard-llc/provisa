@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useState } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { matchPath, useLocation, useSearchParams } from "react-router-dom";
 import { claimTourOffer, resetTourStateForDemoSession, resolveTourOffer, useTour } from "./useTour";
 import { useAuth } from "../context/AuthContext";
 import { isPlatformOrg } from "../lib/platformOrg";
@@ -23,9 +23,12 @@ import { TourWelcomeModal } from "./TourWelcomeModal";
  * session, until it is taken or the modal's checkbox turns the offer off for good. The Platform org
  * holds no data to tour, so the offer waits there for an org that does: entering one mounts this
  * again (StorageScopeGate).
+ *
+ * REQ-1570: the documentation page neither offers the tour nor starts it. The offer waits there,
+ * unclaimed, for the first other page.
  */
 export function TourAutoStart({ demoMode }: { demoMode: boolean }) {
-  const { startTour, available } = useTour();
+  const { startTour, available, running, status } = useTour();
   const { loading: authLoading, activeOrgId, multitenancy } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const { pathname } = useLocation();
@@ -35,20 +38,31 @@ export function TourAutoStart({ demoMode }: { demoMode: boolean }) {
   // thing they came to do. The offer is not spent here either — it waits for a route that has a
   // product to show.
   const identityRoute = pathname === "/login" || pathname === "/register";
+  const onDocs = matchPath("/docs", pathname) !== null;
   // Decided on the first render rather than in the effect: claimTourOffer marks the session
-  // offered, so it must run exactly once per mount.
-  const [offering, setOffering] = useState(() => {
-    if (tourParam !== null || identityRoute || isPlatformOrg(activeOrgId, multitenancy)) {
+  // offered, so it must run exactly once per mount. null: not decided yet, the page is /docs.
+  const [offering, setOffering] = useState<boolean | null>(() => {
+    if (
+      (tourParam !== null && !onDocs) ||
+      identityRoute ||
+      isPlatformOrg(activeOrgId, multitenancy)
+    ) {
       return false;
     }
     // Each visit to a demo server is a new visitor: drop the previous one's seen-flag, declined
     // flag and half-finished progress before deciding whether to offer, so the tour is offered
     // afresh rather than suppressed by someone else's session.
     if (demoMode) resetTourStateForDemoSession();
-    return claimTourOffer();
+    return onDocs ? null : claimTourOffer();
   });
+  if (offering === null) {
+    // The compass started the tour from /docs, and the tour then leaves that page: there is nothing
+    // left to offer, and the modal would cover the running tour.
+    if (running || status !== null) setOffering(false);
+    else if (!onDocs) setOffering(tourParam === null && claimTourOffer());
+  }
   useEffect(() => {
-    if (tourParam === null) return;
+    if (tourParam === null || onDocs) return;
     // The itinerary is built from the viewer's rights, and those arrive from the identity
     // bootstrap after the first render. Starting before they land asks for a tour of no steps,
     // which startTour declines — and the param is consumed by then, so nothing ever asks again.
@@ -66,10 +80,10 @@ export function TourAutoStart({ demoMode }: { demoMode: boolean }) {
     );
     // ?tour=1 always starts fresh from the top.
     startTour({ restart: true });
-  }, [tourParam, authLoading, available, startTour, setSearchParams]);
+  }, [tourParam, onDocs, authLoading, available, startTour, setSearchParams]);
   // A viewer whose rights open none of the tour's pages is offered nothing: the modal's Start would
   // open a tour with no steps in it.
-  return offering && available ? (
+  return offering && available && !onDocs ? (
     <TourWelcomeModal
       onClose={() => {
         resolveTourOffer();

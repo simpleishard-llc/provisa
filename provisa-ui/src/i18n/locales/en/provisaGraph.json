@@ -34,6 +34,10 @@
     "overCapDomains": "Select domains",
     "overCapFilter": "Filter",
     "includeParameterized": "Include parameterized tables",
-    "includeViews": "Include views"
+    "includeViews": "Include views",
+    "standing": {
+      "source": "Source of the entity",
+      "reference": "Refers to the entity"
+    }
   }
 }

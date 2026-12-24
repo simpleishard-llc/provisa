@@ -11,8 +11,9 @@
 // REQ-413: every proposal an ended discovery run read, and what the reviewer has chosen of them.
 // A row is ticked to accept, ticked not to be recommended again, or neither: left alone it stays
 // undecided and nothing is recorded against it. The two ticks exclude each other. Rows whose
-// Score is at the threshold or above start ticked to accept, but a row scored by its key match
-// alone and a likely coincidence (REQ-413, amended 2026-11-28); Apply sends both lists. The
+// Score is at the threshold or above and whose values passed their check against the data
+// (amended 2026-12-23) start ticked to accept, but a row scored by its key match alone and a
+// likely coincidence (REQ-413, amended 2026-11-28); Apply sends both lists. The
 // threshold is the signed-in person's own: set here, it is kept for them and re-ticks the rows.
 // The rows are filtered on their Score, Score >= 10% until the person sets another filter or
 // clears it, which is kept for them as the threshold is; Accept and the select-all act only on the
@@ -48,7 +49,8 @@ export const keyMatchOnly = (p: RunProposal): boolean =>
 
 /** Whether a proposal starts ticked to accept: it can be accepted, the run's rules removed it
  *  for nothing but its score, and its Score (the hybrid of its key match, confidence and Jev's)
- *  is at the person's threshold. A row scored by its key match alone, or two surrogate ids whose
+ *  is at the person's threshold. One the data did not bear out, or that was not checked against
+ *  it, never does, however strong its Score (amended 2026-12-23). A row scored by its key match alone, or two surrogate ids whose
  *  values likely only coincide, never starts ticked (REQ-413, amended 2026-11-28). */
 export function startsAccepted(p: RunProposal, threshold: number): boolean {
   return (
@@ -56,6 +58,7 @@ export function startsAccepted(p: RunProposal, threshold: number): boolean {
     // REQ-2192: one naming no columns waits for the reviewer to supply them.
     !p.needs_columns &&
     (p.reason === null || p.reason === "below_threshold") &&
+    p.check === "passed" &&
     !keyMatchOnly(p) &&
     !p.likely_coincidence &&
     p.score !== null &&

@@ -112,6 +112,7 @@
     },
     "panelTabs": "Entity sections",
     "panelTab": {
+      "records": "Records",
       "overview": "Overview",
       "sources": "Sources",
       "matching": "Matching",

@@ -18,6 +18,10 @@ import type { PairMeasure } from "../../api/admin";
 /** The sentences a row's Measured cell shows, in order. */
 export function measureLines(m: PairMeasure, t: TFunction): string[] {
   const lines: string[] = [];
+  if (m.unreadable !== null) {
+    return [t("proposalsTable.measure.unreadable", { reason: m.unreadable })];
+  }
+  if (m.source.unmeasured === "stopped") return [t("proposalsTable.measure.stopped")];
   for (const side of ["source", "target"] as const) {
     const unmeasured = m[side].unmeasured;
     if (unmeasured === "not_read") lines.push(t(`proposalsTable.measure.notRead.${side}`));

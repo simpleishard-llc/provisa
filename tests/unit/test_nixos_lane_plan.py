@@ -136,7 +136,10 @@ def test_each_lane_loads_the_primed_zaychik_image_into_its_guest():
     """The guest never builds zaychik: its Maven plugin fetch got 429 from Maven Central."""
     jobs = _lane_job()
     prime = jobs["zaychik-image"]["steps"]
-    assert {"uses": "./.github/actions/zaychik-image", "with": {"phase": "prime"}} in prime
+    assert {
+        "uses": "./.github/actions/zaychik-image",
+        "with": {"phase": "prime", "push-token": "${{ secrets.GHCR }}"},
+    } in prime
     lane = jobs["lane"]
     assert "zaychik-image" in lane["needs"]
     uses = [s.get("uses") for s in lane["steps"]]

@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlglot.errors import ParseError
 
 from provisa.api import metric_commands
 from provisa.api.mcp import tool_commands
@@ -203,6 +204,29 @@ def test_metric_sql_no_dimensions_single_row():
 def test_metric_sql_filters_without_dimensions():
     sql = metric_commands.metric_sql("net_revenue", [], "region = 'EU'")
     assert sql == "SELECT value FROM metrics.net_revenue WHERE region = 'EU'"
+
+
+def test_metric_sql_filter_may_be_a_subquery():
+    """A condition to SQL, though no Condition node to sqlglot."""
+    sql = metric_commands.metric_sql("net_revenue", ["region"], "(SELECT TRUE)")
+    assert sql == (
+        "SELECT region, value FROM metrics.net_revenue WHERE (SELECT TRUE) GROUP BY region"
+    )
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        "1 = 1; DELETE FROM sales.orders",
+        "1 = 1; 2 = 2",
+        "year = 1 UNION SELECT 1",
+        "DELETE FROM sales.orders",
+    ],
+)
+def test_metric_sql_refuses_filters_that_are_not_one_condition(filters):
+    """Anything more was written into the metric's statement: a second statement ran with it."""
+    with pytest.raises(ParseError):
+        metric_commands.metric_sql("net_revenue", [], filters)
 
 
 # --- query_metric -----------------------------------------------------------

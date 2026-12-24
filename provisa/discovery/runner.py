@@ -127,8 +127,9 @@ def too_long(exc: BaseException) -> bool:
 class Tally:
     """What the semantic requests have done so far, against the run's ``threshold`` (REQ-413,
     amended 2026-11-18): the tick threshold of the person who started it, taken when it started.
-    A proposal at it or above is kept; with Key value overlap chosen, every proposal whose other
-    scores reach the measure cutoff is measured (REQ-413, amended 2026-12-10)."""
+    A proposal at it or above is kept, and is measured (REQ-413, amended 2026-12-23); with Key
+    value overlap chosen, so is every proposal whose other scores reach the measure cutoff (amended
+    2026-12-10)."""
 
     total: int
     threshold: float
@@ -352,15 +353,17 @@ Measure = Callable[[list[Proposal]], Awaitable[list[Proposal]]]
 
 @dataclass(frozen=True)
 class KeyValues:
-    """Key value overlap, chosen for a run (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP ONLY
-    PAST THE THRESHOLD): ``measure`` measures the pairs whose other scores (the model's
-    confidence, with Jev's re-score where there is one: :func:`semantic_score`) reach ``cutoff``,
-    the dialog's Measure from, with no upper bound; no pair under it is measured. ``only``: the
+    """A run's key-value measure. With Key value overlap chosen (REQ-413, amended 2026-12-10, KEY
+    VALUE OVERLAP ONLY PAST THE THRESHOLD) ``measure`` measures the pairs whose other scores (the
+    model's confidence, with Jev's re-score where there is one: :func:`semantic_score`) reach
+    ``cutoff``, the dialog's Measure from, with no upper bound; no pair under it is measured.
+    ``cutoff`` None: it is not chosen, and only the pairs that would start selected are measured
+    (amended 2026-12-23, WHAT STARTS SELECTED HAS BEEN CHECKED AGAINST THE DATA). ``only``: the
     key match is the run's only test (no model or Jev scores its pairs), so every candidate is
     measured and its key match is its Score."""
 
     measure: Measure
-    cutoff: float
+    cutoff: float | None
     only: bool
 
 
@@ -430,19 +433,21 @@ async def informed(
 async def judged(
     found: list[Proposal],
     apart: list[Proposal],
-    key_values: KeyValues | None,
+    key_values: KeyValues,
     refine: Rescore | None,
     tally: Tally,
     zeros: list[Proposal] | None = None,
 ) -> list[Proposal]:
     """An answer's proposals judged in order of cost: Jev's re-score (``refine``) kept beside the
-    model's confidence; then, with Key value overlap chosen (``key_values``), the key-value
-    measure (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD).
+    model's confidence; then the key-value measure (``key_values``).
 
-    Without ``key_values`` a proposal is kept when the model's confidence is at the run's
-    threshold (:attr:`Tally.threshold`) or more, and left out below it otherwise.
+    With Key value overlap not chosen (:attr:`KeyValues.cutoff` None) a proposal is kept when the
+    model's confidence is at the run's threshold (:attr:`Tally.threshold`) or more, and left out
+    below it otherwise. Each that would start selected, its confidence or its score with Jev's
+    (:func:`semantic_score`) at the threshold, is measured first (REQ-413, amended 2026-12-23), and
+    no other is read; its measure removes none.
 
-    With ``key_values`` a proposal is measured when its other scores (:func:`semantic_score`)
+    With it chosen (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD) a proposal is measured when its other scores (:func:`semantic_score`)
     reach the measure cutoff, with no upper bound, so pairs at or above the threshold are measured
     too; one under the cutoff is left out unmeasured, whatever its columns are named. In a run
     where the key match is the only test (:attr:`KeyValues.only`) every proposal is measured. A
@@ -461,11 +466,17 @@ async def judged(
     if refine is not None and found:
         found = rescored(found, await refine(found), tally)
     found = [*found, *(zeros or [])]
-    if key_values is None:
+    cutoff = key_values.cutoff
+    if cutoff is None:
+        starts = [p for p in found if max(p.confidence, semantic_score(p)) >= threshold]
+        if starts:
+            measured = await key_values.measure(starts)
+            tally.measured += len(measured)
+            by_id = {id(p): m for p, m in zip(starts, measured, strict=True)}
+            found = [by_id.get(id(p), p) for p in found]
         out = [p for p in found if p.confidence >= threshold]
         below = [p for p in found if p.confidence < threshold]
     else:
-        cutoff = key_values.cutoff
         chosen = [p for p in found if key_values.only or semantic_score(p) >= cutoff]
         picked = {id(p) for p in chosen}
         below = [p for p in found if id(p) not in picked]
@@ -503,7 +514,7 @@ async def execute(
     control: Control,
     *,
     threshold: float,
-    key_values: KeyValues | None,
+    key_values: KeyValues,
     refine: Rescore | None = None,
     to_thread: Callable[..., Awaitable[Any]] = asyncio.to_thread,
 ) -> tuple[Tally, list[Proposal]]:
@@ -511,8 +522,9 @@ async def execute(
     batched again, every table pair left unanswered, and name those still unanswered. Stop when
     the control asks. Each call states the run's ``threshold`` to the model, and the proposals are
     judged against it, in order of cost (:func:`judged`): ``refine`` re-scores them (REQ-1789,
-    when a Jev key is configured), its confidence kept beside the model's; then, with Key value
-    overlap chosen (``key_values``), the pairs past its cutoff are measured on their data."""
+    when a Jev key is configured), its confidence kept beside the model's; then the pairs that
+    would start selected, and with Key value overlap chosen those past its cutoff, are measured on
+    their data (``key_values``)."""
     queue = list(plan.calls)
     tally = Tally(total=len(queue), threshold=threshold, table_pairs=plan.table_pairs)
     proposals: list[Proposal] = []

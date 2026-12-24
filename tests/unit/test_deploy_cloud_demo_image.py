@@ -240,7 +240,9 @@ def test_the_release_builds_its_demo_image_on_its_app_image_and_opens_every_demo
     assert secrets["ASKAMERICA_API_KEY"]["required"] is True
     orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())
     assert orchestrator["jobs"]["prebuilt"]["secrets"] == {
-        "ASKAMERICA_API_KEY": "${{ secrets.ASKAMERICA_API_KEY }}"
+        "ASKAMERICA_API_KEY": "${{ secrets.ASKAMERICA_API_KEY }}",
+        # The zaychik image's content tag, pushed when absent (.github/actions/zaychik-image).
+        "GHCR": "${{ secrets.GHCR }}",
     }
 
 

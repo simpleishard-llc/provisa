@@ -112,6 +112,7 @@
     },
     "panelTabs": "Seções da entidade",
     "panelTab": {
+      "records": "Registros",
       "overview": "Visão geral",
       "sources": "Fontes",
       "matching": "Correspondência",
@@ -161,8 +162,6 @@
     "attributesTitle": "Atributos",
     "attributesIntro": "Do termo: as colunas das tabelas de suas classes, exceto chaves e identificadores, cada uma nomeada pela propriedade ancorada nela. O valor de cada atributo é escolhido por sua própria regra.",
     "notASourceWithdrawn": "Não é fonte: retirada",
-    "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
     "notASourceGroup": "Não é fonte ({{count}})",
     "goldenTitle": "Registros mestres",
     "goldenHelp": "Um domínio adota os registros desta entidade como registros mestres ao materializá-los em uma visão própria. Esquemas estrela, produtos e relatórios usam essa visão.",
@@ -226,6 +225,8 @@
     "crosswalkMappingSeparatorLabel": "Separador",
     "addCrosswalkMapping": "Adicionar mapeamento",
     "removeCrosswalkMapping": "Remover mapeamento",
-    "addCrosswalk": "Adicionar tabela de referência cruzada"
+    "addCrosswalk": "Adicionar tabela de referência cruzada",
+    "linkCount_many": "{{count}} de vínculos",
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios."
   }
 }

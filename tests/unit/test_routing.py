@@ -270,10 +270,10 @@ class TestRoutingDecisions:
         assert decision.route == Route.ENGINE
         assert decision.source_id is None
 
-    def test_single_sqlite_source_routes_engine_not_direct(self):
-        """Regression: sqlite is file-based and reached only via the engine's ATTACH — it has no
-        network direct pool. It must route ENGINE, never DIRECT (which would dial a pool that was
-        never built, KeyError'ing on the source id)."""
+    @pytest.mark.parametrize("kept", [(), ("the file is not asked for a star",)])
+    def test_a_sqlite_file_is_read_directly_unless_the_engine_keeps_the_statement(self, kept):
+        """REQ-1660 (amended 2026-12-23): what the pipeline finds the file would answer otherwise
+        (transpiler.sqlite_direct) it names as the engine's."""
         types = {"notes-sqlite": "sqlite"}
         dialects = {"notes-sqlite": "sqlite"}
         decision = decide_route(
@@ -283,9 +283,10 @@ class TestRoutingDecisions:
             operator_floor={},
             statement="SELECT 1",
             tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+            forced=kept,
         )
-        assert decision.route == Route.ENGINE
-        assert decision.source_id is None
+        assert decision.route == (Route.ENGINE if kept else Route.DIRECT)
+        assert decision.source_id == (None if kept else "notes-sqlite")
 
     def test_kafka_streaming_source_routes_trino(self):
         """A Kafka source (virtual) always routes to Trino."""

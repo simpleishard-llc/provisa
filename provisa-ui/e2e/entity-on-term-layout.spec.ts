@@ -15,6 +15,7 @@
 // entity are the routes' answers, so they show whatever the backend holds.
 
 import { test, expect, type Page } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -84,6 +85,7 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entities/party",
       (route) => route.fulfill({ json: DETAIL }),
     );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/ontology");
     const first = page.locator("[data-testid^='glossary-item-']").first();

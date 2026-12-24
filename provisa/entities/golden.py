@@ -54,6 +54,14 @@ def _column_name(key_space: str) -> str:
     return re.sub(r"\W+", "_", key_space.lower())
 
 
+def value_column(role: str, key_space: str | None) -> str:
+    """The golden record column a value of ``role`` in ``key_space`` is kept as."""
+    if role == KEY_ROLE:
+        return "authoritative_key"
+    assert key_space is not None  # an identifier has its kind, an attribute its name
+    return _column_name(key_space)
+
+
 def record_columns(entity: str, sources: Iterable[Mapping[str, Any]]) -> list[RecordColumn]:
     """The entity's identifiers by kind, then its attributes by name, from its ``sources``
     (``groundings.entity_sources`` rows). Two that would take one column name, or the name of a
@@ -61,10 +69,10 @@ def record_columns(entity: str, sources: Iterable[Mapping[str, Any]]) -> list[Re
     listed = list(sources)
     out: list[RecordColumn] = []
     if any(s["role"] == KEY_ROLE for s in listed):
-        out.append(RecordColumn("authoritative_key", KEY_ROLE, None))
+        out.append(RecordColumn(value_column(KEY_ROLE, None), KEY_ROLE, None))
     for role in ("identifier", ATTRIBUTE_ROLE):
         for space in sorted({str(s["key_space"]) for s in listed if s["role"] == role}):
-            out.append(RecordColumn(_column_name(space), role, space))
+            out.append(RecordColumn(value_column(role, space), role, space))
     taken = set(_FIXED)
     for column in out:
         if column.name in taken:

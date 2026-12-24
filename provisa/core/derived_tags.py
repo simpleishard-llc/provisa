@@ -25,6 +25,11 @@ the model, so there is exactly one place to change it:
   :func:`provisa.dq.registration.apply_dq_registration` demands before it will derive the results
   schema. Its rows are check outcomes, so a consumer that treats them as business records is
   reading a scan log as if it were data.
+* ``entity_links`` / ``library`` — a view Provisa generated for a domain: its entity links and
+  entity edges, or its library documents and library sections. Each generator records what it
+  registered (``registered_tables.generated_kind``, written by ``table_repo.record_generated_kind``
+  and by nothing else), and the tag is read off that record, never the view's name: a person's
+  view of a like name has no record and carries neither tag.
 """
 
 # Requirements: REQ-1320, REQ-1443
@@ -39,6 +44,26 @@ from provisa.dq.contract import CHECKERS
 # The modeling roles that name themselves as tags. Kept as a mapping rather than an identity check
 # so a role that should NOT surface in the catalog can be dropped without touching the caller.
 _ROLE_TAGS: dict[str, str] = {"fact": "fact", "dimension": "dimension"}
+
+#: REQ-1443 (amended 2026-12-23): the tag of each kind of view Provisa generates for a domain, by
+#: the kind its generator records; None for a kind that carries none (an entity's hub and values).
+GENERATED_KINDS: dict[str, str | None] = {
+    "entity_hub": None,
+    "entity_values": None,
+    "entity_links": "entity_links",
+    "entity_edges": "entity_links",
+    "library_documents": "library",
+    "library_sections": "library",
+}
+
+#: The kinds that carry a tag, for the SQL surfaces that state this rule (``api._meta_views``).
+TAGGED_KINDS: dict[str, str] = {k: tag for k, tag in GENERATED_KINDS.items() if tag is not None}
+
+
+def generated_tag(generated_kind: str | None) -> str | None:
+    """The tag of a view generated as ``generated_kind``; None for a table Provisa did not
+    generate, or generated as a kind that carries none."""
+    return None if generated_kind is None else GENERATED_KINDS[generated_kind]
 
 
 def derived_tags_for_table(table: Mapping[str, Any], source_type: str | None) -> tuple[str, ...]:
@@ -55,4 +80,7 @@ def derived_tags_for_table(table: Mapping[str, Any], source_type: str | None) ->
         tags.append(_ROLE_TAGS[role])
     if source_type in CHECKERS and table.get("dq_contract"):
         tags.append("data_quality")
+    generated = generated_tag(table.get("generated_kind"))
+    if generated is not None:
+        tags.append(generated)
     return tuple(tags)

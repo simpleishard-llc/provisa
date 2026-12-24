@@ -22,6 +22,7 @@
 // that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
@@ -297,6 +298,7 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/reference-library/terms/7/defined",
       (route) => route.fulfill({ json: DEFINED }),
     );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
@@ -306,6 +308,7 @@ for (const width of [1280, 1900]) {
     // sections defining the entity (REQ-2281, amended 2026-12-16) and its scan; matching holds the
     // cross-reference tables (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE).
     const TABS: [string, number, string][] = [
+      ["records", 0, "entity-records-counts"],
       ["overview", 2, "entity-defined-party-doc-3-s-12"],
       ["sources", 3, "entity-attribute-tier"],
       ["matching", 4, "entity-crosswalks-section"],
