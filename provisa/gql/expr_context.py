@@ -797,6 +797,15 @@ class TranslatorExprContext:
             return False, None
         return True, self._t._params[name]
 
+    def is_uuid(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a registered column of UUIDs."""
+        from provisa.gql.expr_ast import Property
+
+        if not (isinstance(expr, Property) and isinstance(expr.obj, Variable)):
+            return False
+        registered = self.property_type(exp.column(expr.obj.name), expr.name)
+        return registered is not None and registered.lower() == "uuid"
+
     def is_null(self, expr: CypherExpr) -> bool:
         from provisa.gql.expr_ast import Literal
 

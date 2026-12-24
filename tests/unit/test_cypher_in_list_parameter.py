@@ -37,17 +37,25 @@ from provisa.transpiler.transpile import lowered_statement, transpile_bound
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_http_graphql_adapter import (
     _TRIPS_COLUMNS,
+    _TRIPS_TABLE,
     _connect,
     _launched,
     _send,
     postgres,  # noqa: F401 -- a fixture
 )
 
+_CODE = "00000000-0000-0000-0000-000000000007"
+_CODES = f"""
+ALTER TABLE public.trips ADD code uuid;
+UPDATE public.trips SET code = '{_CODE}' WHERE id = 1;
+UPDATE public.trips SET code = 'ffffffff-ffff-ffff-ffff-ffffffffffff' WHERE id = 3
+"""
 #: The trips the harness makes: what each column of them holds, by id.
 _HELD: dict[str, dict[int, Any]] = {
     "id": {1: 1, 2: 2, 3: 3},
     "zone": {1: 'Ün"it\\', 2: None, 3: ""},
     "distance": {1: 1.72, 2: None, 3: 1e-7},
+    "code": {1: _CODE, 2: None, 3: "ffffffff-ffff-ffff-ffff-ffffffffffff"},
     "day": {1: dt.date(2024, 1, 1), 2: None, 3: dt.date(1999, 12, 31)},
     "pickedUp": {
         1: dt.datetime(2023, 12, 31, 22, 57, 55, tzinfo=dt.UTC),
@@ -71,6 +79,11 @@ _LISTS: list[tuple[str, list[Any]]] = [
     ("zone", []),
     ("zone", ["", None]),
     ("distance", [1.72, 5.5]),
+    ("distance", [1, 1.72]),
+    ("id", [1, 2.5]),
+    ("code", [_CODE]),
+    ("code", []),
+    ("code", [_CODE, None]),
     ("day", [dt.date(2024, 1, 1), dt.date(2020, 2, 2)]),
     ("day", []),
     ("day", [dt.date(1999, 12, 31), None]),
@@ -126,6 +139,8 @@ def server(postgres, tmp_path_factory):  # noqa: F811
         postgres,
         "provisa_cypher_lists",
         env={"PROVISA_ENGINE": "duckdb"},
+        setup=_TRIPS_TABLE + ";" + _CODES,
+        columns=({"name": "code", "data_type": "uuid"},),
         tables=(rides,),
         relationships=[
             {
@@ -147,36 +162,45 @@ def server(postgres, tmp_path_factory):  # noqa: F811
         yield boot
 
 
-def _sent(boot: WorkerBoot, path: str, body: dict[str, Any]) -> dict[str, Any]:
+def _sent(boot: WorkerBoot, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+    """The status and document of the answer."""
     headers = {"X-Provisa-Role": "org_admin"}
     with _connect(boot) as sock:
         answer = _send(sock, "POST", path, json.dumps(body).encode(), headers)
-    assert answer.status == 200, answer
-    return json.loads(answer.body)
+    return answer.status, json.loads(answer.body)
 
 
 def _as_json(listed: list[Any]) -> list[Any]:
     return [v.isoformat() if isinstance(v, dt.date) else v for v in listed]
 
 
-def _http(boot: WorkerBoot, query: str, listed: list[Any]) -> list[int]:
-    document = _sent(boot, "/data/cypher", {"query": query, "params": {"v": _as_json(listed)}})
-    return [row["id"] for row in document["rows"]]
+def _http(boot: WorkerBoot, query: str, listed: list[Any]) -> list[int] | tuple[int, Any]:
+    """The ids answered; a refusal is its status and document."""
+    given = {"query": query, "params": {"v": _as_json(listed)}}
+    status, document = _sent(boot, "/data/cypher", given)
+    return [row["id"] for row in document["rows"]] if status == 200 else (status, document)
 
 
 def _route(boot: WorkerBoot, query: str, listed: list[Any]) -> tuple[str, str]:
     """The route the statement takes and the dialect it is written in, as its EXPLAIN says."""
     given = {"language": "cypher", "statement": query, "arguments": {"v": _as_json(listed)}}
-    (explained,) = _sent(boot, "/data/explain", given)["statements"]
+    status, document = _sent(boot, "/data/explain", given)
+    assert status == 200, document
+    (explained,) = document["statements"]
     return explained["route"], explained["dialect"]
 
 
-def _bolt(boot: WorkerBoot, query: str, listed: list[Any]) -> list[int]:
+def _bolt(boot: WorkerBoot, query: str, listed: list[Any]) -> list[int] | str:
+    """The ids answered; a refusal is its message."""
     from neo4j import GraphDatabase
+    from neo4j.exceptions import Neo4jError
 
     uri = f"bolt://127.0.0.1:{boot.ports['bolt']}"
     with GraphDatabase.driver(uri, auth=("org_admin", "")) as driver, driver.session() as session:
-        return [row["id"] for row in session.run(query, v=listed)]
+        try:
+            return [row["id"] for row in session.run(query, v=listed)]
+        except Neo4jError as refused:
+            return str(refused)
 
 
 _ROUTES = [
@@ -200,12 +224,14 @@ def test_a_list_the_client_gives_is_answered(server, matched, route, negated):
             "RETURN t.id AS id ORDER BY id"
         )
         expected = _expected(column, listed, not negated)
-        assert _route(server, query, listed) == route
         answered = _http(server, query, listed)
         over_bolt = _bolt(server, query, listed)
         if not answered == over_bolt == expected:
             wrong.append((column, listed, expected, answered, over_bolt))
     assert not wrong
+    for column, listed in asked:
+        read = f"MATCH {matched} WHERE t.{column} IN $v RETURN t.id AS id"
+        assert _route(server, read, listed) == route
 
 
 _EMPTY = CypherLabelMap(nodes={}, relationships={})

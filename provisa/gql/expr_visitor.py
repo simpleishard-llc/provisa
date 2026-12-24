@@ -208,6 +208,10 @@ class ExprContext(Protocol):
         kept for every request giving its parameters values of the same types (cypher_plan)."""
         ...
 
+    def is_uuid(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a registered column of UUIDs."""
+        ...
+
     def resolve_term(self, node: Term) -> exp.Expression:
         """``node.value`` as one RDF term of the answer (REQ-2135)."""
         ...
@@ -1416,10 +1420,18 @@ class ExprLowering:
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
         if op == "IN":
-            if left_kind in temporal.POINTS_IN_TIME and isinstance(right, exp.Parameter):
-                # The client may give a date as its text (JSON has no other): the list is read as
-                # the column's type, as an engine reads one text beside the column but not a list.
-                listed = exp.DataType.build(f"{temporal.SQL_TYPES[left_kind]}[]", "postgres")
+            read_as = (
+                temporal.SQL_TYPES[left_kind]
+                if left_kind in temporal.POINTS_IN_TIME
+                else "UUID"
+                if self._ctx.is_uuid(node.left)
+                else None
+            )
+            if read_as is not None and isinstance(right, exp.Parameter):
+                # The client may give a date or a UUID as its text (JSON has no other): the list is
+                # read as the column's type, as an engine reads one text beside the column but not
+                # a list.
+                listed = exp.DataType.build(f"{read_as}[]", "postgres")
                 right = exp.Cast(this=right, to=listed)
             return self._lower_in(left, node.right, right)
         if op in ("STARTS WITH", "ENDS WITH", "CONTAINS") and {

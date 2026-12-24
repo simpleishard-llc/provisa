@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: c0eaea29-82ac-4ab2-9911-34d5813cb2e3
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -19,6 +20,7 @@ negated."""
 from __future__ import annotations
 
 import os
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -32,10 +34,11 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 _ROWS = """(
     SELECT 1 AS id, CAST('Midtown' AS varchar(20)) AS zone, CAST('2024-01-01' AS date) AS day,
-      CAST('2024-01-01 01:17:43.123456' AS timestamp(6)) AS at
-    UNION ALL SELECT 2, NULL, NULL, NULL
+      CAST('2024-01-01 01:17:43.123456' AS timestamp(6)) AS at,
+      CAST('2023-12-31 22:57:55+00:00' AS timestamptz) AS since
+    UNION ALL SELECT 2, NULL, NULL, NULL, NULL
     UNION ALL SELECT 3, 'Harlem', CAST('1999-12-31' AS date),
-      CAST('1999-12-31 00:00:00' AS timestamp(6))
+      CAST('1999-12-31 00:00:00' AS timestamp(6)), CAST('1999-12-31 00:00:00+00:00' AS timestamptz)
 ) AS t"""
 
 #: What is compared, the list, and the ids of the rows it keeps and, negated, keeps.
@@ -50,7 +53,19 @@ _LISTS: list[tuple[str, list[Any] | None, list[int], list[int]]] = [
     ("t.day = ANY($1::date[])", ["2024-01-01"], [1], [3]),
     ("t.day = ANY($1::date[])", ["1999-12-31", None], [3], []),
     ("t.at = ANY($1::timestamp[])", ["2024-01-01 01:17:43.123456"], [1], [3]),
+    ("t.at = ANY($1::timestamp[])", ["2024-01-01T01:17:43.123456"], [1], [3]),
+    ("t.at = ANY($1::timestamp[])", [datetime(2024, 1, 1, 1, 17, 43, 123456), None], [1], []),
     ("t.at = ANY($1::timestamp[])", [], [], [1, 2, 3]),
+    ("t.since = ANY($1::timestamptz[])", ["2023-12-31T22:57:55+00:00"], [1], [3]),
+    ("t.since = ANY($1::timestamptz[])", ["2023-12-31T17:57:55-05:00"], [1], [3]),
+    (
+        "t.since = ANY($1::timestamptz[])",
+        [datetime(2023, 12, 31, 22, 57, 55, tzinfo=UTC)],
+        [1],
+        [3],
+    ),
+    ("t.day = ANY($1::date[])", [date(2024, 1, 1)], [1], [3]),
+    ("t.id = ANY($1)", [1, 2.5], [1], [2, 3]),
     ("t.id <> ALL($1)", [1], [2, 3], [1]),
     ("t.id > ANY($1)", [1, 2], [2, 3], [1]),
 ]
