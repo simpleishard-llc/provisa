@@ -123,6 +123,9 @@ def _config(regions_db) -> dict:
                 "domain_id": "rowlevel",
                 "schema": "default",
                 "table": "rl_regions",
+                # Not held in memory: the orders are changed at their source under a read of the
+                # engine's, and with these rows held the join goes straight to MariaDB (REQ-236).
+                "hot": False,
                 "columns": [
                     {"name": "region", "data_type": "varchar", "is_primary_key": True, **column},
                     {"name": "label", "data_type": "varchar", **column},
@@ -265,3 +268,22 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
             cur.execute("SET GLOBAL general_log = 'OFF'")
             cur.execute(f"DROP TABLE IF EXISTS {_TABLE}")
         seed.close()
+
+
+def test_rows_held_in_memory_are_read_in_a_statement_sent_to_mariadb():
+    """REQ-232, REQ-236: a table held in memory is written into a statement that then goes straight
+    to MariaDB, which reads ``'east'`` and ``'East'`` as one column name."""
+    from provisa.cache.values_cte import InlineRows, build_values_cte_sql
+    from provisa.transpiler.transpile import transpile
+
+    held = InlineRows(
+        rows=[{"region": "east", "label": "East"}, {"region": "west", "label": "West"}],
+        column_names=["region", "label"],
+        column_types={"region": "varchar", "label": "varchar"},
+    )
+    sql = build_values_cte_sql(
+        "SELECT r.region, r.label FROM regions r ORDER BY 1", "regions", held
+    )
+    with _mariadb() as conn, conn.cursor() as cur:
+        cur.execute(transpile(sql, "mysql", generated=True))
+        assert list(cur.fetchall()) == [("east", "East"), ("west", "West")]

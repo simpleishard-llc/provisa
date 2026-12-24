@@ -245,7 +245,11 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
                 )
                 for row in entry.rows
             ],
-            alias=exp.TableAlias(this=exp.to_identifier("_values")),
+            # Named here too: a dialect with no VALUES relation (MySQL, MariaDB) writes the rows as
+            # SELECTs, whose columns are otherwise named by their first values, and two may be alike.
+            alias=exp.TableAlias(
+                this=exp.to_identifier("_values"), columns=[c.copy() for c in columns]
+            ),
         )
         # The form the engines have been given: rows read from a derived VALUES table.
         body: exp.Expression = exp.select("*").from_(values)
