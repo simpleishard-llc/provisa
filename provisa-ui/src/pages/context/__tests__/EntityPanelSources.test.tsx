@@ -172,7 +172,9 @@ beforeEach(() => {
 async function sourcesTab(entity: EntityDetail, canCreate = false) {
   api.fetchEntities.mockResolvedValue({ can_create: canCreate, entities: [entity] });
   api.fetchEntity.mockResolvedValue(entity);
-  const view = render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+  const view = render(<EntitiesPage />, {
+    initialEntries: ["/context/entities?entity=party&section=overview"],
+  });
   const panel = await screen.findByTestId("entity-detail-party");
   await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
   return { panel, view };

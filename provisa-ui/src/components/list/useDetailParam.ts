@@ -101,11 +101,13 @@ export const DETAIL_VIEWS = {
   // REQ-2277: a tag's panel, on Admin's Tags (where it is changed) and the Context group's.
   tags: { route: "/admin/tags", param: "tag" },
   classification: { route: "/context/classification", param: "kind" },
-  // REQ-2281: the panel's Overview, Sources, Matching and References tabs.
+  // REQ-2281: the panel's Records, Overview, Sources, Matching and References tabs. REQ-2450:
+  // `record` is the record open on the Records tab, by its hub key.
   entities: {
     route: "/context/entities",
     param: "entity",
-    tab: { param: "section", first: "overview" },
+    tab: { param: "section", first: "records" },
+    alsoClears: ["record"],
   },
   sync: { route: "/context/sync", param: "entry" },
   // REQ-2282: the result whose row is open beside a search's results.

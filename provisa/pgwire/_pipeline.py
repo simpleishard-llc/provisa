@@ -87,6 +87,7 @@ if TYPE_CHECKING:
     from provisa.executor.redirect import Delivery
     from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import Route
+    from provisa.transpiler.sqlite_direct import FileDeclared
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -796,6 +797,10 @@ async def _optimize_and_route(
     from provisa.federation.registry_view import operator_floor
 
     routed = set(sources)
+    # REQ-1660: read once, here: the route carries it to the statement written for the file.
+    _declared = (
+        source_indexes.declared_of(state, min(routed)) if answered_by_file(routed, state) else None
+    )
     decision = decide_route(
         sources=routed,
         source_types=state.source_types,
@@ -813,9 +818,21 @@ async def _optimize_and_route(
         engine=state.federation_engine.engine if is_mutation else None,
         forced=()
         if is_mutation
-        else _forced_engine(routed, _view, _rewrites, ctx, state, table_ids),
+        else (
+            *_forced_engine(routed, _view, _rewrites, ctx, state, table_ids),
+            *_file_keeps(
+                routed,
+                exec_tree if optimized else governed_tree,
+                optimized,
+                ctx,
+                state,
+                _declared,
+            ),
+        ),
         **({} if is_mutation else await _proxy_plan(routed, governed_tree, ctx, state, table_ids)),
     )
+    if decision.route == Route.DIRECT and _declared is not None:
+        decision = dataclasses.replace(decision, declared=_declared)
     if routed == {"provisa-admin"} and current_catalog_request.get() is not None:
         # REQ-2190: a catalog statement reads the meta domain, and the store that holds meta answers
         # it, under the role such statements run as. One that reads no table is the engine's.
@@ -992,6 +1009,75 @@ def _forced_engine(
         # source's login reads the control plane (REQ-2387).
         forced.append("reads kept mutations (the environment's change log)")
     return tuple(forced)
+
+
+def _file_keeps(
+    routed: set[str],
+    tree: Any,
+    optimized: bool,
+    ctx: Any,
+    state: Any,
+    declared: FileDeclared | None,
+) -> tuple[str, ...]:
+    """Why the engine must run a read of a SQLite source, where the file itself would not answer as
+    it does by what it ``declared`` (REQ-1660, ``transpiler.sqlite_direct``). ``tree``, the
+    statement a direct read would send, is read and never changed."""
+    if not answered_by_file(routed, state):
+        return ()
+    from provisa.compiler.sql_rewrite import lowered_to_physical, strip_catalog_tree
+
+    # As the DIRECT route lowers it (_govern_and_route, _govern_and_route_compiled).
+    physical = (
+        strip_catalog_tree(tree.copy()) if optimized else lowered_to_physical(tree.copy(), ctx)
+    )
+    why = file_keeps(physical, state, min(routed), declared)
+    return () if why is None else (why,)
+
+
+def answered_by_file(sources: Any, state: Any) -> bool:
+    """Whether every one of ``sources`` is a file whose declared types decide what of it is read
+    directly (REQ-1660)."""
+    from provisa.core.source_type_descriptor import types_with
+
+    by_file = types_with("direct_by_declared_types")
+    return bool(sources) and all(state.source_types.get(sid) in by_file for sid in sources)
+
+
+def file_keeps(
+    physical: Any, state: Any, source_id: str, declared: FileDeclared | None
+) -> str | None:
+    """Why the read ``physical`` of the SQLite source ``source_id``, in the file's own names, is
+    the engine's by what the file ``declared``; None where the file answers it as the engine does
+    (REQ-1660)."""
+    from provisa.federation.typed_transpile import source_column_types
+    from provisa.transpiler.sqlite_direct import as_registered, engine_keeps
+
+    if declared is None:
+        # A remote file (REQ-1997), one not read yet since the server started, or one gone.
+        return f"what the file of {source_id!r} declares is not read on this node"
+    registered = {
+        table: columns
+        for schemas in source_column_types(state, source_id).values()
+        for tables in schemas.values()
+        for table, columns in tables.items()
+    }
+    why = engine_keeps(physical, as_registered(declared.tables, registered))
+    return None if why is None else f"the file of {source_id!r} is not asked for {why}"
+
+
+def mark_file_columns(
+    physical: Any, state: Any, source_id: str, declared: FileDeclared | None
+) -> None:
+    """The columns ``physical`` answers from a SQLite file marked with the types it ``declared``
+    when :func:`file_keeps` kept nothing of it, in place (REQ-1660). What it declares now is not
+    asked: that may have changed since the statement was routed. A write answers no read."""
+    from provisa.transpiler.sqlite_direct import mark_declared
+
+    if not answered_by_file((source_id,), state) or not isinstance(physical, sqlglot.exp.Query):
+        return
+    if declared is None:
+        raise RuntimeError(f"a read of the file of {source_id!r} was routed with no types of it")
+    mark_declared(physical, declared.tables)
 
 
 async def _proxy_plan(
@@ -1582,6 +1668,7 @@ async def _optimize_and_route_cached(
             source_id=_cached.source_id,
             dialect=_cached.dialect,
             reason=_cached.reason,
+            declared=_cached.declared,
         )
         if _slot is not None:
             _slot.keep((decision, frozenset(_cached.sources)))
@@ -1621,6 +1708,7 @@ async def _optimize_and_route_cached(
                 dialect=decision.dialect,
                 reason=decision.reason,
                 sources=frozenset(sources),
+                declared=decision.declared,
             ),
         )
         if _slot is not None:
@@ -5356,6 +5444,8 @@ async def route_governed(
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
+            # REQ-1660: what the route's file declared may be of an earlier turn than the rest.
+            f"\x00{decision.declared.turn if decision.declared else None}"
         )
         _hot_direct = (
             _hot_lowered(governed.memo, _direct_key, _hot_gen, _opts)
@@ -5388,6 +5478,7 @@ async def route_governed(
 
             # REQ-2404: a key its source never holds a null in is ordered by alone.
             mark_required(_physical, source_indexes.required_of(state, _direct_sid))
+            mark_file_columns(_physical, state, _direct_sid, decision.declared)  # REQ-1660
             _lowered_direct = lowered_statement(
                 _physical,
                 dialect,
@@ -9793,6 +9884,8 @@ async def _route_compiled(
         _direct_key = (
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
+            # REQ-1660: what the route's file declared may be of an earlier turn than the rest.
+            f"\x00{decision.declared.turn if decision.declared else None}"
         )
         _hot_direct = (
             _hot_lowered(memo, _direct_key, _hot_gen, _opts)
@@ -9829,6 +9922,7 @@ async def _route_compiled(
             mark_values(physical, source_indexes.values_of(state, _direct_sid))
             # REQ-2404: a key its source never holds a null in is ordered by alone.
             mark_required(physical, source_indexes.required_of(state, _direct_sid))
+            mark_file_columns(physical, state, _direct_sid, decision.declared)  # REQ-1660
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).

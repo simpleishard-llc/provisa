@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
 import {
@@ -161,6 +162,8 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
       narrowings,
     ),
   );
+  const section = detail.tab as string; // the entities' panel has tabs, so one is always shown
+  const record = useSearchParams()[0].get("record");
   // The detail last read; shown only while it is the entity the URL names.
   const [fetched, setFetched] = useState<EntityDetail | null>(null);
   const open = fetched !== null && fetched.name === detail.id ? fetched : null;
@@ -212,12 +215,17 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
       <PanelBody>
         <EntityPanel
           entity={open}
-          tab={detail.tab ?? "overview"}
+          tab={section}
           onTab={detail.setTab}
+          record={record}
+          onRecord={(key) => detail.setParam("record", key)}
           onEdit={() => setEditing(true)}
           onChanged={() => loadDetail(open.name)}
         />
-        <GoldenRecordsSection key={open.name} entity={open} />
+        {/* A record open says itself which domains adopted it, and offers adoption. */}
+        {(section !== "records" || record === null) && (
+          <GoldenRecordsSection key={open.name} entity={open} />
+        )}
       </PanelBody>
     ) : refusal !== null ? (
       <Alert color="red" data-testid={`entity-detail-error-${detail.id}`}>

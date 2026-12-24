@@ -16,6 +16,7 @@ use crate::graph;
 use crate::nest::{Batch, Col};
 use crate::pgraw::PgRead;
 use crate::pyval::Error;
+pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
 use crate::{spec_of, surfaces, ColumnTuple, Source};
 
@@ -144,7 +145,7 @@ impl KeptField {
             Shape::Aggregate(_) => State::Aggregate(Vec::new()),
             Shape::Graph(..) => State::Graph(0),
         };
-        KeptWriter { field: self, zone: zone.map(Into::into), state }
+        KeptWriter { field: self, zone: zone.map(Into::into), state, values: Vec::new() }
     }
 }
 
@@ -163,6 +164,8 @@ pub struct KeptWriter {
     field: Arc<KeptField>,
     zone: Option<Box<str>>,
     state: State,
+    /// An aggregate's rows given as values (`push_values`).
+    values: Vec<Vec<Vec<Plain<'static>>>>,
 }
 
 impl KeptWriter {
@@ -217,6 +220,19 @@ impl KeptWriter {
         Ok(())
     }
 
+    /// Writes the next rows to `out`, given as each column's values (REQ-2444: a source with no
+    /// libpq result). A field is given all its rows one way or the other.
+    pub fn push_values(&mut self, columns: Vec<Vec<Plain<'static>>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+        let batches = |columns| Source::Rows(vec![columns]).prepare(&self.field.spec);
+        match &mut self.state {
+            State::Rows(writer) => out.append(&mut writer.push(&batches(columns)?)?),
+            State::One(writer, held) => held.append(&mut writer.push(&batches(columns)?)?),
+            State::Aggregate(_) => self.values.push(columns),
+            State::Graph(..) => unreachable!("a graph is read from libpq alone"),
+        }
+        Ok(())
+    }
+
     /// Writes what is left, once every row has been pushed.
     pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<KeptRows, Unwritten> {
         match &mut self.state {
@@ -237,7 +253,11 @@ impl KeptWriter {
             }
             State::Aggregate(held) => {
                 let Shape::Aggregate(alias) = &self.field.shape else { unreachable!("an aggregate's state") };
-                let batches = self.field.read(held, self.zone.as_deref())?;
+                let batches = if held.is_empty() {
+                    Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
+                } else {
+                    self.field.read(held, self.zone.as_deref())?
+                };
                 out.append(&mut surfaces::graphql_aggregate(&batches, &self.field.spec, alias)?);
                 Ok(KeptRows::default())
             }

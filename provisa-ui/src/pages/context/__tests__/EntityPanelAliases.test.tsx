@@ -190,7 +190,7 @@ const BOTH: EntityDetail = { ...PARTY, aliases: [TYPED, NEVER], alias_lists: [TA
 async function matchingTab(entity: EntityDetail, canCreate = false) {
   api.fetchEntities.mockResolvedValue({ can_create: canCreate, entities: [entity] });
   api.fetchEntity.mockResolvedValue(entity);
-  render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+  render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party&section=overview"] });
   const panel = await screen.findByTestId("entity-detail-party");
   await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
   return panel;

@@ -18,6 +18,7 @@ from provisa._encoders.freshness import Rule, Table
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
+from provisa._encoders.sqliteexec import File
 from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
@@ -119,6 +120,27 @@ class Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
         taken from ``line`` by a thread of Python's, given ``reader`` (what runs the statement and
         writes the field's text). ``list``: its answer is a list of rows."""
+
+    @staticmethod
+    def of_file(
+        open: bytes,
+        template: Template,
+        file: File,
+        sql: str,
+        columns: list[Any],
+        *,
+        kind: Literal["rows", "one", "aggregate"],
+        limit: int | None,
+        alias: str | None,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+        stats: _FieldStats | None,
+    ) -> Field:
+        """A root field the adapter reads from a SQLite ``file`` itself (REQ-2444) with ``sql``,
+        whose values are ``$1``, ``$2`` ... as ``template`` holds them. The rest as the
+        constructor's."""
 
 @final
 class Job:
