@@ -56,6 +56,7 @@ from provisa.federation import replica_state
 from provisa.federation.replica_state import (
     BUILDING,
     FAILED,
+    IDLE,
     REQUESTED,
     ReplicaKey,
     ReplicaRecord,
@@ -176,7 +177,8 @@ class ReplicaStateView:
         Whether the copy fits the model is judged here, at the read, as the read judged it before
         the facts answered it: the ``fits`` published with the record was true when it was read,
         and convergence, or a read, may have found since that the copy cannot answer the model
-        (:meth:`await_definition`, :meth:`model_declares`). A copy that does not fit is Python's to decide."""
+        (:meth:`await_definition`, :meth:`model_declares`). A copy that does not fit is Python's to
+        decide."""
         verdict, record = self._table(org_id).judge(
             key, rule, protected=protected, store=store, now=now
         )
@@ -226,8 +228,8 @@ class ReplicaStateView:
         if fits and not self.serves(org_id, key, record):
             # Convergence or a read may have found so since it was judged above, and forgotten
             # the entry before this one took its place (:meth:`await_definition`,
-            # :meth:`model_declares`): the adapter, which
-            # reads ``fits`` alone, is never left one that says otherwise.
+            # :meth:`model_declares`): the adapter, which reads ``fits`` alone, is never left
+            # one that says otherwise.
             table.forget(key)
 
     def grant_old_on(
@@ -493,15 +495,19 @@ def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
     no resolved type is not judged, as convergence does not judge it, and one that declares no
     column asks nothing of its copy.
 
-    A copy asked for under a newer model than this process has loaded is not judged by the older
-    one: a build could make no other, so to refuse it would ask for builds until this process
-    loads that model (the guard convergence retires a replica under)."""
+    A copy built for a newer model than this process has loaded is not judged by the older one: a
+    build could make no other, so to refuse it would ask for builds until this process loads that
+    model (the guard convergence retires a replica under). Only of a record with no build asked
+    for, running or failed: the stamp is written when a build is asked for, and until it completes
+    the columns are still those of the copy before, which any model may find wanting."""
     from provisa.federation.replica_converge import still_answers
 
     if record.completed_at is None or not declared.columns:
         return True
-    if record.model_stamp is not None and (
-        declared.stamp is None or declared.stamp < record.model_stamp
+    if (
+        record.build_state == IDLE
+        and record.model_stamp is not None
+        and (declared.stamp is None or declared.stamp < record.model_stamp)
     ):
         return True
     return still_answers(record.built_columns, declared.columns)

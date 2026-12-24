@@ -454,6 +454,35 @@ async def test_a_worker_behind_the_model_a_copy_was_built_for_asks_for_no_build(
     assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_build_asked_for_by_a_newer_model_says_nothing_of_the_copy_that_stands(
+    wiring, plane, failed
+):
+    """The record carries the stamp its build was asked for under, while its columns are still
+    those of the copy before: that copy is judged by this worker's model, however new the stamp."""
+    before, after = _pets("id"), _pets("id", "name")
+    state = _state([_source("pets-db")], [after], _Backend(), plane)
+    state.model_stamp = 2
+    await _built(plane, before, model_stamp=1)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(after), "definition", model_stamp=3)
+        if failed:
+            now, retry = datetime.now(UTC), RetryPolicy(60, 3600)
+            await replica_state.claim(conn, _key(after), holder="test:1", retry=retry, now=now)
+            await replica_state.record_failed(conn, _key(after), error="down", now=now)
+    record = await _record(plane, after)
+    assert (record.model_stamp, record.built_columns) == (3, [_ID])
+    if failed:
+        with pytest.raises(replica_state.ReplicaBuildFailed, match="down"):
+            await _residency(state, {"pets-db"})
+        assert _raw(state, after) == freshness.PYTHON
+        return
+    wiring.columns[_key(after)] = [_ID, _NAME]
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+    assert wiring.built == [_key(after)]  # it joined the build asked for
+
+
 def test_each_environments_model_judges_its_own_reads():
     view, key = ReplicaStateView(), ("pets-db", "pet_store", "pets")
     record = dataclasses.replace(_landed(key, age=1.0), built_columns=[_ID])
