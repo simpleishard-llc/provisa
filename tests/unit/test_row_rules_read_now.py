@@ -48,7 +48,7 @@ _KEPT_GET = CompiledQueryCache.get
 #: The router itself, which the model of these tests stands in for.
 _ROUTER = _pipeline._optimize_and_route
 
-RIGHTS, GRANTS, LEDGER = 9, 10, 11
+RIGHTS, GRANTS, LEDGER, HOMONYM, OFFICES = 9, 10, 11, 12, 13
 TERMS, REFS, APPROVED = 20, 21, 22
 _THEN = "2026-01-15T00:00:00"
 _LAKES = ("iceberg", "delta_lake")
@@ -234,7 +234,10 @@ def stand(model, monkeypatch):  # noqa: F811
     the view's own schema and name in its source, and the role is not served it. ``check``: the
     predicate a row the role writes is to pass; ``reaches``: the one its grant to update and delete
     holds the rows to. ``glossary``: the ontology is registered too (:func:`_glossary`), its view
-    read through its definition ("read") or from its kept history ("kept")."""
+    read through its definition ("read") or from its kept history ("kept"). ``homonym``: the people's source serves
+    a table of its own under the schema and name of the rule's, which publishes another column as
+    "allowed". ``joined``: the view joins ``offices``, a table of one version, whose "allowed" it
+    answers; the homonym is that table's."""
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.mv.bitemporal_capture import captured_table_rows, log_id, log_mv
@@ -254,6 +257,8 @@ def stand(model, monkeypatch):  # noqa: F811
         check: str | None = None,
         reaches: str | None = None,
         glossary: str | None = None,
+        homonym: bool = False,
+        joined: bool = False,
     ) -> Any:
         over = kind.startswith("over ")
         kept = kind.removeprefix("over ")
@@ -271,11 +276,33 @@ def stand(model, monkeypatch):  # noqa: F811
             engine.con.execute(f"CREATE TABLE pg.sales.rights AS SELECT * FROM pg.public.{name}")
             added[0].update(domain_id="hr", schema_name="sales", table_name="rights", alias="held")
             definition = "SELECT id, allowed FROM hr.held"
+        if joined:
+            engine.con.execute(
+                "CREATE TABLE pg2.public.offices AS SELECT * FROM "
+                "(VALUES (7, 'yes'), (8, 'yes')) AS o(id, allowed)"
+            )
+            where = {"source_id": "pg2", "schema_name": "public"}
+            added.append(_table(OFFICES, "offices", ["id", "allowed"], **where))
+            definition = (
+                "SELECT g.id, o.allowed FROM sales.grants AS g "
+                "JOIN sales.offices AS o ON o.id = g.id WHERE g.allowed = 'yes'"
+            )
         if over:
             added.append(_table(RIGHTS, "rights", ["id", "allowed"]))
         if not served:
             for column in (c for table in added for c in table["columns"]):
                 column["visible_to"] = ["analyst"]
+        if homonym:
+            other = _table(
+                HOMONYM,
+                "offices" if joined else name,
+                ["id", "note"],
+                source_id="pg",
+                schema_name="public",
+            )
+            other.update(domain_id="hr", alias="other")
+            other["columns"][1]["alias"] = "allowed"
+            added.append(other)
         if kept == "bitemporal":
             # What the history was kept of: a table no rule is on.
             added.append(_table(LEDGER, "ledger", ["id", "allowed"], source_id="pg"))
@@ -307,6 +334,7 @@ def stand(model, monkeypatch):  # noqa: F811
         )
         catalogs = {"pg": "pg", "pg2": "pg2", "lake": "lake", "provisa-admin": "provisa_admin"}
         monkeypatch.setattr(state, "source_catalogs", catalogs)
+        reached = ["sales", "ontology", *(["hr"] if homonym else [])]
         app_loaders._build_and_register_schemas(
             roles=[
                 {
@@ -314,8 +342,8 @@ def stand(model, monkeypatch):  # noqa: F811
                     "description": "t",
                     # No relationship is registered here: the guard on joins is not the subject.
                     "capabilities": ["usage", "write", "ignore_relationships"],
-                    "domain_access": ["sales", "ontology"],
-                    "own_domain_access": ["sales", "ontology"],
+                    "domain_access": reached,
+                    "own_domain_access": reached,
                     "max_rows": None,
                     "rate_limit": None,
                     "session_vars": {},
@@ -757,6 +785,38 @@ async def test_a_rules_table_is_no_name_of_the_role(stand, entry, name):
         assert isinstance(refused.value, (PermissionError, ValueError))
 
 
+@each_entry
+@pytest.mark.parametrize("as_of", [None, "then"])
+async def test_a_clients_name_for_the_table_under_a_view_reads_no_more(stand, entry, as_of):
+    """The rule reads the source's ``sales.rights``; a statement that names it is refused."""
+    stood = stand("over versioned", namesake=True)
+    sql = "SELECT r.id, r.allowed FROM pg.sales.rights AS r"
+    with pytest.raises((PermissionError, ValueError), match="rights"):
+        await stood.rows(entry, sql, as_of and _default())
+
+
+@each_entry
+@two_sources
+@pytest.mark.parametrize("served", [True, False])
+async def test_a_rule_reads_its_own_table_not_one_of_the_same_name(stand, kind, entry, served):
+    """The people's source serves another table by that schema and name, whose "allowed" is
+    another column."""
+    stood = stand(kind, here="open", homonym=True, served=served)
+    for as_of in (None, _default()):
+        assert await stood.rows(entry, _PEOPLE, as_of) == [(7, "Ada")]
+
+
+@each_entry
+@pytest.mark.parametrize("homonym", [True, False])
+@pytest.mark.parametrize("served", [True, False])
+async def test_a_table_the_view_joins_is_read_as_its_own_too(stand, entry, homonym, served):
+    stood = stand("over versioned", here="open", joined=True, homonym=homonym, served=served)
+    for as_of in (None, _default()):
+        plan = await _plan(stood.state, entry, _PEOPLE, "ruled", as_of, kept=True)
+        assert stood.ran(plan.physical_tree).fetchall() == [(7, "Ada")]
+        assert set(plan.cache_table_ids) == {PEOPLE, RIGHTS, GRANTS, OFFICES}
+
+
 _REFS = "SELECT r.column_name FROM ontology._term_refs AS r"
 
 
@@ -792,6 +852,22 @@ async def test_ids_of_two_instants_are_not_compared(stand, commit, rule, glossar
         with pytest.raises(ValueError, match="ontology._term_refs: as_of is not read here") as no:
             await stood.rows("compiled", sql, _default("as_of"))
         assert "_terms" not in str(no.value) and "approved" not in str(no.value)
+
+
+async def test_combined_roles_compare_no_ids_of_two_instants(stand, commit):
+    from provisa.security.meta_role import ensure_meta_role
+
+    rule = "term_id IN (SELECT t.id FROM ontology._terms AS t WHERE t.status = 'approved')"
+    stood = stand("versioned", on=REFS, rule=rule, glossary="read")
+    both = ensure_meta_role(stood.state, ["ruled", "masked"])
+    try:
+        # A row "masked" reads, whatever the rule says of it.
+        assert await stood.rows("compiled", _REFS, role=both) == [("alpha",), ("zeta",)]
+        read = await stood.rows("compiled", _REFS, _default("as_of"), role=both)
+        assert read == [("alpha",), ("zeta",)]
+    finally:
+        for held in (stood.state.meta_roles, stood.state.meta_resolved_at):
+            held.pop(both)
 
 
 @pytest.mark.parametrize("glossary", ["read", "kept"])

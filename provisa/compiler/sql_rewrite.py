@@ -42,6 +42,7 @@ from provisa.compiler.governed_relation import (
     ReadThrough,
     read_name,
     read_through,
+    reads_now,
 )
 from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
@@ -631,8 +632,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         ctx, "table_lookups", _table_lookups
     )
     ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
-    # REQ-1366: a view's definition, lowered, names a table by where it is; one the role is not
-    # served is that table still, never one of the role's that shares its schema and name.
+    # REQ-1366: a view a rule reads through is its lowered definition, which names a table by where
+    # it is; one the role is not served is that table still, never one of the role's that shares
+    # its schema and name.
     placed = context_derived(ctx, "registered_places", _registered_places)
 
     from provisa.compiler import temp_tables
@@ -686,7 +688,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
                 if catalog
                 else None
             )
-            if canonical is None and (catalog, db, name) not in placed:
+            if canonical is None and not (reads_now(node) and (catalog, db, name) in placed):
                 canonical = by_schema_name.get((db.lower(), name.lower()))
             if canonical:
                 catalog_q, schema_q, table_q = canonical
