@@ -68,7 +68,13 @@ FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
 
 
 #: REQ-2404: a test of what HTTP carries runs on uvicorn's own listener and on the compiled one.
-__all__ = ["HTTP_LISTENERS", "http_listener_env", "FLIGHT_QUERY", "WorkerBoot"]
+__all__ = [
+    "HTTP_LISTENERS",
+    "http_listener_env",
+    "FLIGHT_QUERY",
+    "WorkerBoot",
+    "kept_reads_settled",
+]
 
 
 def _config(pg_host: str, pg_port: int, database: str) -> dict:
@@ -508,6 +514,27 @@ class WorkerBoot:
             elif line.startswith("n") and re.search(rf":{port}->", line) and pid != os.getpid():
                 counts[pid] = counts.get(pid, 0) + 1
         return counts
+
+
+def kept_reads_settled(boot: WorkerBoot, timeout: float = 120.0) -> None:
+    """Wait until every worker of ``boot``, a launch of ``tests.kept_reads_main``, serves the model
+    its start ends with. The types its sources give their columns are recorded by a check no
+    startup waits on (REQ-2320), a change of the model that ends every read kept before it, so a
+    test of what is kept starts after it. Seen twice over: a check starts as its build ends."""
+    at = f"http://127.0.0.1:{boot.ports['http']}/test"
+    seen: dict[int, int] = {}
+    deadline = time.monotonic() + timeout
+    while True:
+        with urllib.request.urlopen(f"{at}/settled", timeout=60) as resp:
+            said = json.loads(resp.read())
+        seen[said["pid"]] = seen.get(said["pid"], 0) + 1 if said["settled"] else 0
+        if len(seen) == boot.workers and all(times >= 2 for times in seen.values()):
+            return
+        if time.monotonic() > deadline:
+            with urllib.request.urlopen(f"{at}/moves", timeout=60) as resp:
+                moves = json.loads(resp.read())
+            raise AssertionError(f"the model did not settle in {timeout}s: {said}, {moves[-3:]}")
+        time.sleep(0.2)
 
 
 def _request(name: str, port: int) -> None:

@@ -336,23 +336,16 @@ async def record_first_listed(  # REQ-2320
                 .scalar_subquery()
             )
             name = table_columns.c.column_name
-            await conn.execute_core(
-                update(table_columns)
-                .where(
-                    table_columns.c.table_id == table_id,
-                    table_columns.c.listed_type.is_(None),
-                    name.in_(sorted(columns)),
-                )
-                .values(
-                    listed_type=case({c: t.type for c, t in columns.items()}, value=name),
-                    listed_by=case(
-                        {c: t.by for c, t in columns.items() if t.by is not None},
-                        value=name,
-                        else_=None,
-                    )
-                    if any(t.by is not None for t in columns.values())
-                    else None,
-                )
+            engines = {c: t.by for c, t in columns.items() if t.by is not None}
+            await update_column_values(
+                conn,
+                table_id,
+                sorted(columns),
+                {
+                    "listed_type": case({c: t.type for c, t in columns.items()}, value=name),
+                    "listed_by": case(engines, value=name, else_=None) if engines else None,
+                },
+                unset="listed_type",
             )
 
 
@@ -1930,17 +1923,19 @@ async def update_column_values(  # REQ-1919, REQ-2308
     table_id: "int | ColumnElement[int]",
     column_names: "str | list[str]",
     values: dict[str, Any],
+    *,
+    unset: str | None = None,
 ) -> int:
     """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
     subquery that selects it by its address): a description, a key or not-null mark, nested
-    fields, a judgment's restamped reasons. Returns the row count changed, 0 when none of them is
-    registered."""
+    fields, a judgment's restamped reasons, the types its source gives them. With ``unset``, only
+    on those of them that hold nothing in that field yet. Returns the row count changed, 0 when
+    none of them is registered."""
     names = [column_names] if isinstance(column_names, str) else list(column_names)
-    result = await conn.execute_core(
-        update(table_columns)
-        .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names))
-        .values(**values)
-    )
+    written = [table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names)]
+    if unset is not None:
+        written.append(table_columns.c[unset].is_(None))
+    result = await conn.execute_core(update(table_columns).where(*written).values(**values))
     return int(result.rowcount or 0)
 
 

@@ -3203,9 +3203,11 @@ async def _govern_anew(
         _front = front or await prepare_front_end(
             raw_sql, role_id, state, _localize_inline_commands, parsed=parsed
         )
-    except (DefinitionNotAvailable, JsonColumnDrift):
-        # Not a parse error: a definition statement, or a metric over a column whose type at its
-        # source has changed (REQ-2320), refused as itself on every surface.
+    except DefinitionNotAvailable:
+        # Not a parse error: a definition statement, refused as itself on every surface.
+        raise
+    except JsonColumnDrift:
+        # Nor is a metric over a column whose type at its source has changed (REQ-2320).
         raise
     except Exception as exc:
         raise ValueError(f"SQL parse error: {exc}") from exc
