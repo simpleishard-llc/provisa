@@ -67,6 +67,7 @@ from provisa.gql import spatial, temporal
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
 from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
+from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
 _REGEX_FLAGS = re.compile(r"^\(\?[a-zA-Z]+\)")
@@ -1415,6 +1416,11 @@ class ExprLowering:
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
         if op == "IN":
+            if left_kind in temporal.POINTS_IN_TIME and isinstance(right, exp.Parameter):
+                # The client may give a date as its text (JSON has no other): the list is read as
+                # the column's type, as an engine reads one text beside the column but not a list.
+                listed = exp.DataType.build(f"{temporal.SQL_TYPES[left_kind]}[]", "postgres")
+                right = exp.Cast(this=right, to=listed)
             return self._lower_in(left, node.right, right)
         if op in ("STARTS WITH", "ENDS WITH", "CONTAINS") and {
             self._value_kind(node.left),
@@ -1491,14 +1497,16 @@ class ExprLowering:
         self, left: exp.Expression, raw_right: CypherExpr, right: exp.Expression
     ) -> exp.Expression:
         # IN over a literal list becomes an IN (...) tuple; otherwise a membership over an array value:
-        # `x IN list`, or for a list computed by an operator `x = ANY((a + b))` (SQL reads no
-        # `x IN a + b`), bracketed as the comparison it is in SQL.
+        # `x IN list`, or for a list computed by an operator or given by the client
+        # `x = ANY((a + b))`, `x = ANY($1)` (SQL reads no `x IN a + b` and PostgreSQL no `x IN $1`),
+        # bracketed as the comparison it is in SQL. Which list the client gives is not read here: a
+        # translation is kept for every list (cypher_plan.parameter_shape).
         if isinstance(raw_right, ListLiteral):
             return exp.In(this=left, expressions=[self.lower(i) for i in raw_right.items])
         if isinstance(right.unnest(), exp.Array) and right.unnest().expressions:
             # A list the statement writes wholly once read ([3] + [4]): its items, as a tuple.
             return exp.In(this=left, expressions=list(right.unnest().expressions))
-        if isinstance(right.unnest(), exp.Binary):
+        if isinstance(right.unnest(), exp.Binary) or isinstance(uncast(right), exp.Parameter):
             member = exp.EQ(this=left, expression=exp.Any(this=exp.Paren(this=right.unnest())))
             return exp.Paren(this=member)
         return exp.In(this=left, field=right)
