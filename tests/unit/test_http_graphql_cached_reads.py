@@ -805,9 +805,34 @@ FEDERATED = {
 }
 
 
+#: The tables each read is given from their rows held in memory. ``hubs`` is declared hot; the
+#: others are small tables a join the engine runs has made hot (REQ-236). With ``orders`` held, the
+#: last read goes straight to the source of ``yards``, so ``yards`` is not.
+IN_MEMORY = {
+    "a replica joined to a source": ["orders"],
+    "a hot table joined to a source": ["hubs"],
+    "a landed table joined to a source": ["orders"],
+    "rows replicated by key joined to a source": ["orders"],
+    "a source of few connections and an operator's hints": ["orders"],
+}
+
+
 @pytest.fixture(scope="module")
 def federated_records(federated):
-    return Records(federated)
+    """The records, once the tables the engine's joins make hot are held: they are loaded in the
+    background, and a table that becomes hot changes how the reads after it are answered."""
+    records = Records(federated)
+    for name, tables in IN_MEMORY.items():
+        deadline = time.monotonic() + 30
+        while True:
+            assert _ask(federated, FEDERATED[name]).status == 200
+            read = records.take(2)[-1]["data_age"] or {}
+            named = [r["table"] for r in read.get("in_memory", [])]
+            if named == tables:
+                break
+            assert time.monotonic() < deadline, (name, named)
+            time.sleep(0.2)
+    return records
 
 
 @pytest.fixture
@@ -823,7 +848,7 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
 ):
     query = _cached(FEDERATED[name])
     replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
-    held = ["hubs"] if name == "a hot table joined to a source" else []
+    held = IN_MEMORY.get(name)
     _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas, held)
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
@@ -831,7 +856,7 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
         assert "***" in json.dumps(rows)
 
 
-@pytest.mark.usefixtures("_no_federated_answer")
+@pytest.mark.usefixtures("_no_federated_answer", "federated_records")
 @pytest.mark.parametrize("name", FEDERATED)
 def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federated, store, name):
     """The entry keeps the time the request asked for, and once that time is over the adapter
