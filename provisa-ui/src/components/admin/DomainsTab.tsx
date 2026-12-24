@@ -25,12 +25,13 @@ import {
 } from "../../hooks/useAdminQueries";
 import { useTagAssignments } from "../../hooks/useTagQueries";
 import { useDependentsDialog } from "../../hooks/useDependentsDialog";
-import { domainAliasMap, domainGqlAlias, type Domain } from "../../types/admin";
+import { baseTagId, domainAliasMap, domainGqlAlias, type Domain } from "../../types/admin";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { OwnerResolutionIcon } from "../OwnerResolution";
 import { PageTitle } from "../PageTitle";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { DetailFields } from "../detail/DetailFields";
+import { EntityLink } from "../EntityLink";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import { ListBulkBar } from "../list/ListBulkBar";
@@ -542,7 +543,11 @@ export function DomainsTab({
                             <Group gap={4} data-testid={`domain-row-tags-${d.id}`}>
                               {tagsOf(d.id).map((tag) => (
                                 <Badge key={tag} size="xs" variant="light">
-                                  {tag}
+                                  {/* REQ-2277 rule 6; REQ-1467: a value of a parameterized tag
+                                      links to the tag it is of. */}
+                                  <EntityLink kind="tag" id={baseTagId(tag)}>
+                                    {tag}
+                                  </EntityLink>
                                 </Badge>
                               ))}
                             </Group>
