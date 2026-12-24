@@ -13,6 +13,7 @@
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -499,10 +500,12 @@ export const adoptGoldenRecords = (
   name: string,
   body: { domain_id: string; table_name: string; refresh_interval: number },
 ) =>
-  call<{ entity: string; domain_id: string; table_name: string }>(
-    "adoptGoldenRecords",
-    `/admin/entities/${encodeURIComponent(name)}/golden`,
-    json(body),
+  changesTables(
+    call<{ entity: string; domain_id: string; table_name: string }>(
+      "adoptGoldenRecords",
+      `/admin/entities/${encodeURIComponent(name)}/golden`,
+      json(body),
+    ),
   );
 
 export const fetchEntityReferences = (name: string) =>
@@ -522,7 +525,7 @@ export const createEntity = (body: {
   not_sources?: { table_id: number; column_name: string }[];
   /** REQ-2281: the rules of each identifier kind the requirement states none for. */
   normalization?: EntityNormalization;
-}) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
+}) => changesTables(call<{ name: string }>("createEntity", "/admin/entities", json(body)));
 
 export const updateEntity = (
   name: string,
@@ -547,10 +550,12 @@ export const updateEntity = (
     crosswalks?: EntityCrosswalkInput[];
   },
 ) =>
-  call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
+  changesTables(
+    call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  );
 
 /** Confirm a grounding's role: done at once ({entities}) by a steward of the column's domain, else
  * a request to them ({requested}). */
@@ -559,18 +564,22 @@ export const confirmGroundingRole = (
   column: string,
   choice: GroundingRoleChoice,
 ) =>
-  call<{ entities?: string[]; requested?: number }>(
-    "confirmGroundingRole",
-    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
-    { method: "PUT", body: JSON.stringify(choice) },
+  changesTables(
+    call<{ entities?: string[]; requested?: number }>(
+      "confirmGroundingRole",
+      `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+      { method: "PUT", body: JSON.stringify(choice) },
+    ),
   );
 
 /** Withdraw a grounding's role: the column stays grounded and feeds nothing. */
 export const withdrawGroundingRole = (tableId: number, column: string) =>
-  call<{ entities: string[] }>(
-    "withdrawGroundingRole",
-    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
-    { method: "DELETE" },
+  changesTables(
+    call<{ entities: string[] }>(
+      "withdrawGroundingRole",
+      `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+      { method: "DELETE" },
+    ),
   );
 
 export const addEntityAlias = (
@@ -637,10 +646,12 @@ export const declineAliases = (items: { entity: string; alias: string }[], reaso
 
 /** Refresh the entity's hub and links now. */
 export const refreshEntity = (name: string) =>
-  call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(
-    "refreshEntity",
-    `/admin/entities/${encodeURIComponent(name)}/refresh`,
-    { method: "POST" },
+  changesTables(
+    call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(
+      "refreshEntity",
+      `/admin/entities/${encodeURIComponent(name)}/refresh`,
+      { method: "POST" },
+    ),
   );
 
 export const reverseEntityExclusion = (id: number, reason: string) =>
