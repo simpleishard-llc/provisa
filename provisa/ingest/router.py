@@ -110,36 +110,41 @@ async def _require_approval(
     first is written: denied, or a row outside the filter it adds, none is. Each refusal is a
     ``PermissionError``, the app's 403 naming it."""
     from provisa.api.role_surface import role_surface
+    from provisa.audit.pipeline import write_denial
     from provisa.compiler.write_admission import hold_rows
     from provisa.core.request_context import session_vars_for
     from provisa.pgwire._pipeline import ApprovalDenied, approved_load
     from provisa.pgwire.governed_plan import role_governance
 
+    push = f"INGEST {source_id}.{table}"  # as it is recorded if it is refused (REQ-1386)
     registered = next(
         (t for t in state.tables if (t["source_id"], t["table_name"]) == (source_id, table)), None
     )
     if registered is None:
         # Out of service: the model in force does not say whether the hook covers it.
+        await write_denial(push, role_id, None, None, state)
         raise ApprovalDenied(f"table {table!r} is not in service")
     surface = role_surface(state, role_id)
     gov = None if surface is None else role_governance(state, surface, role_id)
     columns = list(rows[0])
-    rule = await approved_load(
-        f"INGEST {source_id}.{table}", role_id, state, gov, registered["id"], columns
-    )
+    rule = await approved_load(push, role_id, state, gov, registered["id"], columns)
     if rule is not None:
         assert gov is not None  # a role served no data has any filter refused
-        hold_rows(
-            gov,
-            registered["id"],
-            table,
-            rule,
-            columns,
-            [list(row.values()) for row in rows],
-            session_vars_for(state.roles.get(role_id)),
-            kind="ingest into",
-            label="approval filter",
-        )
+        try:
+            hold_rows(
+                gov,
+                registered["id"],
+                table,
+                rule,
+                columns,
+                [list(row.values()) for row in rows],
+                session_vars_for(state.roles.get(role_id)),
+                kind="ingest into",
+                label="approval filter",
+            )
+        except PermissionError:
+            await write_denial(push, role_id, None, None, state, named=[registered["id"]])
+            raise
 
 
 def _extract_row(

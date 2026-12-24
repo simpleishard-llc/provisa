@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import collections
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import current_audit_identity
@@ -127,6 +129,44 @@ def _kept_table_ids(key: tuple[str, int, str, str], ctx: "CompilationContext") -
     return ids
 
 
+@contextmanager
+def unoffered_writes_recorded(
+    query: str, role_id: str, ctx: "CompilationContext", state: Any
+) -> Iterator[None]:
+    """Record the refusal of a mutation ``query`` at validation. The schema offers a role only the
+    mutations it holds a grant for (REQ-2074), so one it holds none for is refused before the
+    request, or any statement of it, has a record to end."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.pgwire.statement_shape import now
+
+    try:
+        yield
+    except PermissionError:
+        if _holds_a_mutation(query):
+            # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+            now(
+                write_denial(
+                    query,
+                    role_id,
+                    None,
+                    None,
+                    state,
+                    named=document_table_ids(query, ctx),
+                    language="graphql",
+                )
+            )
+        raise
+
+
+def _holds_a_mutation(query: str) -> bool:
+    from graphql import OperationDefinitionNode, OperationType, parse
+
+    return any(
+        isinstance(d, OperationDefinitionNode) and d.operation == OperationType.MUTATION
+        for d in parse(query).definitions
+    )
+
+
 def start_graphql_request(
     state: Any, role_id: str, query: str, surface: "RoleSurface"
 ) -> "Start | None":  # REQ-2410
@@ -179,7 +219,10 @@ def audit_graphql_request(
     identity = current_audit_identity()
     if identity is None:
         return
-    if start is None and outcome is not None and outcome.statements_audited:
+    if (
+        start is None and outcome is not None and outcome.statements_audited and status_code != 403  # noqa: PLR2004 - HTTP Forbidden
+    ):
+        # The rows its statements wrote are of what they answered; a refusal is in none of them.
         return
     ctx = surface.context
     ok = status_code == 200  # noqa: PLR2004 - HTTP OK

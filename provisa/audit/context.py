@@ -269,6 +269,12 @@ def note_statement_read(read: StatementRead) -> None:
         outcome.reads.append(read)
 
 
+def request_records_itself() -> bool:
+    """Whether the work running now is part of a request whose own row records how it ended, a
+    refusal of one of its statements included (:class:`RequestAudit`)."""
+    return _current_request_audit.get() is not None
+
+
 def note_statement_audited() -> None:
     """A statement of the current request wrote its own audit row."""
     outcome = _current_request_audit.get()
