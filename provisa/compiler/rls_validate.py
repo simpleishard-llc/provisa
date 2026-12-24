@@ -46,7 +46,7 @@ from provisa.compiler.cte_utils import (
     cte_in_scope,
     names_a_cte_in_scope,
     relations_around,
-    relations_of,
+    relations_starred,
 )
 from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
@@ -359,7 +359,7 @@ def _query_gives(
         )
         if star:
             of = projection.table if isinstance(projection, exp.Column) else ""
-            for item in relations_of(query):
+            for item in relations_starred(query):
                 if of and _said_name(item) != of:
                     continue
                 given = _gives(item, name, registry, read)

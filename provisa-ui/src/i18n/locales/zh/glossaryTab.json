@@ -4,7 +4,6 @@
     "searchPlaceholder": "搜索术语…",
     "empty": "暂无术语。",
     "deprecated": "已弃用",
-    "selectTerm": "请选择一个术语。",
     "newTerm": "术语",
     "newTermTitle": "新建概念",
     "newTermHint": "概念是尚未指代任何列或表的业务概念。通过关系将其与其他术语关联。",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "智能体失去通往 {{count}} 张表的路径。",
     "impactNone": "没有术语的锚定发生变化，智能体到达的表也相同。",
     "impactLoading": "正在计算此操作的影响…",
-    "noTermHint": "关闭已打开的术语",
     "stewardshipOnHealth": "数据管理概要位于“上下文健康状况”",
     "stewardshipTitle": "数据管理概要",
     "agentVisibleTitle": "智能体能看到的术语",
@@ -298,6 +296,12 @@
     "rejectedEdges": "已拒绝",
     "restoreEdge": "恢复",
     "definedTitle": "定义于",
-    "measuredByLabel": "由以下指标衡量"
+    "measuredByLabel": "由以下指标衡量",
+    "colTerm": "术语",
+    "colGroundedTo": "锚定到",
+    "backToTerm": "返回 {{name}}",
+    "noMatch": "没有与搜索和筛选条件匹配的术语。",
+    "emptyReadOnly": "拥有 glossary_rw 能力的人可以添加术语。",
+    "detailPanel": "术语详情"
   }
 }

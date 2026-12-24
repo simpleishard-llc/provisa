@@ -142,6 +142,7 @@ import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
 import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { ListBulkBar } from "../components/list/ListBulkBar";
+import { isPlatformSource } from "../lib/platformSources";
 import { assignableDomainIds } from "../lib/internalDomains";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
@@ -201,18 +202,18 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   // Back returns to the panel and section before. The section is the same in the read view and the
   // edit form, so opening the editor keeps the tab that was being read.
   // REQ-2260: and the one left open is open again on coming back.
-  // The tables the list holds: not the admin or telemetry sources', on Views only views, and for a
+  // The tables the list holds: not the platform sources' (the ERD in its place draws those too, and
+  // a click on one opens its panel, read only: REQ-2187), on Views only views, and for a
   // governance surface only its domains'.
   const listableTables = useMemo(
     () =>
       tables.filter(
         (t) =>
-          t.sourceId !== "provisa-admin" &&
-          t.sourceId !== "provisa-otel" &&
+          (erd.on || !isPlatformSource(t.sourceId)) &&
           (!viewsOnly || t.viewSql) &&
           (governedDomains === null || governedDomains.has(t.domainId ?? "")),
       ),
-    [tables, viewsOnly, governedDomains],
+    [tables, viewsOnly, governedDomains, erd.on],
   );
   // REQ-1922: the region selector filters the list; a name search crosses regions (filter off).
   const { regions, connected, error: regionError } = useRegionChoices();
@@ -1477,6 +1478,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           erd.on ? (
             <ErdView
               page="tables"
+              viewsOnly={viewsOnly}
               search={tableSearch}
               selected={expanded === null ? null : String(expanded)}
               onOpen={openFromErd}
@@ -1529,10 +1531,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                         >
                           {/* A list a filter emptied says so, never that nothing is registered. */}
                           {tables.every(
-                            (t) =>
-                              t.sourceId === "provisa-admin" ||
-                              t.sourceId === "provisa-otel" ||
-                              (viewsOnly && !t.viewSql),
+                            (t) => isPlatformSource(t.sourceId) || (viewsOnly && !t.viewSql),
                           )
                             ? translate("tablesPage.empty")
                             : translate("tablesPage.noMatch")}

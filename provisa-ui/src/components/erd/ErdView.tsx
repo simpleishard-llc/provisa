@@ -31,6 +31,7 @@ import { ErdLayoutMenu } from "./ErdLayoutMenu";
 import { ErdNewTray } from "./ErdNewTray";
 import { focusIsOn, resolveErdFocus, type ResolvedErdFocus } from "./erd-focus";
 import { erdFilterTables, tagsByTable } from "./erd-filter";
+import { useErdOpens } from "./useErdOpens";
 import { useErdView } from "./useErdView";
 import { useErdSavedLayouts } from "./useErdSavedLayouts";
 import { useShowWithdrawn } from "./useShowWithdrawn";
@@ -91,9 +92,12 @@ export function ErdView({
   page,
   search = "",
   selected = null,
+  viewsOnly = false,
   onOpen,
 }: {
   page: "tables" | "relationships";
+  /** The Views page's ERD (REQ-1327): its panel opens only views; any other table opens on Tables. */
+  viewsOnly?: boolean;
   /** The page's own item whose detail panel is open -- a table's id on Tables, a relationship's
    * on Relationships -- highlighted as a focus's tables are, however the ERD was opened. */
   selected?: string | null;
@@ -108,6 +112,7 @@ export function ErdView({
   // A click leaves the form open in the panel, as a list row's does.
   const guard = useLeaveGuard();
   const { focus, setFocus, collapsed } = useErdView();
+  const opens = useErdOpens({ viewsPage: viewsOnly });
   const [collapsedDomains, setCollapsedDomains] = useState<string[] | "all">([]);
   const {
     checkedDomains,
@@ -235,9 +240,10 @@ export function ErdView({
           page={page}
           collapsed={collapsed}
           onCollapsed={setCollapsedDomains}
+          opens={opens}
           onTableClick={(id) =>
             guard(() =>
-              page === "tables"
+              page === "tables" && (!viewsOnly || tables.some((tb) => tb.id === id && tb.viewSql))
                 ? onOpen(String(id))
                 : navigate(
                     erdViewHref("tables", { ...focus, table: id, layout, filter: erdFilter }),

@@ -49,10 +49,6 @@ import "../../pages/tables/profile3d/profile3d.css";
 import "./graph3d.css";
 
 const PRODUCT_MAP_SETTINGS: GraphKey = { kind: "product-map", subject: null };
-/** Every product's expanded graph: one set of remembered settings, apart from the Product map's. */
-const PRODUCT_GRAPH_SETTINGS: GraphKey = { kind: "product-graph", subject: null };
-/** Every term's expanded graph: one set of remembered settings, apart from the whole ontology's. */
-const TERM_GRAPH_SETTINGS: GraphKey = { kind: "term-graph", subject: null };
 
 /** A read not yet answered, failed, or the role's to make: said in place of the graph. */
 function ReadState({ read, testId }: { read: Read; testId: string }) {
@@ -251,18 +247,22 @@ export function OntologySnippet({
   const within = useViewDomains();
   const [open, setOpen] = useState(false);
   // Each snippet remembers its own settings, apart from the whole ontology's; its options (hops,
-  // Include parameterized tables, Include views, 2D/3D) are its expanded graph's, one set per
-  // surface -- a term's graph, a product's -- whichever term or product it is of (maintainer
-  // 2026-12-21).
+  // Include parameterized tables, Include views, 2D/3D) are its expanded graph's. Both are kept
+  // for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
   const settingsKey = useMemo(
     () => ({ kind: "ontology-snippet", subject: preset.focus }),
     [preset.focus],
   );
-  const expandedKey = preset.products ? PRODUCT_GRAPH_SETTINGS : TERM_GRAPH_SETTINGS;
+  const expandedKey = useMemo(
+    () => ({ kind: preset.products ? "product-graph" : "term-graph", subject: preset.focus }),
+    [preset.products, preset.focus],
+  );
   return (
     <div ref={ref} data-testid={`${testId}-snippet`}>
       {seen && !read.error && read.all !== null ? (
         <GraphExplorer
+          // Another term's or product's graph is a new opening, with its own options.
+          key={`inline-${preset.focus}`}
           data={drawn}
           query={query(read.all)}
           scope={scopeOf(preset)}
@@ -292,6 +292,7 @@ export function OntologySnippet({
       {/* Expanded, its focus alone at a product graph's depth, the rest on asking: a term's, the
           rest of the ontology; a product's, the Product map. */}
       <OntologyModal
+        key={`expanded-${preset.focus}`}
         opened={open}
         onClose={() => setOpen(false)}
         title={t("graph3d.expandTitle", { product: name })}

@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2448: PageRank and weakly connected components answer what networkx answers, on graphs
-with dangling nodes, parallel relationships and several components."""
+"""REQ-2448: PageRank answers the scores Neo4j documents, and weakly connected components what
+networkx answers, on graphs with dangling nodes, parallel relationships and several components."""
 
 # Requirements: REQ-2448
 
@@ -28,24 +28,54 @@ def _fixture() -> nx.MultiDiGraph:
     return nx.relabel_nodes(g, {n: f"N|{n}" for n in g})
 
 
+def _documented() -> nx.MultiDiGraph:
+    """The example graph of Neo4j's PageRank page
+    (neo4j.com/docs/graph-data-science/current/algorithms/page-rank)."""
+    pages = ("About", "Product", "Links")
+    sites = ("Site A", "Site B", "Site C", "Site D")
+    return nx.MultiDiGraph(
+        [("Home", p) for p in pages]
+        + [(p, "Home") for p in pages]
+        + [("Links", s) for s in sites]
+        + [(s, "Home") for s in sites]
+    )
+
+
+def test_page_rank_answers_the_scores_neo4j_documents():
+    ranked = algorithms.page_rank(_documented(), 0.85, 20, 1e-7)
+    assert ranked.ran_iterations == 20
+    assert ranked.scores == pytest.approx(
+        {
+            "Home": 3.215681999884452,
+            **dict.fromkeys(("About", "Links", "Product"), 1.0542700552146722),
+            **dict.fromkeys(("Site A", "Site B", "Site C", "Site D"), 0.3278578964488539),
+        },
+        abs=1e-12,
+    )
+
+
 @pytest.mark.parametrize("damping", [0.85, 0.5])
-def test_page_rank_matches_networkx(damping):
-    graph = _fixture()
-    ranked = algorithms.page_rank(graph, damping, 100, 1e-8)
-    expected = nx.pagerank(graph, alpha=damping, max_iter=100, tol=1e-8)
-    assert ranked.did_converge and 1 <= ranked.ran_iterations < 100
-    assert ranked.scores.keys() == expected.keys()
-    for node, score in expected.items():
-        assert ranked.scores[node] == pytest.approx(score, abs=1e-12)
+def test_page_rank_with_no_dangling_node_is_networkxs_times_the_node_count(damping):
+    graph = _documented()
+    ranked = algorithms.page_rank(graph, damping, 1000, 1e-12)
+    expected = nx.pagerank(nx.DiGraph(graph), alpha=damping, max_iter=1000, tol=1e-13)
+    assert ranked.did_converge and 1 <= ranked.ran_iterations < 1000
+    assert ranked.scores == pytest.approx({n: s * len(graph) for n, s in expected.items()})
+
+
+def test_a_dangling_node_passes_its_score_to_none_and_each_relationship_counts():
+    graph = nx.MultiDiGraph([("a", "b"), ("a", "b"), ("a", "c")])
+    ranked = algorithms.page_rank(graph, 0.85, 100, 1e-9)
+    assert ranked.did_converge
+    assert ranked.scores == pytest.approx(
+        {"a": 0.15, "b": 0.15 + 0.85 * 0.15 * 2 / 3, "c": 0.15 + 0.85 * 0.15 / 3}
+    )
 
 
 def test_page_rank_that_does_not_converge_answers_its_scores_so_far():
-    graph = _fixture()
-    ranked = algorithms.page_rank(graph, 0.85, 2, 1e-12)
-    with pytest.raises(nx.PowerIterationFailedConvergence):
-        nx.pagerank(graph, max_iter=2, tol=1e-12)
+    ranked = algorithms.page_rank(_fixture(), 0.85, 2, 1e-12)
     assert (ranked.did_converge, ranked.ran_iterations) == (False, 2)
-    assert sum(ranked.scores.values()) == pytest.approx(1.0)
+    assert min(ranked.scores.values()) == pytest.approx(0.15)
 
 
 def test_page_rank_of_an_empty_graph():

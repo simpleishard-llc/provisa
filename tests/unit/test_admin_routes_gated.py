@@ -82,7 +82,7 @@ GATE_NAMES = frozenset(
         "_suggester",  # REQ-2180: any signed-in user may suggest; raises 401 for anonymous callers
         "_requester",  # REQ-2340: any signed-in user may ask; raises 401 for anonymous callers
         "_channel_person",  # REQ-2411: a channel is a signed-in person's; 401 for anonymous
-        "_pin_person",  # REQ-2425: pins are kept per signed-in user; 401 for anonymous
+        "_favorite_person",  # REQ-2425: favorites are the signed-in person's; 401 for anyone else
         "_require_services_token",  # REQ-2106: PAT-in-path; the token IS the credential
     }
 )

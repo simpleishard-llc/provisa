@@ -115,8 +115,9 @@ runs:
         PATH="$PWD/.venv/bin:$PATH" bash scripts/ci/build_duckdb_ext_wheels.sh "$mirror" "$OUT" "$LABEL"
         rm -rf "$mirror"
 
+    # A run on a tag saves none: no other ref can read its entry.
     - name: Cache the duckdb-ext wheels
-      if: inputs.phase == 'prime' && steps.cache.outputs.cache-hit != 'true'
+      if: github.ref_type != 'tag' && inputs.phase == 'prime' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ~/duckdb-ext-wheels

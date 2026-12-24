@@ -268,7 +268,8 @@ def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(inst
     statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
     project, stream, read_back, drop = (_cypher_ok(instance, s)["rows"] for s in statements)
     assert project == [{"graphName": "companions", "nodeCount": 7, "relationshipCount": 6}]
-    assert {r["nodeId"] for r in stream} == {str(n) for n in range(1, 8)}
+    assert all(type(r["nodeId"]) is int for r in stream)
+    assert len({r["nodeId"] for r in stream}) == 7
     answered = [f"| {r['name']} | {r['score']:.3f} |" for r in read_back]
     assert "\n".join(["| name | score |", "| --- | --- |", *answered]) in section
     assert len(answered) == 3

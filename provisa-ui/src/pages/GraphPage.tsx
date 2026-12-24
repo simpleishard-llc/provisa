@@ -179,7 +179,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const [sidebarWidth, setSidebarWidth] = useLocalStorage<number>(
     settingKey(language, "sidebarWidth"),
     // SPARQL's vocabulary carries more than Cypher's labels: nested sections, and prefixed names.
-    sparql ? 340 : 240,
+    sparql ? 332 : 232,
   );
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   // How many statements said they changed the graph session (REQ-2176).

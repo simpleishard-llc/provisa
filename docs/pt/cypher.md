@@ -220,6 +220,7 @@ Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Scien
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Remove um grafo projetado |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Pontua cada nó pelos relacionamentos que chegam a ele |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Encontra os componentes fracamente conexos: grupos de nós sem relacionamento entre um grupo e outro |
+| `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
 
 Cada algoritmo tem três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.wcc` tem os mesmos três. Um procedimento GDS que não está na tabela é recusado pelo nome.
 
@@ -228,8 +229,8 @@ Este exemplo classifica os pets da demo por seus companheiros. Envie cada instru
 ```cypher
 CALL gds.graph.project.cypher(
   'companions',
-  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
-  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
 )
 YIELD graphName, nodeCount, relationshipCount
 ```
@@ -240,19 +241,18 @@ A resposta traz 7 nós e 6 relacionamentos. Leia as pontuações:
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
 ```
 
-`nodeId` é o `id` que sua consulta de nós retornou, como texto. Em um grafo criado com `gds.graph.project`, é o rótulo e a chave, como `PetStore:Pets|1`. Use-o no `MATCH` para ler os próprios pets:
+`nodeId` é um inteiro: o mesmo id que os clientes Neo4j recebem para o nó. Nas duas consultas, `id(p)` o representa. As pontuações seguem a fórmula do Neo4j, portanto não são escaladas para somar 1. Passe `nodeId` para `gds.util.asNode` para ler os próprios pets:
 
 ```cypher
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
-MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
-RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 ```
 
 | name | score |
 | --- | --- |
-| Rabbit 1 | 0.233 |
-| Lion 3 | 0.193 |
-| Dog 1 | 0.188 |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
 
 Remova o grafo quando terminar:
 

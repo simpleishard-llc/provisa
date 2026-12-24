@@ -220,6 +220,7 @@ Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data S
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Rimuove un grafo proiettato |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Assegna a ogni nodo un punteggio in base alle relazioni che portano a esso |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trova le componenti debolmente connesse: gruppi di nodi senza relazioni tra un gruppo e l'altro |
+| `gds.util.asNode` | Restituisce il nodo a cui corrisponde un `nodeId` |
 
 Ogni algoritmo ha tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. `gds.wcc` ha le stesse tre. Una procedura GDS che non è nella tabella viene rifiutata per nome.
 
@@ -228,8 +229,8 @@ Questo esempio classifica gli animali della demo in base ai loro compagni. Invia
 ```cypher
 CALL gds.graph.project.cypher(
   'companions',
-  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
-  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
 )
 YIELD graphName, nodeCount, relationshipCount
 ```
@@ -240,19 +241,18 @@ La risposta indica 7 nodi e 6 relazioni. Leggete i punteggi:
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
 ```
 
-`nodeId` è l'`id` restituito dalla vostra query dei nodi, come testo. Per un grafo creato con `gds.graph.project` è la label e la chiave, come `PetStore:Pets|1`. Usatelo nel `MATCH` per leggere gli animali stessi:
+`nodeId` è un intero: lo stesso id che i client Neo4j ricevono per il nodo. Nelle due query lo rappresenta `id(p)`. I punteggi seguono la formula di Neo4j, quindi non sono scalati per dare somma 1. Passate `nodeId` a `gds.util.asNode` per leggere gli animali stessi:
 
 ```cypher
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
-MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
-RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 ```
 
 | name | score |
 | --- | --- |
-| Rabbit 1 | 0.233 |
-| Lion 3 | 0.193 |
-| Dog 1 | 0.188 |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
 
 Rimuovete il grafo quando avete finito:
 

@@ -52,8 +52,10 @@ import {
   uploadConfig,
 } from "../../api/admin";
 import type { PlatformSettings } from "../../api/admin";
+import type { ImportTextProposal } from "../../api/importer";
 import { useRoles } from "../../hooks/useAdminQueries";
 import { ConfigDiffView } from "./ConfigDiffView";
+import { TextProposals } from "./TextProposals";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { Tip } from "../Tip";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -827,6 +829,8 @@ export function ConfigFileSection() {
   const [revisedConfig, setRevisedConfig] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState("");
+  // REQ-2282: what the tables the last upload registered first propose for their text.
+  const [proposals, setProposals] = useState<ImportTextProposal[]>([]);
   // REQ-1919: the model sections an export carries; none chosen = the whole model.
   const [exportSections, setExportSections] = useState<string[]>([]);
   const fileInputRef = useRef<() => void>(null);
@@ -866,12 +870,14 @@ export function ConfigFileSection() {
     setRevisedConfig(current);
   };
 
-  const handleApplyRevised = async () => {
+  const upload = async (yaml: string | Promise<string>) => {
     setUploading(true);
     setUploadMsg("");
+    setProposals([]);
     try {
-      const result = await uploadConfig(revisedConfig);
+      const result = await uploadConfig(await yaml);
       setUploadMsg(result.message);
+      if (result.success) setProposals(result.text_proposals);
     } catch (e) {
       setUploadMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -895,17 +901,7 @@ export function ConfigFileSection() {
   };
 
   const handleFileChange = async (file: File | null) => {
-    if (!file) return;
-    setUploading(true);
-    setUploadMsg("");
-    try {
-      const result = await uploadConfig(await file.text());
-      setUploadMsg(result.message);
-    } catch (e) {
-      setUploadMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setUploading(false);
-    }
+    if (file) await upload(file.text());
   };
 
   // The file IS the deployment's configuration, so it is the deployment administrator's surface.
@@ -935,6 +931,7 @@ export function ConfigFileSection() {
       <Text fz="sm" c="dimmed">
         {t("adminPage.uploadAppliesOnce")}
       </Text>
+      {proposals.length > 0 && <TextProposals proposals={proposals} />}
       <Group gap="sm" align="flex-end">
         <FormLayout>
           <FormField size="long">
@@ -990,7 +987,7 @@ export function ConfigFileSection() {
               </Button>
             </Tip>
             <Button
-              onClick={handleApplyRevised}
+              onClick={() => upload(revisedConfig)}
               disabled={uploading || revisedConfig === diffOriginal}
               loading={uploading}
             >

@@ -352,7 +352,34 @@ async def list_terms(
             include_deprecated=include_deprecated,
             domains=_view_scope(request, domains),
         )
-        return [_with_class_refusal(t) for t in await counted_as_served(_conn, request, terms)]
+        served = await counted_as_served(_conn, request, terms)
+        return [_with_class_refusal(t) for t in await _with_list_columns(_conn, request, served)]
+
+
+async def _with_list_columns(conn: "Connection", request: Any, terms: list[dict]) -> list[dict]:
+    """REQ-2277 (amended 2026-12-23): ``terms`` with what the Ontology page's list shows of each
+    beside its own fields, read in the list's one request: ``grounded_to``, the first table or
+    column it is grounded to that its caller is served (REQ-2152; null when there is none), and
+    ``relationships``, how many it is on."""
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)
+    grounded_to: dict[int, dict] = {}
+    for binding in await glossary_repo.named_bindings(conn):
+        term_id = binding.pop("term_id")
+        if term_id not in grounded_to and reader.column(
+            binding["table_id"], binding["column_name"]
+        ):
+            grounded_to[term_id] = binding
+    relationships = await glossary_repo.relationship_counts(conn)
+    return [
+        t
+        | {
+            "grounded_to": grounded_to.get(t["id"]),
+            "relationships": relationships.get(t["id"], 0),
+        }
+        for t in terms
+    ]
 
 
 async def counted_as_served(conn: "Connection", request: Any, terms: list[dict]) -> list[dict]:

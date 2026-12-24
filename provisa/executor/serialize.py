@@ -40,7 +40,7 @@ from provisa.core.ir_types import (
     json_instant,
 )
 from provisa.core.json_refusal import JsonValueRefused
-from provisa.core.numeric_type import DecimalText, decimal_text
+from provisa.core.numeric_type import FLOAT_SPECIALS, DecimalText, decimal_text
 from provisa.core.statement_warnings import ServerWarning
 from provisa.compiler.sql_gen import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
@@ -136,9 +136,6 @@ def number_value(
 
 #: REQ-2171: the engine type names of a real (float4), an array of reals with them
 _FLOAT4_TYPES = frozenset({"FLOAT4", "REAL", "_FLOAT4", "FLOAT4[]", "REAL[]"})
-
-
-FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
 
 
 def is_float4_type(declared: str | None) -> bool:

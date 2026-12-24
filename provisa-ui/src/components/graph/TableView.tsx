@@ -16,6 +16,7 @@ import { useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Table, Text } from "@mantine/core";
 import { CopySymbolButton } from "../CopyButton";
+import { HOVER_BAR_HOST, HoverBar } from "../HoverBar";
 import { toCSV } from "./graph-export";
 import { isRdfCell } from "./sparql";
 
@@ -86,12 +87,13 @@ export function TableView({
     );
   }
   return (
-    <div className="gf-table-outer" style={height !== undefined ? { height } : undefined}>
-      <CopySymbolButton
-        text={toCSV(columns, rows)}
-        className="gf-tbl-copy-btn"
-        title={t("graphTableView.copyAsCsv")}
-      />
+    <div
+      className={`gf-table-outer ${HOVER_BAR_HOST}`}
+      style={height !== undefined ? { height } : undefined}
+    >
+      <HoverBar>
+        <CopySymbolButton text={toCSV(columns, rows)} title={t("graphTableView.copyAsCsv")} />
+      </HoverBar>
       <div className="gf-table-wrap">
         <Table
           className="gf-table"
@@ -132,16 +134,14 @@ export function TableView({
                   return (
                     <Table.Td
                       key={c}
-                      className={`${wrap ? "gf-td-wrap" : ""}${iri ? " gf-td-iri" : ""}`}
+                      className={`${wrap ? "gf-td-wrap" : ""}${iri ? ` ${HOVER_BAR_HOST}` : ""}`}
                       title={cellTitle(cell)}
                     >
                       {cellText(cell)}
                       {iri && (
-                        <CopySymbolButton
-                          text={iri}
-                          className="gf-td-copy-iri"
-                          title={t("graphTableView.copyIri")}
-                        />
+                        <HoverBar className="hover-bar--centred">
+                          <CopySymbolButton text={iri} title={t("graphTableView.copyIri")} />
+                        </HoverBar>
                       )}
                     </Table.Td>
                   );
@@ -158,10 +158,8 @@ export function TableView({
 export function JsonCopyButton({ text }: { text: string }) {
   const { t } = useTranslation();
   return (
-    <CopySymbolButton
-      text={text}
-      className="gf-json-copy-btn"
-      title={t("graphTableView.copyJson")}
-    />
+    <HoverBar>
+      <CopySymbolButton text={text} title={t("graphTableView.copyJson")} />
+    </HoverBar>
   );
 }

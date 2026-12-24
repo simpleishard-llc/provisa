@@ -43,11 +43,11 @@ import { StopButton } from "../../components/StopButton";
 import { FavoriteButton } from "../../components/FavoriteButton";
 import { ShortcutButton } from "../../components/shortcut/ShortcutButton";
 import {
-  CanvasControls,
-  CanvasButton,
-  CONTROL_ICON,
-} from "../../components/provisa-graph/CanvasControls";
-import "../../components/editor-hover-controls.css";
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+} from "../../components/HoverBar";
 import { EditorTabStrip } from "../../components/EditorTabStrip";
 import { statementHasOwnLimit, statementLabel } from "./sqlHelpers";
 import type { TimesTaken } from "./timeTravelArgs";
@@ -324,7 +324,7 @@ export function SqlEditorPanel({
           borderBottom: "1px solid var(--border)",
           position: "relative",
         }}
-        className="editor-hover-host"
+        className={HOVER_BAR_HOST}
       >
         {nlLoading && (
           <div
@@ -371,10 +371,10 @@ export function SqlEditorPanel({
           className="sql-editor-input"
           style={{ height: "100%" }}
         />
-        <CanvasControls testId="sql-editor">
-          <CanvasButton
+        <HoverBar testId="sql-editor-canvas-bar" label={t("canvasControls.toolbarLabel")}>
+          <HoverBarButton
             label={t("sqlEditorPanel.prettify")}
-            icon={<BrushCleaning size={CONTROL_ICON} />}
+            icon={<BrushCleaning size={HOVER_BAR_ICON} />}
             onClick={() => {
               try {
                 setSqlText(formatSql(sqlText, { language: "postgresql" }));
@@ -385,23 +385,23 @@ export function SqlEditorPanel({
             disabled={!sqlText.trim()}
             testId="sql-prettify"
           />
-          <CanvasButton
+          <HoverBarButton
             label={t("sqlEditorPanel.copySql")}
-            icon={copied ? <Check size={CONTROL_ICON} /> : <Copy size={CONTROL_ICON} />}
+            icon={copied ? <Check size={HOVER_BAR_ICON} /> : <Copy size={HOVER_BAR_ICON} />}
             pressed={copied}
             onClick={handleCopy}
             testId="sql-copy"
           />
           {/* REQ-2377: the statement's equivalent on each other API, or what has none. */}
-          <CanvasButton
+          <HoverBarButton
             label={t("sqlEditorPanel.convertToApi")}
-            icon={<ArrowRightLeft size={CONTROL_ICON} />}
+            icon={<ArrowRightLeft size={HOVER_BAR_ICON} />}
             pressed={converting !== null}
             onClick={() => setConverting(sqlText.trim())}
             disabled={!sqlText.trim()}
             testId="sql-convert-api"
           />
-        </CanvasControls>
+        </HoverBar>
         {converting !== null && (
           <ConvertToApiModal
             opened

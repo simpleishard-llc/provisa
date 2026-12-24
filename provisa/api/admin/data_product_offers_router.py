@@ -43,6 +43,7 @@ from pydantic import BaseModel
 from provisa.api.admin import access_requests
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
+    is_public_visitor,
     require_capability_request,
     require_right_in_domains_request,
 )
@@ -760,14 +761,6 @@ class DecisionBody(BaseModel):
     reason: str | None = None
 
 
-def _visitor(request: Request) -> bool:
-    """Whether the caller is the org's public visitor: a request with no credential (REQ-1058),
-    bound by the auth middleware as ``public:<org>``. It is no signed-in person."""
-    identity = getattr(request.state, "identity", None)
-    org_id = getattr(request.state, "active_org_id", None)
-    return org_id is not None and getattr(identity, "user_id", None) == f"public:{org_id}"
-
-
 @router.post("/decisions")
 async def decision_hook(body: DecisionBody, request: Request) -> dict:
     """The inbound decision hook: a request's id, accepted or declined, who decided and when.
@@ -780,7 +773,7 @@ async def decision_hook(body: DecisionBody, request: Request) -> dict:
     signature = request.headers.get(offer_hooks.SIGNATURE_HEADER)
     if signature is not None:
         return await _decide_signed(body, await request.body(), signature, request)
-    if _visitor(request):
+    if is_public_visitor(request):
         raise ApiError(
             401,
             "data_product.decision.unsigned",

@@ -22,7 +22,6 @@ import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ActionIcon,
   Alert,
   Badge,
   Button,
@@ -36,7 +35,7 @@ import {
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
-import { Copy, Check, GitBranch } from "lucide-react";
+import { GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
@@ -54,6 +53,8 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAuth } from "../context/AuthContext";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { fetchOrgRoles } from "../api/admin";
+import { CopySymbolButton } from "../components/CopyButton";
+import { HOVER_BAR_HOST, HoverBar } from "../components/HoverBar";
 import { Tip } from "../components/Tip";
 import { LINEAGE_DEMO_SQL } from "../tour/tourSteps";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
@@ -91,8 +92,6 @@ export function LineagePage(): React.ReactElement {
   // A deep-link starts fetching on mount, so the page is already loading at first paint —
   // initializing here rather than setting it inside the mount effect keeps that first render truthful.
   const [loading, setLoading] = useState(() => Boolean(params.get("sql") || params.get("focus")));
-  const [sqlHovered, setSqlHovered] = useState(false);
-  const [sqlCopied, setSqlCopied] = useState(false);
   const { checkedDomains } = useDomainFilter();
   // REQ-1625/REQ-1628: Complete Lineage is read from a role's vantage point, and the role is picked
   // HERE rather than taken from the NavBar. The NavBar picker chooses which of the user's own roles
@@ -309,6 +308,7 @@ export function LineagePage(): React.ReactElement {
         >
           <div
             data-testid="lineage-sql"
+            className={HOVER_BAR_HOST}
             style={{
               position: "relative",
               flex: 1,
@@ -320,8 +320,6 @@ export function LineagePage(): React.ReactElement {
               borderRadius: 4,
               marginTop: 4,
             }}
-            onMouseEnter={() => setSqlHovered(true)}
-            onMouseLeave={() => setSqlHovered(false)}
           >
             <CodeMirror
               value={sql}
@@ -337,30 +335,9 @@ export function LineagePage(): React.ReactElement {
               basicSetup={{ lineNumbers: true, highlightActiveLine: true, foldGutter: false }}
               style={{ fontSize: "0.85rem", flex: 1 }}
             />
-            <Tip text={sqlCopied ? t("lineagePage.copied") : t("lineagePage.copy")}>
-              <ActionIcon
-                variant="subtle"
-                size="sm"
-                aria-label={t("lineagePage.copy")}
-                data-testid="lineage-copy"
-                onClick={() => {
-                  navigator.clipboard.writeText(sql);
-                  setSqlCopied(true);
-                  window.setTimeout(() => setSqlCopied(false), 1500);
-                }}
-                style={{
-                  position: "absolute",
-                  top: 4,
-                  insetInlineEnd: 4,
-                  zIndex: 1,
-                  opacity: sqlHovered ? 1 : 0,
-                  transition: "opacity 150ms ease",
-                  pointerEvents: sqlHovered ? "auto" : "none",
-                }}
-              >
-                {sqlCopied ? <Check size={14} /> : <Copy size={14} />}
-              </ActionIcon>
-            </Tip>
+            <HoverBar>
+              <CopySymbolButton text={sql} title={t("lineagePage.copy")} testId="lineage-copy" />
+            </HoverBar>
           </div>
         </Input.Wrapper>
         <Stack gap="xs" data-testid="lineage-controls-panel" style={LINEAGE_CONTROLS_PANEL_STYLE}>

@@ -49,7 +49,7 @@
     "username": "Nombre de usuario",
     "password": "Contraseña",
     "textProposalsHeading": "Columnas en lenguaje natural propuestas ({{count}})",
-    "textProposalsHelp": "Una muestra de cada tabla que esta importación registró por primera vez propone cuáles de sus columnas de texto se leen como lenguaje natural. No se etiqueta nada con ello: etiquete una columna con natural_language en su tabla para que su texto se incruste y se busque.",
+    "textProposalsHelp": "Una muestra de cada tabla registrada por primera vez propone cuáles de sus columnas de texto se leen como lenguaje natural. No se etiqueta nada con ello: etiquete una columna con natural_language en su tabla para que su texto se incruste y se busque.",
     "textProposalTable": "Tabla",
     "textProposalColumns": "Columnas en lenguaje natural",
     "textProposalFailed": "No se pudo leer la muestra: {{error}}",

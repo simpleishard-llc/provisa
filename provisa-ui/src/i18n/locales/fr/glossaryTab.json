@@ -4,7 +4,6 @@
     "searchPlaceholder": "Rechercher des termes…",
     "empty": "Aucun terme.",
     "deprecated": "Obsolète",
-    "selectTerm": "Sélectionnez un terme.",
     "newTerm": "Terme",
     "newTermTitle": "Nouveau concept",
     "newTermHint": "Un concept est une idée métier qui ne nomme encore aucune colonne ni table. Reliez-le à d’autres termes par des relations.",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "Les agents perdent leur chemin vers {{count}} tables.",
     "impactNone": "L'ancrage d'aucun terme ne change, et les agents atteignent les mêmes tables.",
     "impactLoading": "Calcul de ce que cela change…",
-    "noTermHint": "Fermer le terme ouvert",
     "stewardshipOnHealth": "La synthèse de stewardship se trouve dans Santé du contexte",
     "stewardshipTitle": "Synthèse de stewardship",
     "agentVisibleTitle": "Termes visibles par les agents",
@@ -312,6 +310,12 @@
     "groundingReachTables_many": "Ancré : atteint les données dans {{count}} de tables",
     "piiOnTip_many": "PII : activé. Marque {{count}} de colonnes. Désactivez pour retirer la marque du terme.",
     "definedTitle": "Défini dans",
-    "measuredByLabel": "Mesuré par"
+    "measuredByLabel": "Mesuré par",
+    "colTerm": "Terme",
+    "colGroundedTo": "Ancré dans",
+    "backToTerm": "Revenir à {{name}}",
+    "noMatch": "Aucun terme ne correspond à la recherche et aux filtres.",
+    "emptyReadOnly": "Une personne ayant la capacité glossary_rw peut ajouter des termes.",
+    "detailPanel": "Détail du terme"
   }
 }

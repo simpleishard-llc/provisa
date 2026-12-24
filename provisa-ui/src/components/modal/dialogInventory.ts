@@ -282,7 +282,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   },
   "pages/library/LibraryReading.tsx::referenceLibrary.readingCorrect": {
     kind: "form",
-    what: "the reading profile a document's PDF is read by, corrected",
+    what: "the reading profile a PDF or plain-text document is read by, corrected",
   },
   "pages/tables/ComputedColumnRows.tsx::computedColumns.editTitle": {
     kind: "form",
@@ -300,7 +300,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "where an environment's changes merge to",
   },
-  "components/admin/GlossaryTab.tsx::glossaryTab.newTermTitle": {
+  "components/admin/NewTermDialog.tsx::glossaryTab.newTermTitle": {
     kind: "form",
     what: "a new term",
   },

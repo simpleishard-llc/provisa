@@ -220,8 +220,8 @@ def _late(exc: BaseException | None) -> _Timed:
 
 
 def test_a_failure_as_the_deadline_passes_that_is_not_a_timeout_is_the_reads_own():
-    """A source's pool whose wait for a connection the run's deadline bounds says none was returned
-    as that deadline passes (``BlockingPool.getconn``): on Python's own path that is the read's
+    """A source's pool whose own limit ends a wait for a connection as the run's deadline passes
+    says none was returned (``BlockingPool.getconn``): on Python's own path that is the read's
     failure (``endpoint._answer_error``: a 500 naming it), never the request's timeout."""
 
     class PoolTimeout(RuntimeError):
@@ -277,3 +277,60 @@ def test_a_run_taken_late_waits_in_the_pool_only_for_what_is_left_of_its_wait():
     assert time.monotonic() - began < 2.0, "waited the pool's whole wait again"
     assert job.error is not None and job.answered is None
     assert str(job.error) == str(driver.pool.timed_out(10.0))
+
+
+# -- which limit ended a run's wait for a connection -----------------------------------------------
+
+
+class _Told(_Timed):
+    """A run with time to spare by its own clock, whose wait in its line was ``waited_s``."""
+
+    def __init__(self, reader: Any, waited_s: float) -> None:
+        super().__init__(reader)
+        self.remaining_s = 30.0
+        self.pool_wait_left_s = 0.0
+        self.pool_wait_s = waited_s
+
+
+def _waiting(waited_s: float) -> tuple[_Told, _Full]:
+    driver = _Full()
+    read = http_graphql._DriverRead(driver, _Statement(), "format", [], None, "rows", None, None)
+    return _Told(read, waited_s), driver
+
+
+def test_a_run_whose_deadline_ended_its_wait_in_the_pool_is_timed_out():
+    """REQ-1905, REQ-2404: the run's wait was 2 s of the pool's 10 s, so its request's deadline is
+    what ended it, though the pool gives up before the run's own clock has reached it."""
+    job, _driver = _waiting(2.0)
+    kept_reads.run(job)
+    assert job.error is None, f"handed to Python as the read's failure: {job.error!r}"
+    assert job.timed_out
+
+
+def test_a_run_the_pools_own_limit_ended_is_told_what_the_pool_says():
+    job, driver = _waiting(10.0)
+    kept_reads.run(job)
+    assert not job.timed_out, "answered as the request's timeout"
+    assert str(job.error) == str(driver.pool.timed_out(10.0))
+
+
+class _Line(_Full):
+    """A driver every thread of whose line is busy (``MySQLDriver.no_connection``)."""
+
+    _ACQUIRE_TIMEOUT = 10.0
+
+    def no_connection(self, wait_s: float) -> BaseException:
+        return self.pool.timed_out(wait_s)
+
+
+@pytest.mark.parametrize(("waited_s", "timed_out"), [(2.0, True), (10.0, False)])
+def test_a_run_no_thread_took_is_answered_by_what_ended_its_wait(waited_s, timed_out):
+    driver = _Line()
+    read = http_graphql._DriverRead(driver, _Statement(), "format", [], None, "rows", None, None)
+    job = _Told(read, waited_s)
+    kept_reads.untaken(job, waited_s)
+    assert job.timed_out is timed_out
+    if timed_out:
+        assert job.error is None
+    else:
+        assert str(job.error) == str(driver.pool.timed_out(10.0))

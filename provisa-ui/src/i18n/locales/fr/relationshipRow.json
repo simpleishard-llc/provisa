@@ -50,6 +50,7 @@
     "relationKindHint": "Identité : la colonne source désigne la même chose que la colonne cible. Recherche : la ligne cible est une valeur de la ligne source, comme le libellé d'un code. Hiérarchique : la ligne du côté un est le parent de la ligne du côté plusieurs. Liée : deux choses différentes. En choisir une la confirme.",
     "cardinalityOneToOne": "un-à-un",
     "resolverNote": "Fait partie du resolver de code {{resolver}}. Sa vue des correspondances et ses trois relations sont modifiées et retirées ensemble.",
+    "withdrawnNote": "Retirée : une table qu'elle joint est retirée, donc aucun rôle ne la lit tant que cette table n'est pas remise.",
     "changeResolver": "Modifier le resolver de code",
     "retireResolver": "Retirer le resolver de code",
     "retireResolverTitle": "Retirer le resolver de code {{resolver}} ?",

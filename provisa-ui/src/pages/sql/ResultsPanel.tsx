@@ -14,7 +14,7 @@ import type { ResultRedirect } from "../../types/resultRedirect";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Badge, Box, Button, Table } from "@mantine/core";
+import { Badge, Box, Button, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { entityName } from "../../components/entityName";
 import { History, BarChart2, Maximize2 } from "lucide-react";
@@ -24,6 +24,12 @@ import type { ResultTab, HistoryEntry } from "./types";
 import type { ExplainResponse } from "../../api/admin";
 import { AnalyzePanes } from "./AnalyzePanes";
 import { MermaidDiagram } from "../../components/MermaidDiagram";
+import {
+  HOVER_BAR_HOST,
+  HOVER_BAR_ICON,
+  HoverBar,
+  HoverBarButton,
+} from "../../components/HoverBar";
 import "./ResultsPanel.css";
 import { Tip } from "../../components/Tip";
 import { StatementTabs } from "../../components/StatementTabs";
@@ -213,19 +219,15 @@ export function ResultsPanel({
             {sqlText.trim() ? t("sqlResultsPanel.noResults") : t("sqlResultsPanel.writeSqlPrompt")}
           </div>
         ) : (
-          <div className="analyze-panes-wrap" style={{ height: "100%" }}>
-            <Tip text={t("sqlResultsPanel.resultsExpand")} named>
-              <ActionIcon
-                variant="subtle"
-                size="sm"
-                className="analyze-expand"
+          <div className={HOVER_BAR_HOST} style={{ height: "100%" }}>
+            <HoverBar className="hover-bar--bottom">
+              <HoverBarButton
+                label={t("sqlResultsPanel.resultsExpand")}
+                icon={<Maximize2 size={HOVER_BAR_ICON} aria-hidden />}
+                testId="results-expand"
                 onClick={() => setResultsExpanded(true)}
-                aria-label={t("sqlResultsPanel.resultsExpand")}
-                data-testid="results-expand"
-              >
-                <Maximize2 size={12} />
-              </ActionIcon>
-            </Tip>
+              />
+            </HoverBar>
             <ResultsGrid
               grid={grid}
               totalRowCount={resultRows.length}
@@ -816,19 +818,15 @@ export function ResultsPanel({
 
             {/* REQ-1519: the diagram and the operator list are two readings of one tree —
                   side by side so a node in the graph can be found in the list without scrolling. */}
-            <div className="analyze-panes-wrap">
-              <Tip text={t("sqlResultsPanel.analyzeExpand")} named>
-                <ActionIcon
-                  variant="subtle"
-                  size="sm"
-                  className="analyze-expand"
+            <div className={HOVER_BAR_HOST}>
+              <HoverBar>
+                <HoverBarButton
+                  label={t("sqlResultsPanel.analyzeExpand")}
+                  icon={<Maximize2 size={HOVER_BAR_ICON} aria-hidden />}
+                  testId="analyze-expand"
                   onClick={() => setAnalyzeExpanded(true)}
-                  aria-label={t("sqlResultsPanel.analyzeExpand")}
-                  data-testid="analyze-expand"
-                >
-                  <Maximize2 size={12} />
-                </ActionIcon>
-              </Tip>
+                />
+              </HoverBar>
               <AnalyzePanes plan={analyzePlan} />
             </div>
 
