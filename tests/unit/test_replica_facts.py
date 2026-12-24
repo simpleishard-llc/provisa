@@ -666,7 +666,7 @@ async def test_the_reader_follows_a_completed_refresh_and_asks_for_no_other(wiri
     await _residency(state, {"pets-db"})  # from the old copy, while it is coming
     await wiring.run()  # the refresh lands
     landed = (await _record(plane, pets)).completed_at
-    await view.reread(state, everything=False)
+    await view.reread(state, everything=True)  # the pass that sees to those already asked for
     assert view.known(current_org.get(None), _key(pets))[1].completed_at == landed
     rule = replica_rule(source, pets, None)
     assert view.judge(
@@ -874,6 +874,7 @@ async def test_the_reader_warns_by_the_record_it_read_last(monkeypatch):
     """N1. The background reader's publish carries the permission of the record it read, not that
     of the entry it listed: the warning comes with a failure, stays while the retry runs and goes
     when a build completes."""
+    monkeypatch.setattr(replica_state_view, "RECENT_S", time.time())  # a read at NOW is recent
     state = _reader_state(monkeypatch)
     key = ("src", "public", "t")
     view = _tolerant(key, org=None)
@@ -926,6 +927,11 @@ def test_the_retry_of_a_failed_build_is_asked_for_once_its_wait_is_over(monkeypa
     assert asks(_landed(key, age=600.0), NOW)
 
 
+#: A connection to a control plane that is not PostgreSQL, whose records a test's ``read_many``
+#: gives: the reader compares no rows there and reads each record (``replica_state.changed``).
+NO_ROWS = SimpleNamespace(capabilities=SimpleNamespace(dialect="sqlite"))
+
+
 class _ReaderPlane:
     def __init__(self):
         self.waits: list = []
@@ -935,7 +941,7 @@ class _ReaderPlane:
         from provisa.core import database
 
         self.waits.append(database._checkout_wait())
-        yield object()
+        yield NO_ROWS
 
     def acquire(self):
         return self._conn()

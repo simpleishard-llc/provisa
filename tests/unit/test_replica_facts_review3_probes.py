@@ -118,7 +118,7 @@ async def test_probe3_the_retry_is_asked_for_when_its_wait_is_over(
     assert first.past_freshness and view.facts(current_org.get(None)).old(_key(pets)) is True
     for _ in range(8):  # 0.8 s: past the 0.5 s retry wait
         await asyncio.sleep(0.1)
-        await view.reread(state, everything=False)
+        await view.reread(state, everything=True)  # the pass that sees to failed refreshes
         assert (await _residency(state, {"pets-db"})).past_freshness == first.past_freshness
     _known, record = view.known(current_org.get(None), _key(pets))
     assert record.build_state == replica_state.REQUESTED and wiring.kicks == 1

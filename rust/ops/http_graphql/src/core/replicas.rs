@@ -144,6 +144,7 @@ mod tests {
             built_store: Some("here".into()),
             fits: true,
             failed,
+            pending: false,
         };
         table.0.publish(key.clone(), Entry { facts, read_at: 0.0, record: () }, old, None, None);
     }
