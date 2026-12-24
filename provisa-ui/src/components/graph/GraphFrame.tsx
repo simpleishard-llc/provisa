@@ -14,7 +14,7 @@
    ref reads/writes during render are intentional throughout this module. */
 
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
-import { ActionIcon, Menu, useComputedColorScheme } from "@mantine/core";
+import { ActionIcon, Input, Menu, useComputedColorScheme } from "@mantine/core";
 import { Select } from "../Select";
 import { useTranslation } from "react-i18next";
 import type { Relationship } from "../../types/admin";
@@ -72,6 +72,7 @@ import {
   ExpandQueryIcon,
   PushPinIcon,
 } from "./GraphIcons";
+import { useRequiredFields } from "../form/useRequiredFields";
 import { StopButton } from "../StopButton";
 import { Tip } from "../Tip";
 import { ResultRedirectNotice } from "../ResultRedirectNotice";
@@ -241,6 +242,18 @@ export function GraphFrame({
   // document.hasFocus() is false and view.focus() has no effect) don't immediately
   // re-collapse the editor before the test can observe it.
   const justOpenedRef = useRef(false);
+  const openQueryEditor = () => {
+    justOpenedRef.current = true;
+    setQueryFocused(true);
+    pendingFocusRef.current = true;
+  };
+  // REQ-1968: an emptied query never disables the star; its press marks the query and refuses.
+  const required = useRequiredFields({ query: editQuery });
+  const starQuery = (star: (query: string) => void, isModal: boolean) => {
+    if (required.validate()) star(editQuery.trim());
+    else if (isModal || queryFocused) editorViewRef.current?.focus();
+    else openQueryEditor();
+  };
   /* eslint-disable react-hooks/set-state-in-effect -- sync the editable query buffer to the frame.query prop when the frame is re-run or replaced externally */
   useEffect(() => {
     setEditQuery(frame.query);
@@ -424,64 +437,59 @@ export function GraphFrame({
   const renderHeader = (isModal: boolean) => (
     <div className="gf-header">
       <div className="gf-query-editor-wrap">
-        {!queryFocused && !isModal && (
-          <Tip text={editQuery}>
-            <div
-              className="gf-header-query-collapsed"
-              onClick={() => {
-                justOpenedRef.current = true;
-                setQueryFocused(true);
-                pendingFocusRef.current = true;
-              }}
-            >
-              {editQuery.replace(/\s*\n\s*/g, " ")}
-            </div>
-          </Tip>
-        )}
-        {(queryFocused || isModal) && (
-          <CodeMirror
-            className="gf-header-query-input"
-            value={editQuery}
-            theme={cmTheme}
-            minHeight="2.8em"
-            extensions={[
-              ...(language === "sparql"
-                ? [sparqlLanguage]
-                : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
-              EditorView.lineWrapping,
-              Prec.highest(
-                keymap.of([
-                  {
-                    key: "Enter",
-                    run: () => {
-                      handleRerun(frame.id, editQuery.trim());
-                      return true;
+        <Input.Wrapper {...required.field("query")}>
+          {!queryFocused && !isModal && (
+            <Tip text={editQuery}>
+              <div className="gf-header-query-collapsed" onClick={openQueryEditor}>
+                {editQuery.replace(/\s*\n\s*/g, " ")}
+              </div>
+            </Tip>
+          )}
+          {(queryFocused || isModal) && (
+            <CodeMirror
+              className="gf-header-query-input"
+              value={editQuery}
+              theme={cmTheme}
+              minHeight="2.8em"
+              extensions={[
+                ...(language === "sparql"
+                  ? [sparqlLanguage]
+                  : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
+                EditorView.lineWrapping,
+                Prec.highest(
+                  keymap.of([
+                    {
+                      key: "Enter",
+                      run: () => {
+                        handleRerun(frame.id, editQuery.trim());
+                        return true;
+                      },
                     },
-                  },
-                ]),
-              ),
-            ]}
-            onChange={(val) => setEditQuery(val)}
-            onCreateEditor={(view) => {
-              editorViewRef.current = view;
-              if (pendingFocusRef.current) {
-                pendingFocusRef.current = false;
-                view.focus();
-              }
-            }}
-            onUpdate={(vu) => {
-              if (vu.docChanged) vu.view.requestMeasure();
-              if (vu.focusChanged) {
-                if (vu.view.hasFocus) {
-                  justOpenedRef.current = false;
-                } else if (!justOpenedRef.current) {
-                  setQueryFocused(false);
+                  ]),
+                ),
+              ]}
+              onChange={(val) => setEditQuery(val)}
+              onCreateEditor={(view) => {
+                editorViewRef.current = view;
+                if (pendingFocusRef.current) {
+                  pendingFocusRef.current = false;
+                  view.focus();
                 }
-              }
-            }}
-            basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
-          />
-        )}
+              }}
+              onUpdate={(vu) => {
+                if (vu.docChanged) vu.view.requestMeasure();
+                if (vu.focusChanged) {
+                  if (vu.view.hasFocus) {
+                    justOpenedRef.current = false;
+                  } else if (!justOpenedRef.current) {
+                    setQueryFocused(false);
+                  }
+                }
+              }}
+              basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
+            />
+          )}
+        </Input.Wrapper>
         <FrameQueryActions
           query={editQuery}
           onDelete={isModal ? undefined : () => onClose(frame.id)}
@@ -610,8 +618,8 @@ export function GraphFrame({
                     : t("graphFrame.addToFavorites")
                 }
                 aria-current={isFavorited?.(editQuery.trim()) ? "true" : undefined}
-                disabled={!favoriteReady || editQuery.trim() === ""}
-                onClick={() => onAddFavorite(editQuery.trim())}
+                disabled={!favoriteReady}
+                onClick={() => starQuery(onAddFavorite, isModal)}
                 data-testid="graph-frame-favorite-btn"
               >
                 <span aria-hidden="true">★</span>
