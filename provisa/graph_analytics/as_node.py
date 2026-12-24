@@ -29,22 +29,25 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import AS_NODE
+from provisa.gql.translator_types import AS_NODE, AS_NODES
 from provisa.graph_analytics import nodes
 
 
 def _calls(tree: exp.Expr) -> list[exp.Anonymous]:
-    return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() == AS_NODE.lower()]
+    named = (AS_NODE.lower(), AS_NODES.lower())
+    return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() in named]
+
+
+def _is_list(call: exp.Anonymous) -> bool:
+    return call.name.lower() == AS_NODES.lower()
 
 
 def used(tree: exp.Expr) -> bool:
     return bool(_calls(tree))
 
 
-def _refused(why: str) -> ApiError:
-    return ApiError(
-        400, "cypher.function_call_refused", f"{AS_NODE}: {why}", name=AS_NODE, reason=why
-    )
+def _refused(why: str, name: str = AS_NODE) -> ApiError:
+    return ApiError(400, "cypher.function_call_refused", f"{name}: {why}", name=name, reason=why)
 
 
 def _sources(select: exp.Select) -> Iterator[exp.Expr]:
@@ -182,10 +185,9 @@ def _beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr |
     return None
 
 
-def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
-    """The node as a lookup of ``found`` by the id ``call`` is given: none of it with nothing
-    found, yet the argument stays in the statement, whose parameters are bound by number."""
-    lookup = exp.Values(
+def _found(found: dict[int, dict[str, Any]]) -> exp.Values:
+    """``found`` as the relation ``_nodes`` of each id and its node; no node with none found."""
+    return exp.Values(
         expressions=[
             exp.Tuple(
                 expressions=[
@@ -203,9 +205,53 @@ def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Exp
             columns=[exp.to_identifier("id", quoted=True), exp.to_identifier("node", quoted=True)],
         ),
     )
+
+
+def _listed(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
+    """The nodes the list of ids ``call`` is given are, in its order; an id that is no node is
+    left out."""
+    ids = exp.Unnest(
+        expressions=[
+            exp.Cast(
+                this=call.expressions[0].copy(),
+                to=exp.DataType.build("BIGINT[]", dialect="postgres"),
+            )
+        ],
+        alias=exp.TableAlias(
+            this=exp.to_identifier("_ids"), columns=[exp.to_identifier("id", quoted=True)]
+        ),
+        offset=exp.to_identifier("at", quoted=True),
+    )
+    node = exp.column("node", table="_nodes", quoted=True)
+    ordered = exp.Order(expressions=[exp.Ordered(this=exp.column("at", table="_ids", quoted=True))])
+    none = exp.Cast(
+        this=exp.Array(expressions=[]), to=exp.DataType.build("JSON[]", dialect="postgres")
+    )
+    read = (
+        exp.select(
+            exp.Coalesce(
+                this=exp.ArrayAgg(this=exp.Order(this=node, expressions=ordered.expressions)),
+                expressions=[none],
+            )
+        )
+        .from_(ids)
+        .join(
+            _found(found),
+            on=exp.EQ(
+                this=exp.column("id", table="_nodes", quoted=True),
+                expression=exp.column("id", table="_ids", quoted=True),
+            ),
+        )
+    )
+    return exp.Subquery(this=read)
+
+
+def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
+    """The node as a lookup of ``found`` by the id ``call`` is given: none of it with nothing
+    found, yet the argument stays in the statement, whose parameters are bound by number."""
     return exp.Subquery(
         this=exp.select(exp.column("node", table="_nodes", quoted=True))
-        .from_(lookup)
+        .from_(_found(found))
         .where(
             exp.EQ(
                 this=exp.column("id", table="_nodes", quoted=True),
@@ -216,19 +262,26 @@ def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Exp
 
 
 async def put(tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any]) -> exp.Expr:
-    """``tree`` with each ``gds.util.asNode`` replaced by the node its id is."""
+    """``tree`` with each ``gds.util.asNode`` replaced by the node its id is, and each
+    ``gds.util.asNodes`` by the nodes its ids are."""
     calls = _calls(tree)
     ids: set[int] = set()
     for call in calls:
         if len(call.expressions) != 1:
-            raise _refused("it takes one node id")
+            raise _refused(
+                "it takes one list of node ids" if _is_list(call) else "it takes one node id",
+                call.name,
+            )
         for value in _values_of(call.expressions[0], given):
             if isinstance(value, bool) or not isinstance(value, (int, type(None))):
-                raise _refused(f"a node id is an integer, not {value!r}")
+                raise _refused(f"a node id is an integer, not {value!r}", call.name)
             if value is not None:
                 ids.add(value)
     found = await nodes.nodes_of(state, role_id, ids)
     for call in calls:
+        if _is_list(call):
+            call.replace(_listed(call, found))
+            continue
         beside = _beside(call, found)
         call.replace(_looked_up(call, found) if beside is None else beside)
     return tree

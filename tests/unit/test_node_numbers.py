@@ -47,6 +47,7 @@ async def ask(state, cypher, reads):  # noqa: F811
         pk_columns=["pet", "day"],
         key_columns=("pet", "day"),
         properties={c: c for c in ("pet", "day", "name")},
+        physical_properties={c: c for c in ("pet", "day", "name")},
         property_types=(("pet", "integer"), ("day", "integer")),
     )
     graph = cypher.graphs["analyst"]
@@ -88,9 +89,9 @@ class TestReturned:
 
     async def test_in_a_list_a_map_and_a_comprehension(self, ask, state, cypher):  # noqa: F811
         (row,) = await ask(
-            "MATCH p = (a:Pet {name: 'rex'})-[:TREATED_BY]->(v:Vet) "
+            "MATCH (a:Pet {name: 'rex'})-[:TREATED_BY]->(v:Vet) "
             "RETURN collect(id(a)) AS c, {id: id(a), name: a.name} AS m, [id(a), id(v)] AS l, "
-            "[x IN nodes(p) | id(x)] AS w, elementId(a) AS e"
+            "[x IN collect(v) | id(x)] AS w, elementId(a) AS e"
         )
         ids = await _ids(state)
         rex, ada = ids["Pet|1"], ids["Vet|10"]
@@ -98,7 +99,7 @@ class TestReturned:
             "c": [rex],
             "m": {"id": rex, "name": "rex"},
             "l": [rex, ada],
-            "w": [rex, ada],
+            "w": [ada],
             "e": str(rex),
         }
         assert cypher.internal == []
@@ -154,7 +155,7 @@ class TestCompared:
         assert 'WHERE n."id" = 3 AND' in cypher.sql[-1]
         await ask("MATCH (n) WHERE id(n) = $p RETURN id(n)", p=wanted)
         assert 'AS _pet WHERE "id" = 3' in cypher.sql[-1]
-        assert cypher.sql[-1].count("WHERE FALSE") == 4
+        assert cypher.sql[-1].count("WHERE FALSE") == 4, cypher.sql[-1]
 
     async def test_a_key_is_no_id(self, ask):
         assert await ask("MATCH (n:Pet) WHERE id(n) = 1 RETURN n") == []
@@ -229,8 +230,8 @@ class TestAnywhereElse:
     async def test_ordered_by_it(self, ask, state):  # noqa: F811
         for name in ("Pet|4", "Vet|11", "Pet|2"):
             await _id(state, name)
-        rows = await ask("MATCH (n:Pet) RETURN n.name AS n, id(n) AS i ORDER BY id(n)")
-        assert [r["n"] for r in rows][:2] == ["kit", "fido"]
+        rows = await ask("MATCH (n:Pet) RETURN n.name AS name, id(n) AS i ORDER BY id(n)")
+        assert [r["name"] for r in rows][:2] == ["kit", "fido"]
         assert [r["i"] for r in rows] == sorted(r["i"] for r in rows)
         rows = await ask("MATCH (n:Pet) RETURN id(n) AS i ORDER BY i DESC LIMIT 2")
         ids = [i for k, i in (await _ids(state)).items() if k.startswith("Pet|")]
@@ -241,6 +242,17 @@ class TestAnywhereElse:
         assert len(rows) == 2
         rows = await ask("MATCH (n:Pet) RETURN n, count(*) AS c ORDER BY id(n)")
         assert [r["n"]["id"] for r in rows] == sorted(ids)
+
+    async def test_grouped_by_what_is_made_of_it(self, ask, state):  # noqa: F811
+        rows = await ask(
+            "MATCH (p:Pet)-[:TREATED_BY]->(v:Vet) "
+            "RETURN id(v) AS i, id(v) + 1 AS y, count(*) AS c, max(id(p)) AS m ORDER BY id(v)"
+        )
+        ids = await _ids(state)
+        vets = sorted([ids["Vet|10"], ids["Vet|11"]])
+        assert [(r["i"], r["y"], r["c"]) for r in rows] == [(v, v + 1, 2) for v in vets]
+        most = {ids["Vet|10"]: max(ids["Pet|1"], ids["Pet|2"])}
+        assert {r["i"]: r["m"] for r in rows if r["i"] in most} == most
 
     async def test_less_than_another(self, ask):
         rows = await ask("MATCH (a:Pet), (b) WHERE id(a) < id(b) RETURN id(a) AS a, id(b) AS b")

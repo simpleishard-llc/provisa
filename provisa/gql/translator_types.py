@@ -73,6 +73,8 @@ CALL_MARKER = "__provisa_command_call"
 #: REQ-2448: the function answering the node an integer id is. The Cypher surface puts the nodes,
 #: read as the role, in its place before the statement is governed.
 AS_NODE = "gds.util.asNode"
+#: Its list form: the nodes a list of ids is, those that are nodes, in the list's order.
+AS_NODES = "gds.util.asNodes"
 
 #: ``id(n)`` in a translated statement (REQ-394): the number of the node whose graph identity
 #: (``Label|key``) is its argument. The numbers are the control plane's (``node_ids``), so it is

@@ -163,6 +163,17 @@ def _parts(query: exp.Expr) -> list[exp.Select]:
 _HOLDERS = (exp.ArrayAgg, exp.Filter, exp.Distinct, exp.Paren, exp.Is, exp.Not, exp.Where)
 _HOLDER_CALLS = frozenset({"map", "to_json"})
 _LIST_CALLS = frozenset({"collect", "array_agg"})
+#: The aggregates Cypher's are written as by name (gql.expr_context); any other is an AggFunc.
+_AGGREGATE_CALLS = _LIST_CALLS | {
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "stddev_samp",
+    "stddev_pop",
+    "group_concat",
+}
 _ITEM_CALLS = frozenset({"transform", "list_transform"})
 
 
@@ -353,13 +364,13 @@ class _Key:
 def _key_of(identity: exp.Expr) -> _Key | None:
     """What ``select_builder.node_identity`` built ``identity`` from; None for one held as a
     value (a union's, a session's, a JSON node's)."""
-    parts: list[exp.Expr] = []
-    node = identity
-    while isinstance(node, exp.DPipe):
-        parts.append(node.expression)
-        node = node.this
-    parts.append(node)
-    parts.reverse()
+
+    def joined(node: exp.Expr) -> list[exp.Expr]:
+        if isinstance(node, exp.DPipe):
+            return [*joined(node.this), *joined(node.expression)]
+        return [node]
+
+    parts = joined(identity)
     if len(parts) < 3 or not (isinstance(parts[0], exp.Literal) and parts[0].is_string):
         return None
     columns: list[exp.Expr] = []
@@ -658,17 +669,19 @@ class _Putting:
         ]
         assert alike, "the number asked for is one of its SELECT's"
         grouped = _grouping(select)
-        joined = False
-        for n in alike:
-            if self._in_from(n, select):
-                looked_up = exp.select(column.copy()).from_(relation.copy()).where(on.copy())
-                n.replace(exp.Subquery(this=looked_up))
-                continue
-            joined = True
+        looked_up = [n for n in alike if self._in_from(n, select)]
+        within = [n for n in alike if not any(n is x for x in looked_up)]
+        joined = bool(within)
+        # One node's number is one value in every row of a group.
+        of_group = [
+            n for n in within if grouped is not None and not _under_group(n, select, grouped)
+        ]
+        for n in looked_up:
+            one = exp.select(column.copy()).from_(relation.copy()).where(on.copy())
+            n.replace(exp.Subquery(this=one))
+        for n in within:
             put: exp.Expr = column.copy()
-            if grouped is not None and not _under_group(n, select, grouped):
-                put = exp.Max(this=put)  # one node's in every row of the group
-            n.replace(put)
+            n.replace(exp.Max(this=put) if any(n is x for x in of_group) else put)
         if joined:
             _qualify_stars(select)
             select.append("joins", exp.Join(this=relation, side="LEFT", on=on))
@@ -901,14 +914,22 @@ def _qualify_stars(select: exp.Select) -> None:
     select.set("expressions", items)
 
 
+def _aggregates(node: exp.Expr) -> bool:
+    return isinstance(node, (exp.AggFunc, exp.WithinGroup)) or _called(node) in _AGGREGATE_CALLS
+
+
 def _grouping(select: exp.Select) -> list[exp.Expr] | None:
     """What ``select`` groups its rows by; None where it answers each of them."""
     group = select.args.get("group")
     if group is not None:
         return list(group.expressions)
     for item in select.expressions:
-        for call in item.find_all(exp.AggFunc):
-            if call.find_ancestor(exp.Select) is select and not isinstance(call.parent, exp.Window):
+        for call in item.find_all(exp.AggFunc, exp.Anonymous):
+            if (
+                _aggregates(call)
+                and call.find_ancestor(exp.Select) is select
+                and not isinstance(call.parent, exp.Window)
+            ):
                 return []
     return None
 
@@ -918,7 +939,7 @@ def _under_group(number: exp.Expr, select: exp.Select, grouped: list[exp.Expr]) 
     what the rows are grouped by."""
     node: exp.Expr | None = number
     while node is not None and node is not select:
-        if isinstance(node, (exp.AggFunc, exp.Where, exp.Group)):
+        if _aggregates(node) or isinstance(node, (exp.Where, exp.Group)):
             return True
         if any(node == g for g in grouped):
             return True
@@ -1003,9 +1024,7 @@ async def put(
         if not await putting.compare(number):
             asked.add(id(number))
     for branch in _parts(tree):
-        for at, name in enumerate([e.alias_or_name for e in _parts(tree)[0].expressions]):
-            if name in held:
-                _return_marked(branch, branch.expressions[at])
+        _return_marked(branch, [name in held for name in _parts(tree)[0].named_selects])
     while (number := _next(tree, ())) is not None:
         await putting.place(number)
     order = list(ordered_params)
@@ -1018,11 +1037,23 @@ def _next(tree: exp.Expr, asked: Collection[int]) -> exp.Anonymous | None:
     return next((n for n in _in_reading_order(tree) if id(n) not in asked), None)
 
 
-def _return_marked(select: exp.Select, returned: exp.Expr) -> None:
-    """The returned item with its ids marked, and what the rows are grouped by that is it."""
-    item = returned.unalias()
-    marked = _mark(item.copy())
+def _return_marked(select: exp.Select, held: list[bool]) -> None:
+    """The returned items that are ``held`` with their ids marked, and what the rows are grouped
+    by for them."""
+    items = [e.unalias() for e in select.expressions]
+    marked = [i for i, only in zip(items, held, strict=True) if only and used(i)]
+    others = [i for i, only in zip(items, held, strict=True) if not only]
     group = select.args.get("group")
     if group is not None:
-        group.set("expressions", [marked.copy() if g == item else g for g in group.expressions])
-    item.replace(marked)
+        by: list[exp.Expr] = []
+        for g in group.expressions:
+            asked = used(g)
+            if asked and any(g in i.find_all(type(g)) for i in marked):
+                by.append(_mark(g.copy()))
+                asked = any(g in i.find_all(type(g)) for i in others)
+                if not asked:
+                    continue
+            by.append(g)
+        group.set("expressions", by)
+    for item in marked:
+        item.replace(_mark(item.copy()))

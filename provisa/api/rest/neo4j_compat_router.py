@@ -106,6 +106,7 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     from provisa.gql.mistakes import UnservedHopRefused
     from provisa.api.rest.cypher_plan import record_unserved_hop
     from provisa.cypher.params import collect_param_names, bind_params, CypherParamError
+    from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.compiler.directives import (
@@ -215,9 +216,9 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
         return _error_response(f"Assembly failed: {exc}", "DatabaseError")
 
     columns = list(rows[0].keys()) if rows else []
-    serializable_rows = await node_numbers.numbered(
-        [to_serializable(r) for r in assembled], put.columns, state
-    )
+    # REQ-394: a node by the number id(n) answers, as over Bolt; this endpoint has no session.
+    identified = await seam.identified([to_serializable(r) for r in assembled], state, None, None)
+    serializable_rows = await node_numbers.numbered(identified, put.columns, state)
 
     # REQ-1961 (amended 2026-11-24): the app's JSON response, which writes a decimal a node or
     # relationship property holds as its exact digits (REQ-2171); the standard library's
@@ -261,7 +262,7 @@ def _to_query_v2_value(value: Any) -> Any:
         start = value["startNode"]
         end = value["endNode"]
         return {
-            "elementId": str(value.get("id", "")),
+            "elementId": str(value["identity"]),
             "type": value["type"],
             "startNodeElementId": str(start.get("id", "") if isinstance(start, dict) else start),
             "endNodeElementId": str(end.get("id", "") if isinstance(end, dict) else end),

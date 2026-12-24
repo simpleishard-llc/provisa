@@ -756,12 +756,13 @@ async def _session_write(
 
     from provisa.cypher.counters import counting
 
+    model_map = _build_label_map(surface.context, role_id, state, body.query)
     try:
         with counting() as counted:
             made = await seam.write(
                 body.query,
                 body.params,
-                _build_label_map(surface.context, role_id, state, body.query),
+                model_map,
                 temp,
                 state,
                 run_read,
@@ -781,7 +782,7 @@ async def _session_write(
         held.wrote = True
     # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
     # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
-    columns, rows = seam.rows_of(made, temp)
+    columns, rows = await seam.rows_of(made, state, temp, model_map)
     return JSONResponse(
         content={
             "type": "cypher",
@@ -1273,13 +1274,12 @@ async def _answered_rows(
 ) -> tuple[list[str], list] | Response:
     """A read's columns and rows as it answers them: assembled, serialized and with its nodes and
     relationships registered under their stable ids."""
-    from provisa.ephemeral import read as ephemeral_read
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
     from provisa.executor.money_typing import money_rows, number_attributes, number_properties
 
-    graph_vars, involved = planned.graph_vars, planned.involved
+    graph_vars = planned.graph_vars
     label_map, temp = planned.label_map, planned.temp
     # REQ-2171: a money column is its number, typed by the statement's result shape.
     rows = take_overrun(await money_rows(_executed, planned.plan.result_shape))
@@ -1298,23 +1298,8 @@ async def _answered_rows(
         return _ser_result
     columns, serializable_rows = _ser_result
 
-    # Register nodes and relationships, replacing composite string IDs with stable integers
-    from provisa.gql.assembler import register_node_ids, register_rel_ids
-
     if not internal:
-        # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids: a label or type the session overlays keeps its graph identities. Every other
-        # label is read as without the session, its nodes registered as then (REQ-394).
-        kept_labels, kept_types = (
-            ephemeral_read.overlaid(label_map) if involved else (frozenset(), frozenset())
-        )
-        await register_node_ids(serializable_rows, state.model_db, kept_labels=kept_labels)
-        await register_rel_ids(
-            serializable_rows, state.model_db, kept_types=kept_types, kept_labels=kept_labels
-        )
-        if involved and temp is not None:
-            # The session's own nodes as the session holds them: every label, no built-in _id.
-            serializable_rows = seam.answered(serializable_rows, temp)
+        serializable_rows = await seam.identified(serializable_rows, state, temp, label_map)
     serializable_rows = await node_numbers.numbered(serializable_rows, planned.node_ids, state)
     return columns, serializable_rows
 

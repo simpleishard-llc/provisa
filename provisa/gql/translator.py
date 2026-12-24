@@ -112,6 +112,7 @@ from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     AS_NODE,
+    AS_NODES,
     CALL_MARKER,
     CUT_COLUMN,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
@@ -321,7 +322,25 @@ _GRAPH_OF = frozenset(
 
 
 def _named_nodes(ast: CypherAST) -> CypherAST:  # REQ-2448, REQ-394
-    """``ast`` with each ``gds.util.asNode(id(n))`` read as ``n``, the node it is."""
+    """``ast`` with each ``gds.util.asNode(id(n))`` read as ``n``, the node it is, and each
+    ``gds.util.asNodes(collect(x))`` as ``collect(gds.util.asNode(x))``: collect leaves out the
+    ids that are no node, as asNodes does."""
+
+    def of_collected(value: Any) -> FunctionCall | None:
+        if not (
+            isinstance(value, FunctionCall)
+            and value.name.lower() == AS_NODES.lower()
+            and len(value.args) == 1
+        ):
+            return None
+        (ids,) = value.args
+        if not (
+            isinstance(ids, FunctionCall) and ids.name.lower() == "collect" and len(ids.args) == 1
+        ):
+            return None
+        return dataclasses.replace(
+            ids, args=[dataclasses.replace(value, name=AS_NODE, args=ids.args)]
+        )
 
     def is_named(value: Any) -> bool:
         if not (
@@ -342,6 +361,10 @@ def _named_nodes(ast: CypherAST) -> CypherAST:  # REQ-2448, REQ-394
 
     def named(value: Any) -> Any:
         nonlocal found
+        collected = of_collected(value)
+        if collected is not None:
+            found = True
+            return named(collected)
         if is_named(value):
             found = True
             return value.args[0].args[0]
@@ -1918,6 +1941,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return self._element_list_kind(expr.obj)
         if isinstance(expr, FunctionCall) and len(expr.args) == 1:
             arg, fn = expr.args[0], expr.name.lower()
+            if fn == AS_NODES.lower() or (fn == "collect" and self._is_as_node(arg)):
+                return "node"
             if fn in ("relationships", "nodes"):
                 walked = isinstance(arg, Variable) and (
                     arg.name in self._walk_trails
@@ -2043,6 +2068,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return list(dict.fromkeys(t for part in parts for t in part))
         if isinstance(expr, ListComprehension):
             return self._element_list_types(expr.source)
+        if isinstance(expr, FunctionCall) and len(expr.args) == 1:
+            if expr.name.lower() == AS_NODES.lower() or self._is_as_node(expr.args[0]):
+                return list(self._lm.nodes)
         if not (
             isinstance(expr, FunctionCall) and expr.args and isinstance(expr.args[0], Variable)
         ):

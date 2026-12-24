@@ -460,12 +460,13 @@ def _assemble_with_paths(
 
 
 def _walk_for_nodes(
-    v: Any, out: dict[str, tuple[str, dict]], kept_labels: frozenset[str] = frozenset()
+    v: Any, out: dict[str, tuple[str, dict]], overlaid_labels: frozenset[str] = frozenset()
 ) -> None:
     """Recursively collect node dicts from serialized graph output.
 
     A node dict has 'id' (composite string label|pk), 'label', 'properties',
-    and no 'startNode' key. One of a label in ``kept_labels`` is not collected.
+    and no 'startNode' key. One of a label in ``overlaid_labels`` is collected by its identity
+    alone: the label and properties it was read with are a graph session's.
     """
     if isinstance(v, dict):
         if (
@@ -475,19 +476,21 @@ def _walk_for_nodes(
             and "startNode" not in v
             and isinstance(v["id"], str)
             and "|" in v["id"]
-            and v["label"] not in kept_labels
         ):
-            out[v["id"]] = (v["label"], v.get("properties") or {})
+            if v["label"] not in overlaid_labels:
+                out[v["id"]] = (v["label"], v.get("properties") or {})
+            else:
+                out.setdefault(v["id"], (v["id"].partition("|")[0], {}))
         if "startNode" in v:
-            _walk_for_nodes(v["startNode"], out, kept_labels)
+            _walk_for_nodes(v["startNode"], out, overlaid_labels)
         if "endNode" in v:
-            _walk_for_nodes(v["endNode"], out, kept_labels)
+            _walk_for_nodes(v["endNode"], out, overlaid_labels)
         for val in v.values():
             if isinstance(val, (dict, list)):
-                _walk_for_nodes(val, out, kept_labels)
+                _walk_for_nodes(val, out, overlaid_labels)
     elif isinstance(v, list):
         for item in v:
-            _walk_for_nodes(item, out, kept_labels)
+            _walk_for_nodes(item, out, overlaid_labels)
 
 
 def _apply_id_map(v: Any, id_map: dict[str, int]) -> Any:
@@ -520,32 +523,27 @@ def _apply_id_map(v: Any, id_map: dict[str, int]) -> Any:
 def _walk_for_edges(
     v: Any,
     out: dict[str, tuple[str, dict]],
-    kept_types: frozenset[str] = frozenset(),
-    kept_labels: frozenset[str] = frozenset(),
+    overlaid_types: frozenset[str] = frozenset(),
 ) -> None:
     """Recursively collect edge dicts from serialized graph output.
 
     An edge dict has 'identity' (composite string "Type:startPk-endPk"), 'type',
-    and 'startNode'. One of a type in ``kept_types``, or ending on a node of a label in
-    ``kept_labels``, is not collected.
+    and 'startNode'. One of a type in ``overlaid_types`` is collected by its identity alone: its
+    properties may be a graph session's.
     """
     if isinstance(v, dict):
-        if (
-            "identity" in v
-            and "type" in v
-            and "startNode" in v
-            and isinstance(v["identity"], str)
-            and str(v.get("type", "")) not in kept_types
-            and _end_label(v, "startNode") not in kept_labels
-            and _end_label(v, "endNode") not in kept_labels
-        ):
-            out[v["identity"]] = (str(v.get("type", "")), v.get("properties") or {})
+        if "identity" in v and "type" in v and "startNode" in v and isinstance(v["identity"], str):
+            kind = str(v.get("type", ""))
+            if kind not in overlaid_types:
+                out[v["identity"]] = (kind, v.get("properties") or {})
+            else:
+                out.setdefault(v["identity"], (kind, {}))
         for val in v.values():
             if isinstance(val, (dict, list)):
-                _walk_for_edges(val, out, kept_types, kept_labels)
+                _walk_for_edges(val, out, overlaid_types)
     elif isinstance(v, list):
         for item in v:
-            _walk_for_edges(item, out, kept_types, kept_labels)
+            _walk_for_edges(item, out, overlaid_types)
 
 
 def _apply_rel_id_map(v: Any, rel_map: dict[str, int]) -> Any:
@@ -635,24 +633,19 @@ async def _register_ids(
     return {cid: row[0] for cid, row in held.items()}
 
 
-def _end_label(edge: dict, end: str) -> Any:
-    node = edge.get(end)
-    return node.get("label") if isinstance(node, dict) else None
-
-
 async def register_rel_ids(
     serializable_rows: list[dict],
     model_db: Any,
     *,
-    kept_types: frozenset[str] = frozenset(),
-    kept_labels: frozenset[str] = frozenset(),
+    overlaid_types: frozenset[str] = frozenset(),
 ) -> None:
     """Register all graph relationships in rel_ids; replace composite edge identities with ints.
 
     Mutates serializable_rows in place.  No-op if model_db is None or no edges found.
-    Mirrors register_node_ids so relationships get durable IDs the same way nodes do. A
-    relationship of a type in ``kept_types``, or ending on a node of a label in ``kept_labels``,
-    keeps its identity: a graph session's own (REQ-2176), never registered.
+    Mirrors register_node_ids so relationships get durable IDs the same way nodes do. A graph
+    session's own relationship (REQ-2176) has its number already (``seam.identified``); one of a
+    type in ``overlaid_types``, which the session holds relationships of too, is registered by
+    its identity alone.
     """
     if model_db is None:
         return
@@ -660,7 +653,7 @@ async def register_rel_ids(
     edges: dict[str, tuple[str, dict]] = {}
     for row in serializable_rows:
         for v in row.values():
-            _walk_for_edges(v, edges, kept_types, kept_labels)
+            _walk_for_edges(v, edges, overlaid_types)
 
     if not edges:
         return
@@ -671,13 +664,14 @@ async def register_rel_ids(
 
 
 async def register_node_ids(  # REQ-394
-    serializable_rows: list[dict], model_db: Any, *, kept_labels: frozenset[str] = frozenset()
+    serializable_rows: list[dict], model_db: Any, *, overlaid_labels: frozenset[str] = frozenset()
 ) -> None:
     """Register all graph nodes in node_ids; replace composite string IDs with integers.
 
-    Mutates serializable_rows in place.  No-op if model_db is None or no nodes found. A node of
-    a label in ``kept_labels`` keeps its identity: a label a graph session overlays reads the
-    session's own nodes (REQ-2176), never registered.
+    Mutates serializable_rows in place.  No-op if model_db is None or no nodes found. A graph
+    session's own node (REQ-2176) has its number already (``seam.identified``); a model node of a
+    label in ``overlaid_labels``, which the session tags or gives properties, is registered by its
+    identity alone, never with what the session holds of it.
     """
     if model_db is None:
         return
@@ -685,7 +679,7 @@ async def register_node_ids(  # REQ-394
     nodes: dict[str, tuple[str, dict]] = {}
     for row in serializable_rows:
         for v in row.values():
-            _walk_for_nodes(v, nodes, kept_labels)
+            _walk_for_nodes(v, nodes, overlaid_labels)
 
     if not nodes:
         return

@@ -2139,8 +2139,6 @@ async def _execute_cypher(
     from provisa.gql.assembler import (
         answered_columns,
         assemble_rows,
-        register_node_ids,
-        register_rel_ids,
         take_overrun,
         to_serializable,
     )
@@ -2269,10 +2267,11 @@ async def _execute_cypher(
         async def run_write(statement: str, values: dict) -> None:
             await _execute_write_cypher(statement, values, role_id, ctx, include_ops, app_state)
 
+        written_over = _bolt_label_map(ctx, role_id, include_ops, app_state, cypher)
         made = await seam.write(
             cypher,
             parameters,
-            _bolt_label_map(ctx, role_id, include_ops, app_state, cypher),
+            written_over,
             temp,
             app_state,
             run_read,
@@ -2290,7 +2289,7 @@ async def _execute_cypher(
                 )
                 held.wrote = True
             # A write followed by reads answers with the rest's rows (REQ-2176).
-            return (*seam.rows_of(made, temp), None)
+            return (*await seam.rows_of(made, app_state, temp, written_over), None)
     involved = ephemeral_read.involved(temp)
 
     sent = cypher
@@ -2417,23 +2416,11 @@ async def _execute_cypher(
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 
     if not internal:
-        # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids: a label or type the session overlays keeps its graph identities. Every other
-        # label is read as without the session, its nodes registered as then (REQ-394), as over
-        # HTTP.
-        kept_labels: frozenset[str] = frozenset()
-        kept_types: frozenset[str] = frozenset()
+        over = None
         if involved:
             model_map = _bolt_label_map(ctx, role_id, include_ops, app_state, sent)
-            kept_labels, kept_types = ephemeral_read.overlaid(seam.label_map(model_map, temp))
-        _model_db = getattr(app_state, "model_db", None)  # REQ-1922: graph ids are org-wide
-        await register_node_ids(serializable, _model_db, kept_labels=kept_labels)
-        await register_rel_ids(
-            serializable, _model_db, kept_types=kept_types, kept_labels=kept_labels
-        )
-        if involved and temp is not None:
-            # The session's own nodes as the session holds them: every label, no built-in _id.
-            serializable = seam.answered(serializable, temp)
+            over = seam.label_map(model_map, temp)
+        serializable = await seam.identified(serializable, app_state, temp, over)
     serializable = await node_numbers.numbered(serializable, translation.node_ids, app_state)
 
     # A read of no rows names its columns too, as Cypher over HTTP does (REQ-347).
