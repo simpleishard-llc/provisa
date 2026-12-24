@@ -178,7 +178,7 @@ export function SessionPills({
             </Button>
             <Tip text={t("graphSidebar.sessionDownload")} named>
               <ActionIcon
-                variant="default"
+                variant="subtle"
                 size={30}
                 onClick={download}
                 aria-label={t("graphSidebar.sessionDownload")}

@@ -236,17 +236,20 @@ _FORMS = {
 }
 
 
-@pytest.mark.parametrize("form", _FORMS)
-@pytest.mark.parametrize("name", _VALUES)
+#: The harness's DuckDB binds no duration or point inside a parameter's map or list: the statement
+#: itself fails there, and there is nothing to replay.
+_UNBOUND = {(name, form) for name in ("duration", "point") for form in ("rows", "set_map")}
+
+
+@pytest.mark.parametrize(
+    ("name", "form"), [(n, f) for n in _VALUES for f in _FORMS if (n, f) not in _UNBOUND]
+)
 async def test_a_parameters_value_is_carried_as_it_was_given(ada, monkeypatch, dbs, name, form):
     state, h = ada
     value = _VALUES[name]
     params = {"v": value, "rows": [{"v": value}], "map": {"v": value}}
-    try:
-        for statement in _FORMS[form]:
-            await _run(state, h, statement, **params)
-    except Exception as exc:  # noqa: BLE001 — not a value this form takes: nothing to replay
-        pytest.fail(f"the statement itself is refused: {exc}")
+    for statement in _FORMS[form]:
+        await _run(state, h, statement, **params)
     text = await _script(state)
     assert "$v" not in text and "$rows" not in text and "$map" not in text
 
@@ -257,6 +260,34 @@ async def test_a_parameters_value_is_carried_as_it_was_given(ada, monkeypatch, d
     held = await _run(state, h, read)
     assert len(held) == 1 and held[0]["v"] is not None
     assert await _run(other, again, read, user="bo") == held
+
+
+async def test_rows_written_as_literals_hold_the_values_they_hold(ada):
+    state, h = ada
+    await _run(
+        state,
+        h,
+        "UNWIND [{n: -1, x: 1, d: date('2026-01-02')}, {n: -2, x: -2.5, d: null}] AS row "
+        "CREATE (:N {n: row.n, x: row.x, d: row.d})",
+    )
+    held = await _run(state, h, "MATCH (n:N) RETURN n.n AS n, n.x AS x, n.d AS d ORDER BY n DESC")
+    assert held == [
+        {"n": -1, "x": 1.0, "d": dt.date(2026, 1, 2)},
+        {"n": -2, "x": -2.5, "d": None},
+    ]
+
+
+async def test_a_map_literal_sets_its_values_whole(ada):
+    state, h = ada
+    await _run(state, h, "CREATE (:N {a: 1, b: 2})")
+    await _run(
+        state, h, "MATCH (n:N) SET n = {d: duration('P1M'), p: point({x: 1, y: 2}), b: n.a + 1}"
+    )
+    held = await _run(state, h, "MATCH (n:N) RETURN n.a AS a, n.b AS b, n.d AS d, n.p AS p")
+    assert (held[0]["a"], held[0]["b"]) == (None, 2)
+    await _run(state, h, "CREATE (:M {d: duration('P1M'), p: point({x: 1, y: 2})})")
+    [whole] = await _run(state, h, "MATCH (m:M) RETURN m.d AS d, m.p AS p")
+    assert {k: held[0][k] for k in ("d", "p")} == whole
 
 
 # --- its text -----------------------------------------------------------------------------------

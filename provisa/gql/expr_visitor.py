@@ -783,6 +783,12 @@ def _literal_kind(item: CypherExpr) -> str | None:
         if isinstance(item.value, float):
             return "float"
         return "string"
+    if isinstance(item, Unary) and item.op == "-":
+        # A negative number is its sign and a number.
+        number = _literal_kind(item.operand)
+        return number if number in ("integer", "float") else None
+    if isinstance(item, FunctionCall) and item.name.lower() in _FLOAT_FUNCTIONS:
+        return "float"
     if isinstance(item, ListLiteral):
         # A list of its items' type: [1] and ['a'] are lists of two types; [] is a list of any.
         inner = {k for k in map(_literal_kind, item.items) if k is not None}

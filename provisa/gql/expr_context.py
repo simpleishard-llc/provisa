@@ -527,11 +527,16 @@ class TranslatorExprContext:
                     this=_anon("element_at", exp.column(var), exp.Literal.string(name)),
                     to=exp.DataType.build("json"),
                 )
+                from provisa.gql.temporal import TEMPORAL_TYPES
+
                 typed = t._map_unwind_types.get(var, {}).get(name)
-                if typed is not None:
-                    # A key every map gives a value of one type: that value, not its text.
-                    return exp.Cast(this=cast, to=exp.DataType.build(typed))
-                return _anon("JSON_EXTRACT_SCALAR", cast, exp.Literal.string("$"))
+                text = _anon("JSON_EXTRACT_SCALAR", cast, exp.Literal.string("$"))
+                if typed is None:
+                    return text
+                # A key every map gives a value of one type: that value, not its text. JSON has no
+                # date or time: one is read from its text.
+                temporal = typed in TEMPORAL_TYPES
+                return exp.Cast(this=text if temporal else cast, to=exp.DataType.build(typed))
             # REQ-1586: an attribute of a junction-backed relationship is a column of the junction
             # row, so r.attr anchors on the junction alias — in RETURN, in expressions, and in a
             # WHERE, where it becomes a predicate on the join rather than on assembled rows.
