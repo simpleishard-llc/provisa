@@ -266,6 +266,12 @@ def _read_by_two_members(gov: GovernanceContext) -> None:
         ("SELECT (SELECT e.label FROM unnest(ARRAY['k']) e) AS a FROM s.emp e", "E-label"),
         ("SELECT (SELECT e.e FROM generate_series(7, 7) e) AS a FROM s.emp e", 7),
         ("SELECT (SELECT e.col0 FROM (VALUES (7)) e) AS a FROM s.emp e", 7),
+        ("SELECT addr.city AS a FROM (SELECT * FROM s.emp e) addr", "E-city"),
+        (
+            "WITH c AS (SELECT * FROM s.dept e) "
+            "SELECT addr.city AS a FROM c y, LATERAL (SELECT y.id AS label) addr",
+            "D-city",
+        ),
     ],
 )
 def test_a_name_an_item_does_not_hold_is_the_outer_items(on_duckdb, sql, expected, in_a_view):

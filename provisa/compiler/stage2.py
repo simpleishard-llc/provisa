@@ -13,7 +13,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
@@ -2393,20 +2393,26 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
     return scopes
 
 
-def _item_columns(item: exp.Expr) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+#: The names a registered table's columns go by, in lower case; None for any other table.
+_NamesOf = Callable[[exp.Table], "set[str] | None"]
+
+
+def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The columns of a FROM item that is no governed relation, in lower case and in order; None
-    when they are not known."""
+    when they are not known. ``names_of``: where the statement still reads its registered tables
+    themselves, every name each of their columns goes by, in no order."""
     alias = item.args.get("alias")
     named = (alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
     names = [c.name.lower() for c in named]
     of = item.this if isinstance(item, exp.Lateral) else item
     if isinstance(of, exp.Subquery) and isinstance(of.this, exp.Query):
-        columns = _query_columns(of.this)
+        columns = _query_columns(of.this, names_of)
     elif isinstance(of, exp.Table) and isinstance(of.this, exp.Identifier):
         cte = cte_in_scope(of)
         if cte is None:
-            return None
-        columns = _query_columns(cte.this)
+            held = None if names_of is None or names else names_of(of)
+            return None if held is None else list(held)
+        columns = _query_columns(cte.this, names_of)
         first = [c.name.lower() for c in cte.args["alias"].args.get("columns") or []]
         if first:
             columns = first + (columns or [])[len(first) :]
@@ -2415,7 +2421,7 @@ def _item_columns(item: exp.Expr) -> list[str] | None:  # pyright: ignore[report
     return names or None if columns is None else names + columns[len(names) :]
 
 
-def _query_columns(query: exp.Expr) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
+def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> list[str] | None:  # pyright: ignore[reportPrivateImportUsage]
     """The output columns of ``query`` (see :func:`_item_columns`)."""
     while isinstance(query, (exp.SetOperation, exp.Subquery)):
         query = query.this
@@ -2435,7 +2441,7 @@ def _query_columns(query: exp.Expr) -> list[str] | None:  # pyright: ignore[repo
         for item in covered:
             relation = _relation(item)
             held = (
-                _item_columns(item)
+                _item_columns(item, names_of)
                 if relation is None
                 else [o.lower() for o, p in relation.columns if p not in relation.hidden]
             )
@@ -2595,12 +2601,13 @@ def _item_named(col: exp.Column, name: str) -> exp.Expr | None:  # pyright: igno
     return None if named is None else named[0]
 
 
-def _has_column(item: exp.Expr, name: str) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether a reference may read a column ``name`` of ``item``; None when that is not known."""
+def _has_column(item: exp.Expr, name: str, names_of: _NamesOf | None = None) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether a reference may read a column ``name`` of ``item``; None when that is not known.
+    ``names_of``: see :func:`_item_columns`."""
     relation = _relation(item)
     if relation is not None:
         return any(out.lower() == name.lower() for out in relation.physical)
-    columns = _item_columns(item)
+    columns = _item_columns(item, names_of)
     if columns is not None:
         return name.lower() in columns
     given = _names_given(item)
@@ -2798,22 +2805,26 @@ def bind_fields(
             return None
         return None if names_a_cte_in_scope(item) else _table_id_for_node(item, gov_ctx)
 
+    def names_of(table: exp.Table) -> set[str] | None:
+        tid = table_id(table)
+        if tid is None:
+            return None
+        if tid not in known:
+            known[tid] = _column_names(tid, gov_ctx)
+        return known[tid]
+
     def holds(item: exp.Expr, name: str) -> bool | None:  # pyright: ignore[reportPrivateImportUsage]
         """Whether ``item`` has a column ``name``; None when that is not known."""
         if name == "*":
             return True
-        tid = table_id(item)
         if isinstance(item, exp.Schema):
             item = item.this
-        if tid is None:
-            return _has_column(item, name)
-        if tid not in known:
-            known[tid] = _column_names(tid, gov_ctx)
+        held = names_of(item) if isinstance(item, exp.Table) else None
+        if held is None:
+            return _has_column(item, name, names_of)
         alias = item.args.get("alias")
         renamed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
-        return name.lower() in known[tid] or any(
-            c.name.lower() == name.lower() for c in renamed or []
-        )
+        return name.lower() in held or any(c.name.lower() == name.lower() for c in renamed or [])
 
     for col, shown in shown_to_each(tree):
         parts = [p for k in ("catalog", "db", "table", "this") if (p := col.args.get(k))]
@@ -3906,24 +3917,29 @@ def _maybe_mask_column(
         return col
 
 
+def _column_named(columns: Collection[str], name: str) -> str | None:
+    """Which of ``columns`` is stored as ``name``, or else has it by the SQL convention: a stored
+    name is that column's, whatever another's is by the convention."""
+    from provisa.compiler.naming import apply_sql_name
+
+    return (
+        name if name in columns else next((c for c in columns if apply_sql_name(c) == name), None)
+    )
+
+
 def _registered_column(
     col: exp.Column, alias_to_tid: dict[str, int], gov_ctx: GovernanceContext
 ) -> tuple[int, str, str] | None:
     """(table id, registered column name, registered type) of the registered column ``col``
     reads, by the name the statement uses for it; None when it reads none."""
-    from provisa.compiler.naming import apply_sql_name
-
     tids = [alias_to_tid[col.table]] if col.table in alias_to_tid else []
     if not col.table:
         tids = list(alias_to_tid.values())
     for tid in tids:
-        registered = registered_name(gov_ctx, tid, col.name)
-        columns = gov_ctx.all_columns.get(tid, [])
-        # A stored name is that column's, whatever another's is by the SQL convention.
-        for form in (str, apply_sql_name):
-            for name, dtype in columns:
-                if registered == form(name):
-                    return tid, name, dtype
+        types = dict(gov_ctx.all_columns.get(tid, []))
+        name = _column_named(types, registered_name(gov_ctx, tid, col.name))
+        if name is not None:
+            return tid, name, types[name]
     return None
 
 
@@ -4423,8 +4439,6 @@ def _registered_as(
     """The registered column of table ``tid`` a statement names ``name``, as a SELECT reads it
     (:meth:`_Relation.exposed`): by the name it is published under, else by its own. ``stored``:
     by its own alone. None where the table registers none."""
-    from provisa.compiler.naming import apply_sql_name
-
     columns = [c for c, _ in gov_ctx.all_columns.get(tid, [])]
     if not stored:
         said = folded_identifier(name)
@@ -4433,8 +4447,7 @@ def _registered_as(
         found = [c for c, o in out.items() if said == (o if exact else folded(o))]
         if found:
             return next((c for c in found if _served(gov_ctx, tid, c)), found[0])
-    registered = registered_name(gov_ctx, tid, name.name)
-    return next((c for c in columns if registered in (c, apply_sql_name(c))), None)
+    return _column_named(columns, registered_name(gov_ctx, tid, name.name))
 
 
 def _name_as_registered(reads: _WriteReads, col: exp.Column, stored: bool) -> None:

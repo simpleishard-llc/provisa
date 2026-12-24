@@ -36,6 +36,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import validate_sql
 from provisa.compiler.view_expand import VIEW_MARK
+from provisa.core.domain_policy import STORED_NAMES
 from provisa.cypher.parser import parse_cypher
 from provisa.fakes import digest, duckdb_functions
 from provisa.gql.label_map import CypherLabelMap
@@ -435,28 +436,63 @@ def test_an_approved_join_reads_the_stored_key(engine, model):
         assert _answers(run, person.sql(said)) == [(1, 1, "MASK"), (2, 2, "MASK")]
 
 
-@pytest.mark.parametrize("rights", ["full", "first masked", "second hidden"])
-@pytest.mark.parametrize("model", _LEVELS)
-def test_a_write_returns_each_column_by_its_published_name(engine, model, rights):
+def _writing(model, rights):
+    """:func:`_served`, by a role that may also write every column."""
     person = _served(model, rights)
     gov = person.gov
+    operations = ("insert", "update", "delete")
     gov.can_write = True
     gov.pk_columns = {_TABLE: ["id"]}
-    gov.write_ops = {_TABLE: frozenset({"delete"})}
+    gov.write_ops = {_TABLE: frozenset(operations)}
     gov.write_returns_rows = {_TABLE: True}
     gov.write_refused_forms = {_TABLE: frozenset()}
     gov.write_grants = {
         _TABLE: {
-            "delete": {
-                "operation": "delete",
+            operation: {
+                "operation": operation,
                 "role": "analyst",
                 "columns": list(person.columns),
                 "filter": None,
                 "check": None,
                 "presets": {},
             }
+            for operation in operations
         }
     }
+    return person
+
+
+@pytest.mark.parametrize("named", ["as published", "as stored"])
+@_EACH_MODEL
+def test_a_write_writes_and_reads_the_column_it_names(engine, model, named):
+    """By the name each is published under; a statement a surface built, by the stored one."""
+    person = _writing(model, "full")
+    with engine(person.columns[1:]) as run:
+        for column, published in person.published.items():
+            stored = named == "as stored"
+            name = column if stored else published
+
+            def said(sql):
+                tree = sqlglot.parse_one(sql, read="postgres")
+                if stored:
+                    tree.meta[STORED_NAMES] = True
+                return person.lowered(tree)
+
+            row = "SELECT * FROM s.person WHERE id = 1"
+            before = dict(zip(person.columns, run(sqlglot.parse_one(row)).fetchone(), strict=True))
+            update = (
+                f"UPDATE s.person SET \"{name}\" = 'set' WHERE \"{name}\" = 'raw-{column}' "
+                f'RETURNING "{name}" AS a'
+            )
+            assert _answers(run, said(update)) == [("set",)]
+            after = dict(zip(person.columns, run(sqlglot.parse_one(row)).fetchone(), strict=True))
+            assert after == {**before, column: "set"}
+
+
+@pytest.mark.parametrize("rights", ["full", "first masked", "second hidden"])
+@pytest.mark.parametrize("model", _LEVELS)
+def test_a_write_returns_each_column_by_its_published_name(engine, model, rights):
+    person = _writing(model, rights)
     with engine(person.columns[1:]) as run:
         found = run(person.sql("DELETE FROM s.person WHERE id = 1 RETURNING *"))
         names = [d[0] for d in found.description]
