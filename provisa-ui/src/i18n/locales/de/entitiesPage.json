@@ -112,6 +112,7 @@
     },
     "panelTabs": "Bereiche der Entität",
     "panelTab": {
+      "records": "Datensätze",
       "overview": "Übersicht",
       "sources": "Quellen",
       "matching": "Abgleich",

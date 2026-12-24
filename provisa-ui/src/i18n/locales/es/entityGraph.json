@@ -26,6 +26,9 @@
       "moreOf": "Más {{type}}",
       "moreEdges": "Mostrar más",
       "hint": "Haga doble clic en un registro para expandirlo o contraerlo",
+      "noRelationships": "{{entity}} no tiene relaciones con otras entidades.",
+      "addRelationship": "Añada una en la página Relaciones.",
+      "noConnections": "{{name}} no está conectado con ningún otro registro.",
       "pickHint": "Elija un registro o una línea para ver sus detalles.",
       "fromRelationship": "De la relación"
     }
