@@ -18,13 +18,14 @@ junction table, KNOWS a column of the person:
   KNOWS  Ann->Bo, Bo->Cy
   OWNS   Bo->Acme, Cy->Acme, Cy->Beta, Di->Beta"""
 
-# Requirements: REQ-345
+# Requirements: REQ-345, REQ-603
 
 import dataclasses
 
 import duckdb
 import pytest
 
+from provisa.compiler import join_guard
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, RelationshipMapping
@@ -301,3 +302,65 @@ def test_a_condition_on_the_relationship_of_one_part(con, pattern, condition, fo
     )
     assert len(rows) == (17 if found else 16)
     assert [r for r in rows if r[2] is not None] == found
+
+
+# --- the relationship guard -----------------------------------------------------------------------
+
+_TABLES = {"persons": 1, "companies": 2, "likes": 3, "owns": 4}
+_COLUMNS = {
+    1: {"id", "name", "age", "knows_id"},
+    2: {"id", "name", "age"},
+    3: {"from_id", "to_id", "weight"},
+    4: {"from_id", "to_id", "weight"},
+}
+#: The model's relationships as registered: each junction to both its ends, and KNOWS.
+_ONE_WAY = {
+    (1, 1, "knows_id", "id"),
+    (1, 3, "id", "from_id"),
+    (1, 3, "id", "to_id"),
+    (1, 4, "id", "from_id"),
+    (2, 4, "id", "to_id"),
+}
+_REGISTERED = _ONE_WAY | {(b, a, y, x) for a, b, x, y in _ONE_WAY}
+
+
+@pytest.mark.parametrize(
+    "optional",
+    [
+        "(a)-[:LIKES]->(b:Person)-[:OWNS]->(c:Company) WHERE b.age > 45",
+        "(a)-[:LIKES]->(b:Person)-[:LIKES]->(d:Person)-[:OWNS]->(c:Company) WHERE d.age > 45",
+        "(a)-[:LIKES]->(b:Person)<-[:KNOWS]-(d:Person) WHERE d.age > 45",
+        "(a)-[:KNOWS]->(b:Person), (a)-[:OWNS]->(c:Company)",
+        "(a)-[:OWNS]->(c:Company), (a)-[:KNOWS]->(b:Person) WHERE c.age > 45",
+        "(a)-[:LIKES]->(b:Person), (a)-[:OWNS]->(c:Company), (a)-[:KNOWS]->(d:Person)",
+    ],
+)
+def test_the_joins_relate_tables_along_registered_relationships_alone(optional):
+    # What a role with no right to relate tables freely may send, whatever the pattern's length.
+    sql, _, graph_vars = cypher_to_sql(
+        parse_cypher(f"MATCH (a:Person) OPTIONAL MATCH {optional} RETURN a.name"), _MODEL, {}
+    )
+    assert (
+        join_guard.unrelated_tables(
+            apply_graph_rewrites(sql, graph_vars, _MODEL),
+            resolve_table_id=lambda table: _TABLES[table.name],
+            columns_of=_COLUMNS.get,
+            registered=_REGISTERED,
+            exempt_table=lambda _table_id: False,
+            same_remote_source=lambda _a, _b: False,
+        )
+        == []
+    )
+
+
+def test_three_parts_match_together_or_not_at_all(con):
+    # Bo alone knows someone, likes someone and owns a company.
+    assert _rows(
+        con,
+        "MATCH (a:Person) OPTIONAL MATCH (a)-[:LIKES]->(b:Person), (a)-[:OWNS]->(c:Company), "
+        "(a)-[:KNOWS]->(d:Person) RETURN a.name, b.name, c.name, d.name",
+    ) == [
+        ("Ann", None, None, None),
+        ("Bo", "Cy", "Acme", "Cy"),
+        *((n, None, None, None) for n in ("Cy", "Di")),
+    ]

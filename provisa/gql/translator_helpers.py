@@ -731,22 +731,27 @@ def _optional_step_holds_earlier(joins: "list[dict]", step_vars: "set[str]") -> 
     """An OPTIONAL MATCH's joins, each matching only where the ones before it did (REQ-345). A hop
     from a node the match itself binds does so by its own condition, null where that node is; one
     that reads none of the match's earlier joins (a comma-separated part from a node bound before
-    the match) takes the condition of the join before it. The other half of matching whole:
-    _optional_step_matches_whole holds what comes after a join. Read before the match's WHERE is
-    folded in (_fold_where_into_optional_joins), which may name an earlier join and hold on its
-    nulls."""
+    the match) takes the condition of the join before it, as its ``held``, which
+    _optional_step_matches_whole writes in its ON. The other half of matching whole: that function
+    holds what comes after a join. Read before the match's WHERE is folded in
+    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls."""
     out = list(joins)
     earlier: set[str | None] = set()
     before: dict | None = None
     for i in _step_span(joins, step_vars):
         join = out[i]
         if before is not None and not earlier & {c.table for c in join["on"].find_all(exp.Column)}:
-            held = before.get("bound", before["on"]).copy()
-            on = held if _always(join["on"]) else _both(join["on"], held)
-            join = out[i] = {**join, "on": on}
+            join = out[i] = {**join, "held": before.get("bound", _on_held(before)).copy()}
         earlier.add(_join_alias(join["table"]))
         before = join
     return out
+
+
+def _on_held(join: "dict") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``join``'s condition, with the earlier part it is ``held`` to where it is held to one."""
+    if "held" not in join:
+        return join["on"]
+    return join["held"] if _always(join["on"]) else _both(join["on"], join["held"])
 
 
 def _always(on: "exp.Expression | None") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -771,7 +776,10 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
     rest. ``step_vars`` is the aliases of all its joins, one no variable names (a junction's)
     among them: a junction row whose far node, or a later hop, does not match is no row. Each of
     the match's joins but the last holds the next as an EXISTS, built from the last back, so a
-    join matches only where all of the pattern after it does."""
+    join matches only where all of the pattern after it does. What a join is ``held`` to is
+    written in its own ON alone, not in that EXISTS: the join it is read in states it already, and
+    said there it would relate the EXISTS's table to one no relationship relates it to (REQ-603).
+    """
     span = _step_span(joins, step_vars)
     if len(span) < 2:
         return joins
@@ -790,6 +798,8 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
             out[k] = {**out[k], "on": whole}
         else:
             out[k] = {**out[k], "on": _both(on, whole)}
+    for i in span:
+        out[i] = {**out[i], "on": _on_held(out[i])}
     return out
 
 
