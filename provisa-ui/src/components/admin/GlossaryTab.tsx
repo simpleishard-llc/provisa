@@ -101,6 +101,7 @@ import { STATUS_COLOUR } from "../../types/lifecycle";
 import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
 import { SplitPane } from "../list/SplitPane";
 import { usePanelLeave } from "../list/panelLeave";
+import { useDetailParam } from "../list/useDetailParam";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
 import { useTermTrail } from "./useTermTrail";
@@ -527,6 +528,9 @@ export function GlossaryTab() {
   // REQ-2281 (amended 2026-12-24): a link names a term to create (NEW_TERM_PARAM): the same form,
   // its name filled in. The address keeps it until the form is closed.
   const linkedTerm = useDialogParam(NEW_TERM_PARAM);
+  // Dropped through the page's own address writes: a created term opens right after, and an open
+  // written before the address moved on would put the name back and the form with it.
+  const { setParam: setAddressParam } = useDetailParam("ontology");
   const newTermSeed =
     newTerm ??
     (canEdit && linkedTerm.value !== null
@@ -534,7 +538,7 @@ export function GlossaryTab() {
       : null);
   const closeNewTerm = () => {
     setNewTerm(null);
-    if (linkedTerm.value !== null) linkedTerm.close();
+    setAddressParam(NEW_TERM_PARAM, null);
   };
   // Duplicate, from a term's panel: the same form filled with the term's definition and domains
   // under "<name>-copy" (editable; a name that exists is refused on save by the create). Not

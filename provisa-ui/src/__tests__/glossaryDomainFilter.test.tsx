@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { ListedGlossaryTerm } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -65,6 +65,7 @@ import { createGlossaryTerm, fetchGlossaryTerm, listGlossaryTerms } from "../api
 
 const mockList = vi.mocked(listGlossaryTerms);
 const mockCreate = vi.mocked(createGlossaryTerm);
+const mockFetch = vi.mocked(fetchGlossaryTerm);
 
 const ORDER: ListedGlossaryTerm = {
   id: 1,
@@ -93,12 +94,37 @@ const ORDER: ListedGlossaryTerm = {
   domains: ["sales", "petstore"],
 };
 
+// The term a create answers with (id 9), as the glossary answers for it when it opens.
+const CREATED: GlossaryTermDetail = {
+  ...ORDER,
+  id: 9,
+  name: "cargo hold",
+  definition: null,
+  refs: [],
+  command_refs: [],
+  edges_out: [],
+  edges_in: [],
+  uncovered: [],
+  edges_rejected: [],
+  experts: [],
+  tags: [],
+  pending_on: [],
+  grounding_metrics: [],
+  iri: null,
+  entity: null,
+  can_make_entity: false,
+  measured_by: [],
+  curatable: true,
+};
+
 describe("glossary domain filter", () => {
   beforeEach(() => {
     mockList.mockReset();
     mockCreate.mockReset();
     mockList.mockResolvedValue([ORDER]);
     mockCreate.mockResolvedValue({ id: 9 });
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue(CREATED);
     filter.domains = ["sales", "hr"];
     filter.checkedDomains = new Set(["sales", "hr"]);
     filter.domainsEnabled = true;
@@ -199,8 +225,9 @@ describe("glossary domain filter", () => {
       expect(mockCreate).toHaveBeenCalledWith({ name: "cargo hold", domains: ["sales"] }),
     );
     // The new term opens, with the form gone.
-    await waitFor(() => expect(fetchGlossaryTerm).toHaveBeenCalledWith(9));
-    expect(screen.queryByTestId("glossary-add-name-input")).toBeNull();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledWith(9));
+    expect(await screen.findByTestId("glossary-edit-btn")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("glossary-add-name-input")).toBeNull());
   });
 
   it("opens no new-term form from a link for a reader who may not add a term", async () => {

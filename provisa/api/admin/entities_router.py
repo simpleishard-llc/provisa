@@ -264,7 +264,11 @@ async def list_entity_terms(
             "entity": taken if taken in in_service else None,
             "refusal": None
             if refusal is None
-            else {"code": refusal.code, "params": dict(refusal.params), "message": str(refusal)},
+            else {
+                "code": refusal.code,
+                "params": dict(refusal.params),
+                "message": client_value(str(refusal)),
+            },
         }
 
     rows = [listed(t) for t in terms]
