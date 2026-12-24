@@ -11,6 +11,11 @@
     "colNote": "备注",
     "colNotAgain": "不再建议",
     "notAgainAria": "不再建议 {{name}}",
+    "check": {
+      "passed": "通过",
+      "failed": "未通过",
+      "not_checked": "未检查"
+    },
     "kind": {
       "foreign_keys": "约束",
       "semantics": "语义",
