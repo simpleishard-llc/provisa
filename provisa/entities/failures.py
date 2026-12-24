@@ -41,12 +41,12 @@ def _of_a_driver(exc: BaseException) -> bool:
 
 
 def _drivers(exc: BaseException) -> list[BaseException]:
-    """The drivers' errors among ``exc`` and what it was raised from."""
+    """The drivers' errors among ``exc`` and what it was raised from, or while handling."""
     found, at = [], exc
     while at is not None:
         if _of_a_driver(at):
             found.append(at)
-        at = at.__cause__
+        at = at.__cause__ or (None if at.__suppress_context__ else at.__context__)
     return found
 
 
@@ -63,6 +63,10 @@ def failure_text(subject: str, exc: BaseException) -> str:
         return f"{subject}: {failure_kind(exc)}"
     text = str(exc)
     for driver in _drivers(exc):
-        if said := str(driver):
-            text = text.replace(said, failure_kind(driver))
+        # The whole text, else whichever of its lines is repeated (``replica_indexes.DuplicateKey``
+        # holds the first).
+        said = str(driver)
+        lines = sorted({line.strip() for line in said.splitlines()}, key=len, reverse=True)
+        for told in filter(None, (said, *lines)):
+            text = text.replace(told, failure_kind(driver))
     return text

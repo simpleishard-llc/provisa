@@ -122,3 +122,22 @@ def test_provisas_own_error_keeps_its_words_without_the_drivers():
     plain = RuntimeError("the source is unreachable")
     assert failure_text("entity 'party'", plain) == "the source is unreachable"
     assert not holds_driver_text(plain)
+
+
+@pytest.mark.parametrize("chained", [True, False])
+def test_an_error_quoting_a_line_of_a_drivers_text_is_told_without_it(chained):
+    """REQ-2394: a refusal of Provisa's own may repeat one line of the driver's text
+    (``replica_indexes.DuplicateKey``), and may be raised with no ``from``."""
+    refused = _refused_row()
+    line = next(x for x in str(refused).splitlines() if "one value" in x)
+    try:
+        try:
+            raise refused
+        except sa.exc.IntegrityError as exc:
+            if chained:
+                raise RuntimeError(f"the rows repeat the key ({line})") from exc
+            raise RuntimeError(f"the rows repeat the key ({line})")  # noqa: B904
+    except RuntimeError as raised:
+        own = raised
+    assert holds_driver_text(own)
+    assert failure_text("entity 'party'", own) == "the rows repeat the key (IntegrityError)"
