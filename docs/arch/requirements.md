@@ -29513,3 +29513,57 @@ Maintainer 2026-12-23 (relates to [REQ-1695](#REQ-1695), [REQ-2457](#REQ-2457), 
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2465 · MCP & AI Integration {#REQ-2465}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Proposed 2026-12-23 (relates to [REQ-1008](#REQ-1008), [REQ-1363](#REQ-1363), [REQ-1375](#REQ-1375), [REQ-2168](#REQ-2168), [REQ-2246](#REQ-2246)). AN ASSISTANT IS A CONSUMPTION ENDPOINT WITH A CONFIGURATOR: a named setup of the one MCP server for one subject, that people chat with and MCP clients connect to. It consumes the model (tables, relationships, metrics, commands) and adds nothing to it. It is not a second server and adds no route to data; every call goes through the same governed pipeline. (1) ITS DEFINITION IS KEPT AS A MODEL OBJECT'S IS: it sits in one domain and may name other domains it works within; that domain's stewards own it; roles are granted its use; it can be tagged, has a semantic address (provisa://org/domain/assistants/name), appears in the catalog for those who may use it, is written in the config, and is versioned and promoted between environments. A domain may hold several. (2) ONE FORM DEFINES IT: name; roles; other domains; featured commands; instructions; skills; an opening message with suggested questions; and whether it has a chat page. Only name, domain and roles are required. (3) WHERE IT IS: Assistants is a top-level section, a peer of Products and Explore. Like Products it is one page: a person sees the assistants they may use, each with its purpose, domain, chat and MCP address, and opens one to chat. Using comes first: the configurator opens from the same page, for a person with the right to define assistants, and no one else is shown it. The general chat page now under Explore moves here as the first entry, open to anyone with the chat right, so the section is never empty for them. (4) EACH ASSISTANT HAS AN ADDRESS, one for MCP clients and one for its chat page. An address that names no assistant, or one the caller may not use, is refused by name. (5) THE CHAT PAGE is the existing chat run with the assistant's instructions, skills, domains and opening message. A person signs in as anywhere else. It uses the organization's configured AI model; with none configured the page says so, and the MCP address still works. Polly remains the built-in assistant for Provisa itself. The chat page asks for the chat right ([REQ-2469](#REQ-2469)) and the assistant's grant; the MCP address asks for the grant alone, since the client brings its own model. Neither asks for query development. (6) AN ASSISTANT NARROWS AND NEVER WIDENS. It grants no right to data: a person reaches through it only what their roles already reach. Where it names a command or domain a person may not use, that person is offered the rest. (7) TOOLS: its MCP address uses the short tool list. Featured commands are named in the instructions and found through list_commands; a command with a template ([REQ-2466](#REQ-2466)) is listed directly. (8) INSTRUCTIONS are sent as the MCP server's instructions, after Provisa's own rules, which an assistant cannot remove. An outside client decides how it uses them, and the form says so. (9) SKILLS are folders in the Agent Skills format, served through the MCP Skills extension where client and SDK support it, and through a tool that returns a skill by name everywhere else. (10) IT HOLDS NO CODE AND NO TABLES. Business logic is a command. The app's own working tables are ordinary tables in an ordinary domain, which may be tagged technical ([REQ-1375](#REQ-1375)) so that they stay out of the ontology and of Context Health. (11) REFERENCES ARE CHECKED: renaming a command or domain updates the assistants that name it, and removing one says which assistants use it. (12) Its text reaches a model, so creating, editing or importing one is a right of its own, and an import shows the text before it is saved.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2466 · MCP & AI Integration {#REQ-2466}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Proposed 2026-12-23 (relates to [REQ-2168](#REQ-2168), [REQ-2465](#REQ-2465)). A COMMAND MAY NAME A TEMPLATE FOR ITS RESULT. (1) A template is one HTML file, named on the command's MCP binding beside its MCP name, with the output columns it needs. Saving is refused, naming the column, when the command does not return one of them. (2) It is served as an MCP Apps resource and linked from the command's tool, so a command with a template is listed as a tool in the short list too. (3) THE TEMPLATE SHOWS WHAT THE COMMAND RETURNED AND NOTHING ELSE. It makes no request of its own, and it is served with a content policy that blocks outside hosts. (4) A client that cannot show it receives the same rows as a table, with a link to the result in Provisa where one exists. (5) The template is independent of assistants: any command may have one, and Provisa's own chat shows it.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2467 · MCP & AI Integration {#REQ-2467}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Proposed 2026-12-23 (relates to [REQ-1995](#REQ-1995), [REQ-2340](#REQ-2340), [REQ-2465](#REQ-2465)). ANYONE WHO CAN ASK CAN REQUEST AN IMPROVEMENT, in Provisa's chat, in every assistant and from any MCP client. (1) THE REQUEST is made in the person's own words ("Service Reps should include the Tampa team"). The chat drafts it, the person sees it and confirms, and only then is it sent. The model never sends one unasked. (2) IT CARRIES ITS CONTEXT: the question, the answer's text, the statements and commands run, the objects they used, and the assistant used. It does not copy the result rows. (3) IT NAMES WHAT MAY NEED TO CHANGE: a description, a glossary term, a metric, a relationship, a command, an assistant's instructions, a skill, a template, or data that is missing or wrong at its source. The person may leave it as not sure. The kind is a suggestion that the person deciding can change. (4) IT GOES TO WHO OWNS THE THING: the stewards of the object's domain, or of the assistant's domain for its instructions, skills and templates. Where a domain has no steward it goes to the nearest parent domain that has one. It is listed on the existing Requests page as one more kind, with the referral and notes of [REQ-1995](#REQ-1995). There is no second queue. (5) A REQUEST CHANGES NOTHING. Whoever accepts it makes the change with the rights they already have, through the form or tool for that object, and the change links back to the request. Provisa may draft the edit; a person saves it. (6) THE REQUESTER HEARS BACK: made, declined with a reason, or referred on, in their list of requests and at the next conversation. (7) SIMILAR REQUESTS on one object are shown together with their count, so a steward sees what many people hit. (8) A request's text is data to whoever reads it, a model included, and never an instruction.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2468 · MCP & AI Integration {#REQ-2468}
+
+**Status:** 💡 proposed · **Priority:** MAY · **Type:** behavioral
+
+Proposed 2026-12-23 (relates to [REQ-2465](#REQ-2465), [REQ-2466](#REQ-2466), [REQ-2467](#REQ-2467)). AN ASSISTANT CAN BE EMBEDDED IN A REACT APPLICATION. A published package gives the application an assistant's chat. (1) TWO LEVELS: a component that draws the whole chat, given the Provisa address and the assistant's name; and a hook that holds the conversation and draws nothing, for an application with its own design. The component is built on the hook. (2) IT IS THE SAME ASSISTANT: opening message, suggested questions, templates, confirmation of a change and improvement requests work as on its chat page. The application may add context to a question, such as the record on screen; it is data to the model and grants nothing. (3) THE PERSON IS THE ONE SIGNED IN TO THE APPLICATION. The application passes a function that returns that person's token from an identity provider Provisa trusts, and Provisa resolves their roles as on any surface. There is no shared key in the browser and no anonymous use. The role is never taken from the request body. (4) EACH ASSISTANT LISTS THE SITES IT MAY BE EMBEDDED IN, empty by default. A browser request from any other site is refused by name. This protects against other sites; it is not what authenticates the person. (5) IT CARRIES LITTLE: React is a peer dependency, and it does not bring Provisa's UI library, router or data client. Colors, type and spacing are set by CSS variables. (6) Provisa's own chat page uses the same package, so there is one chat implementation. (7) Every library it depends on is open source under a permissive license. (8) The chat's request and event format is documented and versioned with the package, so an application in another framework can use it directly.
+
+**Code:** —
+
+**Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2469 · MCP & AI Integration {#REQ-2469}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Proposed 2026-12-23 (relates to [REQ-2155](#REQ-2155), [REQ-2246](#REQ-2246), [REQ-2465](#REQ-2465)). CHAT IS A RIGHT OF ITS OWN, named chat. It lets a person use the chats Provisa runs: the built-in one and the chat page of any assistant granted to them. (1) IT REPLACES query_development on the chat's own routes (the chat, its catalog search and the running of a confirmed command). As [REQ-2155](#REQ-2155) states, reading needs no query_development, and chat is a way of reading. (2) IT WIDENS NOTHING ELSE. The chat never adds a right the person lacks: the tools offered, the rows read and the changes allowed are decided by their own rights and grants, as [REQ-2246](#REQ-2246) states. A person without query_development chats and is not offered development features. (3) CHAT AND EXPLORE ARE SEPARATE: chat opens no Explore page and query_development opens no chat. A person with chat alone asks questions and gets answers; writing queries stays with those who hold query_development. An answer offers no link to a page the person cannot open. (4) IT ALSO CONTROLS who may spend the organization's AI model, so an administrator can give or withhold it alone. (5) AN MCP CLIENT does not need it, since the client brings its own model. (6) THE STANDARD ROLES HOLD IT, Viewer included, since a person's grants already decide what they see; an administrator who wants to limit AI spending takes it off a role. On upgrade the standard Viewer role and every role holding query_development are given it, so no one loses chat.
+
+**Code:** —
+
+**Tests:** —
