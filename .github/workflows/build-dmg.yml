@@ -222,6 +222,7 @@ jobs:
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
     secrets:
       ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      GHCR: ${{ secrets.GHCR }}
 
   packages:
     name: Packages

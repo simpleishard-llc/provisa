@@ -20,6 +20,7 @@ hashes the pom files that job builds."""
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -147,51 +148,61 @@ def _dockerfile_runs_maven(path: Path) -> bool:
     )
 
 
-def _docker_maven_steps() -> list[tuple[str, str, dict, dict]]:
-    """Every release docker/build-push-action step whose Dockerfile runs Maven."""
+def _effective_steps(steps: list[dict]) -> list[dict]:
+    """A job's steps, each local composite action's own in its place."""
     found = []
-    for path in _called_workflows(ENTRY):
-        for name, job in (_load(path).get("jobs") or {}).items():
-            for step in job.get("steps", []):
-                if not step.get("uses", "").startswith("docker/build-push-action@"):
-                    continue
-                with_ = step.get("with") or {}
-                dockerfile = (
-                    REPO / with_["file"]
-                    if "file" in with_
-                    else REPO / with_.get("context", ".") / "Dockerfile"
-                )
-                if _dockerfile_runs_maven(dockerfile):
-                    found.append((path.name, name, job, with_))
+    for step in steps:
+        found.append(step)
+        uses = str(step.get("uses", ""))
+        if uses.startswith("./.github/actions/"):
+            action = _load(REPO / uses[2:] / "action.yml")
+            found += _effective_steps(action.get("runs", {}).get("steps") or [])
     return found
 
 
-def test_the_release_workflow_has_docker_maven_builds():
-    assert ("release-publish.yml", "publish-zaychik-image") in {
-        (w, j) for w, j, _, _ in _docker_maven_steps()
+def _built_dockerfile(step: dict) -> Path | None:
+    """The Dockerfile a docker/build-push-action step builds."""
+    if not str(step.get("uses", "")).startswith("docker/build-push-action@"):
+        return None
+    with_ = step.get("with") or {}
+    if "file" in with_:
+        return REPO / with_["file"]
+    return REPO / with_.get("context", ".") / "Dockerfile"
+
+
+_ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
+
+
+def test_zaychik_is_the_one_image_of_the_repository_whose_build_runs_maven():
+    """Another Dockerfile that runs Maven needs its image kept by content as zaychik's is, before
+    a release builds it. The app image takes the pgwire bundles its job staged, and the engine
+    image the release's plugins tarball: neither runs Maven."""
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "*Dockerfile*"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    assert [d for d in tracked if _dockerfile_runs_maven(REPO / d)] == ["zaychik/Dockerfile"]
+
+
+def test_every_release_job_that_ships_zaychik_gets_it_by_its_content():
+    """Run 51543637352 (release 521): "Pull core Docker images (amd64)" built an unchanged zaychik/
+    on the tag, whose run reads no branch's layer cache, and Maven Central answered 429. Each job
+    that ships the image takes it from the action, which pulls the tag of zaychik/'s content and
+    builds only an absent one (test_ci_workflow_structure.py)."""
+    getting = {
+        (path.name, name)
+        for path in _called_workflows(ENTRY)
+        for name, job in (_load(path).get("jobs") or {}).items()
+        for step in job.get("steps", [])
+        if step.get("uses") == _ZAYCHIK_ACTION and step["with"]["phase"] == "keep"
     }
-
-
-@pytest.mark.parametrize(
-    ("workflow", "job", "spec", "with_"),
-    [pytest.param(*entry, id=f"{entry[0]}:{entry[1]}") for entry in _docker_maven_steps()],
-)
-def test_every_docker_maven_build_has_a_persistent_cache(workflow, job, spec, with_):
-    where = f"{workflow}:{job}"
-    assert str(with_.get("cache-from", "")).startswith("type=gha"), (
-        f"{where}: lacks cache-from type=gha"
-    )
-    # Off a tag only: no other ref can read a tag's entry (test_actions_cache_handover.py).
-    assert str(with_.get("cache-to", "")).startswith(
-        ("type=gha", "${{ github.ref_type != 'tag' && 'type=gha,")
-    ), f"{where}: lacks cache-to type=gha"
-    assert "mode=max" in str(with_["cache-to"]), (
-        f"{where}: cache-to must be mode=max to keep Maven layers"
-    )
-    assert any(
-        str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
-        for step in spec["steps"]
-    ), f"{where}: the gha cache needs a buildx builder"
+    assert getting == {
+        ("release-prebuilt.yml", "pull-images-core"),
+        ("release-prebuilt.yml", "pull-images-core-amd64"),
+        ("release-publish.yml", "publish-zaychik-image"),
+    }
 
 
 def _run_docker_builds(text: str) -> list[Path]:
@@ -209,44 +220,35 @@ def _run_docker_builds(text: str) -> list[Path]:
     return found
 
 
-def _run_docker_maven_builds() -> list[tuple[str, str, Path]]:
-    """Every release job that builds a Dockerfile running Maven with a bare docker build."""
+def _docker_maven_builds() -> list[tuple[str, str, str]]:
+    """Every release job that builds a Dockerfile running Maven itself, by docker/build-push-action
+    or a docker build of its own, in the job or in an action it uses."""
     found = []
     for path in _called_workflows(ENTRY):
         for name, job in (_load(path).get("jobs") or {}).items():
-            for step in job.get("steps", []):
-                for dockerfile in _run_docker_builds(step.get("run", "")):
-                    if dockerfile.is_file() and _dockerfile_runs_maven(dockerfile):
-                        found.append((path.name, name, dockerfile))
+            for step in _effective_steps(job.get("steps", [])):
+                built = _run_docker_builds(step.get("run", ""))
+                if (pushed := _built_dockerfile(step)) is not None:
+                    built.append(pushed)
+                found += [
+                    (path.name, name, str(dockerfile.relative_to(REPO)))
+                    for dockerfile in built
+                    if dockerfile.is_file() and _dockerfile_runs_maven(dockerfile)
+                ]
     return found
 
 
-def test_no_release_job_builds_a_maven_dockerfile_without_the_layer_cache():
+def test_no_release_job_builds_a_maven_dockerfile_itself():
     """Build Provisa Packages run 51221218493 (release 520): "Pull core Docker images (amd64)"
-    built ./zaychik with a bare `docker build`, so its `mvn go-offline` layer asked Maven Central
-    for every plugin afresh and was refused with HTTP 429 for maven-dependency-plugin 3.11.0. A
-    release job builds a Dockerfile that runs Maven only through docker/build-push-action, whose
-    gha layer cache (test_every_docker_maven_build_has_a_persistent_cache) keeps the resolved
-    plugins between runs."""
-    bare = _run_docker_maven_builds()
-    assert not bare, f"bare docker builds of a Dockerfile that runs Maven: {bare}"
+    built ./zaychik with a bare `docker build` and Maven Central refused it with HTTP 429 for
+    maven-dependency-plugin 3.11.0. Its layer cache did not help 521, whose tag could not read it
+    (run 51543637352). Only the action's image.sh builds it, when its content has no tag."""
+    assert _docker_maven_builds() == []
 
 
-def test_the_release_core_image_jobs_build_zaychik_through_the_layer_cache():
-    names = {(w, j) for w, j, _, _ in _docker_maven_steps()}
-    assert {
-        ("release-prebuilt.yml", "pull-images-core"),
-        ("release-prebuilt.yml", "pull-images-core-amd64"),
-    } <= names
-
-
-def test_docker_maven_builds_sharing_a_cache_scope_build_one_platform():
-    """A gha cache scope holds one manifest: an arm64 and an amd64 build writing one scope would
-    each overwrite the other's layers, and each would miss and ask Maven Central again."""
-    platforms: dict[str, set[str]] = {}
-    for workflow, job, _, with_ in _docker_maven_steps():
-        scope = re.search(r"scope=([^,\s]+)", str(with_.get("cache-to", "")))
-        assert scope, f"{workflow}:{job}: cache-to names no scope"
-        platforms.setdefault(scope.group(1), set()).add(str(with_.get("platforms", "")))
-    shared = {scope: p for scope, p in platforms.items() if len(p) > 1}
-    assert not shared, f"one gha scope written for several platforms: {shared}"
+def test_the_guard_reads_a_build_action_and_a_bare_build():
+    assert _built_dockerfile(
+        {"uses": "docker/build-push-action@v6", "with": {"context": "./zaychik"}}
+    ) == (REPO / "zaychik/Dockerfile")
+    assert _run_docker_builds("docker build -t x ./zaychik") == [REPO / "zaychik/Dockerfile"]
+    assert _dockerfile_runs_maven(REPO / "zaychik/Dockerfile")

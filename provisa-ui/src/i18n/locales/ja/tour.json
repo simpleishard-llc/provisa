@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "クエリを書いてくれるサーフェス",
-        "description": "💬 <em>「種類ごとのペットの数」</em><p><strong>自然な言葉で質問</strong> すると、Provisa が 7 種類すべてに一度に変換します。下の各パネルは、その 1 文を SQL、GraphQL、Cypher、gRPC、JSON:API、REST にしたものです。</p><p>Python や Notebook を直接開くことはできませんが、Polly に頼めばいつでもクエリをどちらかに移せます。</p><p>🔑 自然言語のライブクエリには自分の LLM キーを使います。これはあらかじめ用意した例です。</p><p>✅ <strong>9 つのサーフェス</strong> すべての背後に 1 つのモデルがあり、自然な言葉がクエリを書いてくれます。</p><div class='tour-tags'><span>自然言語</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>「種類ごとのペットの数」</em><p><strong>自然な言葉で質問</strong> すると、Provisa が 7 種類すべてに一度に変換します。まず回答がグラフまたは表で表示され、その下の各タブは、その 1 文を SQL、GraphQL、Cypher、gRPC、JSON:API、REST にしたものです。</p><p>Python や Notebook を直接開くことはできませんが、Polly に頼めばいつでもクエリをどちらかに移せます。</p><p>🔑 自然言語のライブクエリには自分の LLM キーを使います。これはあらかじめ用意した例です。</p><p>✅ <strong>9 つのサーフェス</strong> すべての背後に 1 つのモデルがあり、自然な言葉がクエリを書いてくれます。</p><div class='tour-tags'><span>自然言語</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "これが5分でわかるコアです",
