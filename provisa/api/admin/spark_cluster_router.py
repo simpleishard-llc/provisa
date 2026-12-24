@@ -33,6 +33,7 @@ import asyncio
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.api.admin.code_uploads_router import _guard as _source_guard
 from provisa.api.admin.secrets_router import _admin_pool, _org_guard
 from provisa.api.errors import ApiError
@@ -101,6 +102,8 @@ async def get_in_use(request: Request, org_id: str) -> dict:
 async def put_cluster(request: Request, org_id: str, body: ClusterBody) -> dict:
     """Keep the default, replacing any the organisation had."""
     actor = await _org_guard(request, org_id)
+    entered = {"cluster": body.address, "credential": body.credential}
+    await require_saved_for(request, "spark", entered, (_admin_pool(), org_id))  # REQ-2457
     try:
         kept = await spark_cluster.put(
             _admin_pool(), org_id, address=body.address, credential=body.credential, actor=actor

@@ -35,6 +35,8 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
+from provisa.api.admin._secret_hosts import require_each_saved_for
+from provisa.core.env_deploy import table_of
 from provisa.core import model_change
 from provisa.api.env_routing import SWITCH_CAPABILITY
 from provisa.api.errors import ApiError
@@ -1135,6 +1137,7 @@ async def _retire(org_id: str, actor: str | None, name: str, *, remote: bool = F
 
 
 async def _proposed_load(
+    request: Request,
     org_id: str,
     name: str,
     actor: str | None,
@@ -1149,8 +1152,13 @@ async def _proposed_load(
 
     Every act that applies a tree -- deploy, undo, redo, pull -- asks here, so a protected
     environment has one door (REQ-1504): the same call becomes a request somebody else decides,
-    carrying the pinned sha and the report of what it would do (REQ-1496).
+    carrying the pinned sha and the report of what it would do (REQ-1496). For the same reason it is
+    where the caller is asked about a secret the tree would send to another host than its own
+    (REQ-2457): a pipeline, which has nobody to ask, is refused.
     """
+    await require_each_saved_for(
+        request, [(table_of(path), body) for path, body in tree.items()], (_admin_pool(), org_id)
+    )
     if not await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     ):
@@ -1226,7 +1234,15 @@ async def deploy_into_environment(
     try:
         if not body.dry_run:
             proposed = await _proposed_load(
-                org_id, name, actor, db, ref=body.ref, sha=sha, tree=tree, message=body.message
+                request,
+                org_id,
+                name,
+                actor,
+                db,
+                ref=body.ref,
+                sha=sha,
+                tree=tree,
+                message=body.message,
             )
             if proposed is not None:
                 return proposed
@@ -1362,6 +1378,7 @@ async def _move(
         # REQ-1496/REQ-1504: a step along the history is a load, so a protected environment is
         # proposed to exactly as a deploy proposes to it.
         proposed = await _proposed_load(
+            request,
             org_id,
             name,
             actor,
@@ -1681,6 +1698,11 @@ async def set_repo_integration(request: Request, org_id: str, body: RepoIntegrat
     why the value read back is the reference rather than the URL a push actually used.
     """
     actor = await _guard(request, org_id)
+    await require_each_saved_for(  # REQ-2457
+        request,
+        [("git", {"url": body.remote}), ("webhooks", {"url": body.status_webhook})],
+        (_admin_pool(), org_id),
+    )
     integration = await env_ci.write_integration(
         _admin_pool(), org_id, remote=body.remote, status_webhook=body.status_webhook
     )
@@ -2083,6 +2105,7 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
         # REQ-1496/REQ-1504: a pull is a load, so a protected environment is proposed to exactly
         # as a deploy proposes to it; its approval lands the branch as a pull does (REQ-1547).
         proposed = await _proposed_load(
+            request,
             org_id,
             name,
             actor,

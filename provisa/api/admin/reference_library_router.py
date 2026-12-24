@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Query, Request
 
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.core.secret_hosts import sending_to
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -1358,6 +1359,9 @@ async def add_collection(body: dict, request: Request) -> dict:
         async with pool.acquire() as conn:
             fields = await _new_collection(conn, body)
             _require_writes(request, fields["domains"])
+            if fields["token"] is not None:  # REQ-2457
+                sent = {"url": fields["root"], "token": fields["token"]}
+                await require_saved_for(request, "github", sent)
             collection_id = await folders.add(
                 conn, **fields, added_by=_user_id(request), launch=_launch_id()
             )

@@ -24,6 +24,8 @@ server-side gate at all and wrote the deployment config file directly.
 
 from fastapi import APIRouter, Request
 
+from provisa.api.admin._secret_hosts import require_each_saved_for
+from provisa.core.secret_hosts import config_uses
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.admin._platform_guard import require_org_settings
 from provisa.api.errors import ApiError
@@ -362,6 +364,17 @@ async def set_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
             nl["rate_limit"] = int(rl)
         updates["nl"] = nl or None
         updated.append("nl.rate_limit")
+
+    keys = {v: k for v, k in (body.get("api_keys") or {}).items() if isinstance(k, str)}
+    await require_each_saved_for(  # REQ-2457: a key goes to its vendor, an endpoint's to it
+        request,
+        [
+            *config_uses(
+                {k: body[k] or [] for k in ("vector_models", "ai_endpoints") if k in body}
+            ),
+            *((vendor, {"api_key": key}) for vendor, key in keys.items()),
+        ],
+    )
 
     identity = getattr(request.state, "identity", None)
     updated_by = getattr(identity, "user_id", "anonymous")

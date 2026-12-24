@@ -168,7 +168,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "confirm",
     what: "asks before an environment is deleted",
   },
-  "components/admin/GlossaryTab.tsx::glossaryTab.impactTitle_approve": {
+  "components/admin/TermApproveDialog.tsx::glossaryTab.impactTitle_approve": {
     kind: "confirm",
     what: "what approving a term changes, before it is approved",
   },

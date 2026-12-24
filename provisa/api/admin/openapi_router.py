@@ -91,7 +91,8 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     store_auth: bool = False,
     brand: str | None = None,
     setup: dict[str, str] | None = None,
-    request: Request | None = None,
+    *,
+    request: Request,
 ) -> tuple[dict, int, int]:
     """Load spec, upsert source record, store in state. Returns (spec, n_queries, n_mutations).
 
@@ -99,14 +100,15 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     stored for the caller; a refresh re-reads the spec and leaves the stored auth as it is.
     ``brand``: the brand a new source's row records (REQ-1923). ``setup``: the values its
     setup was given, kept in ``brand_setup`` (Source.brand_setup) so its form shows them again
-    (REQ-2265); None on a refresh, which leaves them as they are. ``request``: the
-    registration's, asked whether its secrets may go where the spec says it is called (REQ-2457).
+    (REQ-2265); None on a refresh, which leaves them as they are. ``request``: the caller's, who
+    is asked before anything is stored whether the source's secrets may go where the spec says it
+    is called: its server, and any an operation names for itself (REQ-2457).
 
     Tables and functions are NOT auto-registered here. Users register them
     individually via the Register Table / Register Action UI.
     """
     from provisa.openapi.loader import load_spec, parse_text
-    from provisa.openapi.mapper import parse_spec
+    from provisa.openapi.mapper import operation_servers, parse_spec
     from provisa.api.app import state
     from provisa.api_source.openapi_endpoint import api_auth, stored_openapi_auth
 
@@ -115,18 +117,18 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
 
     pool = state.model_db
     assert pool is not None
+    # REQ-2265: the spec is read with the credential the source's calls carry: the one this
+    # registration supplies, or on a refresh the one stored.
+    if store_auth:
+        spec_auth = api_auth(auth_config)
+    else:
+        async with pool.acquire() as _conn:
+            spec_auth = await stored_openapi_auth(cast("Connection", _conn), source_id)
     if spec_content:
         spec = parse_text(spec_content)
     else:
         from provisa.core.secrets import resolve_secrets as _resolve_secrets
 
-        # REQ-2265: the spec is read with the credential the source's calls carry: the one this
-        # registration supplies, or on a refresh the one stored.
-        if store_auth:
-            spec_auth = api_auth(auth_config)
-        else:
-            async with pool.acquire() as _conn:
-                spec_auth = await stored_openapi_auth(cast("Connection", _conn), source_id)
         spec = load_spec(_resolve_secrets(spec_path), spec_auth)
 
     # Resolve base_url: explicit override > spec servers[0].url, a relative one read against
@@ -134,14 +136,18 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
     from provisa.openapi.loader import spec_server_url
 
     resolved_base_url = base_url.strip() or spec_server_url(spec, spec_path or "")
-    if request is not None:
-        from provisa.api.admin._secret_hosts import require_saved_for
+    from provisa.api.admin._secret_hosts import require_saved_for
 
-        await require_saved_for(
-            request,
-            brand or "openapi",
-            {"spec_path": spec_path, "base_url": resolved_base_url, "auth": auth_config},
-        )
+    queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
+    await require_saved_for(
+        request,
+        brand or "openapi",
+        {
+            "spec_path": spec_path,
+            "url": operation_servers(queries, mutations, resolved_base_url),
+            "auth": spec_auth,
+        },
+    )
 
     async def _save() -> tuple[dict, int, int]:
         """Store the source, and have this worker follow it."""
@@ -200,8 +206,6 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
 
         # REQ-1914: before its document and address follow.
         versions = await count_source_moves(state, pool)
-
-        queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
 
         if relationships:
             from provisa.api.admin.graphql_remote_router import (
@@ -496,6 +500,7 @@ async def register_openapi_source(
 async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
     """Re-load the spec from its stored path. Nothing is registered (REQ-316)."""
     require_capability_request(request, "source_registration")
+    from provisa.api.admin._connection_failure import told
     from provisa.api.app import state
 
     specs = state.openapi_specs
@@ -523,13 +528,14 @@ async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
             spec_content=reg.get("spec_content", ""),
             operation_overrides=reg.get("operation_overrides") or None,
             relationships=reg.get("relationships") or None,
+            request=request,
         )
     except HTTPException:
         raise
     except Exception as exc:
-        raise ApiError(
-            422, "openapi.refresh_failed", f"Refresh failed: {exc}", error=str(exc)
-        ) from exc
+        # The stored auth is read as the call needs it, so whether there is one is not known here.
+        why = told(exc, credential=True)
+        raise ApiError(422, "openapi.refresh_failed", f"Refresh failed: {why}", error=why) from None
 
     log.info(
         "Refreshed OpenAPI source %s (%d tables and %d commands on offer)",

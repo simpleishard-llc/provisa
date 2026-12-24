@@ -20,6 +20,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
+from provisa.api.admin._secret_hosts import require_each_saved_for
+from provisa.core.secret_hosts import config_uses
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.admin._platform_guard import (
     has_deployment_settings,
@@ -221,6 +223,8 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         return {"success": False, "message": client_text(str(e))}
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
+    # REQ-2457: before anything in it is resolved or written.
+    await require_each_saved_for(request, config_uses(uploaded))
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
     if not path.exists() or path.read_bytes() != body:

@@ -265,15 +265,20 @@ function pickerRefusal(el: HTMLElement): string {
     : "it is a picker, not a text field: choose one of the options it lists";
 }
 
-/** Whether `el` is a field a credential is entered in, its value revealed on screen or not. */
+const SECRET_REFERENCE = /^\$\{(?:secret|user|env):[^}]+\}$/;
+
+/** Whether `el` is a field a credential is entered in, its value revealed on screen or not: a
+ *  password field, a plain one that shows a secret's reference as its example (the credential itself
+ *  may be pasted there), or one marked `data-credential` (an address that may hold a token). */
 export function isSecretField(el: HTMLElement): boolean {
   return (
     el instanceof HTMLInputElement &&
-    (el.type === "password" || el.closest(".mantine-PasswordInput-root") !== null)
+    (el.type === "password" ||
+      el.closest(".mantine-PasswordInput-root") !== null ||
+      SECRET_REFERENCE.test(el.placeholder) ||
+      el.hasAttribute("data-credential"))
   );
 }
-
-const SECRET_REFERENCE = /^\$\{(?:secret|user|env):[^}]+\}$/;
 
 /** Types `value` into a field as a person's typing would arrive: React reads the input event. */
 function typeInto(el: HTMLElement, value: string): string | null {

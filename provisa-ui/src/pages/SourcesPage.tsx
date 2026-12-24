@@ -50,7 +50,6 @@ import { useAuth } from "../context/AuthContext";
 import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
-import { fetchConfirmingHosts } from "../lib/secretHostConfirm";
 import { showLogNotes } from "./sources/logNotes";
 import { TableMappingBuilder } from "../components/TableMappingBuilder";
 import type { TableMapping } from "../components/TableMappingBuilder";
@@ -1194,7 +1193,7 @@ export function SourcesPage() {
     setOpenapiPreviewError(null);
     setOpenapiPreview(null);
     try {
-      const resp = await fetchConfirmingHosts("/admin/openapi/preview", {
+      const resp = await fetch("/admin/openapi/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -1244,7 +1243,7 @@ export function SourcesPage() {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
-      const resp = await fetchConfirmingHosts("/admin/dbt/register", {
+      const resp = await fetch("/admin/dbt/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1279,7 +1278,7 @@ export function SourcesPage() {
         form.type in BRAND_CARRIER &&
         !brandCredentialTyped(form.type, authFields);
       if (!keepsStored) {
-        const resp = await fetchConfirmingHosts("/admin/openapi/register", {
+        const resp = await fetch("/admin/openapi/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
@@ -1327,7 +1326,7 @@ export function SourcesPage() {
       // itself with the real SourceType, "grpc_remote" — the same pattern
       // register_graphql_remote_source uses), so there is no separate createSource call here,
       // matching handleGraphqlRegister just above.
-      const resp = await fetchConfirmingHosts("/admin/grpc-remote/register", {
+      const resp = await fetch("/admin/grpc-remote/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1371,7 +1370,7 @@ export function SourcesPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const resp = await fetchConfirmingHosts("/admin/sources/graphql-remote", {
+      const resp = await fetch("/admin/sources/graphql-remote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(

@@ -442,10 +442,12 @@ def _item_service(section: str, item: Mapping[str, Any]) -> str:
 
 def config_uses(data: Mapping[str, Any]) -> list[Use]:
     """Everything a configuration connects to, each with its own settings: every item of a list
-    (a source, a webhook, an AI endpoint) and every other section whole."""
+    (a source, a webhook, an AI endpoint), every mail provider, and every other section whole."""
     uses: list[Use] = []
     for section, held in data.items():
-        if isinstance(held, (list, tuple)):
+        if section == "mail" and isinstance(held, Mapping):
+            uses += [(name, own) for name, own in held.items() if isinstance(own, Mapping)]
+        elif isinstance(held, (list, tuple)):
             uses += [(_item_service(section, i), i) for i in held if isinstance(i, Mapping)]
         else:
             uses.append((section, held if isinstance(held, Mapping) else {section: held}))
@@ -461,6 +463,8 @@ def config_sent(data: Mapping[str, Any]) -> dict[str, Any]:
                 sent_with(_item_service(section, i), i) if isinstance(i, Mapping) else i
                 for i in held
             ]
+        if section == "mail" and isinstance(held, Mapping):
+            return {k: sent_with(k, v) if isinstance(v, Mapping) else v for k, v in held.items()}
         if isinstance(held, Mapping):
             return sent_with(section, held)
         return sent_with(section, {section: held})[section]

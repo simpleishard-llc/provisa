@@ -16,7 +16,8 @@ import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor } from "../test-utils/render";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SecretHostConfirm } from "../components/SecretHostConfirm";
-import { HOSTS_CONFIRMED_HEADER, fetchConfirmingHosts } from "../lib/secretHostConfirm";
+import { installAuthFetch } from "../lib/authFetch";
+import { HOSTS_CONFIRMED_HEADER } from "../lib/secretHostConfirm";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { runUiActions, type UiAction } from "../mcp/uiActions";
 
@@ -89,6 +90,7 @@ beforeEach(() => {
     headers.push(asked.headers.get(HOSTS_CONFIRMED_HEADER));
     return json(REFUSED, 409);
   });
+  installAuthFetch();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -103,7 +105,7 @@ async function askedOnTheSourcesPage() {
   await userEvent.click(await screen.findByTestId("sources-add-toggle"));
   await userEvent.click((await screen.findAllByTestId("source-type-option-dbt"))[0]);
   await userEvent.type(await screen.findByTestId("sources-id-input"), "shop-dbt");
-  void fetchConfirmingHosts("/admin/dbt/register", { method: "POST", body: "{}" });
+  void fetch("/admin/dbt/register", { method: "POST", body: "{}" });
   await screen.findByTestId(YES);
 }
 
@@ -149,7 +151,7 @@ describe("a save and its question in one go", () => {
     <button
       data-testid="save"
       data-changes="true"
-      onClick={() => void fetchConfirmingHosts("/admin/dbt/register", { method: "POST" })}
+      onClick={() => void fetch("/admin/dbt/register", { method: "POST" })}
     >
       Save
     </button>

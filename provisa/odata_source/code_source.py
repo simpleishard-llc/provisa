@@ -358,9 +358,11 @@ async def interpret(
 
     from provisa.odata_source.auth import auth_headers
     from provisa.odata_source.reader import with_params
+    from provisa.security.redirects import credential_hooks
 
     headers = {"Accept": "application/xml", **auth_headers(auth)}
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+    hooks = credential_hooks(uri, headers, {}, sync=False)
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, event_hooks=hooks) as client:
 
         async def _fetch(url: str) -> tuple[int, str]:
             resp = await client.get(with_params(url, params), headers=headers)

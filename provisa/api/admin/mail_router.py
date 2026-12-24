@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
+from provisa.api.admin._secret_hosts import require_each_saved_for
+from provisa.core.secret_hosts import config_sent, config_uses
 from provisa.api.admin._config_io import config_path, read_config, write_config
 from provisa.api.admin._platform_guard import require_deployment_settings
 from provisa.api.admin.secret_redaction import redact_per_provider  # REQ-1575
@@ -141,6 +143,7 @@ async def set_mail(request: Request):  # REQ-1576
     if pcfg:
         mail[spec.key] = pcfg
     cfg["mail"] = mail
+    await require_each_saved_for(request, config_uses({"mail": mail}))  # REQ-2457
     write_config(config_path(), cfg)
     _apply(mail)
     return {"success": True, "provider": spec.key}
@@ -161,7 +164,9 @@ def _apply(mail: dict) -> None:
     config = getattr(state, "config", None)
     if config is None:
         raise ApiError(503, "mail.config_not_loaded", "Server configuration is not loaded")
-    config.mail = MailConfig.model_validate(resolve_secrets_in_dict(mail))
+    config.mail = MailConfig.model_validate(
+        resolve_secrets_in_dict(config_sent({"mail": mail})["mail"])
+    )
 
 
 @router.get("/admin/mail/stats")

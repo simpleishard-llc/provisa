@@ -20,6 +20,7 @@ import { noteOrgSelectionRefusal } from "./orgSelection";
 import { getStored, removeStored, visitorActive } from "./browserStorage";
 import { currentActingRoles, ROLE_HEADER } from "./actingRole";
 import { dataCallUrl } from "./dataAddress";
+import { confirmingHosts } from "./secretHostConfirm";
 
 // REQ-1267: on an auth-enforced deploy (firebase/basic) the bearer token lives in
 // localStorage and must ride on EVERY same-origin request. The Apollo link already adds it
@@ -192,7 +193,7 @@ export function installAuthFetch(): void {
     return sampled(input, init, isSameOrigin(url), url, true);
   };
 
-  window.fetch = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const decorated = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     // REQ-1916 (amended 2026-11-02): a coordinator-served UI's data calls go to the data node the
     // browser chose (lib/dataAddress), with the same identity a request to this origin carries.
     const givenUrl = urlOf(given);
@@ -224,5 +225,21 @@ export function installAuthFetch(): void {
     // REQ-1935: a request naming no org is refused; the app answers with a prompt to select one.
     if (token) await noteOrgSelectionRefusal(res);
     return res;
+  };
+
+  // REQ-2457: a save refused because a secret would go to a host it was not saved for is put to the
+  // person here, whichever page or tool sent it.
+  window.fetch = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (!isSameOrigin(urlOf(given))) return decorated(given, init);
+    // Sent more than once, so each time from a copy whose body is still unread.
+    const copy = (): RequestInfo | URL => (given instanceof Request ? given.clone() : given);
+    return confirmingHosts((agreed) => {
+      if (Object.keys(agreed).length === 0) return decorated(copy(), init);
+      const headers = new Headers(
+        init?.headers ?? (given instanceof Request ? given.headers : undefined),
+      );
+      for (const [name, value] of Object.entries(agreed)) headers.set(name, value);
+      return decorated(copy(), { ...init, headers });
+    });
   };
 }

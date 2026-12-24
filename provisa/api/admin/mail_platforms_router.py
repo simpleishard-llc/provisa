@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 import provisa.google_workspace  # noqa: F401  (declares the Google Workspace platform)
 import provisa.microsoft365  # noqa: F401  (declares the Microsoft 365 platform)
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.api.admin.secrets_router import _admin_pool, _org_guard
 from provisa.api.errors import ApiError
 from provisa.core import mail_platforms, source_sign_in
@@ -103,6 +104,8 @@ async def list_platforms(request: Request, org_id: str) -> dict:
 async def put_platform(request: Request, org_id: str, platform: str, body: PlatformBody) -> dict:
     """Enter or replace the organisation's client for one platform."""
     actor = await _org_guard(request, org_id)
+    entered = {"client_secret": body.client_secret, "organisation_key": body.organisation_key}
+    await require_saved_for(request, platform, entered, (_admin_pool(), org_id))  # REQ-2457
     try:
         await mail_platforms.put(
             _admin_pool(),

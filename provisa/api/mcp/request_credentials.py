@@ -415,8 +415,9 @@ def _names_used(name: str, call_input: Mapping[str, Any]) -> set[str]:
 
 async def kept_for_a_host(name: str, call_input: Mapping[str, Any]) -> str | None:
     """Why a call of the model's is not put to the user, or None: it would use a secret that was
-    entered for a host where nothing compares the host it goes to (a webhook, a model's address,
-    a field filled on a page). Rule 4 is held at a source's save, which asks the user."""
+    entered for a host anywhere but in a source (a webhook, a model's address, a field filled on a
+    page). Such a save asks the user as a source's does (``_secret_hosts``), but it is theirs to
+    make."""
     used = _names_used(name, call_input)
     if not used:
         return None

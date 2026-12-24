@@ -10,7 +10,6 @@
 
 import type { NavigateFunction } from "react-router-dom";
 import { awaitRun } from "../dataScience/runReports";
-import { fetchConfirmingHosts } from "../lib/secretHostConfirm";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
 import { personIsAsked } from "../components/modal/confirmation";
@@ -215,7 +214,7 @@ async function prepareChange(
 }
 
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
-  const res = await fetchConfirmingHosts(path, init);
+  const res = await fetch(path, init);
   const text = await res.text();
   return {
     success: res.ok,

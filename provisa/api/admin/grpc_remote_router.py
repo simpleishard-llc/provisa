@@ -528,6 +528,8 @@ async def register_grpc_remote_source(
 async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-329
     """Re-compile proto stubs from stored path and re-run registration."""
     require_capability_request(request, "source_registration")
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.app import state  # REQ-1742: see register_grpc_remote_source
 
     sources = state.grpc_remote_sources
@@ -562,9 +564,13 @@ async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-3
     except HTTPException:
         raise
     except Exception as exc:
+        carries = carries_credential(
+            {"server_address": reg["server_address"], "auth": reg.get("auth_config")}
+        )
+        why = told(exc, credential=carries)
         raise ApiError(
-            422, "grpc_remote.refresh_failed", f"Refresh failed: {exc}", error=str(exc)
-        ) from exc
+            422, "grpc_remote.refresh_failed", f"Refresh failed: {why}", error=why
+        ) from (None if carries else exc)
 
     log.info("Refreshed gRPC remote source %s (%s)", source_id, counts)
     return {"source_id": source_id, **counts}

@@ -91,6 +91,21 @@ class DbtRegisterRequest(DbtSpec):
     connector_invocation_argument: str = ""
 
 
+async def _require_saved_for(request: Request, body: DbtSpec, token: str = "") -> None:
+    """REQ-2457: ``token`` (the held one when none was entered) goes to the host given now, and a
+    document's address may hold a credential of its own."""
+    from provisa.api.admin._secret_hosts import require_each_saved_for
+
+    await require_each_saved_for(
+        request,
+        [
+            ("dbt", {"url": body.host, "token": body.token or token}),
+            ("dbt", {"url": body.location}),
+            ("dbt", {"url": body.run_results_location}),
+        ],
+    )
+
+
 def _carries(body: DbtSpec, token: str) -> bool:
     """Whether reading the project's documents takes a credential (REQ-2457)."""
     return carries_credential(
@@ -165,10 +180,9 @@ def _summary(manifest: DbtManifest) -> dict:
 async def preview_dbt_manifest(request: Request, body: DbtSpec):
     """What the manifest offers and which warehouse reads it. Nothing is persisted."""
     require_capability_request(request, "source_registration")
-    from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.api.app import state
 
-    await require_saved_for(request, "dbt", body.model_dump())  # REQ-2457
+    await _require_saved_for(request, body)
     manifest = await _read_spec(body)
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
@@ -222,10 +236,8 @@ async def _save_source(conn: Connection, body: DbtRegisterRequest) -> None:
 async def register_dbt_source(request: Request, body: DbtRegisterRequest):
     """Add the source and hold its manifest. Nothing is registered until a steward does."""
     require_capability_request(request, "source_registration")
-    from provisa.api.admin._secret_hosts import require_saved_for
     from provisa.api.app import _rebuild_schemas, state
 
-    await require_saved_for(request, "dbt", body.model_dump())  # REQ-2457
     token = ""
     if body.spec == SPEC_CLOUD and not body.token:
         assert state.model_db is not None
@@ -238,6 +250,7 @@ async def register_dbt_source(request: Request, body: DbtRegisterRequest):
         if held is None or not held.password_ref:
             raise ApiError(422, "dbt.token_required", "dbt Cloud needs an API token")
         token = held.password_ref
+    await _require_saved_for(request, body, token)
     manifest = await _read_spec(body, token=token)
     results = await _read_run_results(body, token=token)
     assert state.model_db is not None

@@ -628,7 +628,8 @@
       "org_not_found": "Organization '{{org_id}}' not found",
       "still_referenced": "{{name}} is still named by {{count}} stored value(s) in this organization. Change or remove each one, then delete it again.",
       "exists": "A secret named {{name}} already exists.",
-      "other_host": "A secret of this source was saved for another host, and using it here was not confirmed. Nothing was saved.",
+      "other_host": "A secret used here was saved for another host, and sending it to this one was not confirmed. Nothing was sent.",
+      "unreadable_address": "{{field}} holds an address whose host cannot be read, so a secret saved for one host is not sent there. Write the host itself in {{field}}, or put the address in the field that is for it.",
       "confirmation_malformed": "The confirmation of a secret's host is not in the expected form."
     },
     "security": {

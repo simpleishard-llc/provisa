@@ -811,6 +811,8 @@ async def refresh_graphql_remote_source(request: Request, source_id: str):  # RE
     Nothing new is registered: a table the schema has gained is on offer, and one it has lost is
     retired unless something still refers to it."""
     require_capability_request(request, "source_registration")
+    from provisa.api.admin._connection_failure import told
+    from provisa.core.connection_failure import carries_credential
     from provisa.api.admin._graphql_table_registration import (
         refreshed_registered_tables,
         remember_table,
@@ -851,12 +853,14 @@ async def refresh_graphql_remote_source(request: Request, source_id: str):  # RE
         offer, _ = offered
         tables = await refreshed_registered_tables(state, offer, reg)
     except Exception as exc:
+        carries = carries_credential({"url": reg["url"], "auth": reg.get("auth")})
+        why = told(exc, credential=carries)
         raise ApiError(
             422,
             "graphql_remote.reintrospection_failed",
-            f"Re-introspection failed: {exc}",
-            error=str(exc),
-        ) from exc
+            f"Re-introspection failed: {why}",
+            error=why,
+        ) from (None if carries else exc)
 
     # REQ-1918: tables the remote schema no longer has that something still refers to.
     kept_tables = await _upsert_tables_to_semantic_layer(

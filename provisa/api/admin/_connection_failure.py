@@ -30,6 +30,7 @@ from typing import Any
 from provisa.api.admin.types import MutationResult
 from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
+from provisa.core.secret_hosts import HeldElsewhere, UnreadableAddress
 from provisa.core.connection_failure import (
     DATABASE,
     OTHER,
@@ -54,7 +55,7 @@ _CODES = {
 
 def own_refusal(exc: BaseException) -> bool:
     """Whether ``exc`` is Provisa's own word on a connector's server (still starting, held by
-    another source), whose text is fixed and is read by the browser. The classes are named one by
+    another source) or on where a secret may go, whose text is fixed and is read by the browser. The classes are named one by
     one: a server that exited, or whose catalog failed, repeats its log or its driver's error."""
     from provisa.federation.pgwire_replica import (
         InstalledBundleInUse,
@@ -67,6 +68,9 @@ def own_refusal(exc: BaseException) -> bool:
     return isinstance(
         exc,
         (
+            # REQ-2457: a secret's name and the hosts, never its value.
+            HeldElsewhere,
+            UnreadableAddress,
             InstalledBundleInUse,
             ServerLifecycleError,
             ServerRetired,

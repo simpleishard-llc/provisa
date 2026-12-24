@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, model_validator
 from sqlalchemy import select
 
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.api.errors import ApiError
 from provisa.core.host_code import refuse_host_code
 from provisa.core.schema_org import tracked_functions, tracked_webhooks
@@ -1038,6 +1039,7 @@ async def create_webhook(
     require_capability_request(request, "table_registration")
     # REQ-2006: a held org's webhook reaches public destinations only; refused by name.
     sandbox_egress.require_endpoint_url_allowed(body.url)
+    await require_saved_for(request, "webhooks", {"url": body.url})  # REQ-2457
     body.domainId = _saved_domain(request, body.name, body.domainId)
     from provisa.api.app import state
 
@@ -1109,6 +1111,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
     require_capability_request(request, "table_registration")
     # REQ-2006: a held org's webhook reaches public destinations only; refused by name.
     sandbox_egress.require_endpoint_url_allowed(body.url)
+    await require_saved_for(request, "webhooks", {"url": body.url})  # REQ-2457
     body.domainId = _saved_domain(request, name, body.domainId)
     from provisa.api.app import state
 

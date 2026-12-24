@@ -5764,6 +5764,19 @@ def create_app() -> FastAPI:
             headers=exc.headers,
         )
 
+    from provisa.core.secret_hosts import HeldElsewhere as _HeldElsewhere
+    from provisa.core.secret_hosts import UnreadableAddress as _UnreadableAddress
+
+    @app.exception_handler(_HeldElsewhere)
+    @app.exception_handler(_UnreadableAddress)
+    async def _secret_not_sent_handler(_req: _Request, exc: _HeldElsewhere | _UnreadableAddress):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        """REQ-2457: a secret was not sent to a host it was not saved for: refused by name,
+        whatever route its use was reached by."""
+        return _JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": exc.code, "params": exc.params},
+        )
+
     from provisa.api.acting_role import RoleProbeRefused as _RoleProbeRefused
 
     @app.exception_handler(_RoleProbeRefused)

@@ -16,7 +16,8 @@ import { gql, type DocumentNode } from "@apollo/client";
 import { ApolloProvider, useMutation } from "@apollo/client/react";
 import { fireEvent, render, screen } from "../test-utils/render";
 import { SecretHostConfirm } from "../components/SecretHostConfirm";
-import { fetchConfirmingHosts, HOSTS_CONFIRMED_HEADER } from "../lib/secretHostConfirm";
+import { installAuthFetch } from "../lib/authFetch";
+import { HOSTS_CONFIRMED_HEADER } from "../lib/secretHostConfirm";
 
 const REFUSED = {
   code: "secrets.other_host",
@@ -37,6 +38,7 @@ beforeEach(() => {
       headers: { "Content-Type": "application/json" },
     });
   });
+  installAuthFetch();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,7 +55,7 @@ const no = async () => {
 const header = (i: number) => sent[i].headers.get(HOSTS_CONFIRMED_HEADER);
 
 describe("a REST register", () => {
-  const post = () => fetchConfirmingHosts("/admin/dbt/register", { method: "POST", body: "{}" });
+  const post = () => fetch("/admin/dbt/register", { method: "POST", body: "{}" });
 
   it("is sent again with what the user agreed to", async () => {
     answers = [

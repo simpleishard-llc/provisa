@@ -28,6 +28,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from provisa.api.admin._connection_failure import SourceNotRead, said
+from provisa.api.admin._secret_hosts import require_saved_for
+from provisa.core.secret_hosts import sending_to
 from provisa.core.connection_failure import carries_credential
 from provisa.api.errors import ApiError
 
@@ -229,6 +231,10 @@ async def discover_source_schema(
     hints = body or DiscoverRequest()
 
     # Build adapter-specific discovery args from source record + hints
+    if hints.bootstrap_servers:
+        # REQ-2457: the hint may name another broker than the one the password was saved for.
+        sent = {"bootstrap_servers": hints.bootstrap_servers, "password": row["password_ref"]}
+        await require_saved_for(request, source_type, sent)
     raw_columns = await _call_discover(adapter, source_type, row, hints)
 
     columns = [
@@ -535,12 +541,14 @@ async def _call_discover(
         source_hints = row.get("federation_hints") or {}
         security = PLAINTEXT
         if source_hints.get(HINT_PROTOCOL):
+            # REQ-2457: a hint may name another broker than the source's own.
             async with bound_to_request_org():
-                security = KafkaSecurity.of_settings(
-                    username=row.get("username"),
-                    password=row.get("password_ref"),
-                    hints=source_hints,
-                )
+                with sending_to("kafka", bootstrap_servers=bootstrap_servers):
+                    security = KafkaSecurity.of_settings(
+                        username=row.get("username"),
+                        password=row.get("password_ref"),
+                        hints=source_hints,
+                    )
         try:
             records = await sample_topic_records(
                 bootstrap_servers, topic, max_records=hints.sample_limit, security=security

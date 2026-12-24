@@ -473,12 +473,14 @@ def checked_get(
     params: dict[str, str] | None = None,
 ) -> "httpx.Response":
     """``httpx.get(url, headers=headers, params=params, follow_redirects=True)``, with every
-    hop of a sandbox org's request checked (:func:`http_sync_event_hooks`)."""
+    hop of a sandbox org's request checked (:func:`http_sync_event_hooks`), and ``headers`` sent
+    to ``url``'s own host alone (:mod:`provisa.security.redirects`)."""
     import httpx
 
-    with httpx.Client(
-        timeout=timeout, follow_redirects=True, event_hooks=http_sync_event_hooks()
-    ) as client:
+    from provisa.security.redirects import credential_hooks
+
+    hooks = credential_hooks(url, headers or {}, http_sync_event_hooks(), sync=True)
+    with httpx.Client(timeout=timeout, follow_redirects=True, event_hooks=hooks) as client:
         return client.get(url, headers=headers, params=params)
 
 

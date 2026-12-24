@@ -37,6 +37,7 @@ from typing import Any
 import provisa.google_workspace.sign_in  # noqa: F401  (registers the Google kind)
 import provisa.microsoft365.sign_in  # noqa: F401  (registers the Microsoft kind)
 import provisa.quickbooks.sign_in  # noqa: F401  (registers the QuickBooks kind)
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.admin.environments_router import _caller_user_id
 from provisa.api.errors import ApiError
@@ -231,6 +232,8 @@ async def start(request: Request, body: StartRequest) -> dict:
     from provisa.core.request_context import active_env, require_current_org
 
     org_id, env, user_id = require_current_org(), active_env(), _starter(request)
+    if body.client is not None:
+        await require_saved_for(request, body.kind, body.client.model_dump())  # REQ-2457
     try:
         client_id, client_secret, settings = await _client(org_id, body)
     except MailPlatformRefused as refused:

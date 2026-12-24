@@ -171,13 +171,15 @@ async def catalog_services(
     import httpx
 
     from provisa.odata_source.reader import ODataError, _page, with_params
+    from provisa.security.redirects import credential_hooks
 
     params = brand.params(client)
     url = with_params(f"{system_url.rstrip('/')}{brand.catalog_path}?$format=json", params)
     out: list[Service] = []
     pages = 0
     asked = {"Accept": "application/json", "MaxDataServiceVersion": "2.0", **headers}
-    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as http:
+    hooks = credential_hooks(system_url, asked, {}, sync=False)
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True, event_hooks=hooks) as http:
         while True:
             if pages == max_pages:
                 raise ODataError(

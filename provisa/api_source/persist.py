@@ -97,7 +97,9 @@ def data_type_for_api_column(api_type: ApiColumnType) -> str:  # REQ-1670
 
 
 async def persist_api_source(conn: "Connection", api_source: ApiSource) -> None:  # REQ-1668
-    """Upsert the ``api_sources`` row for a query-API source (neo4j, sparql)."""
+    """Upsert the ``api_sources`` row for a query-API source (neo4j, sparql). It holds no
+    credential there, so one another type of source left under the id goes: it was given for that
+    source's address, not this one's (REQ-2457)."""
     await conn.upsert(
         api_sources,
         {
@@ -107,7 +109,7 @@ async def persist_api_source(conn: "Connection", api_source: ApiSource) -> None:
             "auth": None,
         },
         index_elements=["id"],
-        update_columns=["type", "base_url"],
+        update_columns=["type", "base_url", "auth"],
     )
 
 

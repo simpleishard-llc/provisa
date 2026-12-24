@@ -261,12 +261,14 @@ async def detect_uri(
     from provisa.odata_source.auth import auth_headers
     from provisa.odata_source.code_source import interpret
     from provisa.odata_source.reader import with_params
+    from provisa.security.redirects import credential_hooks
 
     interpreted = await interpret(uri, auth, params)
     v2 = interpreted.metadata.version not in V4_VERSIONS
     version = {"MaxDataServiceVersion": "2.0"} if v2 else {"OData-MaxVersion": "4.0"}
     headers = {"Accept": "application/json", **version, **auth_headers(auth)}
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+    hooks = credential_hooks(uri, headers, {}, sync=False)
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True, event_hooks=hooks) as client:
 
         async def _get(url: str) -> tuple[int, Any]:
             resp = await client.get(with_params(url, params), headers=headers)

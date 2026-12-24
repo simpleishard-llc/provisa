@@ -156,6 +156,7 @@ function PasteAddress({
               onChange={(e) => setPasted(e.currentTarget.value)}
               autoComplete="off"
               data-autofocus
+              data-credential
               data-testid={`${testId}-paste-input`}
             />
           </FormField>

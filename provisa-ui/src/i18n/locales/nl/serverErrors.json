@@ -628,7 +628,8 @@
       "org_not_found": "Organisatie '{{org_id}}' niet gevonden",
       "still_referenced": "{{name}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw.",
       "exists": "Er bestaat al een geheim met de naam {{name}}.",
-      "other_host": "Een geheim van deze bron is opgeslagen voor een andere host en het gebruik hier is niet bevestigd. Er is niets opgeslagen.",
+      "other_host": "Een geheim dat hier wordt gebruikt is opgeslagen voor een andere host en het verzenden naar deze host is niet bevestigd. Er is niets verzonden.",
+      "unreadable_address": "{{field}} bevat een adres waarvan de host niet kan worden gelezen, dus een geheim dat voor een host is opgeslagen wordt daar niet naartoe verzonden. Vul in {{field}} de host zelf in, of zet het adres in het veld dat ervoor bedoeld is.",
       "confirmation_malformed": "De bevestiging van de host van een geheim heeft niet de verwachte vorm."
     },
     "security": {

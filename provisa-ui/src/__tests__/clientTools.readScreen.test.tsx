@@ -23,7 +23,17 @@ import {
   resetDataAddresses,
 } from "../lib/dataAddress";
 import { removeStored } from "../lib/browserStorage";
+import { FormLayout } from "../components/form/FormLayout";
+import { SparkClusterFields } from "../components/spark/SparkClusterFields";
+import { isSecretField } from "../mcp/uiActions";
+import { CrawlSignInFields } from "../pages/library/CrawlSignInFields";
+import { NO_SIGN_IN } from "../pages/library/crawl";
 import { readScreen, useScreenEditor, useScreenGrid, type ScreenEditor } from "../mcp/screenState";
+
+vi.mock("../context/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../context/AuthContext")>()),
+  useAuth: () => ({ role: "admin", selectedRoles: ["admin"], capabilities: ["admin"] }),
+}));
 
 const ctx: ClientToolContext = {
   navigate: vi.fn(),
@@ -155,6 +165,34 @@ describe("read_screen", () => {
   it("reports a password the user revealed on screen as dots too", async () => {
     renderThemed(<PasswordInput label="Password" visible defaultValue="hunter2" />);
     expect((await screen()).fields).toEqual([{ label: "Password", value: "•••••••" }]);
+  });
+
+  // REQ-2457: the credential itself may be pasted where its reference is asked for.
+  it.each([
+    [
+      "a library sign-in",
+      <CrawlSignInFields
+        key="c"
+        kind="microsoft"
+        fields={{ ...NO_SIGN_IN, secret: "hunter2" }}
+        setFields={() => {}}
+      />,
+    ],
+    [
+      "a Spark cluster",
+      <SparkClusterFields
+        key="s"
+        testId="spark"
+        fields={{ host: "h", port: "1", tls: true, userId: "", token: "hunter2", extra: [] }}
+        onChange={() => {}}
+      />,
+    ],
+  ])("reports a credential typed in the open as dots: %s", async (_name, form) => {
+    renderThemed(<FormLayout>{form}</FormLayout>);
+    expect(JSON.stringify((await screen()).fields)).not.toContain("hunter2");
+    expect(isSecretField(document.querySelector<HTMLElement>("input[value='hunter2']")!)).toBe(
+      true,
+    );
   });
 
   it("reports no data node when the UI is not coordinator-served", async () => {

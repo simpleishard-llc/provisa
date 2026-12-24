@@ -22,6 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._secret_hosts import require_saved_for
 from provisa.api.admin.secrets_router import _admin_pool, _org_guard
 from provisa.api.errors import ApiError
 from provisa.core import package_registries
@@ -69,6 +70,13 @@ async def list_registries(request: Request, org_id: str) -> dict:
 
 async def _put(request: Request, org_id: str, registry_id: str | None, body: RegistryBody) -> dict:
     actor = await _org_guard(request, org_id)
+    # REQ-2457: a credential left out is the one the entry holds, sent to the address given now.
+    held = [
+        r for r in await package_registries.entries(_admin_pool(), org_id) if r.id == registry_id
+    ]
+    credential = body.credential or next((r.credential for r in held), None)
+    entered = {"url": body.address, "credential": credential}
+    await require_saved_for(request, "registry", entered, (_admin_pool(), org_id))
     try:
         kept = await package_registries.put(
             _admin_pool(),
