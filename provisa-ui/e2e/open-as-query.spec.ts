@@ -77,11 +77,15 @@ async function filteredView(page: Page) {
 const sameRead = (q: string, viewed: string) =>
   ontologyRead(q) && print(parse(q)) === print(parse(viewed));
 
-/** Both Include options on: the view draws every table it read, so its query is its read. With one
- * off, the query leaves out the tables the view does (REQ-2174, maintainer 2026-12-23). */
+/** Every Include option the graph has on: the view draws every table it read, so its query is its
+ * read. With one off, the query leaves out the tables the view does (REQ-2174, maintainer
+ * 2026-12-23). A graph with none of a kind has no option for it (amended 2026-12-24); which it has
+ * is known once its read is in and drawn. */
 async function includeEveryTable(page: Page) {
+  await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled({ timeout: 60_000 });
   for (const what of ["parameterized", "views"]) {
     const option = page.getByTestId(`ontology-include-${what}`);
+    if ((await option.count()) === 0) continue;
     await option.check({ timeout: 60_000 });
     await expect(option).toBeChecked();
   }

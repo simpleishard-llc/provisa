@@ -673,6 +673,21 @@ export function withoutViews(
   };
 }
 
+/** REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): whether ``drawn``,
+ * what a graph draws of ``data`` with nothing left out, has a parameterized table and a view, as
+ * itself or as a column drawn without its table. */
+export function kindsHeld(
+  data: GraphData,
+  drawn: GraphData,
+): { parameterized: boolean; views: boolean } {
+  const ids = new Set(drawn.nodes.map((n) => (n.type === "column" ? n.parent : n.id)));
+  const tables = data.nodes.filter((n) => n.type === "table" && ids.has(n.id));
+  return {
+    parameterized: tables.some((n) => n.parameterized),
+    views: tables.some((n) => n.view !== undefined),
+  };
+}
+
 /** The id of the node a table's unbound columns fold into. */
 export const foldId = (table: string) => `fold:${table}`;
 
