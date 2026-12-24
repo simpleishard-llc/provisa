@@ -35,6 +35,7 @@ from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
 from tests.unit.test_req_913_compiled_repeat_no_copy import _plan, planning  # noqa: F401
 from tests.unit.test_req_913_one_parse import ORDERS, _graphql_compiled
+from tests.hot_rows import ProcessMarks, hold
 
 
 @pytest.fixture
@@ -134,7 +135,9 @@ def kept(decided, monkeypatch):
     put to either counted."""
     state, _calls = decided
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     state.mv_registry = MVRegistry()
     state.mv_registry.register(_view("v1"))
     asked = {"hot": 0, "views": 0}
@@ -201,7 +204,7 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
         return False  # the stand-in engine holds nothing: the read stays where it was
 
     monkeypatch.setattr(materialization, "would_materialize_optimize", would)
-    state.hot_manager.hold(_hot(ORDERS, "orders"))
+    hold(state.hot_manager, _hot(ORDERS, "orders"))
     # Rows held hot may inline into the statement: the full check runs, on every request.
     await _plan(state, compiled)
     await _plan(state, compiled)
@@ -214,7 +217,7 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
 async def test_hot_rows_for_another_table_are_asked_once_and_keep_the_decision(kept):
     state, asked = kept
     compiled = await _settled(state, asked)
-    state.hot_manager.hold(_hot(999, "colours"))
+    hold(state.hot_manager, _hot(999, "colours"))
     await _plan(state, compiled)
     await _plan(state, compiled)
     assert asked == {"hot": 1, "views": 1}
@@ -341,7 +344,9 @@ async def test_fresh_views_and_a_hot_tier_cost_a_repeat_nothing(planning, monkey
     compiled = _graphql_compiled(state)
     bare = await _per_call(state, compiled)
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     state.mv_registry = MVRegistry()
     for n in range(20):
         state.mv_registry.register(_view(f"v{n}"))

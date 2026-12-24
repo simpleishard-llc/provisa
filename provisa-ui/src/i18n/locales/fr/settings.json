@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Taille maximale des tables chaudes",
-        "help": "Une table qui ne dépasse pas ce nombre de lignes est gardée entière dans le cache chaud (Redis) et lue depuis celui-ci. Redémarrage requis."
+        "help": "Une table qui ne dépasse pas ce nombre de lignes est gardée entière en mémoire, d'où viennent les réponses. Une modification faite à sa source en dehors de Provisa apparaît après l'intervalle d'actualisation des tables chaudes. Pour désactiver cela pour une table, indiquez hot: false sur celle-ci dans le fichier de configuration. Redémarrage requis."
       },
       "max_rows": {
         "label": "Plafond de lignes des tables chaudes",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Intervalle d'actualisation des tables chaudes",
-        "help": "La fréquence à laquelle les tables du cache chaud sont rechargées depuis leur source. Sans valeur, la durée de vie par défaut des vues matérialisées s'applique. Redémarrage requis."
+        "help": "La fréquence à laquelle les tables gardées en mémoire sont rechargées depuis leur source. Une écriture via Provisa apparaît aussitôt ; une modification faite à la source en dehors de Provisa apparaît après cet intervalle. Sans valeur, la durée de vie par défaut des vues matérialisées s'applique. Redémarrage requis."
       }
     },
     "materialized_views": {

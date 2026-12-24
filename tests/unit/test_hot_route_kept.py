@@ -35,6 +35,7 @@ from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit import test_req_913_one_parse as one_parse
 from tests.unit.test_req_913_compiled_repeat_no_copy import _Engine
+from tests.hot_rows import ProcessMarks, hold
 
 pytestmark = pytest.mark.asyncio
 
@@ -106,8 +107,10 @@ def counted(monkeypatch):
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 1))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
-    state.hot_manager.hold(_entry("a"))
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
+    hold(state.hot_manager, _entry("a"))
 
     calls = {"route": 0, "lower": 0}
     real_route, real_lower = _pipeline._optimize_and_route, transpile.lowered_statement
@@ -160,7 +163,7 @@ async def test_another_value_is_planned_under_its_own_value(counted):
 async def test_changed_hot_rows_plan_the_statement_again(counted):
     state, calls = counted
     await _plan()
-    state.hot_manager.hold(_entry("b"))  # loaded again: the generation moves
+    hold(state.hot_manager, _entry("b"))  # loaded again: the generation moves
     again = await _plan()
     assert calls == {"route": 2, "lower": 2}
     assert "b0@x" in again.sql and "a0@x" not in again.sql

@@ -24,6 +24,7 @@ from provisa.api.data.materialization import _registered_types, _StatementHot
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HotTableCandidate, HotTableManager
+from tests.hot_rows import ProcessMarks, reloads, settled
 
 TABLE_ID = 21
 REGISTERED = {
@@ -67,7 +68,7 @@ def acting(monkeypatch):
 
 @pytest.fixture
 async def manager(acting):
-    mgr = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    mgr = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks())
     await mgr._connect()
     await mgr._redis.flushall()
     yield mgr
@@ -98,6 +99,7 @@ async def test_startup_load_keeps_registered_types(monkeypatch, acting):
     }
     monkeypatch.setattr(settings_registry, "value", lambda key: values[key])
     monkeypatch.setattr("provisa.core.redis_location.redis_url", lambda: None)
+    monkeypatch.setattr(hot_tables, "shared_marks", ProcessMarks)
     raw = {
         "sources": [{"id": "pg", "type": "postgresql"}],
         "tables": [{"source_id": "pg", "schema": "public", "table": "events", "hot": True}],
@@ -116,9 +118,11 @@ async def test_load_table_keeps_the_types_it_is_given(manager):
     _assert_typed(manager)
 
 
-async def test_refresh_after_write_keeps_the_entry_types(manager):
+async def test_refresh_after_write_keeps_the_entry_types(manager, monkeypatch):
     await manager.load_table(_Engine(), TABLE_ID, "events", "public", "pg", "id", TYPES)
+    started = reloads(monkeypatch)
     await manager.refresh_after_write(_Engine(), TABLE_ID)
+    await settled(started)
     _assert_typed(manager)
 
 
@@ -134,7 +138,9 @@ async def test_promote_on_read_keeps_the_candidate_types(manager, monkeypatch):
 
 async def test_rows_a_statement_fetched_whole_are_held_with_the_registered_types(manager):
     """All of a table's rows, fetched by a statement, are held for the next one under their types."""
-    hot = _StatementHot(manager, SimpleNamespace(tables=[REGISTERED]), [TABLE_ID])
+    hot = _StatementHot(
+        manager, SimpleNamespace(tables=[REGISTERED]), [TABLE_ID], await manager.reading(TABLE_ID)
+    )
     hot.hold(
         "events",
         catalog="pg",

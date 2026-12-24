@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Límite de tamaño de tablas calientes",
-        "help": "Una tabla con no más filas que este valor se guarda completa en la caché caliente (Redis) y se lee desde allí. Requiere reinicio."
+        "help": "Una tabla con no más filas que este valor se guarda completa en memoria y se responde desde allí. Un cambio hecho en su origen fuera de Provisa aparece tras el intervalo de actualización de tablas calientes. Para desactivarlo en una tabla, ponga hot: false en ella en el archivo de configuración. Requiere reinicio."
       },
       "max_rows": {
         "label": "Máximo de filas de tablas calientes",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Intervalo de actualización de tablas calientes",
-        "help": "Con qué frecuencia las tablas de la caché caliente se recargan desde su origen. Sin valor, se usa la duración predeterminada de las vistas materializadas. Requiere reinicio."
+        "help": "Con qué frecuencia las tablas guardadas en memoria se recargan desde su origen. Una escritura a través de Provisa aparece de inmediato; un cambio hecho en el origen fuera de Provisa aparece tras este intervalo. Sin valor, se usa la duración predeterminada de las vistas materializadas. Requiere reinicio."
       }
     },
     "materialized_views": {

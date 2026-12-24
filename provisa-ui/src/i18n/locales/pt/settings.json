@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Limite de tamanho de tabelas quentes",
-        "help": "Uma tabela com no máximo este número de linhas é mantida inteira no cache quente (Redis) e lida a partir dele. Requer reinicialização."
+        "help": "Uma tabela com no máximo este número de linhas é mantida inteira na memória e respondida a partir dela. Uma alteração feita na fonte fora do Provisa aparece após o intervalo de atualização das tabelas quentes. Para desativar isso em uma tabela, defina hot: false nela no arquivo de configuração. Requer reinicialização."
       },
       "max_rows": {
         "label": "Teto de linhas de tabelas quentes",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Intervalo de atualização de tabelas quentes",
-        "help": "Com que frequência as tabelas do cache quente são recarregadas da sua fonte. Sem valor, vale a duração padrão das exibições materializadas. Requer reinicialização."
+        "help": "Com que frequência as tabelas mantidas na memória são recarregadas da sua fonte. Uma gravação pelo Provisa aparece na hora; uma alteração feita na fonte fora do Provisa aparece após este intervalo. Sem valor, vale a duração padrão das exibições materializadas. Requer reinicialização."
       }
     },
     "materialized_views": {

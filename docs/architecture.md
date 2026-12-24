@@ -706,7 +706,7 @@ Four background loops start during app lifespan (`api/app.py`):
 | --------- | ---------- | --------- |
 | MV refresh loop | 30 s | Polls `get_due_for_refresh()`, executes CTAS or DELETE+INSERT on stale MVs |
 | Hot replication evaluation | `replication.hot_interval` | Promotes a table whose statement count passed its threshold and requests its replica; demotes one that fell below half. Runs in the one process holding the scheduler lock |
-| Hot table loader | Configurable | Loads small reference tables into in-memory cache for sub-millisecond access |
+| Hot table refresh | `hot_tables.refresh_interval` | Reads each table held in memory again from its source, and drops any it cannot read. Runs in every worker, over that worker's own rows |
 | API source poller | Per-source interval | Re-fetches and re-caches remote REST/GraphQL/gRPC sources |
 
 ### Hot Tables and Replicated-When-Busy Tables
@@ -718,6 +718,12 @@ Four background loops start during app lifespan (`api/app.py`):
 | Cold | Remote source | Default | 50–500 ms |
 
 A table lives in at most one of the two: a table the hot tier manages is not replicated for being busy.
+
+A small table is answered from memory by default. The first read of a table with no more than `hot_tables.auto_threshold` rows (1,000 by default), or of a relationship's target table that small, loads it whole into the memory of the worker that served the read, and later reads there are answered from those rows.
+
+- **A write through Provisa** shows in the next read on every worker. The write changes a mark kept for the table in the shared Redis, or in the control plane when the deployment has no shared Redis. A worker checks the mark before it answers from memory, and reads the source when the mark has changed. The check is one round trip to that store for each statement that reads a table held in memory.
+- **A change made at the source outside Provisa** shows after the refresh interval, `hot_tables.refresh_interval` (the default materialized view lifetime, 300 seconds, when unset).
+- **To turn it off for one table**, set `hot: false` on the table in the config file. `hot: true` loads the table when the server starts instead of on its first read. No table is held past `hot_tables.max_rows` (the size limit above when unset) or `hot_tables.max_bytes`.
 
 ## Metadata Import (Hasura v2 / DDN)
 

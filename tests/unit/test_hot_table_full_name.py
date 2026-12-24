@@ -34,6 +34,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.bind_style import BoundStatement
 from tests.helpers import RendersTrees
 from tests.bound_statements import held_remote
+from tests.hot_rows import ProcessMarks, hold
 
 pytestmark = pytest.mark.unit
 
@@ -108,7 +109,8 @@ class _Model:
     def hold(self, *table_ids: int) -> None:
         for table_id in table_ids:
             catalog, schema, _ = _TABLES[table_id]
-            self.manager.hold(
+            hold(
+                self.manager,
                 HotTableEntry(
                     table_id=table_id,
                     table_name="customer",
@@ -118,7 +120,7 @@ class _Model:
                     rows=[{"id": i, "name": name} for i, name in _rows(table_id, hot=True)],
                     column_names=["id", "name"],
                     column_types={"id": "integer", "name": "varchar"},
-                )
+                ),
             )
 
     async def sql(self, role: str, statement: str) -> list[tuple]:
@@ -208,7 +210,9 @@ def model(monkeypatch):
         },
     )
     put("mv_registry", MVRegistry())
-    manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     put("hot_manager", manager)
     # Each case plans its statement anew: nothing a case before it kept answers for it.
     monkeypatch.setattr(CompiledQueryCache, "get", lambda _self, _key: None)

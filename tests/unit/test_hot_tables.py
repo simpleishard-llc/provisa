@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -29,6 +29,7 @@ from provisa.compiler.sql_gen import (
 )
 from provisa.compiler.sql_literals import sql_literal
 from provisa.executor.result import QueryResult
+from tests.hot_rows import ProcessMarks, hold
 
 
 def _built(sql: str, **fields) -> CompiledQuery:
@@ -180,6 +181,7 @@ class TestHotTableManager:
             redis_url="redis://localhost:6379",
             auto_threshold=1_000,
             max_rows=1_000,
+            marks=ProcessMarks(),
         )
 
     @pytest.mark.asyncio
@@ -338,6 +340,7 @@ class TestHotTableManager:
             auto_threshold=1_000,
             max_rows=1_000,
             max_bytes=200,  # tiny ceiling
+            marks=ProcessMarks(),
         )
         mock_redis = MagicMock()
         mock_pipe = MagicMock()
@@ -346,7 +349,9 @@ class TestHotTableManager:
         mgr._redis = mock_redis
 
         wide = [{"id": i, "blob": "x" * 100} for i in range(10)]
-        count = await mgr._store_rows(3, "wide", wide, "id", "pg", "public", {})
+        count = await mgr._store_rows(
+            3, "wide", wide, "id", "pg", "public", {}, await mgr.reading(3)
+        )
         assert count == 10
         assert not mgr.is_hot(3)  # over byte ceiling → not stored
         mock_redis.pipeline.assert_not_called()
@@ -360,11 +365,12 @@ class TestRewriteHotJoins:
         mgr = HotTableManager.__new__(HotTableManager)
         mgr._places = {}
         mgr._redis_url = ""
+        mgr._marks = ProcessMarks()
         mgr._auto_threshold = 1_000
         mgr._max_rows = 1_000
         mgr._redis = None
         for entry in hot_entries.values():
-            mgr.hold(entry)
+            hold(mgr, entry)
         return mgr
 
     def test_rewrites_hot_join_to_values_cte(self):
@@ -576,10 +582,12 @@ class TestMutationInvalidation:
         mgr = HotTableManager.__new__(HotTableManager)
         mgr._places = {}
         mgr._redis_url = ""
+        mgr._marks = ProcessMarks()
         mgr._auto_threshold = 1_000
         mgr._max_rows = 1_000
         mgr._redis = AsyncMock()
-        mgr.hold(
+        hold(
+            mgr,
             HotTableEntry(
                 table_id=1,
                 table_name="countries",
@@ -588,7 +596,7 @@ class TestMutationInvalidation:
                 pk_column="id",
                 rows=[{"id": 1, "code": "US"}],
                 column_names=["id", "code"],
-            )
+            ),
         )
 
         assert mgr.is_hot(1)
@@ -719,7 +727,7 @@ class TestEngineAddressing:
         from unittest.mock import AsyncMock
 
         runtime, sent = _recording_runtime(engine_key)
-        mgr = HotTableManager(None, auto_threshold=100, max_rows=100)
+        mgr = HotTableManager(None, auto_threshold=100, max_rows=100, marks=ProcessMarks())
         mgr._store_rows = AsyncMock(return_value=1)  # type: ignore[method-assign]
         assert (
             await mgr.load_table(runtime, 5, "regions", "public", "bench_postgresql", "id", {}) == 1
@@ -727,7 +735,7 @@ class TestEngineAddressing:
         assert sent == [f"SELECT * FROM {_HOT_ADDRESSING[engine_key]}"]
         # The cache entry is still filed under the registered catalog and schema.
         mgr._store_rows.assert_awaited_once_with(
-            5, "regions", [{"id": 1, "name": "a"}], "id", "bench_postgresql", "public", {}
+            5, "regions", [{"id": 1, "name": "a"}], "id", "bench_postgresql", "public", {}, ANY
         )
 
     @pytest.mark.parametrize("engine_key", sorted(_HOT_ADDRESSING))

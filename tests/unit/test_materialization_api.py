@@ -74,10 +74,15 @@ def _hot_manager() -> SimpleNamespace:
     one does; nothing is hot yet."""
     held: dict = {}
 
-    def hold(entry) -> None:
+    def hold(entry, _reading) -> None:
         held[entry.table_id] = entry
 
-    return SimpleNamespace(_hot_tables=held, hold=hold, entries_for=lambda table_ids: {})
+    async def reading(_table_id):
+        return "taken"
+
+    return SimpleNamespace(
+        _hot_tables=held, hold=hold, reading=reading, entries_for=lambda table_ids: {}
+    )
 
 
 def _statement_hot(manager=None):
@@ -85,7 +90,7 @@ def _statement_hot(manager=None):
     from provisa.api.data.materialization import _StatementHot
 
     state = SimpleNamespace(tables=[{"id": PETS, "source_id": "src", "table_name": "pets"}])
-    return _StatementHot(manager, state, [PETS])
+    return _StatementHot(manager, state, [PETS], None if manager is None else "taken")
 
 
 class TestStatementEndpoints:

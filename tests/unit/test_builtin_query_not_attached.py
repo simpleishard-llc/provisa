@@ -291,7 +291,9 @@ def _read(state, monkeypatch, table: dict) -> list[str]:
     monkeypatch.setattr(materialization, "_missing_parameters", lambda *_a: [])
     monkeypatch.setattr("provisa.codesource.direct.direct_tables", lambda *_a: [])
     if state.source_types[table["source_id"]] == "openapi":
-        monkeypatch.setattr(materialization, "_statement_endpoints", lambda *_a: {name: object()})
+        monkeypatch.setattr(
+            materialization, "_statement_endpoints", lambda *_a: {name: SimpleNamespace(columns=[])}
+        )
         monkeypatch.setattr(materialization, "_mat_api_ep_table", _endpoint)
         # The endpoint is a stand-in: no SPARQL or QuickBooks pushdown applies to it.
         monkeypatch.setattr("provisa.sparql.pushdown.pushed_arguments", lambda *_a: None)

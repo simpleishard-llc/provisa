@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Groottelimiet voor hot tables",
-        "help": "Een tabel met niet meer rijen dan dit wordt volledig in de hot cache (Redis) bewaard en daaruit gelezen. Opnieuw opstarten vereist."
+        "help": "Een tabel met niet meer rijen dan dit wordt volledig in het geheugen bewaard en daaruit beantwoord. Een wijziging die buiten Provisa om in de bron is gemaakt, verschijnt na het verversingsinterval voor hot tables. Zet dit voor één tabel uit met hot: false bij die tabel in het configuratiebestand. Opnieuw opstarten vereist."
       },
       "max_rows": {
         "label": "Rijenplafond voor hot tables",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Verversingsinterval voor hot tables",
-        "help": "Hoe vaak tabellen in de hot cache opnieuw uit hun bron worden geladen. Zonder waarde geldt de standaardlevensduur van gematerialiseerde views. Opnieuw opstarten vereist."
+        "help": "Hoe vaak tabellen in het geheugen opnieuw uit hun bron worden geladen. Een schrijfactie via Provisa verschijnt meteen; een wijziging die buiten Provisa om in de bron is gemaakt, verschijnt na dit interval. Zonder waarde geldt de standaardlevensduur van gematerialiseerde views. Opnieuw opstarten vereist."
       }
     },
     "materialized_views": {

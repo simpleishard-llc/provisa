@@ -452,6 +452,16 @@ async def test_successful_write_invalidates_its_tables_for_the_org(monkeypatch):
     stale: list[str] = []
     state.mv_registry = SimpleNamespace(mark_stale=stale.append)
     state.hot_manager = None
+    hot_dropped: list[int] = []
+
+    async def _written(_state, table_id):
+        assert (
+            7,
+            "org-a:m1",
+        ) not in dropped  # the other workers are told before a reader misses the cache
+        hot_dropped.append(table_id)
+
+    monkeypatch.setattr("provisa.cache.hot_tables.table_written", _written)
     state.config = SimpleNamespace(tables=[])  # no change-event sinks declared
     write = _plan(
         sql="UPDATE t SET x = 1",
@@ -462,6 +472,7 @@ async def test_successful_write_invalidates_its_tables_for_the_org(monkeypatch):
     )
     await finalize_audit(write, 200, state)
     assert sorted(dropped) == [(7, "org-a:m1"), (8, "org-a:m1")]
+    assert hot_dropped == [7]
     assert stale == ["t"]  # the views over the written table, by its name
 
     failed = _plan(

@@ -204,8 +204,9 @@ async def test_hot_table_entry_coherence_under_concurrent_promotion():
 
     from provisa.api.data.materialization import _StatementHot
     from provisa.cache.hot_tables import HotTableManager
+    from tests.hot_rows import ProcessMarks
 
-    mgr = HotTableManager(redis_url=None, auto_threshold=1000, max_rows=1000)  # embedded fakeredis
+    mgr = HotTableManager(redis_url=None, auto_threshold=1000, max_rows=1000, marks=ProcessMarks())
     state = SimpleNamespace(tables=[{"id": 1, "table_name": "orders", "columns": []}])
 
     stop = False
@@ -229,7 +230,7 @@ async def test_hot_table_entry_coherence_under_concurrent_promotion():
         for i in range(50):
             cols = {f"c{j}": seed * 100 + i for j in range(1 + (seed % 3))}
             cols["id"] = seed * 1000 + i
-            _StatementHot(mgr, state, [1]).hold(
+            _StatementHot(mgr, state, [1], await mgr.reading(1)).hold(
                 "orders",
                 catalog="pg",
                 schema="public",
