@@ -176,6 +176,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
     generated_keys = "last_insert_id"  # REQ-2167
     #: REQ-913: PyMySQL's ``%s`` by occurrence, written in by PyMySQL's escaping.
     bind_style = FORMAT
+    runs_kept_reads = True  # REQ-2404
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: Any = None
