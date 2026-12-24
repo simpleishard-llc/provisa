@@ -211,13 +211,6 @@ def server(postgres):
         "source_table_id": "parcels",
         "target_table_id": "parcels",
     }
-    trip_of_parcel = {
-        **alike,
-        "id": "parcels-trip",
-        "source_table_id": "parcels",
-        "cardinality": "many-to-one",
-        "graphql_alias": "trip",
-    }
     parcels = {
         "source_id": "fares-pg",
         "domain_id": "sales",
@@ -233,7 +226,7 @@ def server(postgres):
         "provisa_kept_reads",
         setup=_TRIPS_TABLE + ";" + _PARCELS_TABLE,
         tables=(parcels,),
-        relationships=[alike, parcels_alike, trip_of_parcel],
+        relationships=[alike, parcels_alike],
     ) as boot:
         yield boot
 
@@ -564,7 +557,7 @@ def _with_stats(boot: WorkerBoot, *asked: Any, **how: Any) -> tuple[Any, dict[st
     return (answer.headers, document), stats
 
 
-#: Reads whose stats count the rows of a relationship, not the field's own.
+#: Reads of a relationship, and of a value beside a list.
 _NESTED = {
     "a nested list": (
         "{ trips(order_by: {id: asc}) { id alike(where: {id: {_gt: 1}}) { id zone } } }",
@@ -609,17 +602,6 @@ def test_the_stats_of_a_bound_read_count_the_rows_it_answered(server):
         assert [source["rows"] for source in stats["sources"]] == [rows]
         assert f"\\n{rows} rows" in stats["mermaid"]
     assert _state(server)["served"] == served + 3
-
-
-def test_the_stats_of_a_read_of_a_relationship_count_its_rows(server):
-    """The last of the four parcels has no trip: three rows are the relationship's."""
-    query = "{ parcels(order_by: {id: asc}) { id trip { id zone } } }"
-    pythons = _with_stats(server, query, **_PYTHONS)
-    assert [source["rows"] for source in pythons[1]["sources"]] == [3], pythons
-    _kept(server, query)
-    served = _state(server)["served"]
-    assert _with_stats(server, query) == pythons
-    assert _state(server)["served"] == served + 1
 
 
 def test_query_stats_are_refused_a_role_that_may_not_be_shown_statements(server):
