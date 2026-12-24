@@ -5488,8 +5488,11 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
         await unregister_worker(state.admin_db, _launch)
 
-    from provisa.core import source_watch
+    # REQ-1914, REQ-2006: no refresh starts from here on, and those under way end, while this worker
+    # still knows its sources: one started later is refused what it reads and recorded as failed.
+    from provisa.core import refresh_gate, source_watch
 
+    await asyncio.to_thread(refresh_gate.close)
     await asyncio.to_thread(source_watch.stop)  # REQ-1914: no worker waits for this one
 
     _node_heartbeat.cancel()
@@ -5736,6 +5739,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.core.connection_loop import reopen_background
 
     reopen_background()
+    refresh_gate.reopen()
     reset_current_org(_boot_org_token)
 
 
