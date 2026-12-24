@@ -134,6 +134,12 @@ _CONNECTION_STATES = re.compile(r"08\w{3}|HYT0\d|HY008")
 #: What DuckDB says of a file it opens before it reads a row: the lock on it (``file_locks``), and
 #: that there is none.
 _FILE_SAID = re.compile(r"IO Error: (?:Could not set lock on file |No files found that match )")
+#: What DuckDB says of a file or an extension its configuration keeps a statement from. The path
+#: before it is not told: a statement can take it from a variable a row's value was read into.
+_DISABLED = re.compile(
+    r"file system operations are disabled by configuration"
+    r"|Loading external extensions is disabled through configuration"
+)
 #: MySQL's words for a column and a table a statement names. It lets no trigger and no function run
 #: SQL a value is written in.
 _MYSQL_MISSING = re.compile(r"Unknown column '[\w.$]+' in '[a-z ]+'|Table '[\w.$-]+' doesn't exist")
@@ -543,7 +549,9 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
         bound = type(exc).__name__ in _BOUND
         if bound or _FILE_SAID.match(text) or _of_the_connection(exc, said):
             return exc
-        return _made(exc, kind + _what_failed(exc, said, names), None)
+        disabled = _DISABLED.search(said) if type(exc).__name__ == "PermissionException" else None
+        words = _what_failed(exc, said, names) if disabled is None else disabled.group(0)
+        return _made(exc, kind + words, None)
     doing, why = attached["doing"], _ADDED.sub("", attached["why"]).strip()
     if _CONNECTION_SAID.fullmatch(why) or _absent(doing, attached["ran"], why):
         said = why

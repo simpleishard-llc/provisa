@@ -328,6 +328,24 @@ def test_postgresqls_error_is_told_in_its_words_without_the_value(raised, said):
             ),
             "Failed to prepare COPY: the source refused the statement",
         ),
+        # What DuckDB's configuration keeps a statement from: the path it was given is not told.
+        (
+            duckdb.PermissionException(
+                'Permission Error: Cannot access file "/hidden.csv" - file system operations are'
+                " disabled by configuration\n\nLINE 1: SELECT * FROM read_csv('/hidden.csv')"
+            ),
+            "Permission Error: file system operations are disabled by configuration",
+        ),
+        (
+            duckdb.PermissionException(
+                "Permission Error: Loading external extensions is disabled through configuration"
+            ),
+            "Permission Error: Loading external extensions is disabled through configuration",
+        ),
+        (
+            duckdb.PermissionException("Permission Error: hidden"),
+            "Permission Error: the source refused the statement",
+        ),
         (_Operational(1105, "XPATH syntax error: '~hidden'"), None),
         (_database("InternalError")("Cannot load time zone hidden"), None),
     ],

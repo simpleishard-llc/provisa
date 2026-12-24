@@ -23,6 +23,9 @@ from types import SimpleNamespace
 import pytest
 import sqlglot
 
+# The API layer says at import whether the deployment holds many organizations, and a refusal's words
+# import it: imported here, it says so before a test says otherwise and not in the middle of one.
+import provisa.api.app  # noqa: F401
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.core import org_files, secrets_providers
 from provisa.core.models import Source, SourceType
