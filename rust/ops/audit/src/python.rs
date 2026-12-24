@@ -130,6 +130,12 @@ impl PyQueue {
         self.0.is_open()
     }
 
+    /// Whether the draining thread sleeps until records come.
+    #[getter]
+    fn is_waiting(&self) -> bool {
+        self.0.is_waiting()
+    }
+
     /// Accepts `record` now. False when the queue is full; RuntimeError when nothing drains it.
     /// With `event`, the record is the constant part the event completes. `wake`: `Haste`.
     #[pyo3(signature = (record, event=None, *, wake=true))]

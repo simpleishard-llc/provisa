@@ -10546,6 +10546,10 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: parameterized
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: passes_through
     data_type: boolean
     visible_to:

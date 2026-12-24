@@ -1447,7 +1447,9 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # source (provisa.profiler.schema.result_table_name). Both are last, so an existing view is
     # replaced in place. REQ-2132: latest_outcome and latest_run_at are a checker's latest scan.
     # REQ-1986: requires_parameters states that a read of the table must give a parameter.
-    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view; (amended
+    # 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): parameterized. Both are conditions of the query a
+    # graph opens as (REQ-2136).
     "registered_tables": """
         CREATE OR REPLACE VIEW registered_tables_meta AS
         SELECT rt.id, rt.source_id, rt.domain_id, rt.schema_name, rt.table_name,
@@ -1484,15 +1486,20 @@ _META_TABLE_VIEWS: dict[str, str] = {
                (rt.withdrawn OR rt.source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)) AS withdrawn,
                -- For a view (a __derived__ table), whether every column of it passes a base column through unchanged, by
                -- the model's column lineage (lineage_edges.passthrough), so the view is where none
-               -- of its values originates; NULL for any other table. Last, so the view is replaced
-               -- in place.
+               -- of its values originates; FALSE for any other table, never NULL, so a condition
+               -- on it keeps every base table. Last, so the view is replaced in place.
                CASE WHEN rt.source_id = '{derived}'
                     THEN EXISTS (SELECT 1 FROM table_columns c
                                  WHERE c.table_id = rt.id AND NOT c.retired)
                          AND NOT EXISTS (
                              SELECT 1 FROM table_columns c
                              WHERE c.table_id = rt.id AND NOT c.retired
-                               AND NOT {passes_through_c}) END AS passes_through
+                               AND NOT {passes_through_c}) ELSE FALSE END AS passes_through,
+               -- Whether the table has a parameter, required or not (a column with a native
+               -- filter). Last, so the view is replaced in place.
+               EXISTS (SELECT 1 FROM table_columns p
+                       WHERE p.table_id = rt.id AND p.native_filter_type IS NOT NULL
+                         AND NOT p.retired) AS parameterized
         FROM registered_tables rt
         -- A retired table is not listed.
         WHERE NOT rt.retired
@@ -1605,9 +1612,10 @@ _META_TABLE_VIEWS: dict[str, str] = {
                     THEN tc.native_filter_type NOT IN ({real_column_kinds}) END
                    AS parameter_opaque,
                -- For a view's (a __derived__ table's) column, whether it passes a base column through unchanged, by the
-               -- model's column lineage (lineage_edges.passthrough); NULL for a column of any
-               -- other table. Last, so the view is replaced in place.
-               CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} END
+               -- model's column lineage (lineage_edges.passthrough); FALSE for a column of any
+               -- other table, never NULL, so a condition on it keeps every base column. Last, so
+               -- the view is replaced in place.
+               CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} ELSE FALSE END
                    AS passes_through
         -- registered_tables first: schema.sql locks it before table_columns (lock order).
         -- A withdrawn or retired table's columns are not listed, nor a retired column.
