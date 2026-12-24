@@ -3245,12 +3245,13 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     elsewhere: a nearer item, or one it only stands beside, goes by the same alias or has a column
     of that name (its field, then); or the item is not known to have the column, and any other
     does; or the item, of a statement around the reference's own, goes by :data:`ITEMS_NAME` and
-    may have the column.
+    has the column.
     None when it is read of its item alone, where no item of the name has the column (it is a
     column's field, or a select item's), and where one farther out of the same name may have the
-    column the nearer is not known to: the engine, which knows, reads the first that has it. Not
-    where that would show or filter by what a reader is not served: with one of the two under a
-    name of its own, the engine finds the column in the nearer, or refuses the statement.
+    column the nearer is not known to, or a select item goes by its name: the engine, which knows,
+    reads the first that has it. Not where that would show or filter by what a reader is not
+    served: with one of the two under a name of its own, the engine finds the column in the nearer,
+    or refuses the statement.
     ``stored``: the statement may build a stored view, whose rows no reader's mask is in yet."""
     alias = _folded(col.args.get("table"))
     named = _named(col, alias)
@@ -3260,12 +3261,12 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     of_items = alias.lower() == ITEMS_NAME
     if of_items and _aggregated_in_having(col):
         return None  # DuckDB reads no select item there, and refuses the aggregate of a renamed one
-    held = isinstance(col.this, exp.Star) or _has_column(item, col.name) is not False
+    held = isinstance(col.this, exp.Star) or _has_column(item, col.name)
     if of_items and held and not any(item is i for i in scopes[0].seen):
         if _names_an_item(col) or not _alias_kept(col, item, alias):
             return item
         return None
-    if not isinstance(col.this, exp.Star) and not _has_column(item, col.name):
+    if not held:
         nearer, others = others, [i for s in scopes for i in (*s.seen, *s.beside)]
         farther = [i for i in others if not any(i is n for n in (item, *nearer))]
         same = [
@@ -3274,8 +3275,9 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
         hiding = next((i for i in same if _shows_hidden(col, i)), None)
         if hiding is not None:
             return hiding
-        if same or _has_column(item, col.name) is False:
-            if not (stored and of_items and _names_an_item(col) and _filters(col)):
+        by_item = of_items and _names_an_item(col)
+        if same or by_item or held is False:
+            if not (stored and by_item and _filters(col)):
                 return None
             written = any(
                 _written_field_column(d) is col for d in _enclosing(col, exp.Paren, exp.Dot)

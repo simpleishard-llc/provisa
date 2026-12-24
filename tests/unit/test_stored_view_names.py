@@ -1512,3 +1512,18 @@ async def test_an_aggregate_of_a_having_tests_the_relation_it_names(engine, monk
     stored = await view.build(run)
     whole = await view.read(run, stored)
     assert whole and await view.read(run, stored, masked=("title",)) == whole
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("read", ["alias.note", "(SELECT alias.note)"])
+async def test_the_engine_reads_a_name_the_item_is_not_known_to_have(engine, monkeypatch, read):
+    definition = (
+        f"SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT d.title AS note, "
+        f"{read} AS k FROM {_COLUMNS_UNNESTED} alias, s.dept d WHERE d.id = 1) q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert set(await view.read(run, stored)) == {("raw-title",)}
+    assert set(await view.read(run, stored, masked=("title",))) == {("MASK",)}
