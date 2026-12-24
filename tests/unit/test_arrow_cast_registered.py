@@ -70,6 +70,9 @@ class _Pools(Handed):
     def supports_stream(self, _source_id: str) -> bool:
         return True
 
+    def dialect_for(self, _source_id: str) -> str:
+        return "duckdb"
+
     def bind_style(self, _source_id: str):
         return self._driver.bind_style
 
@@ -431,6 +434,9 @@ def test_bigquery_through_the_direct_terminal_is_arrow_and_reads_as_rows():
     driver = _bigquery(fields, pages, [], [])
 
     class _BQPools(Handed):
+        def dialect_for(self, _source_id):
+            return "bigquery"
+
         async def open_stream(self, _source_id, statement):
             return await driver.open_stream(statement)
 

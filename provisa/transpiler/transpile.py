@@ -69,6 +69,7 @@ from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler import sqlite_direct
 from provisa.transpiler.nested_reads import BUILDS_WITH_CALLS, GROUPED_ONLY, per_parent_row
 from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.kept_on_tree import kept_on
@@ -2910,7 +2911,9 @@ def _lowered(
         # SQLite has no schema/catalog concept — a direct-execution write against a sqlite
         # source must reference the bare table name (matches provisa/observability/ops_schema.py's
         # `use_schema = engine.dialect.name != "sqlite"` convention elsewhere in the codebase).
-        tree = _strip_schema_qualifiers(tree)
+        # REQ-1660: first its JSON kept JSON and its columns read as the engine reads them, while
+        # a table still differs from a CTE of its name.
+        tree = _strip_schema_qualifiers(sqlite_direct.values_written(tree))
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
     tree = resolve_native_json(tree, target_dialect, engine_kind)
