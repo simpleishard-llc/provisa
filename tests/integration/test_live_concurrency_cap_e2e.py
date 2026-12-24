@@ -88,8 +88,18 @@ def servers(tmp_path_factory):
     db = work / "events.sqlite"
     _seed(db)
     cfg = _config(work, db)
-    a = IsolatedServer(_ORG, engine="duckdb", config=str(cfg), control_plane="postgres")
-    b = IsolatedServer(_ORG, engine="duckdb", config=str(cfg), control_plane="postgres")
+    # Past each start's own data query (REQ-2403): it reads the capped source live too, so it takes
+    # a permit of its own, which the test below would count beside its four reads'.
+    a, b = (
+        IsolatedServer(
+            _ORG,
+            engine="duckdb",
+            config=str(cfg),
+            control_plane="postgres",
+            health="/ready",
+        )
+        for _ in range(2)
+    )
     a.start()
     try:
         b.start()
@@ -158,13 +168,6 @@ def test_the_cap_holds_across_two_instances_and_every_read_completes(servers):
     # (Only the live read itself holds the permit; the rest of a request — governance, planning,
     # serializing the answer — runs beside the other requests, so the wall time of four capped
     # reads is not a multiple of one uncontended read's and is not what is asserted.)
-    print("HOLDERS", sorted(holders), "start", time.time() - wall)
-    for which, server in (("A", a), ("B", b)):
-        text = server.dump_stderr_debug()
-        for part in text.split("LEASEPROBE ")[1:]:
-            print(which, part[:200] if len(holders) == len(targets) else part[:9000])
-        if len(holders) != len(targets):
-            print(which, "TAIL", text[-6000:])
     assert len(holders) == len(targets), (
         f"{len(holders)} lease(s) seen for {len(targets)} reads (wall {wall:.2f}s, "
         f"single {single_s:.2f}s): a read was answered without taking the permit"
