@@ -653,6 +653,71 @@ def test_the_nodes_a_list_of_ids_is(server, rows):
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
 
 
+def _script(boot) -> str:
+    """The graph session's downloaded script (REQ-2446)."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/cypher/session/script",
+        headers={"x-provisa-role": _ROLE, "Connection": "close"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return resp.read().decode()
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
+    """REQ-2448: gds.pageRank.write sets a property on model nodes and the session's own, each held
+    in the session: read back on every worker, in its script, replayed by it, gone at a clear."""
+    from provisa.cypher.parser import split_cypher_statements
+
+    read = "MATCH (p:People) RETURN p.name AS name, p.score AS score ORDER BY score DESC, name"
+    scored = [("ann", pytest.approx(0.2775)), ("bo", pytest.approx(0.15))]
+    try:
+        rows(server, "CREATE (:Scratch {n: 7})")
+        rows(
+            server,
+            "CALL gds.graph.project.cypher('ranked', "
+            "'MATCH (n:People) RETURN id(n) AS id UNION MATCH (n:Scratch) RETURN id(n) AS id', "
+            "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
+        )
+        (row,) = rows(server, "CALL gds.pageRank.write('ranked', {writeProperty: 'score'})")
+        assert row["nodePropertiesWritten"] == 3 and row["didConverge"] is True
+        assert row["configuration"]["writeProperty"] == "score"
+        (row,) = rows(
+            server,
+            "CALL gds.wcc.write('ranked', {writeProperty: 'part', minComponentSize: 2}) "
+            "YIELD nodePropertiesWritten, componentCount",
+        )
+        assert row == {"nodePropertiesWritten": 2, "componentCount": 2}
+        for _ in range(4):
+            assert [(r["name"], r["score"]) for r in rows(server, read)] == scored
+        above = "MATCH (p:People) WHERE p.score > 0.2 RETURN p.name AS name, p.part AS part"
+        ((name, part),) = [tuple(r.values()) for r in rows(server, above)]
+        assert name == "ann" and type(part) is int
+        assert rows(server, "MATCH (s:Scratch) RETURN s.score AS s, s.part AS p") == [
+            {"s": pytest.approx(0.15), "p": None}
+        ]
+        text = _script(server)
+        assert "SET n.score" in text and "SET n.part" in text
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+        assert [r["score"] for r in rows(server, read)] == [None, None]
+        for statement in split_cypher_statements(text):
+            rows(server, statement)
+        assert [(r["name"], r["score"]) for r in rows(server, read)] == scored
+        # A column of the table is never written.
+        status, refused = _cypher(
+            server,
+            "CALL gds.graph.project.cypher('people', 'MATCH (n:People) RETURN id(n) AS id', "
+            "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
+        )
+        assert status == 200, refused
+        status, refused = _cypher(
+            server, "CALL gds.pageRank.write('people', {writeProperty: 'name'})"
+        )
+        assert status == 400 and "`name`" in json.dumps(refused), refused
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
 @pytest.mark.parametrize("surface", ["http", "bolt"])
 def test_a_governed_write_finds_its_node_by_id(server, surface):
     """REQ-394: the WHERE of a SET and a DELETE takes id(n) as a read's does, under the role's own

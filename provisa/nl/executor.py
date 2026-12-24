@@ -214,6 +214,7 @@ async def _compile_and_execute_graphql(
     as for REST and JSON:API reading the same compiled SQL."""
     from graphql import GraphQLSchema
 
+    from provisa.audit.graphql import unoffered_writes_recorded
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.parser import parse_query
     from provisa.compiler.sql_gen import compile_query
@@ -223,7 +224,8 @@ async def _compile_and_execute_graphql(
     if not isinstance(schema, GraphQLSchema):
         raise RuntimeError(f"No GraphQL schema for role: {role}")
     ctx = _get_ctx(app_state, role)
-    document = parse_query(schema, query, {}, ctx=ctx)
+    with unoffered_writes_recorded(query, role, ctx, app_state):  # REQ-1386
+        document = parse_query(schema, query, {}, ctx=ctx)
     compiled_queries = compile_query(document, ctx, {})
     if not compiled_queries:
         raise RuntimeError("No query fields found")

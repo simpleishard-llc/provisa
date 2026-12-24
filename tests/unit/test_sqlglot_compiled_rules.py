@@ -10,7 +10,7 @@
 
 """REQ-2242, REQ-2403: what sqlglot's compiled build (scripts/build_sqlglot_compiled.py, mypyc)
 refuses, held to on the plain build: an interpreted subclass of a compiled class, a compiled
-subclass of an interpreted one, and a weak reference to a tree.
+subclass of an interpreted one, a weak reference to a tree, and an error level named by its string.
 
 REQ-2404: the modules that build compiles pass ruff's annotation rules, and no other is held to
 them."""
@@ -130,6 +130,38 @@ def test_a_compiled_class_has_only_compiled_bases() -> None:
     bases = [found for path in _COMPILED for found in _bases(path)]
     assert bases
     assert [where for where, base in bases if not issubclass(base, _COMPILED_BASES)] == []
+
+
+def _string_error_levels(source: str) -> list[int]:
+    """The line of each error level ``source`` passes by keyword as a string."""
+    return [
+        keyword.value.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg in ("error_level", "unsupported_level")
+        and isinstance(keyword.value, ast.Constant)
+        and isinstance(keyword.value.value, str)
+    ]
+
+
+def test_an_error_level_is_sqlglots_member_not_its_name() -> None:
+    """sqlglot as Python takes any value there; compiled it raises ``ErrorLevel or None object
+    expected; got str``."""
+    assert _string_error_levels(
+        'parse(s, error_level="ignore")\nt.sql(unsupported_level="raise")'
+    ) == [
+        1,
+        2,
+    ]
+    assert _string_error_levels("parse(s, error_level=ErrorLevel.IGNORE)") == []
+    named = [
+        f"{path.relative_to(_ROOT)}:{line}"
+        for top in ("provisa", "scripts")
+        for path in sorted((_ROOT / top).rglob("*.py"))
+        for line in _string_error_levels(path.read_text())
+    ]
+    assert named == []
 
 
 @pytest.fixture

@@ -17,9 +17,10 @@ answers, and keeps its read when nothing but the plan decides the next one. What
 deployment, the org, the plan and its route is here, and holds for every front; what it checks of
 its own request is its own. A run of a MySQL, Oracle or SQL Server source is taken from the
 source's line (:class:`Lines`) by threads of Python's, and answered by the front's
-:class:`Reader`."""
+:class:`Reader`. A SQLite source's file is read by the adapter's own driver
+(:func:`opened_file`)."""
 
-# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1905
+# Requirements: REQ-2404, REQ-2444, REQ-2403, REQ-596, REQ-1905
 
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ import threading
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Protocol
 
-from provisa._encoders import http_graphql
+from provisa._encoders import http_graphql, sqliteexec
 from provisa._encoders.plans import Epochs
 from provisa.audit.level import guaranteed
 from provisa.transpiler.router import Route
@@ -235,11 +236,12 @@ def judged_replicas(plan: Any) -> list[tuple[Any, ...]]:
     ]
 
 
-def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
+def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = False) -> None:
     """Whether ``plan`` was one statement on a PostgreSQL source, on a source whose Python driver
     runs it for the adapter (:func:`run_by_python`), or on the PostgreSQL engine on a connection
     its read pool lent (REQ-2404). ``libpq_columns``: how the encoder reads its columns from
-    libpq, when it reads every one."""
+    libpq, when it reads every one. ``files``: the front reads a SQLite source's file too
+    (:func:`read_from_file`, REQ-2444)."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.pgwire._pipeline import wakes_engine
     from provisa.transpiler.router import CODE_SOURCES
@@ -264,6 +266,8 @@ def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
         if not pools.has(plan.source_id):
             raise Pythons("its source is not open")
         driver = pools.get(plan.source_id)
+        if files and read_from_file(driver):
+            return
         if type(driver) is not PostgreSQLDriver and not run_by_python(driver):
             raise Pythons(f"its source's driver, {type(driver).__name__}, runs no statement for it")
         if type(driver) is PostgreSQLDriver and libpq_columns is None:
@@ -274,8 +278,10 @@ def most_rows(plan: Any, state: Any) -> int | None:
     """The most rows ``plan``'s statement can return, when it states so; None when it does not."""
     from provisa.executor.drivers.postgresql import row_bound
 
-    if plan.route != Route.ENGINE and run_by_python(plan.handles(state).get(plan.source_id)):
-        return stated_bound(plan.direct.tree, plan.exec_params or [])
+    if plan.route != Route.ENGINE:
+        driver = plan.handles(state).get(plan.source_id)
+        if run_by_python(driver) or read_from_file(driver):
+            return stated_bound(plan.direct.tree, plan.exec_params or [])
     return row_bound(bound_statement(plan, state))
 
 
@@ -353,6 +359,36 @@ def run_by_python(driver: Any) -> bool:
     called PyMySQL's. The driver is asked, never compared with another source's: importing that one
     needs its client library, which an install without that source may lack (REQ-229)."""
     return driver.runs_kept_reads
+
+
+def read_from_file(driver: Any) -> bool:
+    """Whether ``driver``'s source is a SQLite file, which the adapter reads with a SQLite driver
+    of its own (REQ-2444, rust/ops/sqliteexec)."""
+    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+
+    return type(driver) is SQLAlchemyDriver and driver.reads_sqlite_file
+
+
+def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec.File:
+    """The file ``driver``'s source reads, once the adapter's SQLite takes ``sql`` with ``values``
+    (``$1`` first) as Python's does: it has the functions the statement calls (REQ-2444)."""
+    for value in values:
+        # Any other is bound by a step of Python's (sqlite3's adapters, SQLAlchemy's), or refused.
+        if value is not None and type(value) not in (bool, int, float, str, bytes):
+            raise Pythons(f"SQLite holds no value of the type {type(value).__name__}")
+        if type(value) is int and not -(2**63) <= value < 2**63:
+            raise Pythons("SQLite holds no integer past 64 bits")
+    opened = driver.sqlite_file()
+    if opened is None:
+        raise Pythons("its file is in WAL mode, or being written")
+    try:
+        checked = opened.file.check(sql, len(values))
+    except sqliteexec.SQLiteRefused as refused:
+        code, said = refused.args
+        raise Pythons(f"the adapter's SQLite does not take it: {said} ({code})") from refused
+    if checked is None:
+        raise Pythons("its file is being written, or read by as many as may")
+    return opened.file
 
 
 def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job

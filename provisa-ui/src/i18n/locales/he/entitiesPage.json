@@ -112,6 +112,7 @@
     },
     "panelTabs": "מקטעי הישות",
     "panelTab": {
+      "records": "רשומות",
       "overview": "סקירה",
       "sources": "מקורות",
       "matching": "התאמה",
@@ -161,8 +162,6 @@
     "attributesTitle": "מאפיינים",
     "attributesIntro": "מהמונח: העמודות של טבלאות המחלקות שלו מלבד מפתחות ומזהים, כל אחת בשם התכונה המעוגנת בה. הערך של כל מאפיין נבחר לפי הכלל שלו.",
     "notASourceWithdrawn": "לא מקור: נמשך",
-    "linkCount_two": "{{count}} קישורים",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
     "notASourceGroup": "לא מקור ({{count}})",
     "goldenTitle": "רשומות זהב",
     "goldenHelp": "תחום מאמץ את הרשומות של ישות זו כרשומות זהב על ידי מימושן כתצוגה שבבעלותו. סכמות כוכב, מוצרים ודוחות משתמשים בתצוגה זו.",
@@ -226,6 +225,8 @@
     "crosswalkMappingSeparatorLabel": "מפריד",
     "addCrosswalkMapping": "הוספת מיפוי",
     "removeCrosswalkMapping": "הסרת מיפוי",
-    "addCrosswalk": "הוספת טבלת הפניה צולבת"
+    "addCrosswalk": "הוספת טבלת הפניה צולבת",
+    "linkCount_two": "{{count}} קישורים",
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
   }
 }

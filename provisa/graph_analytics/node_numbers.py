@@ -988,8 +988,8 @@ def _under_group(number: exp.Expr, select: exp.Select, grouped: list[exp.Expr]) 
 
 
 def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
-    """Every value ``node`` may be, and maybe others, where the statement holds them all: a gds
-    procedure's rows, an UNWIND of a parameter or a list; else None."""
+    """Every value ``node`` may be, and maybe others, where it is a value the statement holds: of a
+    gds procedure's rows, or of an UNWIND of a parameter or a list; else None."""
     from provisa.graph_analytics import as_node
 
     out: list[Any] = []
@@ -1004,6 +1004,13 @@ def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
             out.append(value)
 
     if node.find(exp.Query) is not None:
+        return None
+    # A value of the relation itself, or a field of one. What an expression makes of them
+    # (``x + 1``, ``list[i]``) is none of the values held.
+    value_of = node
+    while isinstance(value_of, (exp.Paren, exp.Cast, exp.JSONExtract, exp.JSONExtractScalar)):
+        value_of = value_of.this
+    if not isinstance(value_of, exp.Column):
         return None
     for column in node.find_all(exp.Column):
         select = column.find_ancestor(exp.Select)

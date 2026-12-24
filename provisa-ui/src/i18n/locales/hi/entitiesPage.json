@@ -112,6 +112,7 @@
     },
     "panelTabs": "एंटिटी के भाग",
     "panelTab": {
+      "records": "रिकॉर्ड",
       "overview": "अवलोकन",
       "sources": "स्रोत",
       "matching": "मिलान",

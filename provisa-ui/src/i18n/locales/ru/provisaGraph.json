@@ -34,6 +34,10 @@
     "overCapDomains": "Выбрать домены",
     "overCapFilter": "Фильтр",
     "includeParameterized": "Включить таблицы с параметрами",
-    "includeViews": "Включить представления"
+    "includeViews": "Включить представления",
+    "standing": {
+      "source": "Источник сущности",
+      "reference": "Ссылается на сущность"
+    }
   }
 }
