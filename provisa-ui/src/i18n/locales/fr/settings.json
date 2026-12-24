@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Taille maximale des tables chaudes",
-        "help": "Une table qui ne dépasse pas ce nombre de lignes est gardée entière en mémoire, d'où viennent les réponses. Une modification faite à sa source en dehors de Provisa apparaît après l'intervalle d'actualisation des tables chaudes. Pour désactiver cela pour une table, indiquez hot: false sur celle-ci dans le fichier de configuration. Redémarrage requis."
+        "help": "Une table qui ne dépasse pas ce nombre de lignes est gardée entière en mémoire dès que le moteur la lit, par exemple jointe à une table d'une autre source, et les lectures suivantes du moteur y trouvent leur réponse. Une modification faite à sa source en dehors de Provisa apparaît après l'intervalle d'actualisation des tables chaudes. Pour désactiver cela pour une table, indiquez hot: false sur celle-ci dans le fichier de configuration. Redémarrage requis."
       },
       "max_rows": {
         "label": "Plafond de lignes des tables chaudes",

@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Größenlimit für Hot-Tabellen",
-        "help": "Eine Tabelle mit höchstens so vielen Zeilen wird vollständig im Arbeitsspeicher gehalten und von dort beantwortet. Eine Änderung, die außerhalb von Provisa an der Quelle vorgenommen wird, erscheint nach dem Aktualisierungsintervall für Hot Tables. Um dies für eine Tabelle abzuschalten, setzen Sie bei ihr in der Konfigurationsdatei hot: false. Neustart erforderlich."
+        "help": "Eine Tabelle mit höchstens so vielen Zeilen wird vollständig im Arbeitsspeicher gehalten, sobald die Engine sie liest, etwa verknüpft mit einer Tabelle einer anderen Quelle; spätere Lesezugriffe der Engine werden von dort beantwortet. Eine Änderung, die außerhalb von Provisa an der Quelle vorgenommen wird, erscheint nach dem Aktualisierungsintervall für Hot Tables. Um dies für eine Tabelle abzuschalten, setzen Sie bei ihr in der Konfigurationsdatei hot: false. Neustart erforderlich."
       },
       "max_rows": {
         "label": "Zeilenobergrenze für Hot-Tabellen",

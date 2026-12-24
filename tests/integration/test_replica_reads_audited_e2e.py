@@ -65,9 +65,8 @@ def server():
         pg_port=_PG_PORT,
         extra_config={
             "tables": [
-                # Read live: a small table is otherwise answered from memory (REQ-231).
-                {**table, "table": "orders", "columns": _columns(), "hot": False},
-                {**table, "table": "visits", "columns": _columns(), "hot": False},
+                {**table, "table": "orders", "columns": _columns()},
+                {**table, "table": "visits", "columns": _columns()},
                 {**table, "table": "zones", "columns": _columns(), "hot": True},
                 {
                     **table,

@@ -8,8 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-236: a statement that reads a small candidate table makes it hot. The API stage, which every
-protocol's reads pass, asks for it (``materialization._ApiStage._promote_on_read``)."""
+"""REQ-236: a statement the engine runs makes the small candidate tables it reads hot, and one sent
+straight to its own source makes hot only a table declared ``hot: true``. Every protocol's reads ask
+for it once routed (``_pipeline._route_by_model``); which rows a statement is then given is in
+``test_hot_rows_direct_reads.py``."""
 
 # Requirements: REQ-236
 
@@ -121,11 +123,13 @@ def spawned(monkeypatch) -> list:
     return started
 
 
-async def _read(state, sql: str = READ) -> dict:
-    """What the API stage puts in for ``sql``."""
+async def _read(state, sql: str = READ, *, by_engine: bool = True) -> dict:
+    """What the API stage puts in for ``sql``, then run by the engine or by its source."""
+    tree = sqlglot.parse_one(sql, read="postgres")
     _landed, inline, _dropped = await materialization._materialize_api_to_engine_cache(
-        sqlglot.parse_one(sql, read="postgres"), state, table_ids=(REGIONS, ORDERS)
+        tree, state, table_ids=(REGIONS, ORDERS)
     )
+    materialization.promote_on_read(state, tree, (REGIONS, ORDERS), by_engine=by_engine)
     return inline
 
 
@@ -144,6 +148,37 @@ async def test_a_read_of_a_small_candidate_makes_it_hot_whole(state, engine, man
     ]
     assert await _read(state) == {"regions": manager.get_entry(REGIONS)}
     assert len(spawned) == 1
+
+
+async def test_a_read_sent_straight_to_its_source_promotes_nothing(state, engine, spawned):
+    await _read(state, by_engine=False)
+    assert spawned == [] and engine.sent == []
+
+
+async def test_a_table_declared_hot_is_promoted_by_a_read_sent_to_its_source(
+    state, manager, spawned
+):
+    manager.register_candidate(
+        HotTableCandidate(REGIONS, "regions", "id", "pg", "public", {}, every_read=True)
+    )
+    await _read(state, by_engine=False)
+    await _settled(spawned)
+    assert manager.is_hot(REGIONS)
+
+
+async def test_a_table_the_statement_no_longer_reads_is_not_promoted(state, engine, spawned):
+    """A materialized view answered in its place."""
+    await _read(state, 'SELECT * FROM "store"."mv"."regions_by_name"')
+    assert spawned == [] and engine.sent == []
+
+
+async def test_a_table_declared_never_hot_is_not_held(state, engine, manager, spawned):
+    """However its rows are read: a statement that fetched them holds none either."""
+    manager.never_hold(REGIONS)
+    assert await manager.reading(REGIONS) is None
+    await _read(state)
+    await _settled(spawned)
+    assert not manager.is_hot(REGIONS)
 
 
 async def test_a_read_of_a_table_that_is_no_candidate_asks_nothing(state, engine, spawned):

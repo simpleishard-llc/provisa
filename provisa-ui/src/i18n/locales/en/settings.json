@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Hot table size limit",
-        "help": "A table with no more rows than this is kept whole in memory and answered from there. A change made at its source outside Provisa shows after the hot table refresh interval. To turn this off for one table, set hot: false on the table in the config file. Restart required."
+        "help": "A table with no more rows than this is kept whole in memory once the engine reads it, for example joined to a table of another source, and the engine's later reads are answered from there. A change made at its source outside Provisa shows after the hot table refresh interval. To turn this off for one table, set hot: false on the table in the config file. Restart required."
       },
       "max_rows": {
         "label": "Hot table row ceiling",

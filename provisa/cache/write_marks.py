@@ -16,7 +16,9 @@ the mark that stood before they were read, and a worker answers a statement from
 that mark still stands: so the next read on every worker sees the write, and none waits for another.
 
 The shared store is the deployment's Redis when it has one (:class:`RedisMarks`), else the control
-plane (:class:`ControlPlaneMarks`): the embedded Redis is one process's own.
+plane (:class:`ControlPlaneMarks`): the embedded Redis is one process's own. A platform of several
+regions keeps the marks in the control plane too: each region has its own Redis, and a write made
+in one is to be seen in the others.
 
 A mark does not name the model it was made under: the worker that writes and the one that reads may
 hold different ones for a moment.
@@ -108,7 +110,7 @@ class RedisMarks(WriteMarks):
 
 class ControlPlaneMarks(WriteMarks):
     """The marks in the control plane the acting environment's model is read from, for a deployment
-    with no shared Redis. A table never written has the mark :data:`UNWRITTEN`."""
+    with no Redis all its workers share. A table never written has the mark :data:`UNWRITTEN`."""
 
     UNWRITTEN = ""
 
@@ -143,11 +145,12 @@ class ControlPlaneMarks(WriteMarks):
 
 
 def shared_marks() -> WriteMarks:
-    """The marks every worker of this deployment shares."""
+    """The marks every worker of this deployment shares, in every region."""
+    from provisa.core.process_region import platform_regions
     from provisa.core.redis_location import redis_url
 
     url = redis_url()
-    if url is not None:
+    if url is not None and len(platform_regions()) < 2:
         return RedisMarks(url)
 
     def model_db() -> Database:

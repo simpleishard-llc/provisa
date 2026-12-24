@@ -28,7 +28,7 @@ import pytest
 
 from provisa.audit.context import audit_identity_scope
 from provisa.cache import hot_tables
-from provisa.cache.hot_tables import HotTableEntry, HotTableManager
+from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, HotTableManager
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler import transpile
 from provisa.transpiler.bind_style import DOLLAR
@@ -201,18 +201,145 @@ async def test_the_kept_statement_is_never_handed_out(counted):
     assert trees[0].sql(dialect="postgres") == trees[1].sql(dialect="postgres")
 
 
+_ONE_TABLE = "SELECT c.id, c.name FROM sales.customers c ORDER BY c.id"
+
+
+def _marks_asked(state, monkeypatch) -> list:  # type: ignore[no-untyped-def]
+    """The write marks looked up from now on, by the tables asked of."""
+    asked: list = []
+    real = state.hot_manager._marks.standing
+
+    async def standing(place, table_ids):  # type: ignore[no-untyped-def]
+        asked.append(set(table_ids))
+        return await real(place, table_ids)
+
+    monkeypatch.setattr(state.hot_manager._marks, "standing", standing)
+    return asked
+
+
+def _candidate(state, *, every_read: bool) -> None:  # type: ignore[no-untyped-def]
+    state.hot_manager.register_candidate(
+        HotTableCandidate(
+            one_parse.CUSTOMERS,
+            "customers",
+            "id",
+            "sales_pg",
+            "sales",
+            {c: _TYPES[c] for c in _HOT_COLUMNS},
+            every_read=every_read,
+        )
+    )
+
+
+def _declared_hot(state) -> None:  # type: ignore[no-untyped-def]
+    _candidate(state, every_read=True)
+
+
+@pytest.fixture
+def promoted(monkeypatch) -> list:
+    """The tables whose promotion a read starts from now on."""
+    from provisa.api.data import materialization
+
+    started: list = []
+
+    def spawn(coro, *, name):  # type: ignore[no-untyped-def]
+        assert name == "hot-table-promote"
+        started.append(coro.cr_frame.f_locals["table_id"])
+        coro.close()
+
+    monkeypatch.setattr(materialization, "spawn_background", spawn)
+    # The stand-in engine reads its PostgreSQL sources in place.
+    monkeypatch.setattr("provisa.federation.strategy.engine_attaches", lambda *_a: True)
+    return started
+
+
+async def test_a_direct_read_of_a_table_a_join_made_hot_keeps_its_route(counted, monkeypatch):
+    """REQ-236: held for the engine's joins, the table is read from its source by a statement that
+    goes straight there: no rows put in, no write mark looked up, and one route kept throughout."""
+    state, calls = counted
+    _candidate(state, every_read=False)
+    assert "a0@x" in (await _plan()).sql
+    calls.update(route=0, lower=0)
+    asked = _marks_asked(state, monkeypatch)
+    for _ in range(3):
+        read = await _plan(_ONE_TABLE)
+        assert (read.route, read.source_id) == (Route.DIRECT, "sales-pg")
+        assert "a0" not in read.sql and not read.optimizations and not read.held_read
+    assert asked == [] and calls == {"route": 1, "lower": 1}
+    assert "a0@x" in (await _plan()).sql  # the join still reads the rows held
+    assert asked == [{one_parse.CUSTOMERS}]
+
+
+async def test_a_direct_read_first_seen_before_the_table_was_hot_keeps_its_route(
+    counted, monkeypatch
+):
+    state, calls = counted
+    _candidate(state, every_read=False)
+    await state.hot_manager.invalidate(one_parse.CUSTOMERS)
+    first = await _plan(_ONE_TABLE)
+    hold(state.hot_manager, _entry("a"))
+    asked = _marks_asked(state, monkeypatch)
+    again = await _plan(_ONE_TABLE)
+    assert (again.route, again.sql) == (first.route, first.sql) == (Route.DIRECT, first.sql)
+    assert asked == [] and calls["route"] == 1
+
+
+async def test_a_direct_read_of_a_table_declared_hot_is_answered_from_its_rows(counted):
+    state, _ = counted
+    _declared_hot(state)
+    read = await _plan(_ONE_TABLE)
+    assert read.route == Route.ENGINE and read.held_read  # no source is left to send it to
+
+
+async def test_a_read_of_one_source_the_engine_runs_is_answered_from_the_rows_held(counted):
+    state, _ = counted
+    state.source_pools.has = lambda _sid: False  # no connection of its own on this node
+    read = await _plan(_ONE_TABLE)
+    assert read.route == Route.ENGINE and read.held_read
+
+
+async def test_only_the_engines_reads_promote_a_table(counted, promoted):
+    state, _ = counted
+    _candidate(state, every_read=False)
+    await state.hot_manager.invalidate(one_parse.CUSTOMERS)
+    for _ in range(3):  # the last two of a route that was kept
+        assert (await _plan(_ONE_TABLE)).route == Route.DIRECT
+    assert promoted == []
+    for _ in range(3):
+        assert (await _plan()).route == Route.ENGINE
+    assert promoted == [one_parse.CUSTOMERS] * 3
+
+
+async def test_a_direct_read_promotes_a_table_declared_hot(counted, promoted):
+    state, _ = counted
+    _declared_hot(state)
+    await state.hot_manager.invalidate(one_parse.CUSTOMERS)
+    for _ in range(3):
+        assert (await _plan(_ONE_TABLE)).route == Route.DIRECT
+    assert promoted == [one_parse.CUSTOMERS] * 3
+
+
 async def test_a_write_is_given_no_hot_rows(counted):
     """Rows put in for the table a write names are not that table: it would be sent to the engine,
     which refuses it."""
     import sqlglot
 
     state, _ = counted
+    _declared_hot(state)
 
     async def given(sql: str, *, is_mutation: bool):  # type: ignore[no-untyped-def]
         tree = sqlglot.parse_one(sql, read="postgres")
         gov = SimpleNamespace(rls_rules={}, table_map={})
         return await _pipeline._hot_rows(
-            state, None, (one_parse.CUSTOMERS,), (), tree, gov, is_mutation=is_mutation
+            state,
+            None,
+            (one_parse.CUSTOMERS,),
+            (),
+            sql,
+            tree,
+            gov,
+            state.contexts["analyst"],
+            is_mutation=is_mutation,
         )
 
     read = await given("SELECT * FROM sales.customers", is_mutation=False)

@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Limite di dimensione delle tabelle calde",
-        "help": "Una tabella con non più righe di questo valore viene tenuta intera in memoria e le risposte arrivano da lì. Una modifica fatta alla sua origine al di fuori di Provisa compare dopo l'intervallo di aggiornamento delle tabelle calde. Per disattivarlo per una tabella, imposta hot: false su di essa nel file di configurazione. Richiede un riavvio."
+        "help": "Una tabella con non più righe di questo valore viene tenuta intera in memoria appena il motore la legge, per esempio unita a una tabella di un'altra origine, e le letture successive del motore ricevono risposta da lì. Una modifica fatta alla sua origine al di fuori di Provisa compare dopo l'intervallo di aggiornamento delle tabelle calde. Per disattivarlo per una tabella, imposta hot: false su di essa nel file di configurazione. Richiede un riavvio."
       },
       "max_rows": {
         "label": "Tetto di righe delle tabelle calde",

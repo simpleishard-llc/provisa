@@ -217,8 +217,8 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
 async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
     decided, monkeypatch
 ):
-    """REQ-236: the stamp empties the hot tier and leaves the statement's route kept, which skips
-    the stage where a read makes a small table hot."""
+    """REQ-236: the stamp empties the hot tier and leaves the statement's route kept. The table is
+    declared ``hot: true``: any read makes it hot, one sent to its source as here too."""
     from provisa.api.data import materialization
 
     state, calls = decided
@@ -228,7 +228,9 @@ async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
         redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
     )
     manager.register_candidate(
-        hot_tables.HotTableCandidate(ORDERS, "orders", "id", "sales_pg", "sales", {})
+        hot_tables.HotTableCandidate(
+            ORDERS, "orders", "id", "sales_pg", "sales", {}, every_read=True
+        )
     )
     started: list = []
 

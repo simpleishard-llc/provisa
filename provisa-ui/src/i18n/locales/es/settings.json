@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Límite de tamaño de tablas calientes",
-        "help": "Una tabla con no más filas que este valor se guarda completa en memoria y se responde desde allí. Un cambio hecho en su origen fuera de Provisa aparece tras el intervalo de actualización de tablas calientes. Para desactivarlo en una tabla, ponga hot: false en ella en el archivo de configuración. Requiere reinicio."
+        "help": "Una tabla con no más filas que este valor se guarda completa en memoria en cuanto el motor la lee, por ejemplo unida a una tabla de otro origen, y las lecturas posteriores del motor se responden desde allí. Un cambio hecho en su origen fuera de Provisa aparece tras el intervalo de actualización de tablas calientes. Para desactivarlo en una tabla, ponga hot: false en ella en el archivo de configuración. Requiere reinicio."
       },
       "max_rows": {
         "label": "Máximo de filas de tablas calientes",

@@ -719,11 +719,11 @@ Four background loops start during app lifespan (`api/app.py`):
 
 A table lives in at most one of the two: a table the hot tier manages is not replicated for being busy.
 
-A small table is answered from memory by default. The first read of a table with no more than `hot_tables.auto_threshold` rows (1,000 by default), or of a relationship's target table that small, loads it whole into the memory of the worker that served the read, and later reads there are answered from those rows.
+A small table the engine reads is answered from memory by default. The first statement the engine runs over a table with no more than `hot_tables.auto_threshold` rows (1,000 by default), or over a relationship's target table that small, for example joined to a table of another source, loads it whole into the memory of the worker that served the read. Later statements the engine runs there are answered from those rows. A statement that goes straight to its own source loads nothing, and reads the current rows from that source even while the table is in memory.
 
-- **A write through Provisa** shows in the next read on every worker. The write changes a mark kept for the table in the shared Redis, or in the control plane when the deployment has no shared Redis. A worker checks the mark before it answers from memory, and reads the source when the mark has changed. The check is one round trip to that store for each statement that reads a table held in memory.
+- **A write through Provisa** shows in the next read on every worker. The write changes a mark kept for the table in the shared Redis, or in the control plane when the deployment has no shared Redis or the platform has several regions. A worker checks the mark before it answers from memory, and reads the source when the mark has changed. The check is one round trip to that store for each statement answered from a table held in memory.
 - **A change made at the source outside Provisa** shows after the refresh interval, `hot_tables.refresh_interval` (the default materialized view lifetime, 300 seconds, when unset).
-- **To turn it off for one table**, set `hot: false` on the table in the config file. `hot: true` loads the table when the server starts instead of on its first read. No table is held past `hot_tables.max_rows` (the size limit above when unset) or `hot_tables.max_bytes`.
+- **To turn it off for one table**, set `hot: false` on the table in the config file. `hot: true` loads the table when the server starts and answers every read of it from memory. No table is held past `hot_tables.max_rows` (the size limit above when unset) or `hot_tables.max_bytes`.
 
 ## Metadata Import (Hasura v2 / DDN)
 

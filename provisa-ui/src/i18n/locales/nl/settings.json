@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Groottelimiet voor hot tables",
-        "help": "Een tabel met niet meer rijen dan dit wordt volledig in het geheugen bewaard en daaruit beantwoord. Een wijziging die buiten Provisa om in de bron is gemaakt, verschijnt na het verversingsinterval voor hot tables. Zet dit voor één tabel uit met hot: false bij die tabel in het configuratiebestand. Opnieuw opstarten vereist."
+        "help": "Een tabel met niet meer rijen dan dit wordt volledig in het geheugen bewaard zodra de engine die leest, bijvoorbeeld gekoppeld aan een tabel uit een andere bron, en latere leesacties van de engine worden daaruit beantwoord. Een wijziging die buiten Provisa om in de bron is gemaakt, verschijnt na het verversingsinterval voor hot tables. Zet dit voor één tabel uit met hot: false bij die tabel in het configuratiebestand. Opnieuw opstarten vereist."
       },
       "max_rows": {
         "label": "Rijenplafond voor hot tables",

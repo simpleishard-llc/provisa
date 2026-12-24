@@ -11,7 +11,8 @@
 """A write on one worker is seen by the next read on the other, whose rows of the table are held
 hot (REQ-231): two real worker processes, on a deployment with a shared Redis and on one without.
 
-The table is changed at its source outside Provisa first: a worker that then still answers the old
+The table is held for the reads the engine runs (REQ-236), so it is read joined to a table of another
+source. It is changed at its source outside Provisa first: a worker that then still answers the old
 rows is answering from memory, so what it answers after the write is not its source read each time.
 """
 
@@ -20,6 +21,7 @@ rows is answering from memory, so what it answers after the write is not its sou
 from __future__ import annotations
 
 import os
+import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -37,7 +39,8 @@ pytestmark = [pytest.mark.integration]
 
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
-_READ = "{ s__orders { id region } }"
+_READ = "{ s__orders { id region label { name } } }"
+_DIRECT = "{ s__orders { id region } }"
 _HOT_WITHIN_S = 30.0
 _STORES = ["shared-redis", "no-redis"]
 _INTERVAL_S = 10
@@ -52,12 +55,53 @@ def _booted(store: str, **config) -> Iterator[WorkerBoot]:
         redis = start_local_redis(lease_ports(1)[0])
         env = {"PROVISA_REDIS_EMBEDDED": "0", "REDIS_URL": redis.url()}
     orders = _config(_PG_HOST, _PG_PORT, "unused")["tables"][0]
-    del orders["hot"]  # the default: a small table is held hot without being asked for
     orders["columns"][0]["is_primary_key"] = True
     orders["write_grants"] = config_write_grants(["org_admin"], ["id", "region"])
+    labels = {
+        "source_id": "labels-db",
+        "domain_id": "sales",
+        "schema": "labels",
+        "table": "labels",
+        "columns": [
+            {
+                "name": "id",
+                "data_type": "integer",
+                "visible_to": ["org_admin"],
+                "is_primary_key": True,
+            },
+            {"name": "name", "data_type": "varchar", "visible_to": ["org_admin"]},
+        ],
+    }
     boot = WorkerBoot(
-        2, pg_host=_PG_HOST, pg_port=_PG_PORT, env=env, extra_config={"tables": [orders], **config}
+        2,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        env=env,
+        extra_config={
+            "tables": [orders, labels],
+            "relationships": [
+                {
+                    "id": "orders-labels",
+                    "source_table_id": "orders",
+                    "target_table_id": "labels",
+                    "source_column": "id",
+                    "target_column": "id",
+                    "cardinality": "many-to-one",
+                    "graphql_alias": "label",
+                }
+            ],
+            **config,
+        },
     )
+    path = os.path.join(boot.data_dir, "labels.db")
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO labels VALUES (1, 'one'), (2, 'two')")
+    conn.close()
+    boot._extra_config["sources"] = [
+        *_config(_PG_HOST, _PG_PORT, boot.database)["sources"],
+        {"id": "labels-db", "type": "sqlite", "path": path},
+    ]
     boot.create_database()
     try:
         boot.start()
@@ -80,8 +124,8 @@ def _each_worker(boot: WorkerBoot) -> Iterator[list[Worker]]:
             worker.conn.close()
 
 
-def _regions(worker: Worker) -> dict[int, str]:
-    body = worker.data(_READ, role="org_admin")
+def _regions(worker: Worker, query: str = _READ) -> dict[int, str]:
+    body = worker.data(query, role="org_admin")
     assert "errors" not in body and "data" in body, body
     return {row["id"]: row["region"] for row in body["data"]["s__orders"]}
 
@@ -89,7 +133,10 @@ def _regions(worker: Worker) -> dict[int, str]:
 def _regions_by_sql(worker: Worker) -> dict[int, str]:
     resp, body = worker._post(
         "/data/sql",
-        {"sql": "SELECT id, region FROM sales.orders"},
+        {
+            "sql": "SELECT o.id, o.region, l.name FROM sales.orders o "
+            "JOIN sales.labels l ON l.id = o.id"
+        },
         {"x-provisa-role": "org_admin"},
     )
     assert resp.status == 200, body
@@ -144,6 +191,18 @@ def test_the_next_read_on_every_worker_sees_a_write_made_on_one(store):
             _write(writer, f"written-{turn}")
             assert read(reader)[1] == f"written-{turn}"
             assert read(writer)[1] == f"written-{turn}"
+
+
+@pytest.mark.parametrize("store", _STORES)
+def test_a_read_of_the_table_alone_is_of_its_source_while_it_is_held(store):
+    """REQ-236: held for the engine's joins, it is read from its source by a statement that goes
+    straight there."""
+    with _booted(store) as boot, _each_worker(boot) as (worker, _other):
+        _until_hot(worker)
+        before = _regions(worker)
+        _at_the_source(boot, "outside")
+        assert _regions(worker) == before, "the join does not answer from the rows held"
+        assert _regions(worker, _DIRECT)[1] == "outside"
 
 
 @pytest.mark.parametrize("store", _STORES)

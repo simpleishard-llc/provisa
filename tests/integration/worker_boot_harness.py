@@ -102,9 +102,6 @@ def _config(pg_host: str, pg_port: int, database: str) -> dict:
                 "domain_id": "sales",
                 "schema": "public",
                 "table": "orders",
-                # The suites reset this table at its source, outside Provisa. Answered from memory
-                # it would show that only after the hot table refresh interval (REQ-231).
-                "hot": False,
                 "columns": [
                     {
                         "name": "id",

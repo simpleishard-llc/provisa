@@ -92,7 +92,8 @@ class HotTableEntry:  # REQ-230, REQ-232
 
 @dataclass
 class HotTableCandidate:  # REQ-236, REQ-237
-    """A registered table that should be auto-promoted after its first small read."""
+    """A registered table a read may make hot: one the engine makes of it, or, for a table the
+    config declares ``hot: true`` (``every_read``), any."""
 
     table_id: int
     table_name: str
@@ -101,6 +102,7 @@ class HotTableCandidate:  # REQ-236, REQ-237
     schema: str
     #: The registered table's column types (REQ-232), kept on the entry each load stores.
     column_types: Mapping[str, str]
+    every_read: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,8 @@ class _Place:
     tables: dict[int, HotTableEntry] = field(default_factory=dict)
     generation: int = field(default_factory=lambda: next(_GENERATIONS))
     candidates: dict[int, HotTableCandidate] = field(default_factory=dict)
+    #: The tables declared ``hot: false``: no rows of theirs are ever held (REQ-236).
+    never: set[int] = field(default_factory=set)
     # Candidates found too large to hold under this model: not counted again until the model
     # changes.
     too_large: set[int] = field(default_factory=set)
@@ -317,6 +321,27 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             generation = next(_GENERATIONS)
         return Answering(_scope_parts()[0], generation, held)
 
+    def held_for_the_engine(self, table_ids: Iterable[int]) -> bool:  # REQ-236
+        """Whether rows of any of ``table_ids`` are held for the statements the engine runs
+        alone."""
+        place = self._place()
+        read = set(table_ids)
+        return not self._held_of(place, read).keys() <= self.of_every_read(read)
+
+    def of_every_read(self, table_ids: Iterable[int]) -> set[int]:  # REQ-236
+        """Those of ``table_ids`` whose held rows answer a statement whatever reads it: a table
+        declared ``hot: true``, and one a statement fetched the rows of (``is_api``), which has no
+        source that runs a statement."""
+        place = self._place()
+        return {i for i in table_ids if self._every_read(place, i)}
+
+    @staticmethod
+    def _every_read(place: _Place, table_id: int) -> bool:
+        candidate, entry = place.candidates.get(table_id), place.tables.get(table_id)
+        return (candidate is not None and candidate.every_read) or (
+            entry is not None and entry.is_api
+        )
+
     @staticmethod
     def _held_of(place: _Place, table_ids: Iterable[int]) -> dict[int, HotTableEntry]:
         found = {i: place.tables.get(i) for i in table_ids}
@@ -335,7 +360,10 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
     async def reading(self, table_id: int) -> _Reading | None:  # REQ-231
         """Taken BEFORE a table's rows are read to be held hot: a write from here on is one they
-        may not have. None when Redis has no room for the mark (REQ-2399): not to be held."""
+        may not have. None for a table not to be held: one declared ``hot: false`` (REQ-236), or
+        one Redis has no room for the mark of (REQ-2399)."""
+        if table_id in self._place().never:
+            return None
         where, stamp = _scope_parts()
         mark = await self._marks.before_reading(where, table_id)
         if mark is None:
@@ -708,6 +736,10 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Register a table as an auto-promotion candidate."""
         self._candidates[candidate.table_id] = candidate
 
+    def never_hold(self, table_id: int) -> None:  # REQ-236
+        """Hold no rows of ``table_id``, which its config declares ``hot: false``."""
+        self._place().never.add(table_id)
+
     def configure(self, table: _Configured) -> None:  # REQ-230, issue #436
         """Keep ``table`` hot in the acting org and environment under every model it takes."""
         self._place().configured.append(table)
@@ -816,12 +848,17 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         large under this model, and not being promoted now."""
         return self._promotable(self._place(), table_id)
 
-    def promotable_of(self, table_ids: Iterable[int]) -> list[int]:  # REQ-236
-        """Those of ``table_ids`` a read is to promote (:meth:`promotable`)."""
+    def promotable_of(self, table_ids: Iterable[int], *, by_engine: bool) -> list[int]:  # REQ-236
+        """Those of ``table_ids`` a read is to promote (:meth:`promotable`): one the engine makes
+        (``by_engine``) any of them, one sent straight to its source those declared ``hot: true``."""
         place = self._place()
         if not place.candidates:
             return []
-        return [i for i in table_ids if self._promotable(place, i)]
+        return [
+            i
+            for i in table_ids
+            if self._promotable(place, i) and (by_engine or place.candidates[i].every_read)
+        ]
 
     @staticmethod
     def _promotable(place: _Place, table_id: int) -> bool:
@@ -1150,6 +1187,7 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
             catalog=catalog,
             schema=schema_name,
             column_types=column_types,
+            every_read=override is True,
         )
 
         if override is True:
@@ -1175,6 +1213,7 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
                 )
             continue
         if override is False:
+            hot_mgr.never_hold(table_id)
             continue
         # Auto-detected: a many-to-one target, promoted on its first small read.
         if detect_hot_tables([tbl_cfg], rels_list, {declared: override}):

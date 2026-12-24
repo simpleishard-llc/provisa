@@ -25,7 +25,7 @@ from redis.exceptions import ConnectionError as RedisGone
 from provisa.api.data import materialization
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, HotTableManager, answering
-from provisa.cache.write_marks import ControlPlaneMarks, RedisMarks
+from provisa.cache.write_marks import ControlPlaneMarks, RedisMarks, shared_marks
 from provisa.executor.result import QueryResult
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.transpiler.bind_style import BoundStatement
@@ -274,12 +274,10 @@ async def test_a_table_there_was_no_room_for_is_promoted_by_a_later_read(
     assert await _names(worker, source) == ["north"]
 
 
-async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
+async def test_a_table_is_promoted_again_once_the_model_stamp_moved(
     model, source, marks, background
 ):
-    """The stamp empties the hot tier; the statement's kept route skips the API stage."""
-    from provisa.pgwire._pipeline import _kept_reads_promote
-
+    """The stamp empties the hot tier."""
     worker = _worker(marks)
     await worker.promote_on_read(source, REGIONS)
     state = SimpleNamespace(
@@ -300,6 +298,25 @@ async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
     model.stamp = 8
     assert await _names(worker, source) is None
     read = sqlglot.parse_one("SELECT * FROM pg.public.regions", read="postgres")
-    _kept_reads_promote(state, read, (REGIONS, ELSEWHERE))
+    materialization.promote_on_read(state, read, (REGIONS, ELSEWHERE), by_engine=True)
     await settled(background)
     assert await _names(worker, source) == ["north"]
+
+
+@pytest.mark.parametrize(
+    ("url", "regions", "kept_in"),
+    [
+        ("redis://shared", (), RedisMarks),
+        ("redis://shared", ("eu",), RedisMarks),
+        ("redis://eu", ("eu", "us"), ControlPlaneMarks),
+        (None, (), ControlPlaneMarks),
+        (None, ("eu", "us"), ControlPlaneMarks),
+    ],
+)
+def test_the_marks_are_kept_where_every_worker_of_every_region_reads_them(
+    monkeypatch, url, regions, kept_in
+):
+    """Each region has its own Redis: a mark moved in one is not read in another."""
+    monkeypatch.setattr("provisa.core.redis_location.redis_url", lambda: url)
+    monkeypatch.setattr("provisa.core.process_region.platform_regions", lambda: regions)
+    assert type(shared_marks()) is kept_in

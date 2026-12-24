@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Limite de tamanho de tabelas quentes",
-        "help": "Uma tabela com no máximo este número de linhas é mantida inteira na memória e respondida a partir dela. Uma alteração feita na fonte fora do Provisa aparece após o intervalo de atualização das tabelas quentes. Para desativar isso em uma tabela, defina hot: false nela no arquivo de configuração. Requer reinicialização."
+        "help": "Uma tabela com no máximo este número de linhas é mantida inteira na memória assim que o motor a lê, por exemplo unida a uma tabela de outra fonte, e as leituras seguintes do motor são respondidas a partir dela. Uma alteração feita na fonte fora do Provisa aparece após o intervalo de atualização das tabelas quentes. Para desativar isso em uma tabela, defina hot: false nela no arquivo de configuração. Requer reinicialização."
       },
       "max_rows": {
         "label": "Teto de linhas de tabelas quentes",
