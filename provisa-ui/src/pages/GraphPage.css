@@ -330,7 +330,8 @@
 .graph-fav-item {
   display: flex;
   align-items: center;
-  min-height: var(--hover-bar-line);
+  box-sizing: border-box;
+  min-height: calc(var(--hover-bar-line) + 2px);
   border-radius: 4px;
   border: 1px solid transparent;
   transition: border-color 0.15s;
