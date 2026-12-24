@@ -53,6 +53,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api import graph_session_cache as cache
+from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
 from provisa.core.schema_org import graph_sessions as rows
@@ -371,6 +372,8 @@ async def session_for(
     if outer is not None:
         yield outer
         return
+    if writes:
+        refuse_shared_visitor(user_id)  # what it made, every other visitor would read
     fingerprint = rights(state, claims)
     if not writes:
         unlocked = await _unlocked(state, user_id, fingerprint)
@@ -503,6 +506,7 @@ async def clear(state: Any, user_id: str) -> None:
     dropped and its row deleted, and a later statement begins a new one. Called within one of
     the principal's statements (a Cypher procedure call), it empties the bound session, which
     that statement's exclusive lock writes back."""
+    refuse_shared_visitor(user_id)
     held = _bound.get()
     if held is not None and held.user_id == user_id:
         assert held.exclusive, "a graph session is cleared under its exclusive lock"
