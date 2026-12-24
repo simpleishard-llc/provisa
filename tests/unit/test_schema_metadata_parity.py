@@ -55,6 +55,8 @@ REGISTRY_ONLY_TABLES = {
     "engine_system_catalogs",
     "orgs",
     "user_profiles",
+    # REQ-1263: each person's last sign-in. Portable metadata only.
+    "user_sign_ins",
     "user_org_memberships",
     "local_users",
     # The simple provider's stored user ids (a GUID per configured username). Portable metadata only.

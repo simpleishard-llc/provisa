@@ -30,7 +30,8 @@ as each HTTP request does, each statement renews an idle expiry (REQ-1600): a se
 its environment.
 
 A statement already running finishes under the rights it began with. An account an outside directory
-holds (LDAP, Firebase) moves no stamp here when it changes there: the directory is asked again
+holds (LDAP, Firebase), a personal access token's owner's included, moves no stamp here when it
+changes there: the directory is asked again
 (:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
 keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
@@ -113,12 +114,16 @@ class Standing:
         self._outside = False
         self._asked_at = time.monotonic()
         self._asks_outside = False
+        self._again_at: int | None = None
 
     def presented(self, identity: AuthIdentity) -> None:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
-        # A personal access token is Provisa's own: its row is watched like any write here.
-        self._asks_outside = self._outside and identity.credential != "pat"
+        # A personal access token's row is watched like any write here, but it reads no more than
+        # its owner (REQ-1263): a directory that holds the owner's account is asked again too, and
+        # the end of the owner's last sign-in, where that is all there is, has it resolved again.
+        self._asks_outside = self._outside
+        self._again_at = identity.proven_until if identity.credential == "pat" else None
 
     def in_org(self, org_id: str, env: str) -> None:
         """The roles are read in ``env`` of ``org_id``: called before they are."""
@@ -134,7 +139,10 @@ class Standing:
         """Whether nothing it rests on changed, an outside directory's answer included.
         :class:`SignInExpired` once its credential ended; :class:`access_watch.Unconfirmed` when
         this worker cannot say."""
-        self._unexpired(int(time.time()))
+        now = int(time.time())
+        self._unexpired(now)
+        if self._again_at is not None and now >= self._again_at:
+            return False
         return not self._asks_outside or time.monotonic() - self._asked_at < _ASK_AGAIN_S
 
     def _unexpired(self, now: int) -> None:
@@ -340,19 +348,25 @@ async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
 async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     """``identity`` read again where it is held: a personal access token's row, an account of the
     deployment's own, or one an outside directory answers for again (REQ-812)."""
+    from provisa.auth.wiring import build_auth_provider
+
+    provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
     if identity.credential == "pat":
+        from provisa.auth.models import OwnerListsUnread
         from provisa.auth.pat import PersonalAccessTokenStore, TokenRefused
 
         assert identity.credential_id is not None  # a token is known by its hash
         try:
-            return await PersonalAccessTokenStore(state.admin_db).by_hash(identity.credential_id)
+            now = await PersonalAccessTokenStore(state.admin_db).by_hash(identity.credential_id)
+            return await provider.with_owner_lists(now)
         except TokenRefused as gone:
             if gone.reason == "expired":
                 raise SignInExpired from gone
             raise SignInEnded from gone
-    from provisa.auth.wiring import build_auth_provider
-
-    provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
+        except OwnerListsUnread as unread:
+            raise SignInEnded(str(unread)) from unread
+        except ValueError as gone:  # its owner no longer signs in
+            raise SignInEnded from gone
     if not provider.rereads:
         return identity
     try:

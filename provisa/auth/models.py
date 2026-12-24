@@ -12,12 +12,18 @@
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# Requirements: REQ-120
+from provisa.entitlements.lists import EntitlementClaimError, IdpLists, parse_idp_entitlements
+
+if TYPE_CHECKING:
+    from provisa.auth.owner_sign_ins import OwnerSignIns, SignInKept
+
+# Requirements: REQ-120, REQ-1263, REQ-2219
 
 
 #: What an organization's public visitor is called, before the organization's id. The colon keeps it
@@ -128,6 +134,20 @@ class DirectoryUnreachable(Exception):  # REQ-812
     not a refusal."""
 
 
+class OwnerListsUnread(PermissionError):  # REQ-1263, REQ-2219
+    """A personal access token whose owner's entitlement lists cannot be read now. It is refused
+    and says so: without them it would read the whole role. Never a ValueError: the token is a
+    known one, and no attempt at guessing one is counted."""
+
+    def __init__(self, token_name: str, why: str) -> None:
+        super().__init__(f"The personal access token {token_name!r} is refused: {why}")
+
+
+#: The claim of a personal access token's identity its owner's lists are bound from. No credential
+#: carries it: it is set where the token is validated (:meth:`AuthProvider.with_owner_lists`).
+OWNER_LISTS_CLAIM = "owner_entitlements"
+
+
 class AuthProvider(ABC):  # REQ-120
     """Abstract base for authentication providers."""
 
@@ -139,6 +159,10 @@ class AuthProvider(ABC):  # REQ-120
     # platform control plane is available. None on a deployment without one, in which case a
     # PAT-shaped credential is simply not a PAT and goes to the provider like any other token.
     pat_store: Any = None
+
+    # REQ-1263: the sign-ins kept for personal access tokens (provisa.auth.owner_sign_ins), attached
+    # with the token store.
+    sign_ins: OwnerSignIns | None = None
 
     # REQ-812: whether this provider can say what a signed-in identity holds NOW, without the person
     # signing in again (:meth:`reread`). One that cannot -- an external identity provider's signed
@@ -157,6 +181,82 @@ class AuthProvider(ABC):  # REQ-120
         raise NotImplementedError(
             f"auth provider {self.provider_name!r} cannot re-read a signed-in identity"
         )
+
+    async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263, REQ-2219
+        """The account ``user_id`` as far as its own sign-in would show it now, for a personal
+        access token of theirs; None when that is not known until they sign in again. Its
+        ``proven_until`` is how long that holds, as for a credential. Raises as :meth:`reread`.
+
+        Here, for a provider that cannot be asked: the lists of the owner's last sign-in, until
+        that sign-in ends."""
+        assert self.sign_ins is not None  # attached with the token store that knew the token
+        kept = await self.sign_ins.of(self.provider_name, user_id)
+        if kept is None or kept.ends is None or time.time() >= kept.ends:
+            return None
+        if kept.lists is None:
+            raise EntitlementClaimError("the last sign-in's entitlement lists could not be read")
+        return AuthIdentity(
+            user_id=user_id,
+            email=None,
+            display_name=None,
+            roles=[],
+            raw_claims=_carried(kept.lists),
+            entitlements_claim=OWNER_LISTS_CLAIM,
+            proven_until=kept.ends,
+        )
+
+    async def with_owner_lists(self, token: AuthIdentity) -> AuthIdentity:  # REQ-1263, REQ-2219
+        """``token``, a personal access token's identity, carrying its owner's entitlement lists as
+        they are now, so it reads no more than its owner does. :class:`OwnerListsUnread` when they
+        cannot be read, :class:`DirectoryUnreachable` when the provider cannot be asked, ValueError
+        when the owner no longer signs in."""
+        from provisa.api.demo_sandbox import visitor_user_id
+
+        assert token.active_org_id is not None  # a token is issued for one org
+        if token.user_id == visitor_user_id(token.active_org_id):
+            # A sandbox's visitor signs in with this token alone: no provider holds an account of
+            # theirs, so none sends lists for it.
+            return token
+        name = token.raw_claims["token_name"]
+        try:
+            owner = await self.owner_now(token.user_id)
+            if owner is None:
+                raise OwnerListsUnread(name, "its owner's sign-in has ended; they sign in again")
+            lists = parse_idp_entitlements(owner.raw_claims, owner.entitlements_claim)
+        except EntitlementClaimError as unread:
+            raise OwnerListsUnread(
+                name, "the entitlement lists its owner's identity provider sends cannot be read"
+            ) from unread
+        assert token.proven_until is not None  # a token's row says when it ends
+        return replace(
+            token,
+            raw_claims={**token.raw_claims, **_carried(lists)},
+            entitlements_claim=OWNER_LISTS_CLAIM,
+            # None: the owner's provider is asked at each use, so the token is resolved each time.
+            proven_until=None
+            if owner.proven_until is None
+            else min(token.proven_until, owner.proven_until),
+        )
+
+    async def _signed_in(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-1263
+        """``identity``, just signed in, once what :meth:`owner_now` needs of it is kept."""
+        kept = self.kept_of(identity)
+        if kept is not None and self.sign_ins is not None:
+            await self.sign_ins.keep(self.provider_name, identity.user_id, kept)
+        return identity
+
+    def kept_of(self, identity: AuthIdentity) -> SignInKept | None:  # REQ-1263
+        """What of a sign-in :meth:`owner_now` needs later; None where the provider answers for an
+        account by its id alone."""
+        if self.rereads:
+            return None
+        from provisa.auth.owner_sign_ins import SignInKept
+
+        try:
+            lists = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+        except EntitlementClaimError:
+            lists = None  # a token of theirs is refused for it, as they are
+        return SignInKept(None, lists, identity.credential_ends)
 
     @abstractmethod
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-486
@@ -183,7 +283,7 @@ class AuthProvider(ABC):  # REQ-120
 
         if self.provider_name in IDP_SIGNED:
             identity.credential = "idp"  # REQ-2076
-        return identity
+        return await self._signed_in(identity)
 
     @property
     def token_validators(self) -> dict:
@@ -193,6 +293,15 @@ class AuthProvider(ABC):  # REQ-120
         provider accepting more than one presentation overrides this (REQ-124).
         """
         return {self.auth_scheme: self.validate_credential}
+
+
+def _carried(lists: IdpLists) -> dict:
+    """``lists`` as the claim :data:`OWNER_LISTS_CLAIM`, in the nested form a token sends."""
+    return {
+        OWNER_LISTS_CLAIM: {
+            role: {kind: list(ids) for kind, ids in kinds.items()} for role, kinds in lists.items()
+        }
+    }
 
 
 #: Credential presentation (a ``token_validators`` key, lower case) -> its spelling in the IANA

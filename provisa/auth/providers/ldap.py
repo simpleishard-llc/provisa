@@ -44,6 +44,7 @@ from ldap3.core.exceptions import LDAPCommunicationError
 from ldap3.utils.conv import escape_filter_chars
 
 from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
+from provisa.auth.owner_sign_ins import SignInKept
 from provisa.auth.session_token import SessionTokens
 from provisa.auth.token_check import proven_until
 
@@ -306,6 +307,27 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
             raise ValueError("Invalid credentials")  # the login name is another account now
         return now
 
+    def kept_of(self, identity: AuthIdentity) -> SignInKept:  # REQ-1263
+        """The login name: the directory is searched by it, and a user id does not say it."""
+        return SignInKept(identity.raw_claims["username"], None, None)
+
+    async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263
+        """The directory entry of ``user_id``, asked for now by the name they last signed in by;
+        None when they have not signed in since those are kept."""
+        assert self.sign_ins is not None  # attached with the token store that knew the token
+        kept = await self.sign_ins.of(self.provider_name, user_id)
+        if kept is None:
+            return None
+        return await self.reread(
+            AuthIdentity(
+                user_id=user_id,
+                email=None,
+                display_name=None,
+                roles=[],
+                raw_claims={"username": kept.login_name},
+            )
+        )
+
     async def validate_token(self, token: str) -> AuthIdentity:
         """Validate an ``Authorization: Basic`` credential -- b64(username:password)."""
         try:
@@ -313,4 +335,4 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
             username, password = decoded.split(":", 1)
         except (ValueError, binascii.Error, UnicodeDecodeError):
             raise ValueError("Invalid credentials")
-        return await self.authenticate(username, password)
+        return await self._signed_in(await self.authenticate(username, password))

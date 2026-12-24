@@ -44,9 +44,12 @@ def build_auth_provider(
 
     provider = _construct_provider(auth_config, admin_pool)
     if admin_pool is not None:
+        from provisa.auth.owner_sign_ins import OwnerSignIns
         from provisa.auth.pat import PersonalAccessTokenStore
 
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
+        provider.pat_store.owners = provider
+        provider.sign_ins = OwnerSignIns(admin_pool)
     return provider
 
 

@@ -31,6 +31,7 @@ from provisa.auth.models import (
     REGISTERED_SCHEME,
     AuthIdentity,
     AuthProvider,
+    OwnerListsUnread,
     RoleAssignment,
     public_visitor_id,
     verified_email,
@@ -667,12 +668,14 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 index_elements=["user_id"],
                 update_columns=["email", "email_verified", "display_name", "updated_at"],
             )
+        if identity.credential == "pat":
+            # REQ-1263: a personal access token carries no sign-in. What its owner's identity
+            # provider sent is READ from these mirrors (their roles by
+            # held_assignments.mirrored_claims); a request under the token never rewrites them.
+            return
         await _record_idp_attributes(self._db_pool, identity)
         roles_changed = False
-        if self._assignments_source == "claims" and identity.credential != "pat":
-            # REQ-1263: a personal access token carries no sign-in. Its owner's roles are READ
-            # from this mirror (held_assignments.mirrored_claims); a request under the token
-            # never rewrites it.
+        if self._assignments_source == "claims":
             roles_changed = await _record_idp_roles(self._db_pool, identity)
         await _record_idp_entitlements(self._db_pool, identity, roles_changed)
 
@@ -1212,6 +1215,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             response = _deny(request, 429, str(locked))
             response.headers["Retry-After"] = str(locked.retry_after)
             return response
+        except OwnerListsUnread as unread:  # REQ-1263
+            return _deny(request, 401, str(unread), cause=str(unread.__cause__))
         except (ValueError, jwt.PyJWTError) as exc:
             # Only genuine token-validation failures map to 401; infra/unexpected
             # errors (DB down, JWKS fetch failure, misconfig) must propagate.

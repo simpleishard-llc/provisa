@@ -116,6 +116,12 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             entitlements_claim=self._entitlements_claim,
         )
 
+    async def owner_now(self, user_id: str) -> AuthIdentity:  # REQ-1263
+        """The Firebase user ``user_id``, asked for now."""
+        return await self.reread(
+            AuthIdentity(user_id=user_id, email=None, display_name=None, roles=[])
+        )
+
 
 def delete_user(uid: str) -> None:  # REQ-1931
     """Permanently delete a Firebase Auth account by uid via the Admin SDK.

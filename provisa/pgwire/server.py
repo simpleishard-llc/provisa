@@ -4073,6 +4073,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         assert auth_config is not None  # not trust mode ⇒ a provider is configured
         provider = auth_config["provider"]
 
+        from provisa.auth.models import OwnerListsUnread
         from provisa.auth.throttle import LockedOut
 
         try:
@@ -4093,6 +4094,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             # REQ-1393: a distinct answer from a wrong password. 28000 is invalid_authorization_
             # specification — the attempt was refused before the credential was examined at all.
             self._send_pg_error("FATAL", "28000", str(locked))
+            return
+        except OwnerListsUnread as unread:  # REQ-1263
+            self._send_pg_error("FATAL", "28000", str(unread))
             return
         if identity is None:
             self._send_pg_error(
