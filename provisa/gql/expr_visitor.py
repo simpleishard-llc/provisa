@@ -208,10 +208,6 @@ class ExprContext(Protocol):
         kept for every request giving its parameters values of the same types (cypher_plan)."""
         ...
 
-    def is_uuid(self, expr: CypherExpr) -> bool:
-        """Whether ``expr`` is a registered column of UUIDs."""
-        ...
-
     def resolve_term(self, node: Term) -> exp.Expression:
         """``node.value`` as one RDF term of the answer (REQ-2135)."""
         ...
@@ -1424,7 +1420,7 @@ class ExprLowering:
                 temporal.SQL_TYPES[left_kind]
                 if left_kind in temporal.POINTS_IN_TIME
                 else "UUID"
-                if self._ctx.is_uuid(node.left)
+                if self._is_uuid(node.left)
                 else None
             )
             if read_as is not None and isinstance(right, exp.Parameter):
@@ -1504,6 +1500,13 @@ class ExprLowering:
             either_null = exp.Or(this=left_null, expression=right_null)
             same = exp.Case(ifs=[exp.If(this=either_null, true=exp.Null())], default=exp.false())
         return same if node.op == "=" else exp.Not(this=exp.Paren(this=same))
+
+    def _is_uuid(self, node: CypherExpr) -> bool:
+        """Whether ``node`` is a registered column of UUIDs."""
+        if not (isinstance(node, Property) and isinstance(node.obj, Variable)):
+            return False
+        registered = self._ctx.property_type(exp.column(node.obj.name), node.name)
+        return registered is not None and registered.lower() == "uuid"
 
     def _lower_in(
         self, left: exp.Expression, raw_right: CypherExpr, right: exp.Expression
