@@ -108,7 +108,7 @@ describe("an answer's links", () => {
   const answer = (href: string) =>
     renderWithProviders(<MarkdownLink href={href}>the page</MarkdownLink>);
 
-  it.each(["/sql", "/graph?q=1", `${window.location.origin}/query#top`])(
+  it.each(["/sql", "/sql/", "/science", "/graph?q=1", `${window.location.origin}/query#top`])(
     "leaves %s as words for who may not open it",
     (href) => {
       answer(href);
@@ -123,13 +123,15 @@ describe("an answer's links", () => {
     expect(screen.getByRole("link")).toHaveAttribute("href", "/sql");
   });
 
-  it.each(["/data-products", "https://example.com/sql", "mailto:ada@example.com"])(
-    "keeps the link to %s",
-    (href) => {
-      answer(href);
-      expect(screen.getByRole("link")).toHaveAttribute("href", href);
-    },
-  );
+  it.each([
+    "/data-products",
+    "http://localhost:PORT/sql",
+    "https://example.com/sql",
+    "mailto:ada@example.com",
+  ])("keeps the link to %s", (href) => {
+    answer(href);
+    expect(screen.getByRole("link")).toHaveAttribute("href", href);
+  });
 
   it.each([
     [ASKER, 0],

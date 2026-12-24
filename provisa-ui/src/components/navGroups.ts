@@ -801,7 +801,8 @@ export const NAV_BAR: NavBarEntry[] = [
 /** REQ-2469: the right the page at ``path`` (its query string aside) asks, as the navigation's
  * entry for it states; `undefined` for a page no entry names. */
 export function pageRequirement(path: string): CapabilityRequirement | undefined {
-  const page = path.split(/[?#]/)[0];
+  const trimmed = `/${path.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "")}`;
+  const page = trimmed === "/science" ? "/python" : trimmed; // its old address, redirected (App.tsx)
   const link = NAV_BAR.find((e) => e.kind === "link" && e.to === page);
   if (link !== undefined && link.kind === "link") return link;
   return NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === page);

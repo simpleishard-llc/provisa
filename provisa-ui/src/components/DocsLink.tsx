@@ -47,8 +47,10 @@ export function DocsLink(props: DocsLinkProps) {
   );
 }
 
-/** The app's own path an address leads to, or null for another site's. */
+/** The app's own path an address leads to, or null for another site's or for words the model wrote
+ *  that are no address. */
 function appPath(href: string): string | null {
+  if (!URL.canParse(href, window.location.origin)) return null;
   const url = new URL(href, window.location.origin);
   return url.origin === window.location.origin ? url.pathname : null;
 }
