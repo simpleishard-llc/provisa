@@ -3762,6 +3762,9 @@ class AuthConfig(
     )
     ldap: dict | None = None  # REQ-1265: provisa/auth/providers/ldap.py LdapSettings
     saml: dict | None = None  # REQ-1265: provisa/auth/providers/saml.py SamlSettings
+    # REQ-2440: the directory asked for the groups of a validated token's subject;
+    # provisa/auth/directory_lookup.py
+    directory: dict | None = None
     simple: dict | None = None
     allow_simple_auth: bool = False  # REQ-124: production guard — simple auth refused unless true
     # REQ-1265: whether /auth/register creates local accounts (basic provider). The chart's

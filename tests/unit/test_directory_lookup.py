@@ -1,0 +1,520 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b1c6e0d2-93f4-4c8e-a7d1-04be6f1a2440
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The groups of a validated token's subject, read from a directory (REQ-2440): how they map, how
+long an answer holds, and what a directory that cannot answer does to a request.
+
+The directory here answers at the LDAP connection; tests/integration/test_directory_lookup_ldap.py
+asks a real one."""
+
+# Requirements: REQ-2440, REQ-2404
+
+from __future__ import annotations
+
+import asyncio
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import jwt
+import pytest
+
+from provisa.auth import directory_lookup
+from provisa.auth.ldap_directory import LdapDirectory, LdapUnreachable
+from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
+from provisa.auth.role_mapping import resolve_assignments, resolve_role
+from provisa.auth.throttle import login_throttle, reset_login_throttle, throttled
+from provisa.auth.wiring import build_auth_provider
+from provisa.entitlements.lists import parse_idp_entitlements
+from tests.jwks_double import IdentityProvider
+
+_PEOPLE, _GROUPS = "ou=people,dc=test", "ou=groups,dc=test"
+_RULES = [{"type": "contains", "claim": "groups", "value": "fraud-analysts", "role": "analyst"}]
+
+
+class _Ldap:
+    """The directory's side of a service connection: who is in it, in which groups."""
+
+    def __init__(self) -> None:
+        self.groups: dict[str, list[str]] = {"alice": ["fraud-analysts"], "erin": ["org_admin"]}
+        self.asked: list[str] = []
+        self.failing: dict[str, str] = {}  # search base -> the result it ends with
+        self.down = False
+
+    def connection(self):
+        if self.down:
+            raise LdapUnreachable("cn=svc,dc=test at ldap://directory.test could not be reached")
+        return _Connection(self)
+
+
+class _Connection:
+    def __init__(self, ldap: _Ldap) -> None:
+        self._ldap = ldap
+        self.result: dict[str, Any] = {}
+        self.response: list[dict] = []
+
+    def search(self, *, search_base, search_filter, search_scope, attributes) -> None:
+        del search_scope, attributes
+        name = search_filter.split("=")[-1].rstrip(")") if search_base == _PEOPLE else None
+        if name is not None:
+            self._ldap.asked.append(name)
+            found = [{"dn": f"uid={name},{_PEOPLE}", "attributes": {}}]
+            found = found if name in self._ldap.groups else []
+        else:
+            person = search_filter.split("uid=")[1].split(",")[0]
+            found = [
+                {"dn": f"cn={g},{_GROUPS}", "attributes": {"cn": [g]}}
+                for g in self._ldap.groups[person]
+            ]
+        failed = self._ldap.failing.get(search_base)
+        self.result = {"result": 51 if failed else 0, "description": failed or "success"}
+        self.response = [] if failed else [{"type": "searchResEntry", **e} for e in found]
+
+    def unbind(self) -> None:
+        pass
+
+
+@pytest.fixture
+def ldap(monkeypatch) -> _Ldap:
+    held = _Ldap()
+    monkeypatch.setattr(LdapDirectory, "_service_connection", lambda _directory: held.connection())
+    directory_lookup.lookup_for.cache_clear()
+    yield held
+    directory_lookup.lookup_for.cache_clear()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(
+        directory_lookup, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0])
+    )
+    return now
+
+
+@pytest.fixture
+def idp(monkeypatch):
+    from provisa.auth.providers import oauth
+
+    document = {"issuer": "https://idp.test", "jwks_uri": "https://idp.test/jwks"}
+    monkeypatch.setattr(oauth.OAuthProvider, "_discovery", lambda _self: document)
+    return IdentityProvider(monkeypatch, issuer="https://idp.test", audience="provisa")
+
+
+def _config(provider: str = "oidc", **directory) -> dict:
+    return {
+        "provider": provider,
+        "oidc": {"discovery_url": "https://idp.test/discovery", "client_id": "provisa"},
+        "directory": {
+            "ldap": {
+                "server_url": "ldap://directory.test",
+                "bind_dn": "cn=svc,dc=test",
+                "bind_password": "service-password",
+                "user_base_dn": _PEOPLE,
+                "user_filter": "(uid={username})",
+                "group_base_dn": _GROUPS,
+                "group_filter": "(member={user_dn})",
+                "group_name_attribute": "cn",
+            },
+            **directory,
+        },
+        "role_mapping": _RULES,
+        "default_role": "visitor",
+    }
+
+
+async def _signs_in(idp, claims: dict, config: dict | None = None) -> AuthIdentity:
+    """As a transport does: a provider of its own, and the credential's validator."""
+    provider = build_auth_provider(config or _config())
+    return await provider.token_validators["bearer"](idp.token(claims))
+
+
+# --- mapping ------------------------------------------------------------------------------------
+
+
+async def test_a_directory_group_maps_to_its_role(ldap, idp):
+    identity = await _signs_in(idp, {"sub": "alice"})
+    assert resolve_role(identity, _RULES, "visitor") == "analyst"
+    assert identity.user_id == "alice"
+
+
+async def test_the_directorys_groups_map_as_the_tokens_own_do(ldap, idp):
+    ldap.groups["alice"] = ["fraud-analysts", "provisa:analyst:tables:sales.orders"]
+    looked_up = await _signs_in(idp, {"sub": "alice"})
+    ldap.groups["alice"] = []
+    directory_lookup.lookup_for.cache_clear()
+    carried = await _signs_in(
+        idp, {"sub": "alice", "groups": ["fraud-analysts", "provisa:analyst:tables:sales.orders"]}
+    )
+
+    def mapped(identity):
+        return (
+            resolve_role(identity, _RULES, "visitor"),
+            resolve_assignments(identity),
+            parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim),
+        )
+
+    assert mapped(looked_up) == mapped(carried)
+    assert mapped(looked_up)[2] == {"analyst": {"tables": ("sales.orders",)}}
+
+
+@pytest.mark.parametrize(
+    ("own", "joined"),
+    [
+        (["staff"], ["staff", "fraud-analysts"]),
+        (["fraud-analysts"], ["fraud-analysts"]),
+        ("staff", ["staff", "fraud-analysts"]),
+        (None, ["fraud-analysts"]),
+    ],
+)
+async def test_what_the_token_carries_stands_beside_the_directorys(ldap, idp, own, joined):
+    identity = await _signs_in(idp, {"sub": "alice", "groups": own, "roles": ["steward"]})
+    assert identity.raw_claims["groups"] == joined
+    assert identity.roles == ["steward"]
+
+
+@pytest.mark.parametrize("subject", ["erin", "nobody"])
+async def test_a_user_in_no_mapped_group_gets_no_role_from_the_directory(ldap, idp, subject):
+    """erin's group is named like a role of the deployment's: a name alone grants nothing."""
+    identity = await _signs_in(idp, {"sub": subject})
+    assert resolve_role(identity, _RULES, "visitor") == "visitor"
+    assert resolve_assignments(identity) == []
+
+
+# --- the cache ----------------------------------------------------------------------------------
+
+
+async def test_a_second_request_within_the_cache_time_does_not_ask_again(ldap, idp, clock):
+    await _signs_in(idp, {"sub": "alice"})
+    ldap.groups["alice"] = []
+    clock[0] += 4.9
+    assert (await _signs_in(idp, {"sub": "alice"})).raw_claims["groups"] == ["fraud-analysts"]
+    assert ldap.asked == ["alice"]
+    clock[0] += 0.1
+    assert "groups" not in (await _signs_in(idp, {"sub": "alice"})).raw_claims
+    assert ldap.asked == ["alice", "alice"]
+
+
+async def test_one_users_answer_is_never_anothers(ldap, idp, clock):
+    await _signs_in(idp, {"sub": "alice"})
+    assert (await _signs_in(idp, {"sub": "erin"})).raw_claims["groups"] == ["org_admin"]
+
+
+async def test_the_compiled_path_keeps_a_principal_no_longer_than_the_answer(ldap, idp):
+    identity = await _signs_in(idp, {"sub": "alice"})
+    assert identity.proven_until is not None
+    assert identity.proven_until <= time.time() + 5
+    assert identity.credential_ends is not None
+    assert identity.credential_ends > time.time() + 200  # the token's own end stands
+
+
+async def test_the_subjects_remembered_are_bounded(ldap, idp, monkeypatch):
+    monkeypatch.setattr(directory_lookup, "MAX_KEPT", 1)
+    for subject in ("alice", "erin", "alice"):
+        await _signs_in(idp, {"sub": subject})
+    assert ldap.asked == ["alice", "erin", "alice"]
+
+
+async def test_an_answer_asked_for_earlier_does_not_replace_a_later_one(ldap, clock):
+    lookup = directory_lookup.DirectoryLookup(SimpleNamespace(groups_of=None), 5.0)  # type: ignore[arg-type]
+    lookup._keep("alice", directory_lookup._Answer((), 1010.0))
+    lookup._keep("alice", directory_lookup._Answer(("fraud-analysts",), 1009.0))
+    held = lookup._kept("alice")
+    assert held is not None and held.groups == ()
+
+
+# --- a directory that cannot answer -------------------------------------------------------------
+
+
+def _breaks(ldap: _Ldap, how: str) -> None:
+    if how == "down":
+        ldap.down = True
+    else:
+        ldap.failing[{"users": _PEOPLE, "groups": _GROUPS}[how]] = "busy"
+
+
+@pytest.mark.parametrize("how", ["down", "users", "groups"])
+async def test_a_directory_that_cannot_answer_refuses_the_sign_in(ldap, idp, how):
+    _breaks(ldap, how)
+    with pytest.raises(DirectoryUnreachable):
+        await _signs_in(idp, {"sub": "alice"})
+
+
+async def test_a_failure_is_not_remembered(ldap, idp):
+    ldap.down = True
+    with pytest.raises(DirectoryUnreachable):
+        await _signs_in(idp, {"sub": "alice"})
+    ldap.down = False
+    assert (await _signs_in(idp, {"sub": "alice"})).raw_claims["groups"] == ["fraud-analysts"]
+
+
+async def test_an_outage_locks_nobody_out(ldap, idp):
+    reset_login_throttle()
+    ldap.down = True
+    validate = build_auth_provider(_config()).token_validators["bearer"]
+    token = idp.token({"sub": "alice"})
+    for _ in range(20):
+        with pytest.raises(DirectoryUnreachable):
+            await throttled(validate, token, principal=None)
+    ldap.down = False
+    assert (await throttled(validate, token, principal=None)).user_id == "alice"
+    assert login_throttle() is not None
+
+
+async def test_a_token_refused_is_never_looked_up(ldap, idp):
+    with pytest.raises(jwt.PyJWTError):
+        await _signs_in(idp, {"sub": "alice", "aud": "another-client"})
+    assert ldap.asked == []
+
+
+def _http(state, token):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from provisa.auth.middleware import AuthMiddleware
+
+    app = FastAPI()
+    app.add_middleware(
+        AuthMiddleware,
+        provider=build_auth_provider(state.auth_config),
+        mapping_rules=_RULES,
+        default_role="visitor",
+        default_org_id="default",
+    )
+    answer = TestClient(app).get("/anything", headers={"Authorization": f"Bearer {token}"})
+    return answer.status_code, answer.json()["detail"]
+
+
+def _pgwire(state, token):
+    from unittest.mock import patch
+
+    from provisa.core.connection_loop import connection_loop
+    from provisa.pgwire.server import ProvisaHandler, ProvisaSession
+
+    said: list[tuple] = []
+    handler = object.__new__(ProvisaHandler)
+    handler._send_pg_error = lambda severity, code, text: said.append((code, text))  # type: ignore[method-assign]
+    ctx: Any = SimpleNamespace(params={"user": "alice"}, session=ProvisaSession())
+    with connection_loop(), patch("provisa.pgwire.server.state", state):
+        handler.handle_md5_password(ctx, token.encode() + b"\x00")
+    (only,) = said
+    return only
+
+
+def _bolt(state, token, message="logon", version=(5, 4)):
+    from unittest.mock import patch
+
+    from provisa.bolt.session import BoltSession
+
+    session = object.__new__(BoltSession)
+    said: list[tuple] = []
+    session.bolt_version = version  # type: ignore[misc]
+    session.send_failure = lambda code, text: said.append((code, text))  # type: ignore[method-assign]
+    session.send_success = lambda *_a: said.append(("signed in", ""))  # type: ignore[method-assign]
+    session._forget_sign_in = lambda: None  # type: ignore[method-assign]
+    session._assert_peer_binding = lambda _principal: None  # type: ignore[method-assign]
+    meta = {"scheme": "bearer", "principal": "", "credentials": token}
+    with patch("provisa.api.app.state", state):
+        asyncio.run(getattr(session, f"handle_{message}")([meta]))
+    (only,) = said
+    return only
+
+
+def _bolt_hello(state, token):
+    return _bolt(state, token, "hello", (4, 4))
+
+
+def _grpc(state, token):
+    from provisa.grpc.auth import _authenticate
+
+    said: list[tuple] = []
+    context = SimpleNamespace(abort=lambda code, text: said.append((code.name, text)))
+    with pytest.raises(DirectoryUnreachable):
+        _authenticate(SimpleNamespace(run=asyncio.run), context, state, token, None, None)
+    (only,) = said
+    return only
+
+
+def _flight(state, token):
+    import pyarrow.flight as flight
+
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    server: Any = SimpleNamespace(_state=state, _auth_active=lambda: True, _run_on_loop=asyncio.run)
+    with pytest.raises(flight.FlightUnavailableError) as refused:
+        ProvisaFlightServer._authenticate(server, token)
+    return "unavailable", str(refused.value)
+
+
+def _airport(state, token):
+    import pyarrow.flight as flight
+
+    from provisa.api.airport.server import ProvisaAirportServer
+    from provisa.core.connection_loop import connection_loop
+
+    server: Any = SimpleNamespace(_state=state)
+    with connection_loop(), pytest.raises(flight.FlightUnavailableError) as refused:
+        ProvisaAirportServer._authenticated_role(server, token, None)
+    return "unavailable", str(refused.value)
+
+
+def _mcp(state, token):
+    from provisa.api.mcp.server import _wrap_role_auth
+
+    sent: list[dict] = []
+
+    async def _never(*_a) -> None:
+        raise AssertionError("a refused call reached the tools")
+
+    async def _receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "path": "/mcp",
+        "headers": [(b"authorization", b"Bearer " + token.encode())],
+        "query_string": b"",
+    }
+    asyncio.run(_wrap_role_auth(_never, state, require_token=True)(scope, _receive, _send))
+    return sent[0]["status"], sent[1]["body"].decode()
+
+
+@pytest.mark.parametrize(
+    ("surface", "code"),
+    [
+        (_http, 503),
+        (_pgwire, "57P03"),
+        (_bolt, "Neo.TransientError.General.DatabaseUnavailable"),
+        (_bolt_hello, "Neo.TransientError.General.DatabaseUnavailable"),
+        (_grpc, "UNAVAILABLE"),
+        (_flight, "unavailable"),
+        (_airport, "unavailable"),
+        (_mcp, 503),
+    ],
+)
+def test_every_transport_refuses_by_name_and_names_no_server(ldap, idp, surface, code):
+    ldap.down = True
+    state = SimpleNamespace(
+        auth_config=_config(),
+        auth_middleware_active=True,
+        admin_db=None,
+        contexts={"visitor": object()},
+        multitenancy=False,
+        org_id="default",
+    )
+    said_code, said = surface(state, idp.token({"sub": "alice"}))
+    assert said_code == code
+    assert DIRECTORY_NOT_ASKED in said
+    assert "directory.test" not in said and "cn=svc" not in said
+
+
+# --- a sign-in that lives on ----------------------------------------------------------------------
+
+
+async def test_an_open_connection_asks_again_and_loses_a_group_taken_away(ldap, idp, clock):
+    from provisa.auth import standing
+
+    identity = await _signs_in(idp, {"sub": "alice", "groups": ["staff"]})
+    state = SimpleNamespace(auth_config=_config(), admin_db=None)
+    ldap.groups["alice"] = []
+    # Within the cache time: an open connection is held to the directory, not to its last answer.
+    now = await standing._identity_now(state, identity)
+    assert now.raw_claims["groups"] == ["staff"]
+    assert (now.credential, now.credential_ends) == ("idp", identity.credential_ends)
+    ldap.down = True
+    with pytest.raises(DirectoryUnreachable):
+        await standing._identity_now(state, now)
+
+
+async def test_a_connection_holds_no_group_of_a_directory_no_longer_configured(ldap, idp):
+    from provisa.auth import standing
+
+    identity = await _signs_in(idp, {"sub": "alice"})
+    config = _config()
+    del config["directory"]
+    now = await standing._identity_now(SimpleNamespace(auth_config=config, admin_db=None), identity)
+    assert "groups" not in now.raw_claims
+
+
+def test_a_connections_standing_is_held_to_the_directory(ldap, monkeypatch):
+    from provisa.auth import standing
+
+    now = [1000.0]
+    monkeypatch.setattr(standing, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
+    held = standing.begin(SimpleNamespace(auth_config=_config(), admin_db=None))
+    held.presented(AuthIdentity(user_id="alice", email=None, display_name=None, roles=[]))
+    assert held.holds()
+    now[0] += 5
+    assert not held.holds()
+
+
+async def test_a_subscriptions_owner_is_read_from_the_directory_again(ldap, idp):
+    from provisa.subscriptions import owner as owner_mod
+
+    config = _config()
+    identity = await _signs_in(idp, {"sub": "alice"}, config)
+    ldap.groups["alice"] = []
+    held = owner_mod.Owner(identity=identity, org_id=None, roles=("analyst",))
+    now = await owner_mod._sign_in_now(SimpleNamespace(auth_config=config, admin_db=None), held)
+    assert "groups" not in now.raw_claims
+
+
+# --- configuration --------------------------------------------------------------------------------
+
+
+def test_no_directory_configured_asks_none():
+    config = _config()
+    del config["directory"]
+    assert build_auth_provider(config).directory is None
+
+
+@pytest.mark.parametrize(
+    ("directory", "named"),
+    [
+        ({"cache_seconds": -1}, "cache_seconds"),
+        ({"cache_seconds": "5"}, "cache_seconds"),
+        ({"cache_seconds": True}, "cache_seconds"),
+        ({"ldap": None}, "ldap is missing"),
+        ({"cache_second": 5}, "cache_second"),
+        ({"ldap": {"server_url": "ldap://directory.test"}}, "auth.directory.ldap"),
+    ],
+)
+def test_a_directory_block_that_cannot_be_used_is_refused_by_name(directory, named):
+    with pytest.raises(ValueError, match=named):
+        build_auth_provider(_config(**directory))
+
+
+def test_a_directory_without_group_settings_is_refused():
+    config = _config()
+    for key in ("group_base_dn", "group_filter", "group_name_attribute"):
+        del config["directory"]["ldap"][key]
+    with pytest.raises(ValueError, match="group_base_dn"):
+        build_auth_provider(config)
+
+
+def test_a_directory_beside_a_provider_that_validates_no_issuers_token_is_refused():
+    config = _config("ldap")
+    config["ldap"] = {**config["directory"]["ldap"], "user_id_attribute": "uid"}
+    with pytest.raises(ValueError, match="auth.directory.*'ldap'"):
+        build_auth_provider(config)
+
+
+def test_the_bind_password_is_read_from_its_secret_and_never_shown(monkeypatch):
+    monkeypatch.setenv("DIRECTORY_TEST_PASSWORD", "from-the-environment")
+    config = _config()
+    config["directory"]["ldap"]["bind_password"] = "${env:DIRECTORY_TEST_PASSWORD}"
+    lookup = build_auth_provider(config).directory
+    assert lookup is not None
+    settings = lookup._directory._settings
+    assert settings.bind_password == "from-the-environment"
+    assert "from-the-environment" not in repr(settings)

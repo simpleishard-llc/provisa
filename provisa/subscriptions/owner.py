@@ -21,10 +21,11 @@ identity was signed in with are not read again by ``held_assignments``, so the s
 (:func:`_sign_in_now`): a provider that can say what the identity holds now
 (``AuthProvider.rereads``: basic, simple, LDAP, Firebase) is asked; one that cannot (OAuth/OIDC,
 Keycloak, SAML: a signed token or assertion, with no back channel to ask again) is trusted only
-until the sign-in's token expires, and then the sink or stream ends.
+until the sign-in's token expires, and then the sink or stream ends. The groups a directory holds
+for its subject (``auth.directory``, REQ-2440) are asked for again meanwhile.
 """
 
-# Requirements: REQ-812
+# Requirements: REQ-812, REQ-2440
 
 from __future__ import annotations
 
@@ -149,12 +150,15 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
     provider = build_auth_provider(state.auth_config, admin_pool=getattr(state, "admin_db", None))
     if provider.rereads:
         try:
-            return await provider.reread(identity)
+            return await provider.ask_again(identity)
         except ValueError as gone:
             # A provider raises ValueError for an account that no longer signs in, as sign-in does.
             raise OwnerRoleLost(owner.roles) from gone
     if _now() >= identity.raw_claims["exp"]:
         raise OwnerSignInExpired()
+    if state.auth_config.get("directory") or identity.before_directory:
+        # REQ-2440: the token cannot be asked again; the directory its groups came of can.
+        return await provider.ask_again(identity)
     return identity
 
 

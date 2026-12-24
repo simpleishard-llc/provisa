@@ -30,13 +30,13 @@ as each HTTP request does, each statement renews an idle expiry (REQ-1600): a se
 its environment.
 
 A statement already running finishes under the rights it began with. An account an outside directory
-holds (LDAP, Firebase) moves no stamp here when it changes there: the directory is asked again
+holds (LDAP, Firebase), or whose groups one does (REQ-2440), moves no stamp here when it changes there: the directory is asked again
 (:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
 keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
 token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
 
-# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600
+# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600, REQ-2440
 
 from __future__ import annotations
 
@@ -219,7 +219,10 @@ async def admit_statement(state: Any, standing: Standing, org_id: str, env: str)
 def begin(state: Any) -> Standing:
     """The standing of a connection about to sign in."""
     began = Standing() if state.admin_db is None else _Watched(state)
-    began._outside = state.auth_config["provider"] in _OUTSIDE_ACCOUNTS
+    # REQ-2440: a token's subject may have its groups in a directory of the deployment's.
+    began._outside = state.auth_config["provider"] in _OUTSIDE_ACCOUNTS or bool(
+        state.auth_config.get("directory")
+    )
     return began
 
 
@@ -353,10 +356,11 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
-    if not provider.rereads:
+    directory = state.auth_config.get("directory")
+    if not (provider.rereads or directory or identity.before_directory):
         return identity
     try:
-        now = await provider.reread(identity)
+        now = await provider.ask_again(identity)
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone

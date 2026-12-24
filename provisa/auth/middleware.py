@@ -28,9 +28,11 @@ from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
 from provisa.auth import kept_principals
 from provisa.auth.models import (
+    DIRECTORY_NOT_ASKED,
     REGISTERED_SCHEME,
     AuthIdentity,
     AuthProvider,
+    DirectoryUnreachable,
     RoleAssignment,
     verified_email,
 )
@@ -1212,6 +1214,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             response = _deny(request, 429, str(locked))
             response.headers["Retry-After"] = str(locked.retry_after)
             return response
+        except DirectoryUnreachable as down:
+            # REQ-2440: what the caller holds is unknown, which is neither a bad token nor nothing
+            # held: refused by name, never served as the default role.
+            return _deny(request, 503, DIRECTORY_NOT_ASKED, cause=str(down))
         except (ValueError, jwt.PyJWTError) as exc:
             # Only genuine token-validation failures map to 401; infra/unexpected
             # errors (DB down, JWKS fetch failure, misconfig) must propagate.

@@ -15,9 +15,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# Requirements: REQ-120
+# Requirements: REQ-120, REQ-2440
+
+if TYPE_CHECKING:
+    from provisa.auth.directory_lookup import DirectoryLookup
 
 
 @dataclass
@@ -81,6 +84,10 @@ class AuthIdentity:  # REQ-120
     # None where each request asks a directory again. An open pgwire or Bolt connection ends at it
     # (provisa.auth.standing).
     credential_ends: int | None = None
+    # REQ-2440: this identity as its token alone gives it, where a directory's groups were joined to
+    # its claims; None where none was asked. What a later answer is joined to, so a group taken
+    # away in the directory is gone from it.
+    before_directory: AuthIdentity | None = field(default=None, repr=False)
 
 
 #: REQ-2404: ``proven_until`` of a credential with no end of its own.
@@ -113,6 +120,13 @@ class DirectoryUnreachable(Exception):  # REQ-812
     not a refusal."""
 
 
+#: What a caller refused for a :class:`DirectoryUnreachable` is told, on every transport. The
+#: exception's own text names the deployment's directory and is for the operator's log.
+DIRECTORY_NOT_ASKED = (
+    "the directory that says what this account holds could not be asked; try again"
+)
+
+
 class AuthProvider(ABC):  # REQ-120
     """Abstract base for authentication providers."""
 
@@ -124,6 +138,11 @@ class AuthProvider(ABC):  # REQ-120
     # platform control plane is available. None on a deployment without one, in which case a
     # PAT-shaped credential is simply not a PAT and goes to the provider like any other token.
     pat_store: Any = None
+
+    # REQ-2440: the directory asked for the groups of each validated token's subject
+    # (provisa.auth.directory_lookup), attached by ``build_auth_provider`` when ``auth.directory``
+    # is configured. A personal access token names no subject of the identity provider's.
+    directory: DirectoryLookup | None = None
 
     # REQ-812: whether this provider can say what a signed-in identity holds NOW, without the person
     # signing in again (:meth:`reread`). One that cannot -- an external identity provider's signed
@@ -142,6 +161,14 @@ class AuthProvider(ABC):  # REQ-120
         raise NotImplementedError(
             f"auth provider {self.provider_name!r} cannot re-read a signed-in identity"
         )
+
+    async def ask_again(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812, REQ-2440
+        """``identity`` as the provider, where it :attr:`rereads`, and the configured directory
+        hold it now. Raises as :meth:`reread` does."""
+        now = identity.before_directory or identity
+        if self.rereads:
+            now = await self.reread(now)
+        return now if self.directory is None else await self.directory.applied(now, ask_again=True)
 
     @abstractmethod
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-486
@@ -168,7 +195,7 @@ class AuthProvider(ABC):  # REQ-120
 
         if self.provider_name in IDP_SIGNED:
             identity.credential = "idp"  # REQ-2076
-        return identity
+        return identity if self.directory is None else await self.directory.applied(identity)
 
     @property
     def token_validators(self) -> dict:

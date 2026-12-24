@@ -25,6 +25,7 @@ from sqlalchemy import select
 import provisa.bolt.messages as msg
 from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
@@ -877,6 +878,9 @@ class BoltSession:
             except Unconfirmed as exc:
                 self.send_failure(_UNAVAILABLE, str(exc))
                 return
+            except DirectoryUnreachable:
+                self.send_failure(_UNAVAILABLE, DIRECTORY_NOT_ASKED)  # REQ-2440
+                return
             if resolved is None:
                 self.send_failure(
                     "Neo.ClientError.Security.Unauthorized",
@@ -922,6 +926,9 @@ class BoltSession:
             return
         except Unconfirmed as exc:
             self.send_failure(_UNAVAILABLE, str(exc))
+            return
+        except DirectoryUnreachable:
+            self.send_failure(_UNAVAILABLE, DIRECTORY_NOT_ASKED)  # REQ-2440
             return
         if resolved is None:
             self.send_failure(
