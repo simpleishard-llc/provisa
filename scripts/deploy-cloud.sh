@@ -2250,7 +2250,7 @@ link_deployment_vars() {
 }
 
 # TF_MODULE_DIR: tag $1's own terraform/gcp-saas, extracted in $STAGE with the files it reads
-# outside itself (sandbox.tf), on the deployment's state and var files. The state stays the one file
+# outside itself (sandbox.tf, the front door's link into the splash), on the deployment's state and var files. The state stays the one file
 # in CLOUD_TF_DIR, locked and written there (a local backend naming its path), never a copy; the
 # providers are the ones initialised there. Each failure is named and returns 1 (callers test it, so
 # set -e does not reach in here), and leaves TF_MODULE_DIR empty.
@@ -2260,7 +2260,7 @@ release_module() {
   # The backend's path and the links are read from the module's own directory.
   [[ "$CLOUD_TF_DIR" = /* ]] || { echo "release: CLOUD_TF_DIR is not an absolute path: $CLOUD_TF_DIR" >&2; return 1; }
   { rm -rf "$src" && mkdir -p "$src"; } || { echo "release: cannot make $src" >&2; return 1; }
-  git -C "$REPO" archive "refs/tags/$tag" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores \
+  git -C "$REPO" archive "refs/tags/$tag" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores provisa-ui/splash/binary-streams.js \
     | tar -x -C "$src" \
     || { echo "release: cannot read terraform/gcp-saas at $tag" >&2; return 1; }
   printf 'terraform {\n  backend "local" {\n    path = "%s/terraform.tfstate"\n  }\n}\n' "$CLOUD_TF_DIR" \
