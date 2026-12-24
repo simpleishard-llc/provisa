@@ -4792,7 +4792,7 @@
   "zh-HK/maskList.json::maskList.construct.named_group": "a named group (?<name>…)",
   "zh-HK/maskList.json::maskList.construct.negated_class_escape_in_set": "a negated escape like \\D inside a [ ] set",
   "zh-HK/maskList.json::maskList.construct.nothing_to_repeat": "a quantifier with nothing to repeat",
-  "zh-HK/maskList.json::maskList.construct.open_bound": "an open bound {n}",
+  "zh-HK/maskList.json::maskList.construct.open_bound": "an open bound {n,}",
   "zh-HK/maskList.json::maskList.construct.posix_class": "a POSIX class [[:…:]]",
   "zh-HK/maskList.json::maskList.construct.possessive_quantifier": "a possessive quantifier (*+, ++)",
   "zh-HK/maskList.json::maskList.construct.replace_bad_escape": "an escape the replacement does not take",
