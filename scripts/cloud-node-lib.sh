@@ -1158,6 +1158,73 @@ verify_org_base() {
   echo "   VITE_ORG_BASE_DOMAIN=$have"
 }
 
+# REQ-1276, REQ-2135: what a node's startup (terraform/gcp-saas/main.tf base_startup) derives from
+# tls_domain and first-launch writes into provisa.env once, KEY=value a line: the org base domain
+# and the deployment's public address. Both are $SITE's: the base domain is its host without
+# `cloud.`, the public address $SITE itself (cloud.<tls_domain>).
+SITE_ENV_KEYS="VITE_ORG_BASE_DOMAIN PROVISA_PUBLIC_URL"
+site_env_want() {
+  local base
+  base="$(org_base_domain)" || exit 1
+  printf 'VITE_ORG_BASE_DOMAIN=%s\nPROVISA_PUBLIC_URL=%s\n' "$base" "$SITE"
+}
+
+# Every place on $NODE whose SITE_ENV_KEYS value is not site_env_want's, "<where> <KEY> <value>" a
+# line (<unset> for none): `env` for provisa.env, which must name each key, then each running
+# container whose environment names the key at all. The 519 slot was created with
+# tls_domain=cloud.provisa.dev (2026-12-19): its provisa.env and containers on both VMs carried
+# VITE_ORG_BASE_DOMAIN=cloud.provisa.dev and PROVISA_PUBLIC_URL=https://cloud.cloud.provisa.dev.
+site_env_drift() {
+  local want have keys key where value
+  want="$(site_env_want)" || exit 1
+  keys="$(tr ' ' '|' <<<"$SITE_ENV_KEYS")"
+  have="$(ssh_node "sudo sed -n -E 's/^($keys)=/env \\1 /p' $ENV_FILE; \
+for c in \$(sudo docker ps --format '{{.Names}}'); do \
+sudo docker inspect \$c --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n -E \"s/^($keys)=/\$c \\1 /p\"; done")" \
+    || { echo "cannot read $SITE_ENV_KEYS on $NODE" >&2; exit 1; }
+  have="$(tr -d '\r' <<<"$have")"
+  for key in $SITE_ENV_KEYS; do
+    grep -q "^env $key " <<<"$have" || echo "env $key <unset>"
+  done
+  while read -r where key value; do
+    [ -n "$where" ] || continue
+    [ "$key=$value" = "$(grep "^$key=" <<<"$want")" ] || echo "$where $key ${value:-<unset>}"
+  done <<<"$have"
+}
+
+# site_env_drift's places on $NODE brought to site_env_want: each provisa.env value that differs is
+# written (set_node_env), and the node is named in SITE_ENV_RESTART when any place differed, for
+# its stack to be recreated with them (systemctl restart provisa: compose recreates a container
+# whose environment changed). Values are printed: neither is a secret.
+SITE_ENV_RESTART=""
+push_site_env() {
+  echo "== site env on $NODE"
+  local drift where key value
+  drift="$(site_env_drift)" || exit 1
+  if [ -z "$drift" ]; then
+    echo "   $SITE_ENV_KEYS: up to date"
+    return 0
+  fi
+  while read -r where key value; do
+    echo "   $where: $key=$value, expected $(site_env_want | sed -n "s/^$key=//p")"
+    [ "$where" != env ] || set_node_env "$key" "$(site_env_want | sed -n "s/^$key=//p")"
+  done <<<"$drift"
+  SITE_ENV_RESTART="$SITE_ENV_RESTART $NODE"
+}
+
+# Refuses a node where any site_env_drift place remains, naming each.
+verify_site_env() {
+  echo "== site env verified on $NODE"
+  local drift
+  drift="$(site_env_drift)" || exit 1
+  if [ -n "$drift" ]; then
+    echo "$NODE still has $SITE_ENV_KEYS other than $SITE's:" >&2
+    sed 's/^/   /' <<<"$drift" >&2
+    exit 1
+  fi
+  echo "   $SITE_ENV_KEYS: $SITE's"
+}
+
 # The end-to-end signal for this topology: /health only proves the app started, and the app starts
 # whether or not it can reach a shard. A query is what wakes the shard and proves the path from the
 # control plane through the GKE provisioner to the Trino shard is live. verify_engine needs no
