@@ -22,6 +22,7 @@
 // that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
@@ -297,16 +298,7 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/reference-library/terms/7/defined",
       (route) => route.fulfill({ json: DEFINED }),
     );
-    // REQ-2450: the Records tab, the first, counts what went into the entity's records.
-    await page.route(
-      (url) => url.pathname === "/admin/entities/party/records",
-      (route) =>
-        route.fulfill({ json: { built: true, records: 1204, source_rows: 3310, review: 2 } }),
-    );
-    await page.route(
-      (url) => url.pathname === "/admin/entity-graph/rows",
-      (route) => route.fulfill({ json: { rows: [], more: false } }),
-    );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");

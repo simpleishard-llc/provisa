@@ -16,6 +16,7 @@
 
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -252,16 +253,9 @@ async function served(page: Page) {
       });
     },
   );
-  await page.route(
-    (url) => url.pathname === "/admin/entity-graph/rows",
-    (route) =>
-      route.fulfill({
-        json: {
-          rows: [{ hub_key: HUB_KEY, display_name: "Acme Manufacturing Holdings" }],
-          more: false,
-        },
-      }),
-  );
+  await serveRecordsTab(page, "company", [
+    { hub_key: HUB_KEY, display_name: "Acme Manufacturing Holdings" },
+  ]);
   await page.route(
     (url) => url.pathname === "/data/cypher",
     (route) =>
@@ -280,9 +274,8 @@ async function served(page: Page) {
       }),
   );
   await page.route(
-    (url) => url.pathname === "/admin/entities/company/records",
-    (route) =>
-      route.fulfill({ json: { built: true, records: 1204, source_rows: 3310, review: 2 } }),
+    (url) => url.pathname === "/admin/entities/company/golden",
+    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"] } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/record",
