@@ -40,7 +40,11 @@ from provisa.entities.served import edge_table, hub_table, link_table, values_ta
 from tests.helpers import HubKeyring, store_ref
 from tests.unit.test_entities_runner import FakeRuntime, Signals
 
-COMPANY = Entity(name="company", name_rules=("trim", "lowercase"))
+COMPANY = Entity(
+    name="company",
+    name_rules=("trim", "lowercase"),
+    identifier_rules={"reference": ("trim",)},
+)
 OWNS = EdgeType("OWNED_BY", "company", "company")
 ROWS = [(1, "Acme", "A-1", None), (2, "Globex", "G-1", 1), (3, "Initech", "I-1", 1)]
 
@@ -114,7 +118,7 @@ def _hub(con, store) -> dict[str, tuple[str, bool]]:
 
 def _links(con, store) -> dict[tuple[str, str], tuple[str, str]]:
     """Each link by its source value: its hub key and its row key."""
-    columns = "column_name, raw_value, hub_key, row_key"
+    columns = "source_column, raw_value, hub_key, row_key"
     return {
         (column, value): (hub, row)
         for column, value, hub, row in _rows(con, store, link_table("crm"), columns)
@@ -213,8 +217,8 @@ def test_of_two_rows_that_become_one_the_least_nodes_key_is_kept_and_a_split_giv
     con.execute("UPDATE src.companies SET code = 'A-1' WHERE id = 2")
     _refresh(store, keys)
     assert {hub for hub, _ in _links(con, store).values()} == {acme}
-    retired = {key: gone for key, gone in _hub(con, store).values()}
-    assert retired[acme] is False and retired.get(globex, True) is True
+    retired = dict(_rows(con, store, hub_table("company"), "hub_key, retired"))
+    assert (retired[acme], retired[globex]) == (False, True)
     # Another company while Globex's key is retired is given a new one.
     con.execute("INSERT INTO src.companies VALUES (4, 'Hooli', 'H-1', NULL)")
     _refresh(store, keys)
@@ -329,7 +333,9 @@ def test_a_store_whose_uuids_are_not_random_is_refused_by_name(con, monkeypatch)
     with pytest.raises(RuntimeError, match="'company' needs random row keys"):
         _refresh(store, HubKeyring(), book=book)
     assert book.status("company").state == "failed"
-    assert not asyncio.run(store.exists(link_table("crm")))
+    # No link was written under one, and no hub row served.
+    assert _links(con, store) == {}
+    assert not asyncio.run(store.exists(hub_table("company")))
 
 
 # -- the org's hub keys, in its model store --------------------------------------------------------

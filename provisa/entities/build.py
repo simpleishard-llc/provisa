@@ -14,10 +14,11 @@ engine's dialect, so they are the same on every engine.
 
 SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
 that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is located by
-its table's key, declared or inferred (amended 2026-12-02, REQ-2141): ``row_key`` is the entity,
-the table and the row's key values hashed (:func:`provisa.entities.sql_tree.row_key_expr`), so two rows holding the same
-values are still two rows, and a foreign key holding a row's key locates that row. A table with no
-key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
+its table's key, declared or inferred (amended 2026-12-02, REQ-2141): inside a build ``row_key`` is
+the row's locator, the entity, the table and the row's key values hashed
+(:func:`provisa.entities.sql_tree.row_key_expr`), so two rows holding the same values are still two
+rows, and a foreign key holding a row's key locates that row; a link served has the row's random
+key in its place (KEYS, below). A table with no key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
 
 OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
 per grounded value of each source row, with its role, key space and normalized value. A domain's
@@ -116,7 +117,7 @@ observed with the role ``key`` in its table's space, the node ``a|<table>|<key>`
 before every other node. Its table is the entity's one canonical source, so only its rows mint hub
 rows, as a closed entity's canonical rows do, and each of them is pinned to its key from the first
 pass, so two authoritative rows never share a hub row, whatever names or identifiers they share:
-one hub row per authoritative row, keyed by the entity and its key hashed, with no matching step.
+one hub row per authoritative row, whose identity is its key's node, with no matching step.
 Every other row links to the authoritative row it shares a node with (an identity relationship's
 row locator, or a name or identifier), or is listed as unmatched. No other source observes the key
 role, so a key is compared with no other source's value.
