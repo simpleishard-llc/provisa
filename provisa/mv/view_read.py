@@ -705,7 +705,7 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions:
     """:func:`_definitions` where some view is read from its store: its build's SQL for each."""
-    from provisa.compiler.view_expand import lowered_view  # noqa: PLC0415
+    from provisa.compiler.view_expand import RefusedView, lowered_view  # noqa: PLC0415
     from provisa.mv.view_inputs import InputUnresolved, model_definition  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -713,6 +713,8 @@ def _built_definitions(view_sql_map: dict[str, str], state: Any) -> _Definitions
     refused: dict[str, Exception] = {}
     commands = view_commands(state)
     for view in (*_bitemporal_reads(state), *_stored_reads(state)):
+        if isinstance(view_sql_map.get(view), RefusedView):
+            continue  # REQ-2320: refused by the model build, whatever its rows hold
         mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None:
             kind = "bitemporal view" if view in _bitemporal_reads(state) else "view"

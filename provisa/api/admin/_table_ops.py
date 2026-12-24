@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import or_, select
@@ -26,6 +28,8 @@ from provisa.api.engine_error_names import client_text
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult
     from provisa.core.database import Database
+
+log = logging.getLogger(__name__)
 
 
 async def _get_pool() -> "Database":
@@ -618,6 +622,7 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
         _err = await _ensure_source_column_types(input, columns)
         if _err is not None:
             return [], _err
+        await _record_source_types(input, columns)
     else:
         # Plain (relational / API) registration: the caller may hand us columns with no data_type.
         # Guarantee every persisted column carries a non-null type by introspecting the source; a
@@ -662,9 +667,10 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     column whose native type is a character type (REQ-1961) is no nested one: registered as text,
     the type it registers as, it records that native type; registered as another type, nothing.
 
-    The source is asked only about a column this table does not already store with the type now
-    given: a column kept as it was registered was settled then, and keeps its attributes (the
-    repository's rule), so editing a table does not depend on its source being reachable.
+    What type the source itself gives each column is recorded with it (REQ-2320, ``listed_type``),
+    whatever type the model gives it: a save is what clears a column found to have drifted. A column
+    kept as it was registered is settled again only where its source's type has changed; otherwise it
+    was settled then, and keeps its attributes (the repository's rule).
 
     A source with no listing of its columns -- none through its own driver, and no live attach
     on the bound engine to list them through (REQ-1912: a query-API source's table, which its
@@ -675,20 +681,23 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     REQ-2017): it is no relation of the source, and its columns are what its query answers, typed
     by its preview -- asked, Elasticsearch looked up an index of the table's name and failed 404."""
     from provisa.api.admin.introspect import SourceNotListable
+    from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.admin.types import MutationResult
-    from provisa.core.ir_types import base_type, declared_numeric_native
-    from provisa.core.native_types import natively_nested
-    from provisa.core.nested_columns import NativelyNestedRefused, settle_natively_nested
-    from provisa.core.repositories.table import stored_column_types
+    from provisa.api.app import state
+    from provisa.api.column_drift import driver_down
+    from provisa.core.ir_types import base_type
+    from provisa.core.listed_types import states_types
+    from provisa.core.nested_columns import NativelyNestedRefused
+    from provisa.core.repositories.table import listed_types, stored_column_types
 
     if input.query_template:
         return None
+    place = (input.source_id, input.schema_name, input.table_name)
     async with pool.acquire() as conn:
-        stored = await stored_column_types(
-            conn, input.source_id, input.schema_name, input.table_name
-        )
-    unsettled = [
-        c
+        stored = await stored_column_types(conn, *place)
+        recorded = await listed_types(conn, place)
+    unsettled = {
+        c.name
         for c in columns
         if c.native_filter_type is None
         # REQ-424: an embedding column stays the native array a similarity search reads, end to
@@ -696,41 +705,114 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
         and not c.embedding
         # REQ-2171: a subtype is stored as its base
         and (stored.get(c.name) or "").lower() != base_type(c.data_type or "").lower()
-    ]
-    if not unsettled:
+    }
+    records = states_types(
+        input.source_id, input.schema_name, state.source_types.get(input.source_id)
+    ) and not driver_down(state, input.source_id)
+    if not unsettled and not records:
         return None
-    from provisa.api.admin.schema_query import resolve_available_columns_metadata
-
-    try:
-        meta = await resolve_available_columns_metadata(
-            input.source_id, input.schema_name, input.table_name
-        )
-    except SourceNotListable:
-        return None
+    if unsettled:
+        try:
+            meta = await resolve_available_columns_metadata(*place)
+        except SourceNotListable:
+            return None
+    else:
+        meta = await _listed_if_answered(place)
     by_name = {m.name: m for m in meta}
-    for c in unsettled:
+    for c in columns:
         listed = by_name.get(c.name)
-        if listed is None or not listed.native_type:
+        if listed is None or c.native_filter_type is not None:
             continue
-        if not natively_nested(listed.native_type):
-            # REQ-1961: a character column's native type describes it while it is text, the
-            # type it registers as; given another type, the column is that type alone.
-            if (c.data_type or "").lower() == (listed.data_type or "").lower():
-                c.native_type = listed.native_type
-                c.native_platform = listed.native_platform
-            elif declared := declared_numeric_native(c.data_type, listed.native_type):
-                # REQ-826: a numeric given another size than the one listed keeps the record of
-                # its source's numeric, so an engine that cannot hold it reads it exactly.
-                c.native_type = declared
-                c.native_platform = listed.native_platform
+        changed = records and _record_listed(c, listed, recorded.get((*place, c.name)))
+        if c.embedding or not (changed or c.name in unsettled):
             continue
         try:
-            settle_natively_nested(c, listed)
+            _settle_against(c, listed)
         except NativelyNestedRefused as refused:
             return MutationResult(
                 success=False, message=str(refused), code=refused.code, params=refused.params
             )
     return None
+
+
+#: How long a save waits for its source's column types where it needs them for nothing else.
+_RECORDED_WITHIN_S = 10.0
+
+
+async def _listed_if_answered(place: tuple[str, str, str]) -> list:
+    """The columns the source lists of the table at ``place``, for a save that needs them only to
+    record their types; none where it does not answer in time.
+
+    REQ-1965: editing a table does not depend on its source being reachable. No type is recorded
+    then, so what was recorded stands, and a column found to have drifted stays refused (REQ-2320)
+    until a save its source answers."""
+    from provisa.api.admin.introspect import SourceNotListable
+    from provisa.api.admin.schema_query import resolve_available_columns_metadata
+
+    try:
+        return await asyncio.wait_for(
+            resolve_available_columns_metadata(*place), _RECORDED_WITHIN_S
+        )
+    except SourceNotListable:
+        return []
+    except Exception:  # allow-ble: a source's driver raises its own errors; see above
+        log.warning(
+            "the types of %s.%s's columns were not read for its save", *place[1:], exc_info=True
+        )
+        return []
+
+
+async def _record_source_types(input: Any, columns: list) -> None:
+    """State on ``columns``, typed by their discovery, the type the source gives each (REQ-2320)."""
+    from provisa.api.app import state
+    from provisa.api.column_drift import driver_down
+    from provisa.core.listed_types import states_types
+
+    source_type = state.source_types.get(input.source_id)
+    if not states_types(input.source_id, input.schema_name, source_type):
+        return
+    if driver_down(state, input.source_id):
+        return
+    place = (input.source_id, input.schema_name, input.table_name)
+    by_name = {m.name: m for m in await _listed_if_answered(place)}
+    for c in columns:
+        if c.name in by_name and c.native_filter_type is None:
+            _record_listed(c, by_name[c.name], None)
+
+
+def _record_listed(column: Any, listed: Any, held: Any) -> bool:
+    """State on ``column`` the type its source gives it now (REQ-2320); whether that may be
+    another than ``held``, the one recorded of it: two listers' answers may be one type or two, and
+    a column settled again for nothing is settled as it was."""
+    from provisa.core.listed_types import differs, listed_of
+
+    now = listed_of(listed)
+    if now is None:
+        return False
+    column.listed_type, column.listed_by = now
+    return held is not None and differs(held, now) is not False
+
+
+def _settle_against(c: Any, listed: Any) -> None:
+    """Record on ``c`` what ``listed``, its source's listing of it, states of its native type."""
+    from provisa.core.ir_types import declared_numeric_native
+    from provisa.core.native_types import natively_nested
+    from provisa.core.nested_columns import settle_natively_nested
+
+    if not listed.native_type:
+        return
+    if natively_nested(listed.native_type):
+        settle_natively_nested(c, listed)
+    # REQ-1961: a character column's native type describes it while it is text, the
+    # type it registers as; given another type, the column is that type alone.
+    elif (c.data_type or "").lower() == (listed.data_type or "").lower():
+        c.native_type = listed.native_type
+        c.native_platform = listed.native_platform
+    elif declared := declared_numeric_native(c.data_type, listed.native_type):
+        # REQ-826: a numeric given another size than the one listed keeps the record of
+        # its source's numeric, so an engine that cannot hold it reads it exactly.
+        c.native_type = declared
+        c.native_platform = listed.native_platform
 
 
 async def _ensure_source_column_types(input, columns) -> "MutationResult | None":
