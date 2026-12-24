@@ -552,6 +552,7 @@ mod tests {
             cut_at: None,
             replicas: vec![replica],
             recorder: None,
+            stats: None,
         };
         let mut kept = plan();
         kept.served.reads = Reads::Fields(vec![field]);
