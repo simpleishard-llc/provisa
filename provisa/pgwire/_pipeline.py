@@ -3241,12 +3241,14 @@ async def _govern_anew(
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
 
-    with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
+    # Refused before the role's governance is built: its record names no table (REQ-1386).
+    with write_refusals_recorded(sql, role_id, _parsed_input, None, state):
         _reject_physical_source_refs(_parsed_input, state)
-        if _drop_served_database(_parsed_input, state):
-            normalized_sql = _parsed_input.sql(dialect="postgres")
-            if _metric_semantic_sql is not None:
-                _metric_semantic_sql = normalized_sql
+    if _drop_served_database(_parsed_input, state):
+        normalized_sql = _parsed_input.sql(dialect="postgres")
+        if _metric_semantic_sql is not None:
+            _metric_semantic_sql = normalized_sql
+    with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
         # REQ-1157: view/MV-backed relations are query-only
         _reject_view_writes(_parsed_input, state, _governance())
         # REQ-1529: and a branch writes only through a binding whose supplier admits it.

@@ -106,6 +106,26 @@ async def test_a_write_refused_before_or_after_its_admission(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "statement,denials",
+    [("DELETE FROM results.public.cache", 1), ("SELECT * FROM results.public.cache", 0)],
+    ids=["write", "read"],
+)
+async def test_a_physical_name_is_refused_before_governance(
+    governed, recorded, monkeypatch, statement, denials
+):
+    """The role's governance is not built for it, so the record names no table."""
+    from provisa.pgwire import governed_plan
+
+    monkeypatch.setattr(
+        governed_plan, "role_governance", lambda *_a, **_k: pytest.fail("governance was built")
+    )
+    with pytest.raises(PermissionError, match="physical source names are internal"):
+        await _PATHS["raw"](governed, statement)
+    assert recorded == [(403, statement, [], "analyst")] * denials
+
+
+@pytest.mark.asyncio
 @_every_path
 async def test_a_write_its_route_refuses(governed, recorded, monkeypatch, path):
     from provisa.compiler import stage2
