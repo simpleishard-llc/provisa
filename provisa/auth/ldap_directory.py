@@ -18,7 +18,8 @@ One connector for everything that asks a directory about a person: the LDAP sign
 A search the directory did not complete is never read as one that found nothing: a server that is
 busy, a size limit or a base the account may not read raises :class:`LdapUnreachable`, because
 "no groups" would give the person a default role, or a role's whole default list. A group whose name
-the account may not read is such an answer.
+the account may not read is such an answer, and so is an entry the directory matched with the name
+looked up that cannot be confirmed to be that name's own.
 
 The servers asked are the configured ones and no other: the service account's password, and a
 person's, goes nowhere a directory points to. A search base that is a referral is that directory's
@@ -26,7 +27,7 @@ error; a continuation referral (a part of the tree held elsewhere, which Active 
 most answers from a domain's root) is not followed and is logged once per configuration.
 
 One call is given :data:`CALL_SECONDS` in all, and never more than its request has left, however
-slowly the directory answers.
+slowly the directory answers, or a name server says where it is.
 """
 
 # Requirements: REQ-1265, REQ-2440
@@ -38,7 +39,9 @@ import logging
 import re
 import socket
 import ssl
+import threading
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import ClassVar
@@ -144,8 +147,27 @@ class _Configured(Server):
     """The configured server. Each of its addresses is tried for its share of the time left, so one
     that does not answer leaves time for the next."""
 
+    def _found_addresses(self) -> list[list]:
+        """The server's addresses. Nothing ends a name lookup under way, so it has a thread of its
+        own, and the call's deadline ends the wait for it."""
+        found: Future[list[list]] = Future()
+        ended = threading.Event()
+        look_up = super().candidate_addresses
+
+        def run() -> None:
+            try:
+                found.set_result(look_up())
+            except BaseException as failed:  # handed to the waiting call, which raises it
+                found.set_exception(failed)
+            ended.set()
+
+        with request_deadline.cancel_on_deadline(ended.set):
+            threading.Thread(target=run, name="ldap-name-lookup", daemon=True).start()
+            ended.wait()
+        return found.result()
+
     def candidate_addresses(self) -> Iterator[list]:
-        addresses = super().candidate_addresses()
+        addresses = self._found_addresses()
         for i, address in enumerate(addresses):
             left = _seconds_left()
             self.connect_timeout = left / (len(addresses) - i)
@@ -224,24 +246,29 @@ class LdapDirectory:
 
     def groups_of(self, name: str) -> list[str]:  # REQ-2440
         """The names of the groups the one entry ``name`` stands for is in; none for a name the
-        directory has no entry of exactly."""
+        directory has no entry of. An entry it matched whose own name is not ``name`` exactly, or
+        cannot be read, raises :class:`LdapUnreachable`: whose it is, is unknown."""
         return within_budget(lambda: self._groups_of(name))
 
     def _groups_of(self, name: str) -> list[str]:
         compared = self._settings.compared
+        attributes = [attribute for attribute, _ in compared]
         service = self._service_connection()
         try:
-            user = self._find_user(service, name, [attribute for attribute, _ in compared])
+            user = self._find_user(service, name, attributes)
             if user is None:
                 return []
             if not user.is_named(name, compared):
-                log.warning(
-                    "%s.user_filter matched an entry whose own %s is not the name looked up "
-                    "exactly; it is read as no entry",
-                    self._settings.block,
-                    " or ".join(attribute for attribute, _ in compared),
+                named = " or ".join(attributes)
+                why = (
+                    f"its own {named} is not that name exactly"
+                    if any(user.raw_attributes.get(attribute) for attribute in attributes)
+                    else f"the directory gives the service account no {named} of it"
                 )
-                return []
+                raise LdapUnreachable(
+                    f"{self._settings.block}.user_filter matched an entry that cannot be confirmed "
+                    f"to be the name looked up: {why}"
+                )
             return self._groups(service, user, name)
         finally:
             let_go(service)
@@ -350,11 +377,11 @@ class LdapDirectory:
         names = []
         for entry in entries:
             value = entry["attributes"].get(s.group_name_attribute)
-            name = first_value(value)
-            if not name or not isinstance(value[0] if isinstance(value, list) else value, str):
+            held = value if isinstance(value, list) else [value]
+            if not held or any(not isinstance(name, str) or not name for name in held):
                 raise LdapUnreachable(
                     f"a group under {s.group_base_dn!r} has no {s.group_name_attribute!r} the "
                     f"service account can read ({s.block}.group_name_attribute)"
                 )
-            names.append(name)
-        return sorted(names)
+            names += held  # a group with several names is each of them
+        return sorted(set(names))

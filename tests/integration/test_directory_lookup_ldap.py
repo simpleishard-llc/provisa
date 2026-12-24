@@ -153,14 +153,29 @@ async def test_a_directory_group_is_an_entry_of_an_entitlement_list(idp):
     assert answer.json()["lists"] == {"analyst": {"tables": ["sales.orders"]}}
 
 
-@pytest.mark.parametrize(
-    "subject",
-    ["erin", "nobody", "*", "alice)(uid=*", "Alice", "ALICE", " alice", "alice ", "ａｌｉｃｅ"],
-)
+@pytest.mark.parametrize("subject", ["erin", "nobody", "*", "alice)(uid=*"])
 async def test_a_user_in_no_mapped_group_gets_no_role_from_the_directory(idp, subject):
     answer = await _asks(idp, subject)
     assert answer.status_code == 200, answer.text
     assert (answer.json()["role"], answer.json()["assigned"]) == ("visitor", [])
+
+
+@pytest.mark.parametrize("subject", ["Alice", "ALICE", " alice", "alice ", "ａｌｉｃｅ"])
+async def test_a_subject_that_is_the_entrys_name_only_to_the_directory_is_refused(idp, subject):
+    answer = await _asks(idp, subject)
+    assert answer.status_code == 503, answer.text
+    assert answer.json()["detail"] == DIRECTORY_NOT_ASKED
+
+
+async def test_every_name_of_a_group_is_read(idp, admin):
+    named = f"cn=all-pay,ou=token-groups,{_BASE}"
+    names = ["all-pay", "provisa:analyst:tables:hr.pay"]
+    assert admin.add(named, "groupOfNames", {"cn": names, "member": _ALICE}), admin.result
+    try:
+        lists = (await _asks(idp, "alice")).json()["lists"]
+        assert lists == {"analyst": {"tables": ["hr.pay", "sales.orders"]}}
+    finally:
+        assert admin.delete(named), admin.result
 
 
 async def test_the_directory_is_asked_again_only_once_the_cache_time_has_passed(idp, admin, clock):
@@ -230,6 +245,8 @@ def _closed_port() -> dict:
         lambda: {"user_base_dn": f"ou=no-such-people,{_BASE}"},
         lambda: {"user_filter": "(|(uid={username})(objectClass=inetOrgPerson))"},
         lambda: {"group_name_attribute": "description"},  # no group here has one
+        lambda: {"user_filter": "(userid={username})"},
+        lambda: {"user_filter": "(0.9.2342.19200300.100.1.1={username})"},
     ],
     ids=[
         "down",
@@ -238,6 +255,8 @@ def _closed_port() -> dict:
         "user-search-fails",
         "ambiguous-user",
         "group-without-a-name",
+        "attribute-by-alias",
+        "attribute-by-oid",
     ],
 )
 async def test_a_directory_that_cannot_answer_refuses_the_request_by_name(idp, fault):

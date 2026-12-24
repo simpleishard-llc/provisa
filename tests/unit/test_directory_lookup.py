@@ -19,7 +19,9 @@ asks a real one."""
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextvars
+import threading
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -50,6 +52,8 @@ class _Ldap:
         self.failing: dict[str, str] = {}  # search base -> the result it ends with
         # name asked for -> the entry a match without regard to case or spacing finds
         self.matching: dict[str, str] = {}
+        # What the service account is given of the entry a name matches; None: its uid.
+        self.given: dict[str, list[bytes]] | None = None
         self.unreadable = False  # the group's name attribute is not the service account's to read
         self.down = False
 
@@ -75,7 +79,9 @@ class _Connection:
                 {
                     "dn": f"uid={uid},{_PEOPLE}",
                     "attributes": {"uid": [uid]},
-                    "raw_attributes": {"uid": [uid.encode()]},
+                    "raw_attributes": {"uid": [uid.encode()]}
+                    if self._ldap.given is None
+                    else self._ldap.given,
                 }
             ]
             found = found if uid in self._ldap.groups else []
@@ -224,6 +230,32 @@ async def test_a_groups_claim_of_one_string_means_what_it_does_without_a_directo
     assert idp_attributes(identity.raw_claims)["groups"] == said
 
 
+_LIST_RULES = [
+    {"type": "exact", "claim": "groups", "value": ["contractors"], "role": "restricted"},
+    *_RULES,
+]
+
+
+@pytest.mark.parametrize(
+    ("said", "subject", "role"),
+    [
+        (["contractors"], "alice", "restricted"),
+        (["contractors"], "nobody", "restricted"),
+        (["staff"], "alice", "analyst"),  # by the directory's group, which a contains rule reads
+        (None, "alice", "analyst"),
+        ([], "alice", "analyst"),
+    ],
+)
+async def test_an_exact_rule_on_a_list_compares_with_the_tokens_own(ldap, idp, said, subject, role):
+    identity = await _signs_in(idp, {"sub": subject, "groups": said})
+    assert resolve_role(identity, _LIST_RULES, "visitor") == role
+
+
+async def test_an_exact_rule_does_not_compare_with_the_directorys_groups(ldap, idp):
+    rules = [{"type": "exact", "claim": "groups", "value": ["fraud-analysts"], "role": "analyst"}]
+    assert resolve_role(await _signs_in(idp, {"sub": "alice"}), rules, "visitor") == "visitor"
+
+
 async def test_an_entitlement_entry_sent_as_one_string_stays_no_list(ldap, idp):
     entry = "provisa:analyst:tables:sales.orders"
     identity = await _signs_in(idp, {"sub": "erin", "groups": entry})
@@ -248,12 +280,42 @@ async def test_the_lookups_own_claim_is_not_a_tokens_to_send(ldap, idp, subject)
 
 
 @pytest.mark.parametrize("subject", ["Alice", "ALICE", " alice", "alice ", "ａｌｉｃｅ"])
-async def test_an_entry_whose_own_name_is_not_the_subject_exactly_is_no_entry(ldap, idp, subject):
+async def test_an_entry_whose_own_name_is_not_the_subject_exactly_refuses(
+    ldap, idp, subject, caplog
+):
+    """It may be the same person, who would lose a narrowing, or another, whose groups these are."""
     ldap.matching[subject] = "alice"
-    identity = await _signs_in(idp, {"sub": subject})
+    with pytest.raises(DirectoryUnreachable) as refused:
+        await _signs_in(idp, {"sub": subject, "roles": ["analyst"]})
     assert ldap.asked == [subject]
+    assert str(refused.value) == DIRECTORY_NOT_ASKED
+    assert "user_filter matched an entry" in caplog.text and "own uid is not" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("user_filter", "given"),
+    [
+        ("(uid={username})", {}),  # the service account may search it, and not read it
+        ("(uid={username})", {"uid": []}),
+        ("(userid={username})", {"uid": [b"alice"]}),  # an alias: the entry gives the name
+        ("(0.9.2342.19200300.100.1.1={username})", {"uid": [b"alice"]}),
+    ],
+    ids=["not-readable", "empty", "alias", "oid"],
+)
+async def test_an_entry_whose_own_name_is_not_given_refuses(ldap, idp, user_filter, given, caplog):
+    config = _config()
+    config["directory"]["ldap"]["user_filter"] = user_filter
+    ldap.given = given
+    with pytest.raises(DirectoryUnreachable, match=DIRECTORY_NOT_ASKED):
+        await _signs_in(idp, {"sub": "alice", "roles": ["analyst"]}, config)
+    assert "gives the service account no" in caplog.text
+
+
+async def test_no_entry_at_all_is_no_group(ldap, idp):
+    identity = await _signs_in(idp, {"sub": "nobody", "roles": ["analyst"]})
+    assert ldap.asked == ["nobody"]
     assert "groups" not in identity.raw_claims
-    assert resolve_role(identity, _RULES, "visitor") == "visitor"
+    assert identity.roles == ["analyst"]
 
 
 @pytest.mark.parametrize(
@@ -334,6 +396,126 @@ async def test_an_answer_asked_for_earlier_does_not_replace_a_later_one(ldap, cl
     lookup._keep("alice", directory_lookup._Answer(("fraud-analysts",), 1009.0))
     held = lookup._kept("alice")
     assert held is not None and held.groups == ()
+
+
+# --- requests at once -----------------------------------------------------------------------------
+
+
+class _Slow:
+    """A directory that answers once told to, and counts who asked."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.failing = False
+        self.answers = threading.Event()
+
+    def groups_of(self, subject: str) -> list[str]:
+        self.asked.append(subject)
+        assert self.answers.wait(10)
+        if self.failing:
+            raise LdapUnreachable("busy")
+        return ["fraud-analysts"]
+
+
+@pytest.fixture
+def slow():
+    directory = _Slow()
+    yield directory
+    directory.answers.set()
+
+
+def _person(subject: str = "alice") -> AuthIdentity:
+    return AuthIdentity(user_id=subject, email=None, display_name=None, roles=[])
+
+
+def _requests(lookup, *budgets: float | None) -> list[concurrent.futures.Future]:
+    """One request for alice per budget, each on its own thread and loop, as a transport's are."""
+    from provisa.core.connection_loop import connection_loop, run_on_connection_loop
+    from provisa.core import request_deadline
+
+    def request(budget: float | None):
+        with connection_loop():
+            if budget is None:
+                return run_on_connection_loop(lookup.applied(_person())).raw_claims
+            with request_deadline.within(budget):
+                return run_on_connection_loop(lookup.applied(_person())).raw_claims
+
+    pool = concurrent.futures.ThreadPoolExecutor(len(budgets))
+    made = [pool.submit(request, budget) for budget in budgets]
+    pool.shutdown(wait=False)
+    return made
+
+
+async def test_requests_at_once_on_one_loop_ask_once(slow):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    asyncio.get_running_loop().call_later(0.2, slow.answers.set)
+    held = await asyncio.gather(
+        *(lookup.applied(_person(), ask_again=again) for again in (False, True) * 4)
+    )
+    assert [i.raw_claims["groups"] for i in held] == [["fraud-analysts"]] * 8
+    assert slow.asked == ["alice"]
+
+
+def test_requests_at_once_on_their_own_threads_ask_once(slow):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    made = _requests(lookup, *[None] * 8)
+    time.sleep(0.3)
+    slow.answers.set()
+    assert [m.result(10) for m in made] == [{"groups": ["fraud-analysts"]}] * 8
+    assert slow.asked == ["alice"]
+
+
+def test_a_failure_refuses_every_request_that_waited_and_no_later_one(slow):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    slow.failing = True
+    made = _requests(lookup, *[None] * 3)
+    time.sleep(0.3)
+    slow.answers.set()
+    for m in made:
+        with pytest.raises(DirectoryUnreachable, match=DIRECTORY_NOT_ASKED):
+            m.result(10)
+    assert slow.asked == ["alice"]
+    slow.failing = False
+    (later,) = _requests(lookup, None)
+    assert later.result(10) == {"groups": ["fraud-analysts"]}
+
+
+def test_a_request_that_ends_takes_the_answer_from_no_other(slow):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    (first,) = _requests(lookup, 0.3)
+    while not slow.asked:
+        time.sleep(0.01)
+    (second,) = _requests(lookup, None)
+    began = time.monotonic()
+    with pytest.raises(TimeoutError, match="0.3s budget"):
+        first.result(5)
+    assert time.monotonic() - began < 3
+    slow.answers.set()
+    assert second.result(10) == {"groups": ["fraud-analysts"]}
+    assert slow.asked == ["alice"]
+
+
+async def test_a_request_cancelled_takes_the_answer_from_no_other(slow):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    first, second = (asyncio.ensure_future(lookup.applied(_person())) for _ in range(2))
+    await asyncio.sleep(0.1)
+    first.cancel()
+    await asyncio.wait({first})
+    slow.answers.set()
+    assert (await second).raw_claims == {"groups": ["fraud-analysts"]}
+    assert slow.asked == ["alice"]
+
+
+async def test_an_asking_whose_answer_no_longer_holds_serves_no_later_request(slow, clock):
+    lookup = directory_lookup.DirectoryLookup(slow)
+    first = asyncio.ensure_future(lookup.applied(_person()))
+    await asyncio.sleep(0.1)
+    clock[0] += 5
+    second = asyncio.ensure_future(lookup.applied(_person()))
+    await asyncio.sleep(0.1)
+    slow.answers.set()
+    assert [(await i).directory_asked_at for i in (first, second)] == [1000.0, 1005.0]
+    assert slow.asked == ["alice", "alice"]
 
 
 # --- a directory that cannot answer -------------------------------------------------------------
@@ -642,13 +824,17 @@ def subscribing(ldap, idp, monkeypatch, tmp_path):
     monkeypatch.setattr("provisa.auth.held_assignments.held_assignments", streams._Held("analyst"))
     monkeypatch.setattr("provisa.api.request_timeout.outlive_deadline", lambda: None)
 
-    async def opened(source: str, headers: dict):
-        state.auth_config = {**_config(), "assignments_source": source}
-        ldap.groups["alice"] = ["fraud-analysts", _ORDERS, _PAY]
+    async def opened(source: str, headers: dict, config=None, identity=None, admin_db=None):
+        """``identity``, signed in under ``config``, in place of alice by her OIDC token."""
+        state.auth_config = {**(config or _config()), "assignments_source": source}
+        state.admin_db = admin_db
         request = streams._request(headers)
-        request.state.identity = await _signs_in(
-            idp, {"sub": "alice", "roles": ["analyst"]}, state.auth_config
-        )
+        if identity is None:
+            ldap.groups["alice"] = ["fraud-analysts", _ORDERS, _PAY]
+            identity = await _signs_in(
+                idp, {"sub": "alice", "roles": ["analyst"]}, state.auth_config
+            )
+        request.state.identity = identity
         # As the middleware binds them, for as long as the response is sent.
         bind_entitlements(request.state.identity)
         return await streams._subscribe(state, ctx, request)

@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy.exc as sa_exc
@@ -363,17 +363,7 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     if not (provider.rereads or directory or identity.before_directory):
         return identity
     try:
-        now = await provider.ask_again(identity)
+        return await provider.ask_again(identity)
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone
-    # The account is read again, not the credential: what the credential decided (its kind, its
-    # end, the org and environment it names) stands as it was checked.
-    return replace(
-        now,
-        credential=identity.credential,
-        credential_id=identity.credential_id,
-        credential_ends=identity.credential_ends,
-        active_org_id=identity.active_org_id,
-        credential_env=identity.credential_env,
-    )

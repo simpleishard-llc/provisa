@@ -219,6 +219,22 @@ def test_a_group_whose_name_cannot_be_read_refuses(directory, call, values):
         call(directory)
 
 
+@_every_call
+def test_every_name_of_a_group_is_read(directory, call):
+    entry = "provisa:analyst:tables:sales.orders"
+    directory.found[_GROUPS].insert(
+        0, _entry(f"cn=all-orders,{_GROUPS}", "cn", "all-orders", entry)
+    )
+    assert call(directory) == ["all-orders", entry, "staff"]
+
+
+@_every_call
+def test_a_group_one_of_whose_names_cannot_be_read_refuses(directory, call):
+    directory.found[_GROUPS].insert(0, _entry(f"cn=half,{_GROUPS}", "cn", "half", ""))
+    with pytest.raises(LdapUnreachable, match="'cn' the service account can read"):
+        call(directory)
+
+
 # --- an answer that is slow or never comes --------------------------------------------------------
 
 
@@ -267,6 +283,47 @@ def test_a_slow_directory_ends_with_its_request(directory, call, how, operation)
     with pytest.raises(TimeoutError), request_deadline.within(0.5):
         call(directory)
     assert time.monotonic() - began < 3
+
+
+@pytest.fixture
+def unresolved(directory, monkeypatch) -> _Directory:
+    """The directory, under a name whose name server does not answer."""
+
+    def look_up(host, *_args, **_kwargs):
+        assert host == "directory.test"
+        directory.stopped.wait(_GIVES_UP)
+        raise socket.gaierror(socket.EAI_NONAME, "unknown")
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    directory.url = "ldap://directory.test"
+    return directory
+
+
+@_every_call
+def test_a_slow_name_lookup_ends_with_the_calls_budget(unresolved, call, monkeypatch):
+    monkeypatch.setattr(ldap_directory, "CALL_SECONDS", 0.5)
+    began = time.monotonic()
+    with pytest.raises(LdapUnreachable, match="did not finish answering"):
+        call(unresolved)
+    assert time.monotonic() - began < 3
+
+
+@_every_call
+def test_a_slow_name_lookup_ends_with_its_request(unresolved, call):
+    began = time.monotonic()
+    with pytest.raises(TimeoutError), request_deadline.within(0.5):
+        call(unresolved)
+    assert time.monotonic() - began < 3
+
+
+def test_a_name_no_server_knows_is_the_directorys_error(directory, monkeypatch):
+    def look_up(*_args, **_kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "unknown")
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    directory.url = "ldap://directory.test"
+    with pytest.raises(LdapUnreachable, match="could not be reached"):
+        _looks_up(directory)
 
 
 def test_each_address_of_the_server_is_given_its_share_of_the_time(monkeypatch):

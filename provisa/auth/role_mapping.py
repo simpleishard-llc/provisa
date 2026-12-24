@@ -34,8 +34,10 @@ def resolve_role(  # REQ-120, REQ-551
       - contains: value in claim_list
 
     REQ-2440: a directory's groups are listed for a ``contains`` rule on ``groups`` whatever the
-    token's own ``groups`` claim is; an ``exact`` rule reads the token's claim alone.
+    token's own ``groups`` claim is; an ``exact`` rule compares with the token's claim alone, a
+    list too: the directory's groups are beside it.
     """
+    token = identity.before_directory or identity
     beside = (
         identity.raw_claims.get(DIRECTORY_GROUPS_CLAIM, ())
         if identity.before_directory is not None
@@ -49,7 +51,8 @@ def resolve_role(  # REQ-120, REQ-551
 
         if rule_type == "contains" and claim_key == GROUPS_CLAIM and expected in beside:
             return role_id
-        claim_value = identity.raw_claims.get(claim_key)
+        own = rule_type == "exact" and claim_key == GROUPS_CLAIM
+        claim_value = (token if own else identity).raw_claims.get(claim_key)
         if claim_value is None:
             continue
 

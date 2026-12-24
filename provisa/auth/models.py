@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -178,10 +178,20 @@ class AuthProvider(ABC):  # REQ-120
         hold it now. Raises as :meth:`reread` does."""
         now = identity.before_directory or identity
         if self.rereads:
-            now = await self.reread(now)
+            # The account is read again, not the credential: what the credential decided (its kind,
+            # its end, the org and environment it names) stands as it was checked.
+            now = replace(
+                await self.reread(now),
+                credential=identity.credential,
+                credential_id=identity.credential_id,
+                credential_ends=identity.credential_ends,
+                active_org_id=identity.active_org_id,
+                credential_env=identity.credential_env,
+            )
         # The directory is asked of an identity provider's subject, as at sign-in: the break-glass
-        # account is no one's entry in it.
-        if self.directory is None or now.credential != "idp":
+        # account is no one's entry in it. Which of them this is, the credential signed in with
+        # says; an account read again says nothing of it.
+        if self.directory is None or identity.credential != "idp":
             return now
         return await self.directory.applied(now, ask_again=True)
 

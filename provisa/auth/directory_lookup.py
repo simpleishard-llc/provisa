@@ -30,7 +30,10 @@ that holds the rest::
 
 The subject is the person the directory's entry names only where the entry's own value of the
 attribute ``user_filter`` compares is the subject exactly: a directory compares names without regard
-to case, spacing or Unicode form, and an identity provider's subjects differ by them.
+to case, spacing or Unicode form, and an identity provider's subjects differ by them. An entry it
+matched that cannot be confirmed so (its value differs, the service account may not read it, or the
+filter names the attribute by an alias or an OID) refuses the request: read as no entry, it would
+take away a narrowing the person has. A subject the directory has no entry of has no groups.
 
 The groups found join the list in the token's own ``groups`` claim, and from there on nothing tells
 them apart: ``role_mapping`` reads them (provisa/auth/role_mapping.py), and a group named
@@ -49,9 +52,11 @@ in words fit for the caller; which server failed and how is in the log.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -63,6 +68,7 @@ from provisa.auth.models import (
     AuthIdentity,
     DirectoryUnreachable,
 )
+from provisa.core import request_deadline
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +106,14 @@ class _Answer:
     ends: float
 
 
+@dataclass(frozen=True)
+class _Asking:
+    """The directory being asked of one subject, for every request that waits to hear."""
+
+    ends: float  # the answer's
+    groups: Future[tuple[str, ...]]
+
+
 class DirectoryLookup:
     """One configured directory, and what it last said of each subject."""
 
@@ -108,20 +122,18 @@ class DirectoryLookup:
         # Requests run on their own threads and loops (REQ-1882).
         self._lock = threading.Lock()
         self._answers: dict[str, _Answer] = {}
+        self._asking: dict[str, _Asking] = {}
 
     async def applied(self, identity: AuthIdentity, *, ask_again: bool = False) -> AuthIdentity:
         """``identity``, whose claims are its token's alone, with its subject's groups among them.
         ``ask_again``: ask the directory whatever it last said."""
         answer = None if ask_again else self._kept(identity.user_id)
         if answer is None:
-            ends = time.monotonic() + CACHE_SECONDS
+            asking = self._asked(identity.user_id)
             try:
-                groups = await asyncio.to_thread(self._directory.groups_of, identity.user_id)
+                answer = _Answer(await _heard(asking.groups), asking.ends)
             except DirectoryUnreachable as down:
-                log.warning("directory lookup after token validation failed: %s", down)
                 raise DirectoryUnreachable(DIRECTORY_NOT_ASKED) from down
-            answer = _Answer(tuple(groups), ends)
-            self._keep(identity.user_id, answer)
         proven = identity.proven_until
         if proven is not None:
             # REQ-2404: the compiled path keeps what was resolved no longer than the answer holds.
@@ -133,6 +145,48 @@ class DirectoryLookup:
             before_directory=identity,
             directory_asked_at=answer.ends - CACHE_SECONDS,
         )
+
+    def _asked(self, subject: str) -> _Asking:
+        """The directory being asked of ``subject``: one asking serves every request made meanwhile,
+        for as long as its answer would hold."""
+        with self._lock:
+            now = time.monotonic()
+            asking = self._asking.get(subject)
+            if asking is not None and now < asking.ends:
+                return asking
+            asking = _Asking(now + CACHE_SECONDS, Future())
+            # A thread of its own, under no request's deadline: a request that ends sooner takes
+            # the answer from no other. The directory's own limit (CALL_SECONDS) ends it.
+            context = contextvars.copy_context()
+            context.run(request_deadline.unbind)
+            threading.Thread(
+                target=context.run,
+                args=(self._ask, subject, asking),
+                name="directory-lookup",
+                daemon=True,
+            ).start()
+            # Once started: a start that fails leaves nothing to wait for.
+            self._asking[subject] = asking
+            return asking
+
+    def _ask(self, subject: str, asking: _Asking) -> None:
+        asking.groups.set_running_or_notify_cancel()  # no waiter that leaves can cancel it
+        groups: tuple[str, ...] = ()
+        failed: BaseException | None = None
+        try:
+            groups = tuple(self._directory.groups_of(subject))
+            self._keep(subject, _Answer(groups, asking.ends))
+        except BaseException as exc:  # handed to every request that waits, which raises it
+            if isinstance(exc, DirectoryUnreachable):
+                log.warning("directory lookup after token validation failed: %s", exc)
+            failed = exc
+        with self._lock:
+            if self._asking.get(subject) is asking:
+                del self._asking[subject]
+        if failed is None:
+            asking.groups.set_result(groups)
+        else:
+            asking.groups.set_exception(failed)
 
     def _kept(self, subject: str) -> _Answer | None:
         with self._lock:
@@ -148,6 +202,22 @@ class DirectoryLookup:
             if len(self._answers) >= MAX_KEPT:
                 del self._answers[next(iter(self._answers))]
             self._answers[subject] = answer
+
+
+async def _heard(groups: Future[tuple[str, ...]]) -> tuple[str, ...]:
+    """What is said of the subject, waited for no longer than the request has left."""
+    loop = asyncio.get_running_loop()
+    heard = asyncio.wrap_future(groups)
+
+    def give_up() -> None:
+        loop.call_soon_threadsafe(heard.cancel)
+
+    try:
+        with request_deadline.cancel_on_deadline(give_up):
+            await asyncio.wait({heard})
+        return heard.result()
+    finally:
+        heard.cancel()
 
 
 def _joined(claims: dict, groups: tuple[str, ...]) -> dict:
