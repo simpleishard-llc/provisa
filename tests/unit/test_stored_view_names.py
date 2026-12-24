@@ -1120,31 +1120,77 @@ def test_a_name_the_statement_gives_two_columns_is_the_first(said, expected):
     assert _answered_by_duckdb(governed) == expected
 
 
-#: Rows whose columns are ``s.other``'s for all the statement says, and ``zq`` in the engine.
-_FIELDS_OF = (
+#: Rows with one column, ``zq``: as the statement says, and as the engine alone knows.
+_COLUMNS_KNOWN = (
     "(SELECT y.* FROM s.other x CROSS JOIN (SELECT unnest({'zq': 2}, recursive := true)) y "
     "WHERE x.key = 1)"
 )
+_COLUMNS_UNKNOWN = "(SELECT unnest(m, recursive := true) FROM (SELECT {'zq': 2} AS m) z)"
+
+
+def _reads_an_item(item, read, nearer, clause="WHERE {} LIKE '%title%'"):
+    return (
+        f"SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT {item}, 'x' AS k "
+        f"FROM {nearer} alias, s.dept d {clause.format(read)}) q"
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
 @pytest.mark.parametrize(
-    "item, read",
-    [("d.title", "alias.note"), ("struct_pack(v := d.title)", "alias.note.v")],
+    "item", ["d.title AS note", "d.* RENAME (title AS note)", "(SELECT d.title) AS note"]
 )
-async def test_an_item_does_not_choose_the_rows_of_a_stored_view(engine, monkeypatch, item, read):
+async def test_an_item_does_not_choose_the_rows_of_a_stored_view(engine, monkeypatch, item):
+    view = _View(
+        monkeypatch, "no alias", _reads_an_item(item, "alias.note", _COLUMNS_KNOWN), history=True
+    )
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert await view.read(run, stored, masked=("title",)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "item, read, nearer",
+    [
+        ("d.title AS note", "alias.note", _COLUMNS_UNKNOWN),
+        ("d.* RENAME (title AS note)", "alias.note", _COLUMNS_UNKNOWN),
+        ("* RENAME (title AS note)", "alias.note", _COLUMNS_UNKNOWN),
+        ("d.* REPLACE (d.title AS note)", "alias.note", _COLUMNS_UNKNOWN),
+        ("(SELECT d.title) AS note", "alias.note", _COLUMNS_UNKNOWN),
+        ("struct_pack(v := d.title) AS note", "alias.note.v", _COLUMNS_KNOWN),
+        ("struct_pack(v := d.title) AS note", "alias.note.v", _COLUMNS_UNKNOWN),
+        ("struct_pack(v := d.title) AS note", "(alias.note).v", _COLUMNS_UNKNOWN),
+    ],
+)
+@pytest.mark.parametrize("clause", ["WHERE {} LIKE '%title%'", "ORDER BY {} DESC LIMIT 1"])
+async def test_a_stored_view_an_item_would_choose_the_rows_of_is_not_built(
+    engine, monkeypatch, item, read, nearer, clause
+):
+    definition = _reads_an_item(item, read, nearer, clause)
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    with pytest.raises(duckdb.BinderException):
+        await view.build(engine(view.columns))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("nearer", ["", f"{_COLUMNS_UNKNOWN} alias, "])
+@pytest.mark.parametrize(
+    "clause", ["WHERE {} = 'n'", "JOIN s.other w ON {} = 'n'", "ORDER BY {} = 'n' DESC LIMIT 2"]
+)
+async def test_a_field_of_an_item_around_it_is_read_beside_an_item_of_its_name(
+    engine, monkeypatch, nearer, clause
+):
     definition = (
-        f"SELECT alias.key AS id, q.k AS a FROM s.other alias, LATERAL (SELECT {item} AS note, "
-        f"'x' AS k FROM {_FIELDS_OF} alias, s.dept d WHERE {read} LIKE '%title%') q"
+        f"SELECT alias.key AS id, q.k AS a FROM {_FIELDS} alias, LATERAL (SELECT {_TITLE_FIELD}, "
+        f"'x' AS k FROM {nearer}s.dept d {clause.format('alias.note.v')}) q WHERE alias.key = 1"
     )
     view = _View(monkeypatch, "no alias", definition, history=True)
     run = engine(view.columns)
-    try:
-        stored = await view.build(run)
-    except duckdb.BinderException:
-        return  # no view was stored
-    assert await view.read(run, stored, masked=("title",)) == []
+    stored = await view.build(run)
+    assert set(await view.read(run, stored)) == {("x",)}
 
 
 class _Expanded(_View):
@@ -1161,7 +1207,7 @@ class _Expanded(_View):
 @pytest.mark.parametrize("name", ["d", "alias"])
 async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypatch, name):
     definition = (
-        f"SELECT {name}.id, (SELECT {name}.title FROM {_FIELDS_OF} {name}) AS p, 'x' AS q "
+        f"SELECT {name}.id, (SELECT {name}.title FROM {_COLUMNS_KNOWN} {name}) AS p, 'x' AS q "
         f"FROM s.dept {name}"
     )
     view = _Expanded(monkeypatch, "no alias", definition, inner={})

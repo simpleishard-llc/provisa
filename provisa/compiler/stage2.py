@@ -1824,6 +1824,8 @@ _RELATION = trusted_mark("provisa_relation")  # REQ-039
 _BOUND = trusted_mark("provisa_bound")  # REQ-039
 #: On the ``(c).*`` that :func:`bind_fields` wrote for ``c.*``.
 _STAR_OF_FIELDS = trusted_mark("provisa_star_of_fields")  # REQ-039
+#: On the ``(t.c).f`` that :func:`bind_fields` wrote for ``t.c.f``.
+_FIELD_OF = trusted_mark("provisa_field_of")  # REQ-039
 
 
 @dataclass(frozen=True)
@@ -3068,19 +3070,53 @@ def bind_fields(
         col.replace(read)
         if not isinstance(parts[-1], exp.Star):
             _keep_output_name(read, parts[-1])
+            if table is not None:
+                read.meta[_FIELD_OF] = True
         elif len(parts) == 2:
             read.meta[_STAR_OF_FIELDS] = True
 
 
-def _write_field_stars(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
-    """Each ``(c).*`` that :func:`bind_fields` wrote, as its author did, ``c.*``, IN PLACE, once
-    the column is bound: DuckDB reads the fields of a column by that form alone."""
-    for star in list(tree.find_all(exp.Dot)):
-        if not star.meta.get(_STAR_OF_FIELDS):
+def _write_fields_back(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """What :func:`bind_fields` wrote that DuckDB reads by its author's form alone, in that form, IN
+    PLACE, once the column is bound: ``c.*``, and ``alias.c.f`` where ``(alias.c).f`` is the field
+    of the select item ``c``."""
+    for read in list(tree.find_all(exp.Dot)):
+        if read.meta.get(_STAR_OF_FIELDS):
+            column = read.this.this
+            if isinstance(column, exp.Column) and not column.args.get("table"):
+                read.replace(exp.Column(this=read.expression, table=column.this))
             continue
-        column = star.this.this
-        if isinstance(column, exp.Column) and not column.args.get("table"):
-            star.replace(exp.Column(this=star.expression, table=column.this))
+        column = _written_field_column(read)
+        if column is None or not _names_an_item(column):
+            continue
+        item = _item_named(column, _folded(column.args["table"]))
+        if item is None or _has_column(item, column.name):
+            continue  # read of that item
+        names = [column.args["table"], column.this]
+        of, fields = read, []
+        while isinstance(of, exp.Dot):
+            fields.append(of.expression)
+            of = of.this
+        names += reversed(fields)
+        read.replace(
+            exp.Column(
+                **dict(zip(("this", "table", "db", "catalog"), reversed(names), strict=False))
+            )
+        )
+
+
+def _written_field_column(field: exp.Expr) -> exp.Column | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The ``alias.c`` of the ``(alias.c).f`` that :func:`bind_fields` wrote for ``alias.c.f``;
+    None for any other expression."""
+    if not field.meta.get(_FIELD_OF):
+        return None
+    of = field
+    while isinstance(of, exp.Dot):
+        of = of.this
+    column = of.this if isinstance(of, exp.Paren) else None
+    if not isinstance(column, exp.Column):
+        return None
+    return column if _folded(column.args.get("table")).lower() == ITEMS_NAME else None
 
 
 def _field_column(
@@ -3221,7 +3257,12 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
         if hiding is not None:
             return hiding
         if same or _has_column(item, col.name) is False:
-            return item if stored and of_items and _names_an_item(col) and _filters(col) else None
+            if not (stored and of_items and _names_an_item(col) and _filters(col)):
+                return None
+            written = any(
+                _written_field_column(d) is col for d in _enclosing(col, exp.Paren, exp.Dot)
+            )
+            return None if written else item  # _write_fields_back
     elsewhere = any(
         (i is not item and _alias_of(i) == alias) or _has_column(i, alias) for i in others
     )
@@ -3262,24 +3303,43 @@ def _shows_hidden(col: exp.Column, item: exp.Expr) -> bool:  # pyright: ignore[r
     )
 
 
-#: What of a SELECT gives its rows their values, the conditions of its joins apart.
+#: What of a SELECT gives its rows their values, or reads no select item.
 _GIVES_VALUES = ("expressions", "with_", "from_", "joins", "laterals")
 
 
 def _names_an_item(col: exp.Column) -> bool:
-    """Whether a select item of a statement around ``col`` that reads a column goes by its name."""
-    below, parent = col, col.parent
+    """Whether a select item of a statement around ``col`` that reads a column goes by its name:
+    one with an alias, or one a star's RENAME or REPLACE names."""
+    name, below, parent = col.name.lower(), col, col.parent
     while parent is not None:
-        if isinstance(parent, exp.Select) and any(
-            isinstance(e, exp.Alias)
-            and e is not below
-            and _folded(e.args["alias"]).lower() == col.name.lower()
-            and e.this.find(exp.Column) is not None
-            for e in parent.expressions
-        ):
-            return True
+        for e in parent.expressions if isinstance(parent, exp.Select) else ():
+            if e is not below and any(
+                _folded(a.args["alias"]).lower() == name and a.this.find(exp.Column) is not None
+                for a in _items_named(e)
+            ):
+                return True
         below, parent = parent, parent.parent
     return False
+
+
+def _items_named(expr: exp.Expr) -> list[exp.Alias]:  # pyright: ignore[reportPrivateImportUsage]
+    """The names the select-list expression ``expr`` gives its items, each with what it names."""
+    if isinstance(expr, exp.Alias):
+        return [expr]
+    while isinstance(expr, (exp.Columns, exp.Column)):
+        expr = expr.this
+    options = expr.args if isinstance(expr, exp.Star) else {}
+    return [
+        a for k in ("rename", "replace") for a in options.get(k) or [] if isinstance(a, exp.Alias)
+    ]
+
+
+def _enclosing(node: exp.Expr, *kinds: type[exp.Expr]) -> Iterable[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The expressions of ``kinds`` right around ``node``, the innermost first."""
+    parent = node.parent
+    while isinstance(parent, kinds):
+        yield parent
+        parent = parent.parent
 
 
 def _aggregated_in_having(col: exp.Column) -> bool:
@@ -3293,11 +3353,9 @@ def _aggregated_in_having(col: exp.Column) -> bool:
 
 def _filters(col: exp.Column) -> bool:
     """Whether ``col`` chooses or orders rows. What it only puts in a select list is the lineage's
-    to tell (``transform_view_rules``)."""
+    to tell (``transform_view_rules``), and the condition of a join reads no select item."""
     below, parent = col, col.parent
     while parent is not None:
-        if isinstance(parent, exp.Join) and below.arg_key == "on":
-            return True
         if isinstance(parent, exp.Select) and below.arg_key not in _GIVES_VALUES:
             return True
         below, parent = parent, parent.parent
@@ -4447,7 +4505,7 @@ def _govern_selects(
     if answers:
         _read_answer_columns(tree, gov_ctx)
     _judge_view_selects(tree)
-    _write_field_stars(tree)
+    _write_fields_back(tree)
     return _unmark_views(tree)
 
 
