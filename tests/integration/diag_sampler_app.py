@@ -109,6 +109,23 @@ if os.environ["DIAG_ARM"] != "natural":
 
     _tr.record_first_listed = _after_ready
 
+_seen = set(sys.modules)
+
+
+def _imports() -> None:
+    while not _state.is_warm:
+        time.sleep(0.01)
+    seen = set(sys.modules)
+    while True:
+        now = set(sys.modules)
+        if now - seen:
+            _OUT.write(json.dumps(["ev", "imported", time.time(), 0, sorted(now - seen)]) + "\n")
+        seen = now
+        time.sleep(0.02)
+
+
+threading.Thread(target=_imports, name="diag-imports", daemon=True).start()
+
 _IDLE = {"wait", "select", "poll", "get", "_worker", "accept", "sleep", "_recv", "acquire"}
 _IDLE |= {
     "_work",

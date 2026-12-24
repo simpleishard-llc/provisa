@@ -61,8 +61,7 @@ def _timed(client: httpx.Client, column: str) -> float:
 
 @pytest.mark.parametrize(
     "diag",
-    ["nofix-1", "fix-1", "nofix-2", "fix-2", "nofix-3", "fix-3", "nofix-4", "fix-4"]
-    + [f"natural-{i}" for i in range(12)],
+    [f"cold-{i}" for i in range(5)] + [f"natural-{i}" for i in range(6)],
 )
 def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property,
@@ -79,7 +78,11 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
             app="tests.integration.diag_sampler_app:app",
-            env={"DIAG_OUT": f"{store_dir}/diag.jsonl", "DIAG_ARM": diag.split("-")[0]},
+            env={
+                "DIAG_OUT": f"{store_dir}/diag.jsonl",
+                "DIAG_ARM": diag.split("-")[0],
+                **({"PYTHONPYCACHEPREFIX": f"{store_dir}/pyc"} if diag.startswith("cold") else {}),
+            },
         )
         server.start()
         try:
