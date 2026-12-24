@@ -1136,7 +1136,7 @@ functions:
     sparql:
       exclude: true
 - name: db_index_fulltext_query_relationships
-  description: 'Neo4j''s full-text query of a relationship index. No relationship type has a full-text index, so every index name is refused as Neo4j refuses one.'
+  description: 'Neo4j''s full-text query of a relationship index, answered by Provisa''s text search: one row per relationship found (relationship, score), best first; options skip and limit. A relationship type stored in a junction table has an index, named <TYPE>_rel_fulltext, when the role may search a column of the junction that is one of the relationship''s properties and every column of the junction''s key is one of its properties or one of its two ends. A relationship type with no junction table, or stored in more than one, has none, and its index name is refused as Neo4j refuses an unknown one.'
   domain_id: meta
   kind: query
   impl_kind: builtin
