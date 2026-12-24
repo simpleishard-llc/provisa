@@ -27,11 +27,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-async def register_class_tables(conn: "Connection", tables: list[dict]) -> None:
-    """Add the model's Class tables to ``tables`` and their reads to the view map. A Class that
-    cannot be offered is refused by itself, logged and kept with why; the rest are served."""
-    from provisa.api.app import state
-    from provisa.compiler.ontology_classes import class_tables, class_view_key, whole_body
+async def read_class_tables(
+    conn: "Connection", tables: list[dict]
+) -> tuple[list[dict], dict[int, str]]:
+    """The Class tables over the served ``tables``, as ``conn`` reads the model, and why each
+    Class that cannot be offered is refused (``ontology_classes.class_tables``). Publishes
+    nothing."""
+    from provisa.compiler.ontology_classes import class_tables
     from provisa.core.schema_org import glossary_term_refs, glossary_terms, registered_tables
 
     groundings = {
@@ -66,7 +68,16 @@ async def register_class_tables(conn: "Connection", tables: list[dict]) -> None:
             )
         ).fetchall()
     ]
-    rows, refused = class_tables(tables, groundings, terms, refs)
+    return class_tables(tables, groundings, terms, refs)
+
+
+async def register_class_tables(conn: "Connection", tables: list[dict]) -> None:
+    """Add the model's Class tables to ``tables`` and their reads to the view map. A Class that
+    cannot be offered is refused by itself, logged and kept with why; the rest are served."""
+    from provisa.api.app import state
+    from provisa.compiler.ontology_classes import class_view_key, whole_body
+
+    rows, refused = await read_class_tables(conn, tables)
     if refused:
         from provisa.core.request_context import require_current_org
 

@@ -1182,6 +1182,10 @@
       "sign_in_required": "请登录以保存收藏",
       "target_invalid": "查询收藏保存语言及其文本；视图、指标或报告收藏指明所保存的对象",
       "target_not_found": "没有您可读取的此类 {{kind}}"
+    },
+    "model": {
+      "metric_not_compiled": "未保存：以下指标无法编译。{{reasons}}",
+      "metric_unread": "未保存：您权限之外的某个指标使用了此次保存所更改的内容。"
     }
   }
 }
