@@ -1122,6 +1122,9 @@ def test_a_name_the_statement_gives_two_columns_is_the_first(said, expected):
 
 #: Rows with one column, ``zq``: as the statement says, and as the engine alone knows.
 _COLUMNS_KNOWN = (
+    "(SELECT y.* EXCLUDE (w) FROM s.other x CROSS JOIN (SELECT 2 AS zq, 3 AS w) y WHERE x.key = 1)"
+)
+_COLUMNS_UNNESTED = (
     "(SELECT y.* FROM s.other x CROSS JOIN (SELECT unnest({'zq': 2}, recursive := true)) y "
     "WHERE x.key = 1)"
 )
@@ -1155,6 +1158,9 @@ async def test_an_item_does_not_choose_the_rows_of_a_stored_view(engine, monkeyp
     "item, read, nearer",
     [
         ("d.title AS note", "alias.note", _COLUMNS_UNKNOWN),
+        ("d.title AS note", "alias.note", _COLUMNS_UNNESTED),
+        ("d.* RENAME (title AS note)", "alias.note", _COLUMNS_UNNESTED),
+        ("(SELECT d.title) AS note", "alias.note", _COLUMNS_UNNESTED),
         ("d.* RENAME (title AS note)", "alias.note", _COLUMNS_UNKNOWN),
         ("* RENAME (title AS note)", "alias.note", _COLUMNS_UNKNOWN),
         ("d.* REPLACE (d.title AS note)", "alias.note", _COLUMNS_UNKNOWN),
@@ -1205,9 +1211,10 @@ class _Expanded(_View):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
 @pytest.mark.parametrize("name", ["d", "alias"])
-async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypatch, name):
+@pytest.mark.parametrize("nearer", [_COLUMNS_KNOWN, _COLUMNS_UNNESTED])
+async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypatch, name, nearer):
     definition = (
-        f"SELECT {name}.id, (SELECT {name}.title FROM {_COLUMNS_KNOWN} {name}) AS p, 'x' AS q "
+        f"SELECT {name}.id, (SELECT {name}.title FROM {nearer} {name}) AS p, 'x' AS q "
         f"FROM s.dept {name}"
     )
     view = _Expanded(monkeypatch, "no alias", definition, inner={})
@@ -1236,7 +1243,12 @@ async def test_a_column_named_as_an_item_around_it_is_not_that_items_row(engine,
 
 
 @pytest.mark.parametrize(
-    "having", ["max(alias.title) = 'one'", "count(*) FILTER (WHERE alias.title = 'one') > 0"]
+    "having",
+    [
+        "max(alias.title) = 'one'",
+        "count(*) FILTER (WHERE alias.title = 'one') > 0",
+        "product(length(alias.title)) > 0",
+    ],
 )
 def test_an_aggregate_a_having_tests_reads_the_item_around_it(having):
     said = (
@@ -1245,3 +1257,116 @@ def test_an_aggregate_a_having_tests_reads_the_item_around_it(having):
     )
     governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
     assert _answered_by_duckdb(governed) == {("A",), ("B",)}
+
+
+@pytest.mark.parametrize("clause", ["", " WHERE alias.v = 'A'"])
+def test_a_name_the_item_around_it_does_not_have_is_the_select_items(clause):
+    said = (
+        "SELECT q.k FROM s.person alias, LATERAL (SELECT d.town AS v, alias.v AS k "
+        f"FROM s.town d{clause}) q WHERE alias.id = 1"
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == ({("A",)} if clause else {("A",), ("B",)})
+
+
+#: What a query over ``s.known``, ``x``, may select, on both engines; then on each alone.
+_SELECTED = (
+    "x.note", "(x.note)", "((x.note))", "x.note AS n", "(x.note)::text", 'x.note COLLATE "C"',
+    "upper(x.note)", "x.note || ''", "max(x.note)", "max(x.note) OVER ()", "trim(x.note)",
+    "max(x.note) FILTER (WHERE true)", "row_number() OVER ()", "lpad(x.note, 2)", "random()",
+    "(SELECT title FROM s.beside)", "(SELECT max(title) AS note FROM s.beside)", "x.l[1]",
+    "EXISTS (SELECT 1 FROM s.beside)", "ARRAY[x.note]", "bool_or(true)", "current_date",
+    "CASE WHEN true THEN 'a' ELSE x.note END", "x.id + 1", "1", "'note'", "NULL", "count(*)",
+    "unnest(x.l)", "unnest(x.l) AS n", "x.*", "*", "*, 1 AS q", "x.*, x.*", "x.note AS n, *",
+)  # fmt: skip
+_SELECTED_ON = {
+    "duckdb": (
+        "x.* LIKE 'no%'", "x.* NOT LIKE 'zz%'", "* ILIKE 'NO%'", "x.* GLOB 'n*'",
+        "* EXCLUDE (note)", "x.* EXCLUDE (x.note)", "* RENAME (note AS n)",
+        "* RENAME (x.note AS n)", "* REPLACE (upper(note) AS note)", "x.st.note", "(x.st).note",
+        "* EXCLUDE (town) RENAME (note AS n)", "COLUMNS('note')", "COLUMNS('note') AS c",
+        "COLUMNS('(n)ote') AS \"\\1x\"", "upper(COLUMNS('note'))", "unnest(x.st)",
+        "unnest(x.st) AS q", "(unnest(x.st))", "(unnest(x.st)) AS q", "x.st['note']",
+        "unnest(struct_pack(note := town))", "(unnest(struct_pack(note := town)))",
+        "unnest([struct_pack(note := town)], recursive := true)", "list(x.note)",
+        "struct_extract(x.st, 'note')", "struct_pack(note := town)", "x.note.upper()",
+    ),
+    "postgres": (
+        "x.st ->> 'note'", "(jsonb_each(x.st)).*", "(jsonb_each(x.st)).key", "jsonb_each(x.st)",
+        "json_agg(x.note)", "(x).note", "(x).*", "x", "x::text",
+        "interval '1' day", "date '2020-01-01'", "session_user", "extract(year from now())",
+        "percentile_cont(0.5) WITHIN GROUP (ORDER BY x.id)", "position('a' in x.note)",
+    ),
+}  # fmt: skip
+#: Queries whose columns are of more than one select item, or of a FROM item of its own kind.
+_GIVEN = (
+    "SELECT * FROM s.known x JOIN s.beside y USING (id)",
+    "SELECT * FROM s.known x NATURAL JOIN s.beside y",
+    "SELECT y.* FROM s.known x JOIN s.beside y USING (id)",
+    "SELECT * FROM (SELECT * FROM s.known) x(a)",
+    "SELECT * FROM (SELECT (x.note)::text, id FROM s.known x) z(a)",
+    "WITH w(k) AS (SELECT note, id FROM s.known) SELECT * FROM w z(q)",
+    "SELECT * FROM unnest(ARRAY[1, 2]) u(v)",
+    "SELECT * FROM unnest(ARRAY[1, 2]) WITH ORDINALITY u(v)",
+    "SELECT * FROM unnest(ARRAY[1, 2]) WITH ORDINALITY u(v, o)",
+    "SELECT * FROM generate_series(1, 2) g",
+    "SELECT * FROM generate_series(1, 2) WITH ORDINALITY g(v)",
+    "SELECT * FROM s.known x, unnest(x.l) WITH ORDINALITY u(v, o)",
+    "SELECT * FROM (VALUES (1, 2)) v(a)",
+    "SELECT note FROM s.known UNION ALL SELECT title FROM s.beside",
+)
+_GIVEN_ON = {
+    "duckdb": (
+        "SELECT * EXCLUDE (x.note) FROM s.known x JOIN s.known y ON true",
+        "SELECT * RENAME (x.note AS n) FROM s.known x JOIN s.known y ON true",
+        "SELECT * EXCLUDE (id) FROM s.known x JOIN s.beside y USING (id)",
+        'SELECT * FROM (SELECT note AS "Note", town AS note FROM s.known) z',
+        "SELECT note FROM s.known UNION ALL BY NAME SELECT title FROM s.beside",
+    ),
+    "postgres": (
+        "SELECT * FROM jsonb_each('{\"a\": 1}') j(k)",
+        "SELECT * FROM ROWS FROM (generate_series(1, 2), generate_series(1, 2)) r(a)",
+    ),
+}
+_KNOWN_ROWS = (
+    "CREATE SCHEMA s; CREATE TABLE s.known(id INT, note VARCHAR, town VARCHAR, st {st}, "
+    "l VARCHAR[]); INSERT INTO s.known VALUES (1, 'n', 't', {value}, ARRAY['a']); "
+    "CREATE TABLE s.beside(id INT, title VARCHAR); INSERT INTO s.beside VALUES (1, 'a')"
+)
+
+
+def _columns_given(on, request, said):
+    """The names ``on`` gives the columns of the statement ``said``, as it is written for it."""
+    tree = sqlglot.parse_one(said, read=on)
+    if on == "duckdb":
+        with duckdb.connect() as con:
+            con.execute(_KNOWN_ROWS.format(st="STRUCT(note VARCHAR)", value="{'note': 'x'}"))
+            text = T.written(T.duckdb_lowered(tree, generated=True), "duckdb")
+            return [d[0].lower() for d in con.execute(text).description or ()]
+    server = request.getfixturevalue("embedded_postgres")
+    at = f"host=127.0.0.1 port={server.port} user={ROLE} password={PASSWORD} dbname=postgres"
+    with psycopg.connect(at) as con:
+        con.execute(_KNOWN_ROWS.format(st="JSONB", value="'{}'"))  # pyright: ignore[reportArgumentType]
+        given = con.execute(tree.sql("postgres")).description or ()  # pyright: ignore[reportArgumentType]
+        con.rollback()
+    return [d.name.lower() for d in given]
+
+
+@pytest.mark.parametrize(
+    "on, said",
+    [
+        (on, said)
+        for on in ("duckdb", "postgres")
+        for said in (
+            *(f"SELECT {item} FROM s.known x" for item in (*_SELECTED, *_SELECTED_ON[on])),
+            *_GIVEN,
+            *_GIVEN_ON[on],
+        )
+    ],
+)
+def test_the_columns_a_query_is_known_to_give_are_those_the_engine_gives(request, on, said):
+    held = {"known": {"id", "note", "town", "st", "l"}, "beside": {"id", "title"}}
+    known = stage2._query_columns(sqlglot.parse_one(said, read=on), lambda t: held.get(t.name))
+    given = _columns_given(on, request, said)
+    assert [n for n in given if known.has_name(n) is False] == []
+    assert [names for names in known.named if not names & set(given)] == []

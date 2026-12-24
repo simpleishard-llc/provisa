@@ -2520,17 +2520,24 @@ def _item_columns(item: exp.Expr, names_of: _NamesOf | None = None) -> Columns: 
     if isinstance(of, exp.Values) or (
         isinstance(of, exp.Subquery) and isinstance(of.this, (exp.Query, exp.Values))
     ):
-        return _query_columns(of, names_of).under(listed)
+        return _under(_query_columns(of, names_of), listed, names_of)
     if isinstance(of, exp.Subquery):
         return UNKNOWN.under(listed)  # a join in parentheses, under a name of its own
     if not isinstance(of, exp.Table) or not isinstance(of.this, exp.Identifier):
-        return _function_columns(item).under(listed, whole=True)
+        return _function_columns(item).under(listed)
     cte = cte_in_scope(of)
     if cte is not None:
         first = [name.lower() for name in cte.alias_column_names]
-        return _query_columns(cte.this, names_of).under(first).under(listed)
+        given = _under(_query_columns(cte.this, names_of), first, names_of)
+        return _under(given, listed, names_of)
     held = None if names_of is None else names_of(of)
-    return UNKNOWN.under(listed) if held is None or listed else _named_so(*held)
+    return _under(UNKNOWN if held is None else _named_so(*held), listed, names_of)
+
+
+def _under(given: Columns, listed: list[str], names_of: _NamesOf | None) -> Columns:
+    """``given``, its first columns named as ``listed``; of ``names_of``, which has no order, which
+    those are is not known."""
+    return given.under(listed) if names_of is None or not listed else UNKNOWN.under(listed)
 
 
 def _named_so(*names: str, whole: bool = True) -> Columns:
@@ -2545,13 +2552,14 @@ def _function_columns(item: exp.Expr) -> Columns:  # pyright: ignore[reportPriva
     if isinstance(of, exp.Table):
         of = of.this
     if names_its_column(item):
+        numbered = any(n.args.get(k) for n in (item, of) for k in ("ordinality", "offset"))
         if isinstance(of, exp.GenerateSeries):
-            return Columns((frozenset({_alias_of(item), "generate_series"}),), True)
+            return Columns((frozenset({_alias_of(item), "generate_series"}),), not numbered)
         held = of.expressions[0]
         scalars = isinstance(held, exp.Array) and all(
             isinstance(e, exp.Literal) for e in held.expressions
         )
-        return Columns((frozenset({_alias_of(item), "unnest"}),), scalars)
+        return Columns((frozenset({_alias_of(item), "unnest"}),), scalars and not numbered)
     if isinstance(of, (exp.Func, exp.Anonymous)):
         return _named_so(*RECORD_FUNCTION_COLUMNS.get(pg_call_name(of), ()), whole=False)
     return UNKNOWN
@@ -2562,6 +2570,9 @@ def _items_starred(select: exp.Expr, star: exp.Expr) -> list[exp.Expr] | None:  
     are not known: a form that picks columns, the fields of a column, or an item of a statement
     around ``select``."""
     if not isinstance(select, exp.Select) or not isinstance(star, (exp.Star, exp.Column)):
+        return None
+    form = star if isinstance(star, exp.Star) else star.this
+    if form.args.get("ilike"):
         return None
     of = _folded(star.args.get("table")) if isinstance(star, exp.Column) else ""
     covered = [i for i in _items_shown(select, select) if not of or _alias_of(i) == of]
@@ -2587,7 +2598,10 @@ def _query_columns(query: exp.Expr, names_of: _NamesOf | None = None) -> Columns
         returned = query if isinstance(query, exp.Select) else query.args.get("returning")
         outputs = [] if returned is None else returned.expressions
         each = [_output_columns(query, output, names_of) for output in outputs]
-        given = Columns(sum((e.named for e in each), ()), all(e.whole for e in each))
+        named = sum((e.named for e in each), ())
+        # DuckDB gives the later of two columns of one name another.
+        alone = len(frozenset().union(*named)) == sum(map(len, named))
+        given = Columns(named, alone and all(e.whole for e in each))
     else:
         return UNKNOWN
     return Columns(given.named, False) if joined else given
@@ -2598,36 +2612,25 @@ def _output_columns(
     output: exp.Expr,
     names_of: _NamesOf | None,  # pyright: ignore[reportPrivateImportUsage]
 ) -> Columns:
-    """The columns the item ``output`` of the select list, or RETURNING, of ``query`` gives."""
-    said = _named_so(output.alias) if isinstance(output, exp.Alias) else UNKNOWN
+    """The columns the item ``output`` of the select list, or RETURNING, of ``query`` gives: known
+    of a star, of a column and of an item with an alias. What an engine names any other, or how
+    many columns it gives for one that may expand, is not."""
     of = output.unalias()
-    if isinstance(of, (exp.Star, exp.Column, exp.Dot)) and of.is_star:
+    if isinstance(of, (exp.Star, exp.Column)) and of.is_star:
         return _starred_columns(query, of, names_of)
-    if isinstance(of, exp.Explode):
-        return _unnested_columns(of, said)
-    if of.find(exp.Columns) is not None or any(e.expressions for e in of.find_all(exp.Explode)):
-        return Columns(said.named, False)  # DuckDB's: it may give several
-    if isinstance(of, exp.Binary) and any(isinstance(s, exp.Star) for s in (of.left, of.right)):
-        return UNKNOWN  # ``* LIKE 'a%'``
-    if said.named:
-        return said
-    names = {output.output_name.lower()}
-    if isinstance(output, exp.Func):
-        names.add(pg_call_name(output))  # as PostgreSQL names it
-    return Columns((frozenset(names),), True)
+    if of is output and type(of) is not exp.Column:
+        return UNKNOWN
+    return UNKNOWN if _expands(of) else _named_so(output.alias_or_name)
 
 
-def _unnested_columns(call: exp.Explode, said: Columns) -> Columns:
-    """The columns of ``unnest(...)`` in a select list, named ``said`` there: one of a list; of a
-    struct, DuckDB's, each field, whatever it is named there."""
-    held = call.this
-    fields = held.expressions if isinstance(held, (exp.Struct, exp.Anonymous)) else []
-    if fields and all(isinstance(f, exp.PropertyEQ) for f in fields):
-        flat = all(isinstance(f.expression, exp.Literal) for f in fields)
-        return _named_so(*(f.this.name for f in fields), whole=flat or not call.expressions)
-    a_list = isinstance(held, (exp.Array, exp.ArrayAgg, exp.StringToArray))
-    named = said.named or (frozenset({"unnest"}),)
-    return Columns(named, a_list and not call.expressions)
+def _expands(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether one select item may be several columns, whatever its alias: it unnests, or picks
+    columns by a star or by ``COLUMNS``. A query inside it is one value."""
+    return any(
+        isinstance(node, (exp.Columns, exp.Explode, exp.Unnest))
+        or (isinstance(node, exp.Star) and not isinstance(node.parent, exp.Count))
+        for node in item.walk(prune=lambda n: isinstance(n, exp.Query))
+    )
 
 
 def _starred_columns(
@@ -2636,24 +2639,37 @@ def _starred_columns(
     names_of: _NamesOf | None,  # pyright: ignore[reportPrivateImportUsage]
 ) -> Columns:
     """The columns the item ``star`` of ``query`` stands for: those of the FROM items it covers,
-    less those it leaves out (``EXCLUDE``), each it renames under its new name."""
+    less those it leaves out (``EXCLUDE``), each it renames under its new name. A column either
+    names with its relation is that relation's alone."""
     form = star if isinstance(star, exp.Star) else star.this
     options = form.args if isinstance(form, exp.Star) else {}
-    left_out = {e.name.lower() for e in options.get("except_") or []}
-    renamed = {e.this.name.lower(): e.alias.lower() for e in options.get("rename") or []}
+    left_out = [_starred_name(e) for e in options.get("except_") or []]
+    renamed = [(*_starred_name(e.this), e.alias.lower()) for e in options.get("rename") or []]
     covered = _items_starred(query, star)
-    each = [UNKNOWN] if covered is None else [_item_columns(i, names_of) for i in covered]
+    if covered is None:  # what it renames it has
+        return _named_so(*(new for _, _, new in renamed), whole=False)
+    each = [_item_columns(i, names_of) for i in covered]
     merged = _merged(query, each) if isinstance(star, exp.Star) else frozenset()
     named: list[frozenset[str]] = []
-    for names in (n for given in each for n in given.named):
-        if names & left_out or (names & merged and names in named):
-            continue
-        anew = [new for was, new in renamed.items() if was in names]
-        named.append(frozenset(anew) or names)
-    whole = all(given.whole for given in each)
-    if not whole:  # what it renames it has, of an item not known to
-        named += [n for new in renamed.values() if (n := frozenset({new})) not in named]
+    whole = True
+    for item, given in zip(covered, each):
+        of = ("", _alias_of(item).lower())
+        less = {name for table, name in left_out if table in of}
+        anew = {name: new for table, name, new in renamed if table in of}
+        for names in given.named:
+            if names & less or (names & merged and names in named):
+                continue
+            named.append(frozenset(anew[n] for n in names if n in anew) or names)
+        whole = whole and given.whole
+    if not whole:
+        named += [n for *_, new in renamed if (n := frozenset({new})) not in named]
     return Columns(tuple(named), whole)
+
+
+def _starred_name(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The relation, or "", and the column an option of a star names, in lower case, as DuckDB
+    compares them."""
+    return column.text("table").lower(), column.name.lower()
 
 
 def _merged(query: exp.Expr, each: list[Columns]) -> frozenset[str]:  # pyright: ignore[reportPrivateImportUsage]
@@ -3228,7 +3244,8 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     """The FROM item the qualified ``col`` names, where an engine may read the reference
     elsewhere: a nearer item, or one it only stands beside, goes by the same alias or has a column
     of that name (its field, then); or the item is not known to have the column, and any other
-    does; or the item, of a statement around the reference's own, goes by :data:`ITEMS_NAME`.
+    does; or the item, of a statement around the reference's own, goes by :data:`ITEMS_NAME` and
+    may have the column.
     None when it is read of its item alone, where no item of the name has the column (it is a
     column's field, or a select item's), and where one farther out of the same name may have the
     column the nearer is not known to: the engine, which knows, reads the first that has it. Not
@@ -3243,7 +3260,8 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     of_items = alias.lower() == ITEMS_NAME
     if of_items and _aggregated_in_having(col):
         return None  # DuckDB reads no select item there, and refuses the aggregate of a renamed one
-    if of_items and not any(item is i for i in scopes[0].seen):
+    held = isinstance(col.this, exp.Star) or _has_column(item, col.name) is not False
+    if of_items and held and not any(item is i for i in scopes[0].seen):
         if _names_an_item(col) or not _alias_kept(col, item, alias):
             return item
         return None
@@ -3343,10 +3361,13 @@ def _enclosing(node: exp.Expr, *kinds: type[exp.Expr]) -> Iterable[exp.Expr]:  #
 
 
 def _aggregated_in_having(col: exp.Column) -> bool:
-    """Whether ``col`` is what an aggregate of its own SELECT's HAVING is over, or filters by."""
+    """Whether ``col`` is what an aggregate of its own SELECT's HAVING is over, or filters by. A
+    function not known here may be one."""
     aggregated, parent = False, col.parent
     while parent is not None and not isinstance(parent, (exp.Select, exp.Having)):
-        aggregated = aggregated or isinstance(parent, (exp.AggFunc, exp.Filter))
+        aggregated = aggregated or isinstance(
+            parent, (exp.AggFunc, exp.Filter, exp.Anonymous, exp.AnonymousAggFunc)
+        )
         parent = parent.parent
     return aggregated and isinstance(parent, exp.Having)
 
