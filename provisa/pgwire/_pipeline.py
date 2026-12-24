@@ -3162,7 +3162,7 @@ async def _govern_anew(
     (``_Governed.front``)."""
     import sqlglot.expressions as exp
 
-    from provisa.audit.pipeline import write_denial
+    from provisa.audit.pipeline import write_denial, write_refusals_recorded
     from provisa.compiler.cte_utils import names_a_cte_in_scope
     from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
     from provisa.compiler.sql_validator import (
@@ -3243,15 +3243,18 @@ async def _govern_anew(
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
 
-    _reject_physical_source_refs(_parsed_input, state)
+    # Refused before the role's governance is built: its record names no table (REQ-1386).
+    with write_refusals_recorded(sql, role_id, _parsed_input, None, state):
+        _reject_physical_source_refs(_parsed_input, state)
     if _drop_served_database(_parsed_input, state):
         normalized_sql = _parsed_input.sql(dialect="postgres")
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
-    # REQ-1157: view/MV-backed relations are query-only
-    _reject_view_writes(_parsed_input, state, _governance())
-    # REQ-1529: and a branch writes only through a binding whose supplier admits it.
-    await _reject_unbound_writes(_parsed_input, state)
+    with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
+        # REQ-1157: view/MV-backed relations are query-only
+        _reject_view_writes(_parsed_input, state, _governance())
+        # REQ-1529: and a branch writes only through a binding whose supplier admits it.
+        await _reject_unbound_writes(_parsed_input, state)
 
     gov_ctx = _governance()
     if current_catalog_request.get() is not None:
@@ -3431,7 +3434,8 @@ async def _govern_anew(
     _table_ids = tuple(resolve_table_ids(_parsed_input, gov_ctx))  # REQ-1897
     # REQ-2253: an AI-assisted call reads only the domains selected in the domain filter. Asked
     # per call, of a kept statement above as of this one: the selection is not part of its key.
-    refuse_outside(state, _table_ids)
+    with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        refuse_outside(state, _table_ids)
 
     # REQ-272: apply_governance enforces full Stage-2 governance on this SQL path — RLS,
     # masking, visibility, and the role row-cap ceiling (gov_ctx carries the role, so
@@ -3458,15 +3462,16 @@ async def _govern_anew(
     # A write is admitted on its caller's values; a read's are written into it once governed.
     _writes = is_write(_parsed_input)
     _admission_vars = session_vars() if _writes else None
-    if _expanded:
-        # The marked statement is governed in place: nothing reads it after.
-        governed_statement = await _off_loop(
-            governed_tree, _marked, gov_ctx, _admission_vars, embedded_params or None
-        )
-    else:
-        governed_statement = await _off_loop(
-            govern, _parsed_input.copy(), gov_ctx, _admission_vars, embedded_params or None
-        )
+    with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        if _expanded:
+            # The marked statement is governed in place: nothing reads it after.
+            governed_statement = await _off_loop(
+                governed_tree, _marked, gov_ctx, _admission_vars, embedded_params or None
+            )
+        else:
+            governed_statement = await _off_loop(
+                govern, _parsed_input.copy(), gov_ctx, _admission_vars, embedded_params or None
+            )
     governed_semantic = governed_statement.sql(dialect="postgres")
     trace_stage("govern.out", governed_semantic)
     # REQ-039, REQ-1942: a write as admitted, before what it reads was moved over the governed
@@ -3619,6 +3624,7 @@ async def _route_bounded(
     ``approval_rules``: the row rules the hook's filter gave that statement, None where it added
     none; the step is governed with them, so the filter holds on every table it reads."""
     from provisa.api.app import state
+    from provisa.audit.pipeline import write_refusals_recorded
     from provisa.api.data.materialization import statement_scratch
 
     with (
@@ -3634,7 +3640,11 @@ async def _route_bounded(
             governed, remembered, asked = await _approved(governed, state, how.get("building"))
         elif approval_rules:
             governed = await _narrowed_by_approval(governed, approval_rules, state, step=True)
-        plan = await route_governed(governed, approval_asked=asked, **how)
+        # REQ-1386: a write its route refuses (one reading another source with no key to carry it).
+        with write_refusals_recorded(
+            governed.sql, governed.role_id, governed.parsed, governed.gov_ctx, state
+        ):
+            plan = await route_governed(governed, approval_asked=asked, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.approval_remembered = remembered  # REQ-203
     plan.scratch = tuple(scratch)
@@ -8396,7 +8406,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     model, as that function took it, in the work bound to it.
 
     Used by the compiled transport paths after language-specific compilation."""
-    from provisa.audit.pipeline import begin_audit
+    from provisa.audit.pipeline import begin_audit, write_refusals_recorded
 
     sql = statement.text
     exec_params = statement.exec_params
@@ -8481,7 +8491,8 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     # governed half is kept and the selection is not part of its key.
     from provisa.security.selected_domains import refuse_outside
 
-    refuse_outside(state, _table_ids)
+    with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        refuse_outside(state, _table_ids)
     # REQ-1877: the statement as its caller sent it, where a value it wrote is bound.
     sql = _entry.as_sent(sql)
     # REQ-203: the approval hook is asked here, once per call: after governance, on every compiled
@@ -8557,6 +8568,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         with (
             statement_scratch() as _scratch,
             _dropped_if_failed(lambda: _scratch, state),  # REQ-1986: landed, then routing failed
+            write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state),  # REQ-1386
         ):
             plan = await _route_compiled(
                 sql,
@@ -9020,7 +9032,7 @@ async def _govern_compiled(
 
     ``narrow`` (REQ-203): as :func:`_govern_anew`'s."""
 
-    from provisa.audit.pipeline import resolve_table_ids
+    from provisa.audit.pipeline import resolve_table_ids, write_refusals_recorded
     from provisa.compiler.sql_validator import (
         as_postgres,
         built_as_read,
@@ -9071,8 +9083,6 @@ async def _govern_compiled(
 
             trace_stage("metric.expand", sql)
 
-    await _reject_unbound_writes(_compiled_tree, state)  # REQ-1491
-
     from provisa.pgwire.governed_plan import role_governance
 
     ctx = view.surface.context
@@ -9080,8 +9090,10 @@ async def _govern_compiled(
     gov_ctx = role_governance(state, view.surface, role_id, view.statement)
     if narrow is not None:
         gov_ctx = narrow(gov_ctx)
-    # REQ-1157: views are query-only, under any name the reader's governance reads one by.
-    _reject_view_writes(_compiled_tree, state, gov_ctx)
+    with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        # REQ-1157: views are query-only, under any name the reader's governance reads one by.
+        _reject_view_writes(_compiled_tree, state, gov_ctx)
+        await _reject_unbound_writes(_compiled_tree, state)  # REQ-1491
     # REQ-1163: a GraphQL field's as_of/as_recorded are compiled onto its relation's reference
     # (the SQL call form); lifted here, as on the raw-SQL stage, each reference is read at its
     # own time.
@@ -9202,15 +9214,16 @@ async def _govern_compiled(
     from provisa.compiler.write_admission import is_write
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
-    if _views_expanded:
-        # The marked statement is governed in place: nothing reads it after.
-        governed_statement = await _off_loop(
-            governed_tree, _marked, gov_ctx, _admission_vars, exec_params
-        )
-    else:
-        governed_statement = await _off_loop(
-            govern, _compiled_tree.copy(), gov_ctx, _admission_vars, exec_params
-        )
+    with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        if _views_expanded:
+            # The marked statement is governed in place: nothing reads it after.
+            governed_statement = await _off_loop(
+                governed_tree, _marked, gov_ctx, _admission_vars, exec_params
+            )
+        else:
+            governed_statement = await _off_loop(
+                govern, _compiled_tree.copy(), gov_ctx, _admission_vars, exec_params
+            )
     # REQ-2109: the versions read is applied to the governed statement, as on the raw-SQL stage:
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
     from provisa.mv.bitemporal_tables import read_versions
