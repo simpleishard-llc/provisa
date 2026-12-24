@@ -43,7 +43,9 @@ def _column(name: str, **governance):
         "masks": [],
     }
     fields.update(governance)
-    return types.SimpleNamespace(name=name, description=None, scope="domain", **fields)
+    return types.SimpleNamespace(
+        name=name, description=None, scope="domain", native_filter_type=None, **fields
+    )
 
 
 # The table as stored: one granted and masked column, one open column.
