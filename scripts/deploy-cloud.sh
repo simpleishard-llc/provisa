@@ -1406,6 +1406,22 @@ sandbox_tier_digest() {
     | tr -d '\r' | cut -d' ' -f1
 }
 
+# The SQL file $1, which drops sandbox schemas, run in every database of the regions tier's stores on
+# $NODE, the databases each store itself lists.
+region_stores_sql() {
+  local b64 running store databases database
+  b64="$(base64 < "$1" | tr -d '\n')"
+  running="$(ssh_node "sudo docker ps --format '{{.Names}}'" | tr -d '\r')" || return 1
+  for store in $(grep -E 'region-pg-(eu|us)' <<<"$running"); do
+    databases="$(ssh_node "sudo docker exec $store psql -U provisa -d provisa -tAc 'SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname'" | tr -d '\r')" || return 1
+    [ -n "$databases" ] || { echo "sandbox VM: $store lists no database" >&2; return 1; }
+    for database in $databases; do
+      ssh_node "set -e; echo $b64 | base64 -d | sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -" || return 1
+      echo "   $store/$database: sandbox schemas dropped"
+    done
+  done
+}
+
 # The sandbox tier back to no orgs of its own but its demo templates still good: every sandbox
 # (ids sbx*, REQ-2006) and every other template out of the control plane, their schemas out of it
 # and out of the regions tier's two stores, and their folders off the VM. There are no migrations
@@ -1471,17 +1487,7 @@ SELECT format('DROP SCHEMA IF EXISTS %I CASCADE', nspname)
    AND NOT EXISTS (SELECT 1 FROM unnest($keep) k
                     WHERE nspname = 'org_' || k OR nspname LIKE 'org\_' || k || '\_%') \gexec
 SQL
-  local b64 store
-  b64="$(base64 < "$STAGE/reset_sandbox_store.sql" | tr -d '\n')"
-  local databases database
-  for store in $(ssh_node "sudo docker ps --format '{{.Names}}'" | tr -d '\r' | grep -E 'region-pg-(eu|us)'); do
-    databases="$(ssh_node "sudo docker exec $store psql -U provisa -d provisa -tAc 'SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname'" | tr -d '\r')"
-    [ -n "$databases" ] || { echo "sandbox VM: $store lists no database" >&2; exit 1; }
-    for database in $databases; do
-      ssh_node "set -e; echo $b64 | base64 -d | sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -"
-      echo "   $store/$database: sandbox schemas dropped"
-    done
-  done
+  region_stores_sql "$STAGE/reset_sandbox_store.sql"
   # Their folders (provisa.core.org_files: <data dir>/orgs/<org>; first-launch.sh mounts the
   # tiers' data dirs from these), but a kept template's. Only orgs/sbx*: demo-bundles/ beside it is
   # the demo stores unit's. Expanded as root: the login user cannot list /root, where its own shell
@@ -1515,8 +1521,7 @@ verify_sandbox_demos() {
 # (sandbox.unknown_org), and walked main's tours against 519's demos. Prints the demo/named directory.
 release_demos() {
   local out="$STAGE/release-demos"
-  git -C "$REPO" fetch -q origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" \
-    || { echo "release demos: cannot fetch tag $RELEASE_TAG" >&2; exit 1; }
+  fetch_release_tag "$RELEASE_TAG" || exit 1
   rm -rf "$out" && mkdir -p "$out"
   git -C "$REPO" archive "$RELEASE_TAG" demo/named | tar -x -C "$out" \
     || { echo "release demos: cannot read demo/named at $RELEASE_TAG" >&2; exit 1; }
@@ -2100,17 +2105,20 @@ GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
 # Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
 # the primary checkout.
 CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
+# The release arms apply the released tag's own module (release_module) with these; the directory's
+# own .tf files, whatever the primary checkout has checked out, are not applied.
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
 ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"
 RELEASE_DIR="$STATE_ROOT/release"
 RELEASE_STATE="$RELEASE_DIR/state"
 # What the state records, in its order: the tag and its slot, the slot it replaces, the test copies,
-# whether the deployment has a sandbox VM, the phase and when the front door switched.
-RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT"
+# whether the deployment has a sandbox VM, the phase, when the front door switched and the control
+# DB the demo tier was last reset on (release_reset_demo_tier: copy, then live).
+RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT TIER_RESET"
 # The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
 RELEASE_PHASES="created configured verified closed switched live recorded finished"
-TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT=""
+TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT="" TIER_RESET=""
 
 # The local clock time of epoch second $1.
 clock_time() {
@@ -2224,14 +2232,62 @@ slot_address() {
     --project "$PROJECT" --format='value(address)'
 }
 
-# Each variable the module in CLOUD_TF_DIR requires (a variable block with no default) that nothing
+# The fetched tag $1 is on this machine: a release's module and its demos are read from it.
+fetch_release_tag() {
+  git -C "$REPO" fetch -q origin "refs/tags/$1:refs/tags/$1" \
+    || { echo "release: cannot fetch tag $1" >&2; return 1; }
+}
+
+# The deployment's var files in CLOUD_TF_DIR, as terraform loads them by itself, linked into the
+# tag's module. Before every apply: slots_json replaces SLOTS_FILE, and a first release makes it.
+link_deployment_vars() {
+  local f
+  for f in "$CLOUD_TF_DIR"/terraform.tfvars "$CLOUD_TF_DIR"/terraform.tfvars.json \
+    "$CLOUD_TF_DIR"/*.auto.tfvars "$CLOUD_TF_DIR"/*.auto.tfvars.json; do
+    [ ! -f "$f" ] || ln -sf "$f" "$1/" || return 1
+  done
+}
+
+# TF_MODULE_DIR: tag $1's own terraform/gcp-saas, extracted in $STAGE with the files it reads
+# outside itself (sandbox.tf), on the deployment's state and var files. The state stays the one file
+# in CLOUD_TF_DIR, locked and written there (a local backend naming its path), never a copy; the
+# providers are the ones initialised there. Each failure is named and returns 1 (callers test it, so
+# set -e does not reach in here), and leaves TF_MODULE_DIR empty.
+release_module() {
+  local tag="$1" src="$STAGE/tag-module" tf="$STAGE/tag-module/terraform/gcp-saas"
+  TF_MODULE_DIR=""
+  # The backend's path and the links are read from the module's own directory.
+  [[ "$CLOUD_TF_DIR" = /* ]] || { echo "release: CLOUD_TF_DIR is not an absolute path: $CLOUD_TF_DIR" >&2; return 1; }
+  { rm -rf "$src" && mkdir -p "$src"; } || { echo "release: cannot make $src" >&2; return 1; }
+  git -C "$REPO" archive "refs/tags/$tag" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores \
+    | tar -x -C "$src" \
+    || { echo "release: cannot read terraform/gcp-saas at $tag" >&2; return 1; }
+  printf 'terraform {\n  backend "local" {\n    path = "%s/terraform.tfstate"\n  }\n}\n' "$CLOUD_TF_DIR" \
+    > "$tf/backend_override.tf" || { echo "release: cannot write $tf/backend_override.tf" >&2; return 1; }
+  link_deployment_vars "$tf" || { echo "release: cannot link the var files of $CLOUD_TF_DIR into $tf" >&2; return 1; }
+  (cd "$tf" && terraform init -input=false -no-color -reconfigure -plugin-dir="$CLOUD_TF_DIR/.terraform/providers") \
+    > "$STAGE/tf-init.log" 2>&1 \
+    || { echo "release: terraform init of $tag's module failed:" >&2; tail -n 30 "$STAGE/tf-init.log" >&2; return 1; }
+  TF_MODULE_DIR="$tf"
+}
+
+# tf_apply of the tag's module. A release arm that has not prepared it is refused: tf_apply alone
+# would apply whatever module the primary checkout has checked out.
+release_apply() {
+  [ -n "$TF_MODULE_DIR" ] || { echo "release: the released tag's terraform module is not prepared; nothing applied" >&2; exit 1; }
+  link_deployment_vars "$TF_MODULE_DIR" || { echo "release: cannot link the var files of $CLOUD_TF_DIR" >&2; exit 1; }
+  tf_apply "$@"
+}
+
+# Each variable the tag's module (TF_MODULE_DIR) requires (a variable block with no default) that nothing
 # sets, one per line: neither the var files terraform loads there by itself (terraform.tfvars,
-# terraform.tfvars.json, *.auto.tfvars, *.auto.tfvars.json) nor a TF_VAR_<name> in the environment.
-# The plan runs in CLOUD_TF_DIR with no -var-file, so these are every source it reads (the 519
+# terraform.tfvars.json, *.auto.tfvars, *.auto.tfvars.json: the deployment's, linked) nor a
+# TF_VAR_<name> in the environment.
+# The plan runs there with no -var-file, so these are every source it reads (the 519
 # release's plan stopped on tls_domain, acme_email and askamerica_api_key, 2026-12-19, after its
 # test copies were made).
 tf_unset_variables() {
-  python3 - "$CLOUD_TF_DIR" <<'PY'
+  python3 - "$TF_MODULE_DIR" <<'PY'
 import glob, json, os, re, sys
 
 tf_dir = sys.argv[1]
@@ -2291,24 +2347,48 @@ print(value)
 PY
 }
 
-# The deployment's terraform, as the release's applies run it in CLOUD_TF_DIR: its state with
-# initialised providers, its terraform.tfvars, and a value for every variable the module requires,
+# A value for every variable the tag's module requires, each missing one named. Also before a rollback
+# and a finish, which may run in another shell than the release did: TF_VAR_encryption_key unset, the
+# plan would fail only once the disks and the front door had moved, or the slot had left SLOTS_FILE.
+release_variables_set() {
+  local ok=0 name unset
+  unset="$(tf_unset_variables)" \
+    || { echo "release: cannot read the variables of the module in $TF_MODULE_DIR" >&2; return 1; }
+  for name in $unset; do
+    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
+    ok=1
+  done
+  # A tls_domain with no value is named above.
+  if ! grep -qx tls_domain <<<"$unset"; then
+    base="$(org_base_domain)" || exit 1
+    domain="$(tf_variable_value tls_domain)" \
+      || { echo "release: cannot read terraform variable tls_domain in $CLOUD_TF_DIR" >&2; return 1; }
+    [ "$domain" = "$base" ] || {
+      echo "release: terraform variable tls_domain is '$domain', not '$base', the org base domain of $SITE: the slot would carry VITE_ORG_BASE_DOMAIN=$domain and PROVISA_PUBLIC_URL=https://cloud.$domain" >&2
+      ok=1
+    }
+  fi
+  return "$ok"
+}
+
+# The deployment's terraform, as the release's applies run it: its state with initialised
+# providers and its terraform.tfvars in CLOUD_TF_DIR, the tag's own module on them (release_module),
+# complete (terraform validate, before any test copy is made), and a value for every variable it requires,
 # tls_domain the org base domain of $SITE: the new slot's startup derives VITE_ORG_BASE_DOMAIN and
 # PROVISA_PUBLIC_URL (https://cloud.<tls_domain>) from it (main.tf base_startup), and the 519 slot,
 # created with tls_domain=cloud.provisa.dev, carried cloud.provisa.dev and
 # https://cloud.cloud.provisa.dev (2026-12-19).
 release_terraform_ready() {
-  local ok=0 unset name base domain
+  local ok=0 unset base domain
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
     || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
   [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
     || { echo "release: no terraform.tfvars in $CLOUD_TF_DIR (CLOUD_TF_DIR): the deployment's variables" >&2; ok=1; }
-  unset="$(tf_unset_variables)" \
-    || { echo "release: cannot read the variables of the module in $CLOUD_TF_DIR" >&2; return 1; }
-  for name in $unset; do
-    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
-    ok=1
-  done
+  { fetch_release_tag "$RELEASE_TAG" && release_module "$RELEASE_TAG"; } || return 1
+  (cd "$TF_MODULE_DIR" && terraform validate -no-color) > "$STAGE/tf-validate.log" 2>&1 \
+    || { echo "release: $RELEASE_TAG's terraform module is not valid:" >&2; grep -A12 '^Error' "$STAGE/tf-validate.log" >&2; ok=1; }
+  release_variables_set || ok=1
+  unset="$(tf_unset_variables)" || return 1
   # A tls_domain with no value is named above.
   if ! grep -qx tls_domain <<<"$unset"; then
     base="$(org_base_domain)" || exit 1
@@ -2496,7 +2576,7 @@ release_begin() {
   old="$(slots_json active)"
   SANDBOX_NODE="$(slot_sandbox "$old")" NODE="$(slot_coordinator "$old")" sandbox_on_own_vm && has=1
   release_set TAG "$RELEASE_TAG" SLOT "$(release_slot "$RELEASE_TAG")" OLD_SLOT "$old" CTL_COPY "" OBJ_COPY "" \
-    HAS_SANDBOX "$has" PHASE "" CUTOVER_AT ""
+    HAS_SANDBOX "$has" PHASE "" CUTOVER_AT "" TIER_RESET ""
   echo "== release: $TAG, slot $SLOT, replacing slot $OLD_SLOT"
 }
 
@@ -2513,7 +2593,7 @@ release_create() {
   slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY"
   echo "== release: creating slot $SLOT"
   # shellcheck disable=SC2086  # SLOT_RESOURCES is a list of addresses, one argument each
-  tf_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
+  release_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
   release_set PHASE created
 }
 
@@ -2598,6 +2678,48 @@ release_site_env() {
   done
 }
 
+# What the demo tier wrote into the control DB from another sandbox VM, removed so that the new
+# slot's tier writes its own at its start: the regions tier's own two orgs (first-launch.sh ORG_ID),
+# whose region stores a release before 521 saved with that VM's generated password (retail, 519:
+# sandbox.failed_to_start), and every demo template, whose replacement drops it from those stores
+# and is refused by the same password (region_purge); the tier imports each again from its image.
+# People's and visitors' sandboxes are left, unlike sandbox-reset, which removes every sbx* org: a
+# rollback goes back to the same control DB.
+# $1 is the control DB the new pair is on: `copy`, the test copy, before the first walk; `live`, the
+# disk itself, once the cutover has moved it, before the second (the copy's reset went with the
+# copy). Each once a release (TIER_RESET), so a rerun keeps what the tier has built since. Every step
+# runs on $SANDBOX_NODE, the new slot's; the old pair, stopped by the second, is never reached.
+DEMO_TIER_ORGS="id LIKE 'sbxtpl%' OR id IN ('sbxrtier', 'sbxrtierwh')"
+DEMO_TIER_SCHEMAS="nspname LIKE 'org\_sbxtpl%' OR nspname ~ '^org_sbxrtier(wh)?(_|\$)'"
+release_reset_demo_tier() {
+  [ "$TIER_RESET" != "$1" ] || return 0
+  local containers failed=""
+  echo "== demo tier on $SANDBOX_NODE: its templates and the regions tier's orgs reset ($1 control DB)"
+  # The stack's start, if the VM's boot is still at it, waited for: it would start what this stops.
+  NODE="$SANDBOX_NODE" ssh_node "sudo systemctl start provisa" \
+    || { echo "demo tier: provisa.service did not start on $SANDBOX_NODE" >&2; exit 1; }
+  containers="$(NODE="$SANDBOX_NODE" sandbox_containers)" \
+    || { echo "demo tier: no sandbox tier container on $SANDBOX_NODE" >&2; exit 1; }
+  NODE="$SANDBOX_NODE" ssh_node "sudo docker stop $containers >/dev/null"
+  drop_demo_tier || failed=1
+  # Started again whatever became of the reset.
+  NODE="$SANDBOX_NODE" ssh_node "sudo docker start $containers >/dev/null"
+  [ -z "$failed" ] || { echo "demo tier: the reset on $SANDBOX_NODE failed" >&2; exit 1; }
+  release_set TIER_RESET "$1"
+}
+
+# release_reset_demo_tier's removal, the tier stopped: the schemas (one a statement, each its own
+# transaction, as reset_sandbox_state) and rows in the control DB, the schemas in the region stores,
+# and the folders. Returns 1 at the first that fails.
+drop_demo_tier() {
+  local drops="SELECT format('DROP SCHEMA IF EXISTS %I CASCADE', nspname) FROM pg_namespace WHERE $DEMO_TIER_SCHEMAS \\gexec"
+  printf '%s\n' "$drops" "DELETE FROM public.orgs WHERE $DEMO_TIER_ORGS;" > "$STAGE/reset_demo_tier.sql" || return 1
+  printf '%s\n' "$drops" > "$STAGE/reset_demo_tier_store.sql" || return 1
+  NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1 run_sql "$STAGE/reset_demo_tier.sql" reset-demo-tier || return 1
+  NODE="$SANDBOX_NODE" region_stores_sql "$STAGE/reset_demo_tier_store.sql" || return 1
+  NODE="$SANDBOX_NODE" ssh_node "sudo sh -c 'rm -rf /root/.provisa/sandbox-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxrtier /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxrtierwh'"
+}
+
 # The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
 # when every one of them passed.
 release_verify() {
@@ -2612,7 +2734,7 @@ release_verify() {
   verify_engine
   verify_org_base
   verify_commerce
-  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier copy; verify_sandbox_demos; }
   close_private_site
   release_set PHASE verified
 }
@@ -2656,7 +2778,7 @@ release_verify_live() {
   if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi
   verify
   verify_api
-  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier live; verify_sandbox_demos; }
   release_set PHASE live
 }
 
@@ -2665,7 +2787,7 @@ release_verify_live() {
 release_record() {
   phase_reached recorded && return 0
   slots_json activate "$SLOT"
-  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
   release_set PHASE recorded
 }
 
@@ -2710,10 +2832,11 @@ release_finish() {
     [ "$user" = "$keep_c" ] \
       || { echo "release-finish: $disk is not on $keep_c, the active coordinator; nothing deleted" >&2; exit 1; }
   done
+  { release_module "$TAG" && release_variables_set; } || { echo "release-finish: nothing deleted" >&2; exit 1; }
   coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
   echo "== release-finish: deleting slot $doomed ($coord${HAS_SANDBOX:+, $sandbox})"
   slots_json remove "$doomed"
-  tf_apply "$(slot_actions "$doomed" delete)" \
+  release_apply "$(slot_actions "$doomed" delete)" \
     "google_compute_address.coordinator_internal[\"$doomed\"]" "google_compute_instance.coordinator[\"$doomed\"]" \
     "google_compute_address.sandbox_internal[\"$doomed\"]" "google_compute_instance.sandbox[\"$doomed\"]" \
     "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]"
@@ -2755,6 +2878,8 @@ release_rollback() {
   esac
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
+  # Before anything moves: a rollback recorded as done is not run again for its last apply.
+  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved" >&2; exit 1; }
   echo "== release-rollback: $new_c -> $old_c"
   release_awake
   close_private_site
@@ -2773,7 +2898,7 @@ release_rollback() {
   verify
   verify_api
   slots_json activate "$OLD_SLOT"
-  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
   echo "== release-rollback: $SITE runs on $old_c again; release-finish deletes $new_c"
 }
 

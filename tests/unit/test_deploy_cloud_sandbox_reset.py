@@ -110,6 +110,7 @@ def _reset(
             "end_run() { :; }",
             _function("sandbox_containers"),
             "next_tree_mounts() { echo '-v /n/provisa:/app/provisa'; }",
+            _function("region_stores_sql"),
             _function("reset_sandbox_state"),
             "reset_sandbox_state",
         ]
