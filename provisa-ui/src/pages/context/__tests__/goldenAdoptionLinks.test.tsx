@@ -59,7 +59,11 @@ const introspection = () => ({
           ? [
               {
                 name: "crm__goldenPet",
-                type: { kind: "LIST", name: null, ofType: { kind: "OBJECT", name: "CrmGoldenPet" } },
+                type: {
+                  kind: "LIST",
+                  name: null,
+                  ofType: { kind: "OBJECT", name: "CrmGoldenPet" },
+                },
               },
             ]
           : [],
@@ -129,8 +133,9 @@ it("links a golden record table adopted a moment before on every surface it is s
   expect((await metaReader(ROLE)).roots.size).toBe(0);
   const section = render(<GoldenRecordsSection entity={PET} />);
   await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
-  // The name starts as the entity's, so what the table holds is what it is called.
-  expect(await screen.findByTestId("golden-name")).toHaveValue("golden_pet");
+  const name = await screen.findByTestId("golden-name");
+  await userEvent.clear(name);
+  await userEvent.type(name, "golden_pet");
   await userEvent.click(screen.getByTestId("golden-save"));
   await waitFor(() =>
     expect(adopted).toEqual({

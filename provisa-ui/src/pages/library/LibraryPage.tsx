@@ -37,6 +37,7 @@ import {
   type LibraryCollection,
   type LibraryDocument,
 } from "../../api/referenceLibrary";
+import { tablesChanged } from "../../apolloClient";
 import { FilterInput } from "../../components/admin/FilterInput";
 import {
   ListEmpty,
@@ -214,7 +215,12 @@ export function LibraryPage() {
         .catch((e) => setError(e instanceof Error ? e.message : String(e)));
       void readCollections();
     }, POLL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      // REQ-2252: the server read them behind the write it had answered, and their domains'
+      // tables take their rows then: the tables and their links are read again once it is done.
+      tablesChanged();
+    };
   }, [indexing, readCollections]);
 
   // The documents the count strip counts: every narrowing but its own status chip.
