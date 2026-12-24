@@ -27,6 +27,7 @@ from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
 from provisa.gql.label_map import JunctionMapping, NodeMapping, RelationshipMapping
+from provisa.gql.translator_types import AS_NODES
 
 #: A relationship variable's ends: (src_alias, src_nm, tgt_alias, tgt_nm, is_reversed).
 RelEndpoints = tuple[str, NodeMapping, str, NodeMapping, bool]
@@ -1106,6 +1107,8 @@ def _json_valued(
     if isinstance(e, exp.Anonymous) and e.name.upper() in ("MAX", "MIN") and e.expressions:
         return "value" if _json_valued(e.expressions[0], json_columns) == "value" else None
     called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    if called == AS_NODES.upper():
+        return "list"  # nodes, each its JSON object (REQ-2448)
     if isinstance(e, exp.Array):
         return (
             "list"

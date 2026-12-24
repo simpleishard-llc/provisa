@@ -62,7 +62,7 @@ Provisa 通过 `provisa/cypher/` 模块将 openCypher 的一个子集转换为 S
 | `EXISTS { MATCH … }` | ✓ | 相关的 `EXISTS (SELECT 1 FROM …)` 子查询 |
 | `COUNT { MATCH … }` | ✓ | 相关的 `(SELECT count(*) FROM …)` 子查询 |
 | `COLLECT { MATCH … RETURN x }` | ✓ | 相关的 `ARRAY(SELECT x FROM …)` 子查询 |
-| `id(n)` | ✓ | 解析为该节点配置的 ID 列 |
+| `id(n)` | ✓ | 节点的永久整数 id：与 Bolt 为该节点发送的 id 以及 GDS 过程以 `nodeId` 返回的 id 相同。无论标签如何，任何两个节点都不会共用一个 id。键是一个属性（`n._id`）。`elementId(n)` 是同一 id 的文本形式 |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | 编译期解析为 `'REL_TYPE'` 字符串字面量；无运行时列 |
@@ -220,6 +220,7 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根据指向每个节点的关系为该节点评分 |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 查找弱连通分量：彼此之间没有关系的节点组 |
 | `gds.util.asNode` | 返回 `nodeId` 所代表的节点 |
+| `gds.util.asNodes` | 按列表顺序返回一组 `nodeId` 值所代表的节点 |
 
 每个算法有三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.wcc` 也有这三种模式。不在表中的 GDS 过程会按名称被拒绝。
 

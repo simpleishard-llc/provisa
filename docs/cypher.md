@@ -62,7 +62,7 @@ Provisa translates a subset of openCypher to SQL via the `provisa/cypher/` modul
 | `EXISTS { MATCH … }` | ✓ | Correlated `EXISTS (SELECT 1 FROM …)` subquery |
 | `COUNT { MATCH … }` | ✓ | Correlated `(SELECT count(*) FROM …)` subquery |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Correlated `ARRAY(SELECT x FROM …)` subquery |
-| `id(n)` | ✓ | Resolved to the node's configured ID column |
+| `id(n)` | ✓ | The node's permanent integer id: the one Bolt sends for it and a GDS procedure answers as `nodeId`. No two nodes share one, whatever their labels. The key is a property (`n._id`). `elementId(n)` is the same id as text |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Resolved at compile time to `'REL_TYPE'` string literal; no runtime column |
@@ -221,6 +221,7 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Scores each node by the relationships that lead to it |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Finds the weakly connected components: groups of nodes with no relationship between one group and another |
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
+| `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 
 Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.wcc` has the same three. A GDS procedure that is not in the table is refused by name.
 

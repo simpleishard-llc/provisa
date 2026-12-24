@@ -30,6 +30,11 @@ _Written = tuple[_Parts, _Parts]
 #: Its facts table, its key, the reader's rule, whether the read is load-protected, the store read,
 #: and the parts of its old copy's warning.
 _Replica = tuple[Table, list[str], Rule, bool, str, list[str]]
+#: A stretch of a field's query stats as JSON has it, or the name of the value that stands there;
+#: for ``joined``, the relationships whose rows it counts.
+_StatsPiece = tuple[Literal["text", "elapsed", "elapsed whole", "rows", "joined"], str, list[str]]
+#: A field's entries of the stats' sources, and its part of their diagram.
+_FieldStats = tuple[list[_StatsPiece], list[_StatsPiece]]
 
 @final
 class Field:
@@ -39,7 +44,8 @@ class Field:
     several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
     ``replicas`` the replicas its statement reads, each with what a request of it asks the replica
     facts and the warning of its old copy, cut where that says the time (REQ-2404);
-    ``record`` the AuditRecord its own read is recorded with, None when nobody would read it."""
+    ``record`` the AuditRecord its own read is recorded with, None when nobody would read it;
+    ``stats`` its part of the query stats, None for a role that may not be shown them."""
 
     def __new__(
         cls,
@@ -56,6 +62,7 @@ class Field:
         cut_at: int | None,
         replicas: list[_Replica],
         record: object | None,
+        stats: _FieldStats | None,
     ) -> Field: ...
     @staticmethod
     def of_statement(
@@ -85,6 +92,7 @@ class Field:
         cut_at: int | None,
         replicas: list[_Replica],
         record: object | None,
+        stats: _FieldStats | None,
     ) -> Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
         taken from ``line`` by a thread of Python's, given ``reader`` (what runs the statement and
@@ -124,9 +132,11 @@ class Job:
         """More of the field's text; ``read``: the rows the source has given so far. False when
         the request no longer waits for it."""
 
-    def done(self, text: bytes, read: int, rows: int, warnings: list[str]) -> bool:
-        """The end of the field's text: the rows the source gave, those written, and the JSON of
-        each warning the answer must carry."""
+    def done(
+        self, text: bytes, read: int, rows: int, warnings: list[str], joined: dict[str, int]
+    ) -> bool:
+        """The end of the field's text: the rows the source gave, those written, the JSON of each
+        warning the answer must carry, and the rows written of each relationship."""
 
     def expired(self) -> bool:
         """The request's time ran out."""
@@ -215,6 +225,7 @@ class Org:
         names: list[bytes],
         records: list[object | None],
         *,
+        stats: bool,
         epochs: Epochs,
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
@@ -225,7 +236,8 @@ class Org:
         """Keep a read the response cache answers, for requests of this one's text and variables:
         ``answers`` holds it at ``entry`` (provisa/cache/parts.py), and Python answers while it
         does not. ``names`` and ``records``: each root field's ``"name":`` and AuditRecord, as
-        ``Field``'s. The rest, and what is returned, as ``keep``'s."""
+        ``Field``'s; ``stats``: whether the role may be shown the query stats. The rest, and what
+        is returned, as ``keep``'s."""
 
     def keep_encoded(
         self,
