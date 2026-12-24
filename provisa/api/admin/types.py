@@ -1166,6 +1166,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     # relation_kind_confirmed says a steward confirmed or changed it.
     relation_kind: str
     relation_kind_confirmed: bool
+    # REQ-1531, REQ-020: the stored edge waits for a review: it reaches a domain that has not
+    # reviewed it, or a column it joins on changed since it was last saved.
+    needs_review: bool
     alias: str | None = None
     graphql_alias: str | None = None
     computed_cypher_alias: str | None = None

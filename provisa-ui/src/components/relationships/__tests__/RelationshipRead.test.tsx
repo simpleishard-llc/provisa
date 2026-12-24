@@ -44,6 +44,7 @@ const base: Relationship = {
   sameEntity: false,
   relationKind: "identity",
   relationKindConfirmed: false,
+  needsReview: false,
   withdrawn: false,
   parameters: [],
   viaTableId: 9,

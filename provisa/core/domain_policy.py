@@ -305,6 +305,11 @@ def trusted_mark(name: str) -> str:  # REQ-039
     return f"{name}_{_MARK_SECRET}"
 
 
+#: REQ-039: on a write a surface built (a GraphQL mutation's): its columns are named as they are
+#: registered, never by the name one is published under.
+STORED_NAMES = trusted_mark("provisa_stored_names")
+
+
 def is_trusted_mark(key: str) -> bool:  # REQ-039
     """Whether ``key`` is a metadata key made by :func:`trusted_mark` in this process."""
     return key.endswith(f"_{_MARK_SECRET}")

@@ -21,6 +21,7 @@ import { useShowWithdrawn } from "../components/erd/useShowWithdrawn";
 import { ErdLayoutMenu } from "../components/erd/ErdLayoutMenu";
 import { ErdNewTray } from "../components/erd/ErdNewTray";
 import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
+import { useErdOpens } from "../components/erd/useErdOpens";
 import { useErdView } from "../components/erd/useErdView";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { resolveErdFocus } from "../components/erd/erd-focus";
@@ -94,6 +95,7 @@ export function SchemaExplorer() {
     filter: ALL_PLACED,
   });
   const { focus } = useErdView();
+  const opens = useErdOpens();
   const highlightTableIds = useMemo(
     () =>
       resolveErdFocus(
@@ -228,6 +230,7 @@ setTimeout(function() {
               )
             }
             withdrawn={withdrawn.control}
+            opens={opens}
             // The item's panel, over the target page's ERD: its list's search and filters could
             // leave the item out, and a focus carried along could hide it.
             onTableClick={(id) => navigate(erdViewHref("tables", { table: id }))}
