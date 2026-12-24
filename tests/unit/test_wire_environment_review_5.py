@@ -100,6 +100,7 @@ def _state(memberships: _Memberships) -> Any:
         roles={},
         contexts={"analyst": object()},
         meta_qualifiers={},
+        held_entitlements={},
     )
 
 

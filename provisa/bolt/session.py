@@ -82,7 +82,10 @@ _TOKEN_EXPIRED = "Neo.ClientError.Security.TokenExpired"
 #: again on a new connection, and is served what the rule serves it then.
 _AUTHORIZATION_EXPIRED = "Neo.ClientError.Security.AuthorizationExpired"
 _TERMINATED = "Neo.ClientError.Transaction.Terminated"
-_RESULT_ENDED = "the result ended when the roles or lists this session acts under changed; run the statement again"
+_RESULT_ENDED = (
+    "the result ended when the roles or lists this session acts under changed; "
+    "run the statement again"
+)
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
 
 

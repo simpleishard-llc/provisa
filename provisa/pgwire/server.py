@@ -3532,8 +3532,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         from provisa.core.request_context import serving
 
         served = session.serving()
-        if served is None or session.acting is None:
-            return  # not signed in yet: it holds nothing
+        if served is None or session.acting is None or session.identity is None:
+            return  # not signed in yet, or a minted call's: no person's lists are read for it
         _role, members, qualifiers = session.acting
         with serving(*served):
             moved = session.lists.moved(

@@ -57,6 +57,13 @@ def served(dbs, monkeypatch):
     return state, h
 
 
+def _identity(user: str) -> SimpleNamespace:
+    """``user`` as authenticated, whose identity provider sends no claim."""
+    return SimpleNamespace(
+        user_id=user, roles=["analyst"], derived_roles={}, raw_claims={}, entitlements_claim=None
+    )
+
+
 def _connection(user: str | None = "ada"):
     """A Bolt connection authenticated as ``user`` (None: an unsecured deployment's), its org
     resolved."""
@@ -66,9 +73,7 @@ def _connection(user: str | None = "ada"):
     session._sign_in.org_id, session._sign_in.org_resolved = "default", True
     session._sign_in.env = "prod"
     session._sign_in.user_id = user or "neo4j"
-    session._sign_in.identity = (
-        None if user is None else SimpleNamespace(user_id=user, roles=["analyst"], derived_roles={})
-    )
+    session._sign_in.identity = None if user is None else _identity(user)
     return session
 
 
@@ -179,9 +184,7 @@ async def test_the_connection_ending_leaves_the_graph_session_as_it_was(served, 
         session._sign_in.org_id, session._sign_in.org_resolved = "default", True
         session._sign_in.env = "prod"
         session._sign_in.roles, session._sign_in.role_id = ["analyst"], "analyst"
-        session._sign_in.identity = SimpleNamespace(
-            user_id="ada", roles=["analyst"], derived_roles={}
-        )
+        session._sign_in.identity = _identity("ada")
         await _bolt(session, h, "CREATE (:Note {text: 'kept'})")
         connections.append(session)
 
