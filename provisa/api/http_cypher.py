@@ -211,15 +211,20 @@ def _operands(
     from provisa.pgwire.governed_plan import ModelView
 
     registered = statement_shape.Registered.of(ModelView(state, role_id, translation.text))
-    bound = bound_as(statement_shape.operands(translation.semantic, registered), given)
+    # A value the text writes is in the read's key, and is held as its column's own type, which may
+    # be none JSON has (cypher_plan._ShapedTranslation): only a parameter's is bound anew.
+    operands = {
+        at: operand
+        for at, operand in statement_shape.operands(translation.semantic, registered).items()
+        if translation.ordered_params[at - 1] in params
+    }
+    bound = bound_as(operands, given)
     kinds: dict[str, set[str | None]] = {}
     for at, name in enumerate(translation.ordered_params, 1):
-        # One the text writes is in the read's key (cypher_plan._ShapedTranslation).
-        kind = bound.get(at) if name in params else None
-        kinds.setdefault(name, set()).add(kind)
+        kinds.setdefault(name, set()).add(bound.get(at))
     names = {}
     for at, name in enumerate(translation.ordered_params, 1):
-        if len(kinds[name]) == 1 and (kind := bound.get(at)) is not None and name in params:
+        if len(kinds[name]) == 1 and (kind := bound.get(at)) is not None:
             names[at] = (name, kind)
     return names
 

@@ -29,7 +29,7 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, column_drift, http_graphql, otel_setup
+from provisa.api import build_after_answer, column_drift, http_cypher, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
 from provisa.pgwire import served_plan
 
@@ -48,6 +48,20 @@ for _front in ("http_graphql", "http_sql", "http_cypher"):
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
     _why.addHandler(_Last())
+
+_begun_cypher = http_cypher.begun
+
+
+async def _begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """No Cypher read is kept, nor looked at to be kept, of a request that carries ``baggage``, nor
+    any at all where KEPT_READS_NO_CYPHER is set: those are answered as if there were no adapter, so
+    that what keeping a read does to its answer is seen beside them."""
+    if os.environ.get("KEPT_READS_NO_CYPHER") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_cypher(raw_request, path, kind)
+
+
+http_cypher.begun = _begun_where_kept  # type: ignore[assignment]
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep

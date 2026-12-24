@@ -25,6 +25,7 @@ from tests.unit import test_http_sql_cached_reads as sql_cached
 from tests.unit.test_http_cypher_adapter import (
     _MODEL,
     READS,
+    WRITTEN,
     _ask,
     _forget_session,
     _rows,
@@ -129,6 +130,16 @@ def test_each_value_is_an_answer_of_its_own(server):
     for value, ids in ((1, [1, 2]), (2, [2]), (7, [])):
         for _ in range(4):
             assert [row["id"] for row in _rows(_ask(server, query, {"id": value}))] == ids
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_texts_that_differ_in_one_value_each_have_an_answer_of_their_own(server, name):
+    query, written = WRITTEN[name]
+    texts = [(_cached(query.format(value)), ids) for value, ids in written]
+    for text, ids in texts * 3:
+        assert [row["id"] for row in _rows(_ask(server, text))] == ids, text
+    for text, ids in texts:
+        assert [row["id"] for row in _rows(_hit(server, text))] == ids, text
 
 
 def test_a_cached_answer_is_in_the_decimal_form_in_force(server):

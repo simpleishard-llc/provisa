@@ -11,8 +11,9 @@
 """REQ-2404: a ``POST /data/cypher`` read kept for the compiled HTTP adapter is answered as Python
 answers it.
 
-As tests/unit/test_http_sql_adapter.py does for SQL, each request is sent both ways: one that
-carries a ``baggage`` header is always Python's, and is answered as one without it."""
+Each answer is compared with that of a pipeline that keeps nothing (tests/kept_reads_main.py), for
+keeping a read is part of answering it: a server of its own (``plain``), or, where the test changes
+the server or its data, a request to the same one that carries a ``baggage`` header."""
 
 from __future__ import annotations
 
@@ -104,7 +105,34 @@ _MODEL: dict[str, Any] = {
 @pytest.fixture(scope="module")
 def server(postgres):  # noqa: F811
     with _launched(postgres, "provisa_kept_cypher", **_MODEL) as boot:
+        _number(boot)
         yield boot
+
+
+@pytest.fixture(scope="module")
+def plain(postgres):  # noqa: F811
+    """The same model and rows, where no Cypher read is kept."""
+    with _launched(
+        postgres, "provisa_kept_cypher_plain", **_MODEL, env={"KEPT_READS_NO_CYPHER": "1"}
+    ) as boot:
+        _number(boot)
+        yield boot
+        assert _state(boot)["served"] == 0
+
+
+def _number(boot: WorkerBoot) -> None:
+    """Have every node and relationship numbered in one order (REQ-394), whatever is asked next."""
+    for query in (
+        "MATCH (o:Orders) RETURN o ORDER BY o.id",
+        "MATCH (t:Trips) RETURN t ORDER BY t.id",
+        "MATCH (p:Parcels) RETURN p ORDER BY p.id",
+        # One by one: JSON carries not every value of theirs, and ids alone are numbered in no order.
+        *(f"MATCH (k:Kinds) WHERE k.id = {key} RETURN id(k)" for key in (1, 2, 3)),
+        "MATCH (t:Trips)-[r:OF_ORDER]->(o:Orders) RETURN r ORDER BY t.id",
+        "MATCH (t:Trips)-[r:LINKED]->(o:Orders) RETURN r ORDER BY r.id",
+    ):
+        answer = _ask(boot, query, **_PYTHONS)
+        assert answer.status == 200, answer
 
 
 @pytest.fixture(scope="module")
@@ -256,10 +284,12 @@ READS: dict[str, tuple[str, dict[str, Any] | None]] = {
 @pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
 @pytest.mark.parametrize("name", READS)
 @pytest.mark.parametrize("role", ["analyst", "masked"])
-def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, name, logged, role):
+def test_a_kept_read_is_answered_and_recorded_as_python_does(
+    server, plain, records, name, logged, role
+):
     query, params = READS[name]
     _query_log(server, logged)
-    pythons = _ask(server, query, params, role=role, **_PYTHONS)
+    pythons = _ask(plain, query, params, role=role)
     assert pythons.status == 200, pythons
     _kept(server, query, params, role=role)
     records.settled()
@@ -269,17 +299,81 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     assert _state(server)["served"] == served + 1, _ended(server)
     if logged:
         kept = records.take(1)
-        _ask(server, query, params, role=role, **_PYTHONS)
+        _ask(server, query, params, role=role, **_PYTHONS)  # a record names this server's tables
         assert kept == records.take(1)
     else:
-        _ask(server, query, params, role=role, **_PYTHONS)
         assert records.rest() == []
 
 
-def test_a_page_of_another_origin_reads_the_answer(server):
+#: Texts that differ in one value alone, which is lifted out of them (REQ-1877), each with the trips
+#: it is answered with.
+WRITTEN: dict[str, tuple[str, list[tuple[str, list[int]]]]] = {
+    "a decimal": (
+        "MATCH (t:Trips) WHERE t.fare < {} RETURN t.id AS id ORDER BY t.id",
+        [("18.5", [1, 3]), ("3.25", [3]), ("17.7", [3])],
+    ),
+    "a whole number of a decimal column": (
+        "MATCH (t:Trips) WHERE t.fare < {} RETURN t.id AS id ORDER BY t.id",
+        [("18", [1, 3]), ("3", [3]), ("17", [3])],
+    ),
+    "a decimal it equals": (
+        "MATCH (t:Trips) WHERE t.fare = {} RETURN t.id AS id",
+        [("17.7", [1]), ("17.8", []), ("17.70", [1])],
+    ),
+    "a date": (
+        "MATCH (t:Trips) WHERE t.day > '{}' RETURN t.id AS id ORDER BY t.id",
+        [("2000-01-01", [1]), ("1999-01-01", [1, 3]), ("2024-01-01", [])],
+    ),
+    "a date it equals": (
+        "MATCH (t:Trips) WHERE t.day = '{}' RETURN t.id AS id",
+        [("2024-01-01", [1]), ("1999-12-31", [3]), ("2024-01-02", [])],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", WRITTEN)
+def test_texts_that_differ_in_one_value_are_each_answered_with_their_own_rows(
+    server, plain, records, name
+):
+    query, written = WRITTEN[name]
+    texts = [(query.format(value), ids) for value, ids in written]
+    _query_log(server, True)
+    for text, ids in texts * 3:
+        answer = _ask(server, text)
+        assert [row["id"] for row in _rows(answer)] == ids, text
+        assert answer == _ask(plain, text), text
+    kept_too = "date" not in name  # the adapter binds no date: such a read stays Python's
+    for text, _ids in texts:
+        (_kept if kept_too else _never_kept)(server, text)
+    records.settled()
+    served = _state(server)["served"]
+    for text, _ids in texts:
+        assert _ask(server, text) == _ask(plain, text), text
+    assert _state(server)["served"] == served + len(texts) * kept_too, _ended(server)
+    kept = records.take(len(texts))
+    for text, _ids in texts:
+        _ask(server, text, **_PYTHONS)
+    assert kept == records.take(len(texts))
+
+
+def test_a_parameter_beside_a_value_the_text_writes_is_bound_anew(server, plain):
+    """The value the text writes is in the read's key; the client's is each request's own."""
+    query = "MATCH (t:Trips) WHERE t.fare < {} AND t.id >= $id RETURN t.id AS id ORDER BY t.id"
+    for value in ("18.5", "19.5", "20.5"):
+        text = query.format(value)
+        _kept(server, text, {"id": 1})
+        for id_, ids in ((1, [1, 3]), (2, [3]), (4, [])):
+            served = _state(server)["served"]
+            answer = _ask(server, text, {"id": id_})
+            assert _state(server)["served"] == served + 1, (text, id_)
+            assert [row["id"] for row in _rows(answer)] == ids
+            assert answer == _ask(plain, text, {"id": id_})
+
+
+def test_a_page_of_another_origin_reads_the_answer(server, plain):
     query, _ = READS["a node"]
     origin = {"Origin": "https://ui.example", "Cookie": "a=b"}
-    pythons = _ask(server, query, **origin, **_PYTHONS)
+    pythons = _ask(plain, query, **origin)
     assert ("access-control-allow-origin", "https://ui.example") in pythons.headers
     assert _kept(server, query, **origin) == pythons
 
@@ -309,10 +403,9 @@ def test_a_masked_role_and_a_ruled_one_read_their_own(server):
         ("MATCH (t:Trips {id: $v})-[r:OF_ORDER]->(o:Orders) RETURN t, r, o", [1, 2]),
     ],
 )
-def test_a_parameters_other_values_are_answered_from_the_same_read(server, query, values):
+def test_a_parameters_other_values_are_answered_from_the_same_read(server, plain, query, values):
     # Every node of it has its number: an answer that gives a node its first is Python's.
     for value in values:
-        _ask(server, query, {"v": value}, **_PYTHONS)
         _kept(server, query, {"v": value})
     kept = _state(server)["kept"]
     for value in values:
@@ -320,7 +413,7 @@ def test_a_parameters_other_values_are_answered_from_the_same_read(server, query
         answer = _ask(server, query, {"v": value})
         assert _state(server)["served"] == served + 1, value
         assert answer.status == 200
-        assert answer == _ask(server, query, {"v": value}, **_PYTHONS)
+        assert answer == _ask(plain, query, {"v": value})
     assert _state(server)["kept"] == kept
 
 
@@ -335,13 +428,15 @@ def test_a_parameters_other_values_are_answered_from_the_same_read(server, query
         ("MATCH (t:Trips) WHERE t.id IN $v RETURN t.id ORDER BY t.id", [1], [1, 2]),
     ],
 )
-def test_a_value_that_decides_or_is_of_another_type_is_another_read(server, query, first, other):
+def test_a_value_that_decides_or_is_of_another_type_is_another_read(
+    server, plain, query, first, other
+):
     _ask(server, query, {"v": first})
     _ask(server, query, {"v": first})
     served = _state(server)["served"]
     answer = _ask(server, query, {"v": other})
     assert _state(server)["served"] == served
-    assert answer == _ask(server, query, {"v": other}, **_PYTHONS)
+    assert answer == _ask(plain, query, {"v": other})
 
 
 def test_a_node_met_for_the_first_time_is_numbered_by_python(server):
@@ -427,8 +522,8 @@ _ONE = "MATCH (o:Orders) RETURN o.id ORDER BY o.id"
         ("MATCH (k:Kinds) WHERE k.id = 1 RETURN k.held", None, {}),
     ],
 )
-def test_what_only_python_answers_is_never_kept(server, query, params, how):
-    pythons = _ask(server, query, params, **how, **_PYTHONS)
+def test_what_only_python_answers_is_never_kept(server, plain, query, params, how):
+    pythons = _ask(plain, query, params, **how)
     answer = _never_kept(server, query, params, **how)
     if "X-Provisa-Stats" not in how:
         assert answer == pythons
@@ -443,13 +538,13 @@ def test_what_only_python_answers_is_never_kept(server, query, params, how):
         "MATCH (k:Kinds) WHERE k.id = $id RETURN k.seen AS seen",
     ],
 )
-def test_a_value_only_python_writes_is_python_s_whatever_was_kept(server, query):
+def test_a_value_only_python_writes_is_python_s_whatever_was_kept(server, plain, query):
     """A number JSON has none of, an infinite time and one before Christ, in a read whose other
     rows the adapter writes."""
     for id_ in (1, 2, 3):
         _ask(server, query, {"id": id_})
     for id_ in (1, 2, 3):
-        assert _ask(server, query, {"id": id_}) == _ask(server, query, {"id": id_}, **_PYTHONS)
+        assert _ask(server, query, {"id": id_}) == _ask(plain, query, {"id": id_})
 
 
 def _forget_session(boot: WorkerBoot, **headers: str) -> None:
@@ -470,7 +565,7 @@ def test_a_write_is_pythons_and_the_next_read_sees_it(server):
     before = _kept(server, query)
     _write_source(server, "UPDATE public.orders SET region = region || '!' WHERE id = 1")
     try:
-        assert _ask(server, query) != before
+        assert _rows(_ask(server, query)) != _rows(before)
         assert _ask(server, query) == _ask(server, query, **_PYTHONS)
     finally:
         _write_source(server, "UPDATE public.orders SET region = rtrim(region, '!') WHERE id = 1")
