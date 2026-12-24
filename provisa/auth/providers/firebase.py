@@ -34,6 +34,14 @@ except ImportError:
     _HAS_FIREBASE = False
 
 
+#: The claims an ID token carries of Firebase's own: those no custom claim may be named (the Admin
+#: SDK's reserved claims), and the account's profile. Every other one is a custom claim.
+_ISSUED_CLAIMS = frozenset(
+    "acr amr at_hash aud auth_time azp c_hash cnf exp firebase iat iss jti nbf nonce sub "
+    "uid user_id email email_verified name picture phone_number".split()
+)
+
+
 class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
     """Validates Firebase ID tokens via firebase-admin SDK."""
 
@@ -106,13 +114,15 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,
         # exactly as an ID token without a ``roles`` claim has none (validate_token).
         claims = record.custom_claims or {}
+        # A custom claim taken off the account since the token was issued is held no more.
+        issued = {k: v for k, v in identity.raw_claims.items() if k in _ISSUED_CLAIMS}
         return AuthIdentity(
             user_id=record.uid,
             email=record.email,
             email_verified=record.email_verified is True,
             display_name=record.display_name,
             roles=claims.get("roles", []),
-            raw_claims={**identity.raw_claims, **claims},
+            raw_claims={**issued, **claims},
             entitlements_claim=self._entitlements_claim,
         )
 

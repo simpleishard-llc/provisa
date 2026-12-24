@@ -758,6 +758,45 @@ async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_re
         await provider.reread(identity)
 
 
+async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(monkeypatch):
+    """What Firebase itself says in a token stands as it was said (REQ-2440)."""
+    from types import SimpleNamespace
+
+    from provisa.auth.providers import firebase as fb_mod
+    from provisa.auth.providers.firebase import FirebaseAuthProvider
+
+    said = {"sub": "ada", "uid": "ada", "exp": 9, "firebase": {"sign_in_provider": "password"}}
+    now = {"roles": ["analyst"]}
+    record = SimpleNamespace(
+        uid="ada",
+        email=None,
+        email_verified=False,
+        display_name=None,
+        disabled=False,
+        custom_claims=now,
+    )
+    provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
+    provider._entitlements_claim = "reach"
+    monkeypatch.setattr(fb_mod, "firebase_auth", SimpleNamespace(get_user=lambda _uid: record))
+    identity = AuthIdentity(
+        user_id="ada",
+        email=None,
+        display_name=None,
+        roles=["analyst", "steward"],
+        raw_claims={
+            **said,
+            "roles": ["analyst", "steward"],
+            "groups": ["provisa:analyst:tables:hr.pay"],
+            "reach": {"analyst": {"tables": ["hr.pay"]}},
+        },
+        entitlements_claim="reach",
+    )
+    assert (await provider.reread(identity)).raw_claims == {**said, **now}
+    record.custom_claims = None
+    again = await provider.reread(identity)
+    assert (again.raw_claims, again.roles) == (said, [])
+
+
 async def test_a_firebase_account_that_is_gone_is_still_a_refusal(monkeypatch):
     firebase_auth = pytest.importorskip("firebase_admin.auth")
 

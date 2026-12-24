@@ -220,6 +220,14 @@ def test_a_group_whose_name_cannot_be_read_refuses(directory, call, values):
 
 
 @_every_call
+def test_a_dn_that_holds_a_filters_text_is_looked_up_as_it_is(directory, call):
+    dn = f"cn={{username}},{_PEOPLE}"
+    directory.found[_PEOPLE] = [_entry(dn, "uid", "alice"), _done(0x65)]
+    assert call(directory) == ["staff"]
+    assert _text("member") + _text(dn) in directory.received
+
+
+@_every_call
 def test_every_name_of_a_group_is_read(directory, call):
     entry = "provisa:analyst:tables:sales.orders"
     directory.found[_GROUPS].insert(

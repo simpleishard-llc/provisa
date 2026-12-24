@@ -2754,12 +2754,17 @@ def governed_statement_is_current(
     governed: _Governed, state: Any, *, as_of: str | None = None
 ) -> bool:
     """Whether ``governed`` may still be routed: minted by this process's ``govern_statement``,
-    governed under the schema generation that is still live and under the time travel ``as_of``
-    the caller now reads at (REQ-2110). A caller holding a stale one governs the statement again."""
+    governed under the schema generation that is still live, under the time travel ``as_of`` the
+    caller now reads at (REQ-2110) and to the reach the person bound to the call has now
+    (REQ-2219). A caller holding a stale one governs the statement again."""
+    from provisa.entitlements.runtime import current_mask_hash
+
+    mask = governed.gov_ctx.entitlement_mask  # None: nothing narrowed the role
     return (
         stamp_is_valid(governed.stamp)
         and governed.schema_generation == (state.schema_boot_id, state.schema_version)
         and governed.as_of == as_of
+        and ("" if mask is None else mask.hash) == current_mask_hash(state, governed.role_id)
     )
 
 

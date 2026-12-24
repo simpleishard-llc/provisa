@@ -64,6 +64,11 @@ CALL_SECONDS = 10.0
 _COMPARED = re.compile(r"\(([A-Za-z0-9.;-]+)(?::[^()=]*)?=([^()*\\]*\{username\}[^()*\\]*)\)")
 
 
+# What a group filter names of the person: both are written in one pass, so a DN that holds the text
+# of one is never read as a filter.
+_NAMED = re.compile(r"\{(user_dn|username)\}")
+
+
 class LdapUnreachable(DirectoryUnreachable, RuntimeError):  # REQ-812
     """The directory could not be reached, bound, secured or searched, so it could not be asked: a
     RuntimeError, as a deployment fault is at sign-in."""
@@ -366,12 +371,11 @@ class LdapDirectory:
         if not s.group_base_dn:
             return []
         assert s.group_filter is not None and s.group_name_attribute is not None
+        named = {"user_dn": user.dn, "username": username}
         entries = self._search(
             service,
             s.group_base_dn,
-            s.group_filter.replace("{user_dn}", escape_filter_chars(user.dn)).replace(
-                "{username}", escape_filter_chars(username)
-            ),
+            _NAMED.sub(lambda name: escape_filter_chars(named[name[1]]), s.group_filter),
             [s.group_name_attribute],
         )
         names = []

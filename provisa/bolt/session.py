@@ -27,6 +27,7 @@ from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
 from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
+from provisa.auth.standing import ListsInForce
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
 from provisa.bolt.websocket import BoltWriter
@@ -81,9 +82,7 @@ _TOKEN_EXPIRED = "Neo.ClientError.Security.TokenExpired"
 #: again on a new connection, and is served what the rule serves it then.
 _AUTHORIZATION_EXPIRED = "Neo.ClientError.Security.AuthorizationExpired"
 _TERMINATED = "Neo.ClientError.Transaction.Terminated"
-_RESULT_ENDED = (
-    "the result ended when the roles this session holds changed; run the statement again"
-)
+_RESULT_ENDED = "the result ended when the roles or lists this session acts under changed; run the statement again"
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
 
 
@@ -197,8 +196,15 @@ class _SignIn:
     last_qid: int | None = None  # the transaction's last RUN's: what qid -1 names
     next_qid: int = 0
     set_aside: dict[int, _OpenResult] = field(default_factory=dict)
-    # REQ-2404: the qids of those that ended when the roles held changed: refused by name.
+    # REQ-2404: the qids of those that ended when the roles held or the lists acted under changed:
+    # refused by name. ``results_ended``: that is how what was open ended, and no RUN since has
+    # opened another.
     ended: set[int] = field(default_factory=set)
+    results_ended: bool = False
+    # REQ-2219: the lists the principal acted under when last looked at, and every role a RUN has
+    # acted as, a derived one included, whose lists those are.
+    lists: ListsInForce = field(default_factory=ListsInForce)
+    acted_as: set[str] = field(default_factory=set)
 
 
 class BoltSession:
@@ -567,10 +573,43 @@ class BoltSession:
             return None
         return _selectable(app_state, holds)
 
-    async def _admitted(self) -> bool:
+    async def may_pull(self) -> bool:
+        """Hold the sign-in, and the lists it acts under, before a PULL of an open result, whose
+        rows were read as they were when it was run (REQ-2404, REQ-2219). False when the client has
+        its answer: the result ended, or the session did."""
+        if self.state not in (State.STREAMING, State.TX_STREAMING):
+            return True  # there is no result to read: handle_pull says so
+        if not await self._admitted(statement=False):
+            return False
+        self._hold_to_lists()
+        if self._sign_in.results_ended:
+            self.send_failure(_TERMINATED, _RESULT_ENDED)
+            return False
+        return True
+
+    def _hold_to_lists(self, *acting: str) -> None:
+        """End the open results once a list the principal acts under is another (REQ-2219);
+        ``acting``: the role about to be acted as. The session's org is resolved."""
+        from provisa.api.app import state as app_state
+        from provisa.core.request_context import serving
+        from provisa.security.meta_role import members_of
+
+        signed_in = self._sign_in
+        if signed_in.identity is None:
+            return  # unsecured: there is no person to hold a list
+        for role_id in acting:
+            signed_in.acted_as.update(members_of(role_id))
+        with serving(*self._serving()):
+            if signed_in.lists.moved(
+                app_state, signed_in.identity, sorted({*signed_in.roles, *signed_in.acted_as})
+            ):
+                self._end_open_results()
+
+    async def _admitted(self, *, statement: bool = True) -> bool:
         """Hold what the session signed in under against the control plane's access stamps, in
-        memory, before a RUN (REQ-2404). One that moved resolves the sign-in again: the session
-        goes on with the roles it holds now, or ends. False when the client has its answer."""
+        memory, before a RUN or a PULL (REQ-2404). One that moved resolves the sign-in again: the
+        session goes on with the roles it holds now, or ends. False when the client has its answer.
+        ``statement``: it is a RUN, which its environment admits too (REQ-1523)."""
         standing = self._sign_in.standing
         if standing is None:
             return True
@@ -581,7 +620,8 @@ class BoltSession:
             with request_deadline.request("bolt"):
                 if not standing.holds():
                     await self._sign_in_again()
-                await self._admit_in_env()
+                if statement:
+                    await self._admit_in_env()
         except (Unconfirmed, TimeoutError):
             self.send_failure(_UNAVAILABLE, str(Unconfirmed()))
             return False
@@ -674,9 +714,10 @@ class BoltSession:
         signed_in.standing = now.standing
 
     def _end_open_results(self) -> None:
-        """The results the transaction still has open were read as roles the session no longer acts
-        as: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
+        """The results still open were read as roles the session no longer acts as, or under lists
+        that are others now: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
         signed_in = self._sign_in
+        signed_in.results_ended = True
         signed_in.ended.update(signed_in.set_aside)
         if signed_in.qid is not None:
             signed_in.ended.add(signed_in.qid)
@@ -1250,6 +1291,8 @@ class BoltSession:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
 
+        self._hold_to_lists(role_id)
+
         # REQ-1194/REQ-1195: a caller requests materialization via Bolt transaction metadata — the
         # side-channel that rides RUN's `extra` map without touching the record stream. The handle is
         # surfaced in the trailing PULL SUCCESS metadata.
@@ -1378,6 +1421,7 @@ class BoltSession:
             # REQ-1266, REQ-1503: always reset, whatever the RUN raised and wherever.
             reset_serving(_org_token)
 
+        self._sign_in.results_ended = False
         self._sign_in.columns = columns
         self._sign_in.rows = rows
         self._sign_in.redirect = redirect
