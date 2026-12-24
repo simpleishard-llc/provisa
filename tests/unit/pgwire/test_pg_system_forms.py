@@ -84,20 +84,22 @@ def test_duckdb_answers_as_postgresql_17_answered(connection: Any, sql: str):
     assert [row[0] for row in rows] == want[2]
 
 
-#: Those an engine raises: a publication that is not there is refused before one is asked.
+#: Those an engine raises whatever the call holds: a publication that is not there is refused before
+#: one is asked, and regexp_replace's refusals are written from its arguments.
 _RAISED = [
     sql
     for sql, want in RECORDED.items()
     if want[0] == "err"
     and not any(f"{name}(" in sql.replace('"', "") for name in _REFUSED_BY_DECISION)
     and "pg_get_publication_tables" not in sql
+    and "regexp_replace" not in sql
 ]
 
 
 @pytest.mark.parametrize("sql", _RAISED)
 def test_an_engines_refusal_leaves_it_in_postgresqls_words(connection: Any, sql: str):
-    """REQ-2167, REQ-2171: the refusal is the server's state, or of the statement's own values,
-    and holds no value of a row, so it is told whole (REQ-2087)."""
+    """REQ-2167, REQ-2171: the refusal is of the server's state or of the argument's type, and
+    holds no value of a row, so it is told whole (REQ-2087)."""
     statement = lowered_statement(_on_the_engine(sql), "duckdb", generated=False).bound(DOLLAR, [])
     with pytest.raises(duckdb.Error) as raised:
         with source_errors(statement):

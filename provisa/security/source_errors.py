@@ -26,7 +26,8 @@ catalog raise it, Trino's analyser places it, Spark's names its class. A SQLSTAT
 statement names and is a ``::regclass`` of what a row holds. Every other error is told as its
 condition's name, with what is known to be safe beside it (a type, a constraint, a table, a column).
 So is the operator's log. An error of a statement that reads no row is the database's as it said it:
-the value is the statement's own.
+the value is the statement's own. So is PostgreSQL's refusal of its server's state, which a catalog
+function's form raises (REQ-2167, REQ-2171).
 """
 
 # Requirements: REQ-2087, REQ-2152
@@ -353,6 +354,11 @@ _OF_A_VALUE = re.compile(
     r"|new row violates check option for view"
     r"|cannot take (?:logarithm of (?:zero|a negative number)|square root of a negative number)"
 )
+#: Provisa's refusal of a call by name (REQ-2236), which its forms and functions raise with 0A000: it
+#: names the function and the engine, and no value.
+_REFUSED_BY_NAME = re.compile(
+    r"\w+(?:\(\)(?: of [\w ]+)? has no form on [\w ()]+| does not read this value)"
+)
 #: Words, and a type's size: what a message Provisa's own macros raise holds beside its quoted value.
 _WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\(\d+(?:, ?\d+)?\)|\[\]|\(\))?(?:, | |/|\.|; |$))+")
 
@@ -521,10 +527,9 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     if marked is not None:
         # An error a catalog macro raised (pg_error.raising): its mark stays, which is what tells
         # PostgreSQL's code to the client.
-        said = _postgres_words(marked.sqlstate, str(marked), (_WORDS,))
-        return _made(exc, f"{MARK} {marked.sqlstate}: {said}{END}", None)
+        return _made(exc, f"{MARK} {marked.sqlstate}: {_macro_said(marked)}{END}", None)
     if isinstance(exc, DatabasePostgresError):  # the same, its mark read already
-        return _made(exc, _postgres_words(exc.sqlstate, str(exc), (_WORDS,)), exc.sqlstate)
+        return _made(exc, _macro_said(exc), exc.sqlstate)
     diag = getattr(exc, "diag", None)
     if diag is not None and getattr(diag, "sqlstate", None):
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
@@ -537,6 +542,14 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     opening = _NUMBER_OF_ORACLE.match(text)
     said = _what_failed(exc, text, names)
     return _made(exc, (opening.group(0) if opening else "") + said, driver_sqlstate(exc))
+
+
+def _macro_said(raised: PostgresError) -> str:
+    """What is said of the error a macro or a function of Provisa's ``raised`` over a row."""
+    message = str(raised)
+    if raised.sqlstate == "0A000" and _REFUSED_BY_NAME.fullmatch(message):
+        return message
+    return _postgres_words(raised.sqlstate, message, (_WORDS,))
 
 
 def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
@@ -919,7 +932,31 @@ def _own_values(statement: BoundStatement | None) -> bool:
     """Whether every value ``statement`` can meet is its own: it reads no relation, and calls no
     function that could read one."""
     tree = None if statement is None else statement.lowered
-    return tree is not None and tree.find(exp.Table, exp.Command, exp.Anonymous) is None
+    if tree is None or tree.find(exp.Table, exp.Command) is not None:
+        return False
+    return all(_raises(call) for call in tree.find_all(exp.Anonymous))
+
+
+#: The engines' own functions a macro raises PostgreSQL's error with (``pg_error.raising``).
+_RAISERS = frozenset({"error", "fail", "throwif"})
+
+
+def _raises(call: exp.Anonymous) -> bool:
+    """Whether ``call`` is how a form raises PostgreSQL's error, which reads nothing but its
+    arguments: known by the mark its message starts with, since a source can have a function of
+    the engine's name for it."""
+    from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+
+    name = call.name.lower()
+    if name == SERVER_FORM_RAISE:
+        return True
+    if name not in _RAISERS or not call.expressions:
+        return False
+    # The leftmost piece of the message, the last argument (throwIf's first is its condition).
+    message = call.expressions[-1]
+    while isinstance(message, (exp.DPipe, exp.Concat, exp.Paren)):
+        message = message.expressions[0] if isinstance(message, exp.Concat) else message.this
+    return isinstance(message, exp.Literal) and message.name.startswith(MARK)
 
 
 def _failed(text: str, sqlstate: str | None) -> _Failed | None:
