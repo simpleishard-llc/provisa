@@ -195,7 +195,9 @@ class _Statement:
         relations: dict[str, _Relation] = {}
         source = query.args.get("from_")
         if source is not None:
-            self._relation(source.this, relations, ctes, outer)
+            # The rows of a statement as they are (a row limit around it): it is what answers.
+            passed_on = root and _passed_on(query)
+            self._relation(source.this, relations, ctes, outer, root=passed_on)
         joins = query.args.get("joins") or []
         for join in joins:
             if join.side.upper() not in ("", "LEFT") or join.kind.upper() not in (
@@ -221,19 +223,23 @@ class _Statement:
         grouped = bool(distinct) or group is not None
         answered: dict[str, str] = {}
         types: list[str] = []
+        within = self.types
         for output in query.expressions:
             if output.is_star:
-                if root:
+                if root and not _passed_on(query):
                     raise _Engines("a star")
+                types += within
                 answered |= _starred(output, relations)
                 continue
             value = output.unalias()
-            bare = root and not grouped and isinstance(value, exp.Column)
+            bare = not grouped and isinstance(value, exp.Column)
             kind = self._value(value, scopes, ctes, answers=root)
             if kind == UNTYPED and not bare:
                 raise _Engines("an untyped column that is not answered as it is")
             if kind == _TRUTH:
                 raise _Engines("a condition read as a value")
+            if isinstance(value, exp.Literal) and value.is_string:
+                kind = TEXT
             if root and kind == _ANY:
                 raise _Engines("a value of no type of its own")
             types.append(_TYPES.get(kind.removesuffix(_OTHERWISE), kind))
@@ -261,6 +267,8 @@ class _Statement:
         relations: dict[str, _Relation],
         ctes: Mapping[str, _Relation],
         outer: tuple[dict[str, _Relation], ...],
+        *,
+        root: bool = False,
     ) -> None:
         alias = relation.args.get("alias")
         if isinstance(alias, exp.TableAlias) and alias.columns:
@@ -268,7 +276,7 @@ class _Statement:
         if any(relation.args.get(part) for part in ("joins", "pivots", "sample", "laterals")):
             raise _Engines("a sample, a pivot or a nested join")
         if isinstance(relation, exp.Subquery):
-            held: _Relation = self.query(relation.this, ctes, outer)
+            held: _Relation = self.query(relation.this, ctes, outer, root=root)
         elif isinstance(relation, exp.Table) and isinstance(relation.this, exp.Identifier):
             held = self._table(relation, ctes)
         else:
@@ -343,6 +351,10 @@ class _Statement:
                 return _JSON
             if isinstance(value.this, (exp.Literal, exp.Null)) and _is_text(value.to):
                 return TEXT
+            if isinstance(value.this, exp.Null) and value.to.is_type(*exp.DataType.FLOAT_TYPES):
+                return REAL
+            if isinstance(value.this, exp.Null) and value.to.is_type(*exp.DataType.INTEGER_TYPES):
+                return INTEGER
             raise _Engines(f"a cast to {value.to.sql('postgres')}")
         if isinstance(value, exp.Count):
             counted = value.this
@@ -490,10 +502,15 @@ class _Statement:
             within = query.this if isinstance(query, exp.Subquery) else query
             answered = list(self.query(within, ctes, scopes).values())
             kind = self._compared(said.this, scopes, ctes)
-            if len(answered) != 1 or _CLASS.get(answered[0]) not in (kind, None):
+            if len(answered) != 1 or (
+                answered[0] != _ANY and _CLASS.get(answered[0]) not in (kind, _ANY)
+            ):
                 raise _Engines("an IN of values of another kind")
         elif isinstance(said, exp.Exists):
             self.query(said.this, ctes, scopes)
+        elif isinstance(said, exp.Coalesce):
+            for either in (said.this, *said.expressions):
+                self._truth(either, scopes, ctes)
         else:
             raise _Engines(f"{_named(said)}, which SQLite may decide otherwise")
 
@@ -522,6 +539,19 @@ class _Statement:
     ) -> None:
         for ordered in order.expressions if order is not None else ():
             self._key(ordered.this, scopes, ctes, answered)
+
+
+def _passed_on(query: exp.Select) -> bool:
+    """Whether ``query`` answers the rows of the one statement it reads as they are."""
+    source = query.args.get("from_")
+    return (
+        [type(output) for output in query.expressions] == [exp.Star]
+        and not query.args.get("joins")
+        and not query.args.get("distinct")
+        and not query.args.get("group")
+        and source is not None
+        and isinstance(source.this, exp.Subquery)
+    )
 
 
 def _starred(star: exp.Expr, relations: Mapping[str, _Relation]) -> dict[str, str]:
@@ -580,7 +610,7 @@ def _is_text(to: exp.DataType) -> bool:
 def engine_keeps(tree: exp.Expr, declared: Declared) -> str | None:
     """Why the read ``tree`` (PostgreSQL's dialect, in the file's own names) is the engine's; None
     where the file answers it as the engine does. The tree is read, never changed. The reason
-    turns on no literal's value or type: a route is kept for every statement of one shape."""
+    turns on no literal's value: a route is kept for every statement of one shape."""
     try:
         _Statement(declared).query(tree, {}, root=True)
     except _Engines as why:
@@ -623,10 +653,30 @@ def values_written(tree: exp.Expr) -> exp.Expr:
         kind = column.meta.pop(_KIND)
         written = _as_declared(column.copy(), kind)
         parent = column.parent
+        output = parent if isinstance(parent, exp.Alias) else column
+        if isinstance(output.parent, exp.Select) and output.arg_key == "expressions":
+            _ordered_by_column(output.parent, output.alias_or_name, column)
         if isinstance(parent, exp.Select) and column.arg_key == "expressions":
             written = exp.alias_(written, column.name, quoted=True)
         column.replace(written)
     return tree
+
+
+def _ordered_by_column(select: exp.Select, name: str, column: exp.Column) -> None:
+    """``select``'s order by the output ``name`` made one by the ``column`` it answers: SQLite
+    walks an index in the order of a column, and sorts by what the output is written as."""
+    order = select.args.get("order")
+    if order is None:
+        return
+    by = column.copy()
+    by.meta.pop(_KIND, None)
+    if not by.table:
+        read = _read_by(select)
+        if len(read) != 1:
+            return
+        by.set("table", exp.to_identifier(read[0].alias_or_name, quoted=True))
+    for key in [k for k in order.find_all(exp.Column) if not k.table and k.name == name]:
+        key.replace(by.copy())
 
 
 def _as_declared(column: exp.Column, kind: str) -> exp.Expr:

@@ -22,10 +22,12 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import statistics
 import threading
 import time
 import urllib.parse
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -317,6 +319,7 @@ _OF_THE_FILE = {
     "a list limited",
     "a list filtered",
     "a filter on a list",
+    "a list of values",
     "a missing value",
     "a page",
     "an alias",
@@ -514,13 +517,26 @@ def _locked(file: Path) -> Iterator[None]:
         holder.communicate("")
 
 
-def test_a_locked_file_is_answered_as_python_answers_it(server, files):
+def test_a_read_of_a_locked_file_waits_for_it_as_long_as_the_request_has(server, files):
+    """REQ-1660: a read is not failed because the file is being written. It waits for the lock, and
+    ends as any read does whose time is over."""
     query = READS["limited"][0]
     whole = _kept(server, query)
-    with _locked(files / "pet_store.sqlite"):
-        locked = _ask(server, query)
-        assert locked == _ask(server, query, **_PYTHONS)
-    assert locked.status == 500
+    for how in ({}, _PYTHONS):
+        with ThreadPoolExecutor(1) as asking:
+            with _locked(files / "pet_store.sqlite"):
+                waiting = asking.submit(_ask, server, query, **how)
+                time.sleep(1)
+                assert not waiting.done()
+            assert waiting.result() == whole
+    _set(server, limits__request_timeout=2)
+    try:
+        with _locked(files / "pet_store.sqlite"):
+            late = _ask(server, query)
+            assert late == _ask(server, query, **_PYTHONS)
+        assert late.status == 504
+    finally:
+        _set(server, limits__request_timeout=None)
     assert _ask(server, query) == whole
 
 
@@ -598,11 +614,17 @@ def test_the_files_failure_is_answered_as_python_answers_it(server, files):
     assert _ask(server, query).status == 200
 
 
-def test_a_write_and_the_kept_reads_of_its_file_hold_each_other_off(server, files):
-    """The file is written through Provisa while it is read by the adapter: every answer is a
-    whole state of the table, and the file is sound after."""
+@pytest.mark.parametrize("route", ["the file", "the engine"])
+def test_neither_a_write_nor_a_read_fails_for_the_other(server, files, route):
+    """REQ-1660: the file is written through Provisa while four clients read it without a pause.
+    No write is refused, no read fails, every answer is a whole state of the table, and the file is
+    sound after."""
     query = "{ odd_many(order_by: {id: asc}, limit: 3000) { id label } }"
-    _kept(server, query, role="org_admin")
+    if route == "the file":
+        _kept(server, query, role="org_admin")
+    else:
+        query = _ENGINES + query
+        assert _ask(server, query, role="org_admin").status == 200
     ended = threading.Event()
     seen: list[set[str]] = []
     failed: list[Any] = []
@@ -611,10 +633,7 @@ def test_a_write_and_the_kept_reads_of_its_file_hold_each_other_off(server, file
         while not ended.is_set():
             answer = _ask(server, query, role="org_admin")
             if answer.status != 200:
-                # What Python's own read of a file under a write says when its wait is over.
-                if b"database is locked" not in answer.body:
-                    failed.append(answer)
-                    return
+                failed.append(answer)
                 continue
             rows = json.loads(answer.body)["data"]["odd_many"]
             seen.append({row["label"].split()[0] for row in rows})
@@ -622,31 +641,34 @@ def test_a_write_and_the_kept_reads_of_its_file_hold_each_other_off(server, file
     readers = [threading.Thread(target=read) for _ in range(4)]
     for reader in readers:
         reader.start()
-    written, until = 0, time.monotonic() + 90
-    served = _state(server)["served"]
+    refused: list[Any] = []
+    took: list[float] = []
     try:
-        while written < 3:
-            assert time.monotonic() < until, f"{written} writes were made"
+        for n in range(25):
+            since = time.monotonic()
             answer = _ask(
                 server,
                 "mutation($set: odd_many_set_input!) "
                 "{ update_odd_many(where: {id: {_lte: 90000}}, _set: $set) { affected_rows } }",
-                {"set": {"label": f"w{written} x"}},
+                {"set": {"label": f"w{n} x"}},
                 role="org_admin",
             )
-            if answer.status == 200:
-                assert "errors" not in json.loads(answer.body), answer
-                written += 1
-            else:
-                assert b"locked" in answer.body, answer
+            took.append(time.monotonic() - since)
+            if answer.status != 200 or "errors" in json.loads(answer.body):
+                refused.append(answer)
     finally:
         ended.set()
         for reader in readers:
             reader.join()
-        served = _state(server)["served"] - served
-    assert not failed, failed
-    assert served > 0
-    assert all(len(labels) == 1 for labels in seen), [s for s in seen if len(s) > 1][:3]
+    torn = [labels for labels in seen if len(labels) > 1]
+    print(
+        f"{route}: {len(refused)} of 25 writes refused, {len(failed)} of "
+        f"{len(failed) + len(seen)} reads failed, {len(torn)} torn; a write took "
+        f"{statistics.median(took):.2f} s, at most {max(took):.2f} s"
+    )
+    assert not refused, refused[:2]
+    assert not failed, failed[:2]
+    assert not torn, torn[:3]
     with sqlite3.connect(files / "odd.sqlite") as conn:
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
     conn.close()
@@ -691,9 +713,9 @@ def test_the_sql_route_still_reads_the_file_through_python(server):
     assert _state(server)["served"] == served
 
 
-def _measured(boot: WorkerBoot, count: int, **headers: str) -> tuple[float, float]:
+def _measured(boot: WorkerBoot, count: int, query: str, **headers: str) -> tuple[float, float]:
     """The worker's CPU and the time a request of the demo's list takes, in milliseconds."""
-    body = json.dumps({"query": _PETS_LIST}).encode()
+    body = json.dumps({"query": query}).encode()
     worker = psutil.Process(boot.worker_pids()[0])
 
     def spent() -> float:
@@ -714,15 +736,21 @@ def _measured(boot: WorkerBoot, count: int, **headers: str) -> tuple[float, floa
 
 
 def test_the_time_the_demos_pets_list_takes(server, capsys):
-    """Python's path is what every read of the file took before the adapter read it."""
+    """The engine's route is what every read of the file took before REQ-1660 was amended."""
     _query_log(server, True)
+    engines = _measured(server, 300, _ENGINES + _PETS_LIST)
     _stays_kept(server, _PETS_LIST)
-    before = _measured(server, 300, **_PYTHONS)
+    before = _measured(server, 300, _PETS_LIST, **_PYTHONS)
     _stays_kept(server, _PETS_LIST)
     served = _state(server)["served"]
-    after = _measured(server, 4000)
+    after = _measured(server, 4000, _PETS_LIST)
     assert _state(server)["served"] == served + 4020
     with capsys.disabled():
-        for name, (cpu, took) in (("Python's path", before), ("the adapter", after)):
+        for name, (cpu, took) in (
+            ("the engine", engines),
+            ("the file through Python", before),
+            ("the file through the adapter", after),
+        ):
             print(f"\ndemo pets list, {name}: {cpu:.3f} ms of CPU and {took:.3f} ms a request")
     assert after[0] < before[0] / 2
+    assert before[0] < engines[0]

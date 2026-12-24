@@ -623,16 +623,8 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
     import sqlglot
 
     from provisa.compiler import compiled_query_cache as cqc
-    from provisa.observability import stage_trace
 
     cqc.digest_held.cache_clear()
-    real = stage_trace.redact_sql
-    parses = {"n": 0}
-
-    def _counting(sql):
-        parses["n"] += 1
-        return real(sql)
-
     sql = "SELECT o.id FROM sales.orders o WHERE o.id = 7"
     judged = sqlglot.parse_one(sql, read="postgres")
     read = sqlglot.Dialect.parse
@@ -642,7 +634,6 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
         texts.append(text)
         return read(self, text, **options)
 
-    monkeypatch.setattr(stage_trace, "redact_sql", _counting)
     monkeypatch.setattr(sqlglot.Dialect, "parse", _reading)
     validated = cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
     assert texts == []
@@ -653,7 +644,6 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
             cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
             == validated
         )
-    assert parses["n"] == 1
     assert texts == [sql]
     # The shape still collapses literal-only differences onto one entry.
     assert cqc.routing_cache_key(sql.replace("7", "8"), "analyst", "boot", 1, 0) == first

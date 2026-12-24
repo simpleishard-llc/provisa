@@ -110,8 +110,10 @@ DIRECT = {
     "a join": "SELECT p.id, v.note FROM pets p LEFT JOIN visits v ON v.pet_id = p.id ORDER BY p.id, v.id",
     "an EXISTS": "SELECT id FROM pets p WHERE EXISTS (SELECT 1 AS one FROM visits v WHERE v.pet_id = p.id) ORDER BY id",
     "a common table expression": "WITH c AS (SELECT id, fee FROM pets) SELECT id, fee FROM c ORDER BY id",
-    "a mask": "SELECT id, '***' AS name FROM pets ORDER BY id",
+    "a mask": "SELECT id, '***' AS name, CAST('x' AS TEXT) AS kind, CAST(NULL AS DOUBLE PRECISION) AS price, CAST(NULL AS INT) AS fee FROM pets ORDER BY id",
     "a mask of some rows": "SELECT id, CASE WHEN id = 1 THEN name ELSE 'x' END AS name FROM pets ORDER BY id",
+    "a row limit around it": 'SELECT * FROM (SELECT p.id AS id, "p"."loose" FROM (SELECT q.id AS id, q.loose AS loose FROM pets AS q) AS p ORDER BY "id" DESC LIMIT 3) AS c LIMIT 2',
+    "a filter that may be unknown": "SELECT id FROM pets AS p WHERE COALESCE(EXISTS(SELECT 1 AS one FROM visits AS v WHERE v.pet_id = p.id), FALSE) ORDER BY id",
     "a view": "SELECT id FROM cats ORDER BY id",
 }
 
@@ -125,6 +127,14 @@ def test_the_file_answers_as_the_engine_does(file, declared, engine, name):
     assert [[type(v) for v in row] for row in got[1]] == [
         [type(v) for v in row] for row in _on_engine(engine, sql)[1]
     ]
+
+
+def test_a_limited_read_walks_the_index_it_is_ordered_by(file, declared):
+    sql = 'SELECT "id" FROM (SELECT "s"."id" AS "id" FROM pets AS "s") AS "p" ORDER BY "id" LIMIT 2'
+    tree = sqlite_direct.mark_declared(sqlglot.parse_one(sql, read="postgres"), declared)
+    with sqlite3.connect(file) as con:
+        plan = con.execute("EXPLAIN QUERY PLAN " + transpile(tree, "sqlite", generated=True))
+        assert "TEMP B-TREE" not in str(plan.fetchall())
 
 
 #: Statements the engine keeps, each with a part of the reason.
@@ -146,6 +156,8 @@ KEPT = {
     "SELECT id FROM nowhere": "what its file declares of nowhere",
     "SELECT rowid FROM pets": "column rowid",
     "SELECT * FROM pets": "a star",
+    "SELECT id, 1.5 AS half FROM pets": "no type of its own",
+    "SELECT id FROM pets WHERE id IN (SELECT loose FROM pets)": "an IN of values",
     "SELECT q.id FROM (SELECT * FROM pets) q WHERE q.loose = 1": "untyped",
     "SELECT id FROM pets UNION ALL SELECT id FROM visits": "a UNION",
     "SELECT id FROM pets FULL JOIN visits USING (id)": "JOIN",

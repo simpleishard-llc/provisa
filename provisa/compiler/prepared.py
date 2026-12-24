@@ -175,12 +175,6 @@ class PreparedFrontEnd:
     localized: bool = False
 
 
-def _blank_literal(node: Any) -> Any:
-    if isinstance(node, exp.Literal):
-        return exp.Placeholder()
-    return node
-
-
 def _shape_digest_from_tree(tree: Any) -> str:
     """SHA-256 of `tree` with every literal blanked, computed straight from an already-parsed
     tree. Same algorithm as `compiled_query_cache.sql_shape_digest` (parse, blank every
@@ -188,10 +182,20 @@ def _shape_digest_from_tree(tree: Any) -> str:
     has a tree in hand already (it must parse `raw_sql` regardless, to learn this call's own
     literal values — see module docstring), so hashing from it avoids a second, redundant parse of
     the same caller-authored SQL purely to compute a shape key."""
+    kinds: list[str] = []
+
+    def blank(node: Any) -> Any:
+        if isinstance(node, exp.Literal):
+            kinds.append("text" if node.is_string else "number")
+            return exp.Placeholder()
+        return node
+
     # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
     # place and written without the generator's copy, then dropped.
-    blanked = tree.copy().transform(_blank_literal, copy=False)
-    return hashlib.sha256(blanked.sql(dialect="postgres", copy=False).encode()).hexdigest()
+    blanked = tree.copy().transform(blank, copy=False).sql(dialect="postgres", copy=False)
+    # REQ-1660: a number answered as a value is routed otherwise than text, so each literal's kind
+    # is part of the shape; its value is not.
+    return hashlib.sha256("\x00".join([blanked, *kinds]).encode()).hexdigest()
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:

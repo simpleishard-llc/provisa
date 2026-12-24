@@ -134,22 +134,20 @@ def sql_shape_digest(sql_text: str, tree: Any | None = None) -> str:
     `tree` is the statement `sql_text` was written from, where the caller has it: the digest is
     then derived from it, and the text is not parsed back (REQ-913). It is not changed.
 
-    Delegates to `provisa.observability.stage_trace.redact_sql` (same `exp.Literal`-blanking
-    transform already used for trace redaction) so two calls differing only in a bind-parameter
-    or literal-embedded value hash identically. Raises `sqlglot.errors.SqlglotError` on unparseable
+    Two calls differing only in a bind-parameter or literal-embedded value hash identically; a
+    literal's kind, text or a number, is part of the shape (REQ-1660). Raises `sqlglot.errors.SqlglotError` on unparseable
     input — the same statement is about to fail to parse a few lines later in the ordinary
     (uncached) path regardless, so this is not a new failure mode, just an earlier one.
     """
     held = digest_held(sql_text)
     if not held:
-        if tree is not None:
-            from provisa.compiler.prepared import _shape_digest_from_tree
+        import sqlglot
 
-            held.append(_shape_digest_from_tree(tree))
-        else:
-            from provisa.observability.stage_trace import redact_sql
+        from provisa.compiler.prepared import _shape_digest_from_tree
 
-            held.append(hashlib.sha256(redact_sql(sql_text).encode()).hexdigest())
+        if tree is None:
+            tree = sqlglot.parse_one(sql_text, read="postgres")
+        held.append(_shape_digest_from_tree(tree))
     return held[0]
 
 

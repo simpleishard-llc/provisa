@@ -135,6 +135,14 @@ def test_shape_digest_is_literal_independent():
     assert a == b
 
 
+def test_shape_digest_keeps_whether_a_literal_is_text_or_a_number():
+    """REQ-1660: a SQLite file answers text as the engine does, and leaves it a number."""
+    text, other, number = (
+        sql_shape_digest(f"SELECT id, {v} AS v FROM sales.orders") for v in ("'a'", "'b'", "1.5")
+    )
+    assert text == other != number
+
+
 def test_shape_digest_differs_by_structure():
     a = sql_shape_digest("SELECT * FROM sales.orders WHERE id = 1")
     b = sql_shape_digest("SELECT * FROM sales.customers WHERE id = 1")

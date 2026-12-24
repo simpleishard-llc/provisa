@@ -18,9 +18,10 @@ lets go of the file; left, it opens it again (the engine detaches and re-attache
 catalogue gate, so a query in flight finishes first and none runs while the file is away).
 
 A SQLite write takes its own lock on the file, so it only pauses the holders (:func:`paused`): the
-compiled adapter's connections, whose SQLite does not see Python's locks (REQ-2444)."""
+compiled adapter's connections and the engine's attach, whose SQLites do not see Python's locks
+(REQ-2444, REQ-1660)."""
 
-# Requirements: REQ-1997, REQ-2444
+# Requirements: REQ-1997, REQ-2444, REQ-1660
 from __future__ import annotations
 
 import os
