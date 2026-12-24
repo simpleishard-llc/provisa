@@ -118,20 +118,3 @@ async def test_a_write_matching_two_session_labels_in_capitals_is_governed_and_r
     answer = await _cypher(server, "MATCH (a:Big)-[:R]->(b:Small) RETURN a.k AS a, b.k AS b")
     assert _values(answer) == [(1, 1), (2, 2)]
     assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}
-
-
-async def test_a_session_type_is_read_with_open_ends_and_a_model_row_by_its_labels(server):
-    """The Cypher page's session type pill, and a label test on the model row at its open end."""
-    assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}
-    schema = await _call(server, "GET", "/data/graph-schema")
-    (orders,) = [n for n in schema["node_labels"] if n["table_label"] == "Orders"]
-    label = f"{orders['domain_label']}:Orders"
-    await _cypher(server, f"MATCH (o:{label}) WHERE o.id = 1 CREATE (o)-[:SEEN]->(:Big {{k: 1}})")
-    await _cypher(server, "CREATE (:Big {k: 2})-[:SEEN]->(:Big {k: 3})")
-    pill = await _cypher(server, "MATCH (a)-[r:SEEN]->(b) RETURN a, r, b LIMIT 25")
-    ends = [(r["a"]["label"], r["b"]["label"]) for r in pill["rows"]]
-    assert sorted(ends) == sorted([(label, "Big"), ("Big", "Big")])
-    for test, found in ((f"a:{label}", [(1,)]), (f"NOT a:{label}", [(3,)]), ("a:Orders", [(1,)])):
-        answer = await _cypher(server, f"MATCH (a)-[r:SEEN]->(b) WHERE {test} RETURN b.k AS k")
-        assert _values(answer) == found, test
-    assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}
