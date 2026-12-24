@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from provisa.api.errors import refuse_shared_visitor
 from provisa.core.role_members import (
     ProvisaAssignmentsResolver,
     RoleMemberResolver,
@@ -168,6 +169,7 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
     from provisa.core.repositories import creation_request as cr_repo
     from provisa.core.request_context import active_env, require_current_org
 
+    refuse_shared_visitor(requested_by)  # a request is its requester's, who is told of it
     assert state.model_db is not None, "the org's model store is bound with its runtime"
     org_id = require_current_org()
     environment = active_env()

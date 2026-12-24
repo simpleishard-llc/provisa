@@ -62,7 +62,7 @@ Provisa traduce un sottoinsieme di openCypher in SQL tramite il modulo `provisa/
 | `EXISTS { MATCH … }` | ✓ | Subquery correlata `EXISTS (SELECT 1 FROM …)` |
 | `COUNT { MATCH … }` | ✓ | Subquery correlata `(SELECT count(*) FROM …)` |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Subquery correlata `ARRAY(SELECT x FROM …)` |
-| `id(n)` | ✓ | Risolto alla colonna ID configurata del nodo |
+| `id(n)` | ✓ | L'id intero permanente del nodo: quello che Bolt invia per esso e che una procedura GDS restituisce come `nodeId`. Due nodi non hanno mai lo stesso, qualunque sia la loro etichetta. La chiave è una proprietà (`n._id`). `elementId(n)` è lo stesso id come testo |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Risolto a tempo di compilazione a un literal stringa `'REL_TYPE'`; nessuna colonna runtime |
@@ -221,6 +221,7 @@ Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data S
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Assegna a ogni nodo un punteggio in base alle relazioni che portano a esso |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trova le componenti debolmente connesse: gruppi di nodi senza relazioni tra un gruppo e l'altro |
 | `gds.util.asNode` | Restituisce il nodo a cui corrisponde un `nodeId` |
+| `gds.util.asNodes` | Restituisce i nodi a cui corrisponde una lista di valori `nodeId`, nell'ordine della lista |
 
 Ogni algoritmo ha tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. `gds.wcc` ha le stesse tre. Una procedura GDS che non è nella tabella viene rifiutata per nome.
 

@@ -31,7 +31,9 @@ has run, the preflight refuses the release.
 
 terraform runs in the primary checkout's `terraform/gcp-saas`, or in `CLOUD_TF_DIR` when you set it.
 That directory needs the deployment's `terraform.tfstate` and `terraform.tfvars`, with its
-providers initialised by `terraform init`. Every variable the module declares without a default needs a value there,
+providers initialised by `terraform init`. The module applied is the released tag's own
+`terraform/gcp-saas`, run on that state and those variables. The `.tf` files checked out in the directory are
+not applied. Every variable the module declares without a default needs a value there,
 in a `*.auto.tfvars` file or as `TF_VAR_<name>`. The 519 release first stopped on `tls_domain`,
 `acme_email` and `askamerica_api_key` after its test copies were made; the preflight now names each
 missing variable before anything is created.
@@ -146,6 +148,10 @@ same tag, skips every phase it has reached.
 | `finished` | The old pair, its boot disks and its private addresses are deleted and read back gone. | Nothing left to answer. |
 | `rolled-back` | `release-rollback` has ended the release. | `release-finish` deletes the new pair. |
 
+Before each walk of the published demos, the release resets the demo tier on the new sandbox VM: the
+demo templates and the regions tier's two orgs are removed, and the tier imports them again from its
+image. Visitors' sandboxes stay. The reset runs once on the test copy and once on the real disks.
+
 Until `closed`, users see nothing of the release. The old pair serves as before. The script holds
 the old coordinator awake while it works, since the cost guard scales every engine to zero once the
 coordinator it watches goes down.
@@ -165,6 +171,7 @@ or at `$DEPLOY_STATE_ROOT/release/state` when you set `DEPLOY_STATE_ROOT`. Scrat
 | `HAS_SANDBOX` | `1` when the deployment has a sandbox VM. |
 | `PHASE` | The last phase reached. |
 | `CUTOVER_AT` | The epoch second of the switch, which starts the rollback window. |
+| `TIER_RESET` | The control database the demo tier was last reset on: `copy`, then `live`. |
 
 To see where a release stands, read it with `cat`.
 
@@ -199,6 +206,9 @@ The window is `ROLLBACK_WINDOW_SECONDS` long, two hours (7200 seconds) by defaul
 `release <tag>` waits it out in the foreground, checking the record once a minute, and then runs
 `release-finish` itself. If you stop the script during the wait, the release stays at `recorded`;
 run `release-finish` once the window has passed.
+
+Both `release-rollback` and `release-finish` need a value for every variable the tag's module
+requires. With one missing they name it and stop before anything is moved or deleted.
 
 `release-finish` refuses inside the window and names the time it ends. It also refuses unless both
 data disks are attached to the coordinator that stays.

@@ -84,30 +84,17 @@ async def impute_relationships(
             except (ValueError, TypeError):
                 pass
 
-    def _cql_literal(v: Any) -> str:
-        if isinstance(v, bool):
-            return "true" if v else "false"
-        if isinstance(v, (int, float)):
-            return str(v)
-        return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-    # Resolve stable ids to id-column values via composite_id ("label|pk_value")
-    by_label: dict[str, list[Any]] = {}
+    # The label each stable id is registered under.
+    by_label: dict[str, list[int]] = {}
     if int_ids and state.model_db:
         async with state.model_db.acquire() as _pg_conn:
             _pg_result = await _pg_conn.execute_core(
-                select(node_ids.c.id, node_ids.c.label, node_ids.c.composite_id).where(
-                    node_ids.c.id.in_(int_ids)
-                )
+                select(node_ids.c.id, node_ids.c.label).where(node_ids.c.id.in_(int_ids))
             )
             _pg_rows = [dict(r._mapping) for r in _pg_result.fetchall()]
         for _r in _pg_rows:
-            _nm = nm_by_label.get(_r["label"])
-            if _nm is None:
-                continue
-            _pk_str = _r["composite_id"].rsplit("|", 1)[-1]
-            _val: Any = int(_pk_str) if _pk_str.lstrip("-").isdigit() else _pk_str
-            by_label.setdefault(_r["label"], []).append(_val)
+            if _r["label"] in nm_by_label:
+                by_label.setdefault(_r["label"], []).append(_r["id"])
 
     visible_labels = set(by_label.keys())
 
@@ -118,17 +105,13 @@ async def impute_relationships(
         tgt_label = label_map.nodes[rel.target_label].label
         if src_label not in visible_labels or tgt_label not in visible_labels:
             continue
-        src_nm = label_map.nodes[rel.source_label]
-        tgt_nm = label_map.nodes[rel.target_label]
-        src_prop = src_nm.property_of(src_nm.id_column)
-        tgt_prop = tgt_nm.property_of(tgt_nm.id_column)
-        src_ids = ", ".join(_cql_literal(i) for i in by_label[src_label])
-        tgt_ids = ", ".join(_cql_literal(i) for i in by_label[tgt_label])
+        src_ids = ", ".join(str(i) for i in by_label[src_label])
+        tgt_ids = ", ".join(str(i) for i in by_label[tgt_label])
         queries.append(
             (
                 rel.rel_type,
                 f"MATCH (a:{src_label})-[r:{rel.rel_type}]->(b:{tgt_label})"
-                f" WHERE a.{src_prop} IN [{src_ids}] AND b.{tgt_prop} IN [{tgt_ids}]"
+                f" WHERE id(a) IN [{src_ids}] AND id(b) IN [{tgt_ids}]"
                 f" RETURN a, r, b",
             )
         )

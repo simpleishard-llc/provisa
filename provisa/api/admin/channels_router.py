@@ -35,12 +35,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin.capabilities import require_person
 from provisa.api.errors import ApiError
 from provisa.channels import service, store
 
 router = APIRouter(prefix="/admin/channels", tags=["channels"])
-
-_ANONYMOUS = "anonymous"
 
 
 class CreateBody(BaseModel):
@@ -71,11 +70,8 @@ def _state() -> Any:
 
 
 def _channel_person(request: Request) -> str:
-    """The signed-in person: a channel is a person's, so an anonymous caller is refused."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    if user_id == _ANONYMOUS:
-        raise ApiError(401, "channel.sign_in_required", "sign in to use channels")
-    return user_id
+    """The signed-in person: a channel is a person's."""
+    return require_person(request, "channel.sign_in_required", "sign in to use channels")
 
 
 _STATUS = {

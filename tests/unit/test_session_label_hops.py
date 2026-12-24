@@ -355,3 +355,21 @@ def test_a_statement_read_inside_reaches_a_node_by_an_added_label(s):
     read = "MATCH (n:Person {id: 1})-->(b) RETURN [(n)-->(x:Star) | x.name] AS xs"
     bind_written_columns(sqlglot.parse_one(s.sql(read), read="postgres"), unregistered)
     assert s.run(read) == [{"xs": ["Bo"]}, {"xs": ["Bo"]}]
+
+
+@pytest.mark.parametrize(
+    ("made", "label"), [("Vip", "Vip"), ("Person:Vip", "Vip"), ("Person:Vip", "Person")]
+)
+@pytest.mark.parametrize("where", ["WHERE v.name = 'Own'", ""])
+def test_a_node_written_is_the_one_a_hop_after_the_write_starts_from(s, made, label, where):
+    """REQ-2176: what follows a write reads the nodes it wrote, a model's node under a session
+    label and one the session made."""
+    s.run("MATCH (p:Person) WHERE p.name <> 'Cy' SET p:Vip")
+    s.run(f"CREATE (:{made} {{id: 9, name: 'Own'}})-[:OWNS]->(:Pet {{id: 8, name: 'New'}})")
+    answered = s.run(
+        f"MATCH (v:{label}) {where} SET v.seen = 1 WITH v MATCH (v)-[:OWNS]->(m) "
+        "RETURN v.name AS v, m.name AS m"
+    )
+    held = {"Vip": ["Ann Rex", "Bo Mia"], "Person": ["Ann Rex", "Bo Mia", "Cy Rex"]}[label]
+    found = sorted(f"{r['v']} {r['m']}" for r in answered.rows)
+    assert found == ([] if where else held) + ["Own New"]

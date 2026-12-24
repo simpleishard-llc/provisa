@@ -73,6 +73,24 @@ CALL_MARKER = "__provisa_command_call"
 #: REQ-2448: the function answering the node an integer id is. The Cypher surface puts the nodes,
 #: read as the role, in its place before the statement is governed.
 AS_NODE = "gds.util.asNode"
+#: Its list form: the nodes a list of ids is, those that are nodes, in the list's order.
+AS_NODES = "gds.util.asNodes"
+
+#: ``id(n)`` in a translated statement (REQ-394): the number of the node whose graph identity
+#: (``Label|key``) is its argument. The numbers are the control plane's (``node_ids``), so it is
+#: put in place before the statement is governed (``graph_analytics.node_numbers``).
+NODE_NUMBER = "__provisa_node_number"
+
+#: A node's graph identity as text, which the statements the graph session's own writes make find
+#: a node again by (``ephemeral.then``). No function of Cypher's.
+NODE_IDENTITY = "provisa.nodeIdentity"
+
+#: The key column of a node read by one label, which those statements join a session's own node by:
+#: its id in the session. No function of Cypher's.
+NODE_KEY = "provisa.nodeKey"
+
+#: The functions that name a node by its id, lowercased.
+NODE_ID_FUNCTIONS = frozenset({"id", "elementid", NODE_IDENTITY.lower(), NODE_KEY.lower()})
 
 
 class CypherTranslateError(Exception):

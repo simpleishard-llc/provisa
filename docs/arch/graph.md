@@ -12,7 +12,8 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | `projection.py` | Reading a graph from the model, for `gds.graph.project` and `gds.graph.project.cypher` |
 | `catalog.py` | The projections each principal holds |
 | `nodes.py` | The integer id of each node, and the node an id stands for |
-| `as_node.py` | `gds.util.asNode` in a statement |
+| `node_numbers.py` | `id(n)` and `elementId(n)` in a statement |
+| `as_node.py` | `gds.util.asNode` and `gds.util.asNodes` in a statement |
 | `algorithms.py` | PageRank and weakly connected components |
 
 ## Projections
@@ -25,9 +26,20 @@ The catalog keys projections by org and principal. Ending the principal's [graph
 
 ## Node ids
 
-A projection knows each node by an integer. For a model node it is the id in the `node_ids` table, which Bolt and HTTP also answer for that node. A node of the graph session itself has a negative id. In a Cypher projection, `id(n)` returned as `id`, `source` or `target` is read as this id. Any other integer a query returns there is kept as it is.
+A projection knows each node by an integer. For a model node it is the id in the `node_ids` table, which Bolt and HTTP also answer for that node. A node of the graph session itself has its number in the session, negated. `id(n)` is this integer in every Cypher statement.
 
-`gds.util.asNode` reads the nodes through the Cypher pipeline as the calling role. An id that names no node, or a node the role may not read, answers null. Its argument is a value the statement holds: a column a procedure yielded, a number or a parameter. A model table's column is refused.
+The ids live in the control plane and the nodes in their own sources, so `node_numbers.py` rewrites each `id(n)` before the statement is governed:
+
+- Returned as it is, `id(n)` is read as the node's label and key. The answer replaces that with the id, and registers a node that has none yet.
+- Compared with a number, a parameter or a list, each number is looked up in `node_ids` and the statement asks the table for that key. No other row is read, and nothing is registered.
+- Compared with another node's id, the labels and keys are compared.
+- Used any other way (`ORDER BY`, `<`, arithmetic), the nodes it can be are read as the calling role and registered, and their ids are joined to the statement. On a large label this reads every key, so filter the nodes first.
+
+The `WHERE` of a `SET` or `DELETE` on a model table follows the same rules, except in the last case. There the nodes the condition holds for are read as the calling role, and the write names them by key.
+
+In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `elementId(n)` or the node itself. Any other integer is refused by name, because a table's key can be the id of a different node.
+
+`gds.util.asNode` reads the nodes through the Cypher pipeline as the calling role. An id that names no node, or a node the role may not read, answers null, and `gds.util.asNodes` leaves it out of its list. The argument is a value the statement holds: a column a procedure yielded, a number or a parameter. A model table's column is refused.
 
 ## Algorithms
 

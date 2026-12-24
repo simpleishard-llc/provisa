@@ -54,6 +54,7 @@ from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
 from provisa.audit.start import commit_start
 from provisa.core import handed_failure, source_indexes
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.session_time_zone import zone_cache_key
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -104,7 +105,7 @@ _HOT_INLINE = "hot-table inline: "
 
 #: What the ``meta`` of a literal :func:`resolve_settings` wrote says: the variable it is of. A copy
 #: of the node has it too, so a kept read finds where each caller's own value stands (REQ-2404).
-SESSION_VALUE = "provisa_session_value"
+SESSION_VALUE = trusted_mark("provisa_session_value")  # REQ-039: keyed
 
 
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
@@ -479,6 +480,15 @@ class _Plan:
         self.replicas_read, self.views_read = {}, {}
         self.replicas_by_facts = ()
         self.replicas_past_freshness = {}
+
+    @property
+    def reads_its_source(self) -> bool:
+        """Whether the source's own driver answers the plan's one statement, so it reads no copy.
+        A plan carried out in steps is not one: each step is routed by itself."""
+        from provisa.transpiler.router import Route
+
+        steps = (self.kept, self.two_step, self.staged, self.code_write, self.keyed_write)
+        return self.route == Route.DIRECT and all(step is None for step in steps)
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was
@@ -6345,6 +6355,56 @@ async def _have_resident(plan: _Plan, state: Any) -> None:
     await make_resident(state, plan)
 
 
+async def _hold_to_home_region(plan: _Plan, state: Any, *, answered: bool) -> None:
+    """REQ-1661: a read its source answers reads no copy, so it neither builds, waits for nor is
+    refused for one. What another region decides of a table it is the home of (REQ-1921, REQ-1922)
+    is asked where the org has one; and a model not answered yet (``answered``, REQ-2403) is by
+    this read, for those after it."""
+    # A state made for one org without regions carries none (model_answers reads it so).
+    if answered and not getattr(state, "foreign_regions", None):
+        return
+    from provisa.federation.query_residency import make_resident
+
+    await make_resident(state, plan, from_source=True)
+
+
+def _past_threshold(plan: _Plan, result: QueryResult) -> bool:
+    """Whether ``result`` is a DIRECT probe's (REQ-1224) that holds more rows than are inlined:
+    the engine lands the statement's answer instead (:func:`_land_probed`)."""
+    if plan.auto_deliver is None or plan.engine_landing is None:
+        return False
+    return len(result.rows) > plan.auto_deliver.config.threshold
+
+
+async def _land_probed(plan: _Plan, state: Any) -> QueryResult:
+    """Land the answer of a DIRECT read whose probe did not fit (REQ-1224): by the engine, off
+    Provisa's heap, from the engine-physical form derived now. The engine reads a source it cannot
+    attach from its copy, so what the statement reads is made resident first (REQ-1661), while no
+    live permit is held: the build may need the source's only one (REQ-1909)."""
+    from typing import cast
+
+    from provisa.executor.redirect import Delivery, deliver
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.federation.query_residency import make_resident
+
+    assert plan.engine_landing is not None
+    plan.physical_tree = await plan.engine_landing()
+    answers = answers_in_force(state)
+    if answers is None or answers.asks_residency(plan):
+        await make_resident(state, plan)
+    deliv = cast(Delivery, plan.auto_deliver)
+    with acquire_plan_permits(state, plan):
+        handle = await deliver(
+            state,
+            plan.physical_tree,
+            deliv,
+            plan.exec_params or [],
+            forced=deliv.over_threshold,  # the request's own threshold, or the operator's
+            authorization=plan_authorization(plan),
+        )
+    return QueryResult(rows=[], column_names=[], redirect=handle)
+
+
 async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
     # REQ-1448: the shard this org queries may have had its node released while idle. Waking it HERE
     # — before the terminal, not inside the executor's retry loop — is what makes a cold start
@@ -6357,12 +6417,15 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     )
 
     # REQ-2403: an engine that is this process is neither woken nor recovered, and a plan whose
-    # tables are all read live here waits on no replica: the model answers both.
+    # tables are all read live here waits on no replica: the model answers both. A plan its source
+    # answers reads no replica, whatever its tables have: its route says so, before any is asked.
     _answers = answers_in_force(state)
     _wakes = _answers is None or _answers.wakes
     if _wakes:
         await ensure_engine_awake(state)
-    if _answers is None or _answers.asks_residency(plan):
+    if plan.reads_its_source:
+        await _hold_to_home_region(plan, state, answered=_answers is not None)
+    elif _answers is None or _answers.asks_residency(plan):
         await _have_resident(plan, state)
     # REQ-1897: the one response cache, at the chokepoint every surface that reaches it shares: a
     # hit is served without touching the engine -- with the same audit row and tier/egress
@@ -6391,6 +6454,12 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
                 )
                 if _wakes
                 else await _run_plan_terminal(plan, state)
+            )
+        if _past_threshold(plan, result):
+            result = (
+                await dispatch_recovering_lost_coordinator(state, lambda: _land_probed(plan, state))
+                if _wakes
+                else await _land_probed(plan, state)
             )
     except Exception as exc:
         # REQ-1044: the engine kills a query that breached a scan-side ceiling with its own
@@ -7625,33 +7694,18 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
     if plan.auto_deliver is not None and plan.engine_landing is not None:
         # AUTOMATIC threshold terminal, DIRECT route (REQ-1224 amended 2026-10-01): the router sent
         # this buffered read to one source's own driver, and the plan's statement is bounded at
-        # threshold+1 rows. Probe the source with it and inline a result that fits. Only one that
-        # does not is landed by the engine, off Provisa's heap, from the engine-physical form
-        # derived now.
-        from typing import cast
-
-        from provisa.executor.redirect import Delivery, deliver
-
+        # threshold+1 rows. Probe the source with it: a result that fits is inlined, and one that
+        # does not (_past_threshold) is landed by the engine (_land_probed), once the probe's
+        # permits are given back.
         handed_failure.raise_for_read()  # REQ-2404
-        deliv = cast(Delivery, plan.auto_deliver)
         result = await engine.execute_native(
             plan.handles(state),
             plan.source_id,
             plan.bound_statement(state.source_pools),
             plan.span_attrs,
         )
-        if len(result.rows) <= deliv.config.threshold:
-            plan.read_live()  # the source itself answered: a live read
-            return result
-        handle = await deliver(
-            state,
-            await plan.engine_landing(),
-            deliv,
-            plan.exec_params or [],
-            forced=deliv.over_threshold,  # the request's own threshold, or the operator's
-            authorization=plan_authorization(plan),
-        )
-        return QueryResult(rows=[], column_names=[], redirect=handle)
+        plan.read_live()  # the source itself answered: a live read
+        return result
 
     if plan.auto_deliver is not None:
         # AUTOMATIC threshold terminal (REQ-1224, Defect 4): a buffered transport (JSON:API, GraphQL,
