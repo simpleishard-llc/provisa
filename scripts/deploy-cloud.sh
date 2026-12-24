@@ -3012,7 +3012,7 @@ elif [ "$TARGET" = release-check ]; then
   # It records nothing: a scratch directory of its own (a release in flight has the one above), gone
   # on exit. The record of the release in flight is read.
   STAGE="$(mktemp -d)"
-  trap 'rm -rf "$STAGE"' EXIT
+  trap 'release_awake; rm -rf "$STAGE"' EXIT
   release_load
 elif [ "$TARGET" != verify-demos ]; then
   begin_run
