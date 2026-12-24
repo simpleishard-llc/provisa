@@ -204,6 +204,20 @@ async def seeded_table_names(conn: "Connection") -> frozenset[str]:  # REQ-1634
     )
 
 
+async def generated_kinds(conn: "Connection") -> dict[tuple[str, str, str], str]:  # REQ-1443
+    """What Provisa generated each view it generated as, by (source, schema, table)."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(rt.c.source_id, rt.c.schema_name, rt.c.table_name, rt.c.generated_kind).where(
+                rt.c.generated_kind.is_not(None)
+            )
+        )
+    ).fetchall()
+    return {(r.source_id, r.schema_name, r.table_name): r.generated_kind for r in rows}
+
+
 def table_namer(tables: list[dict[str, Any]]) -> dict[int, str]:  # REQ-014
     """How a written configuration names each table, by its id, where the name reaches the table
     from no domain of its own (a relationship's end, a row rule's table, an entity's grounding):
