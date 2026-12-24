@@ -11,7 +11,7 @@
 """REQ-1660: each read of the GraphQL golden corpus that a SQLite file is asked for is answered by
 the file as the engine answers it over the file. Each named demo's PostgreSQL databases are seeded
 as its stack seeds them and copied into SQLite files, a file a source, whose columns SQLite declares
-as DuckDB writes them."""
+as DuckDB writes them; a demo's own SQLite files are read as they are."""
 
 # Requirements: REQ-1660, REQ-2404
 
@@ -22,13 +22,17 @@ import collections
 import importlib.util
 import json
 import os
+import shutil
 import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import sqlglot
+import yaml
+from graphql import parse
 
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.transpiler import sqlite_direct
@@ -74,21 +78,50 @@ def _declared(file: Path) -> sqlite_direct.Declared:
     return asyncio.run(read())
 
 
-def _in_any_order(value: Any) -> Any:
-    """A list a read states no order of is in none, on the file and on the engine."""
-    if isinstance(value, dict):
-        return {name: _in_any_order(held) for name, held in value.items()}
-    if isinstance(value, list):
-        return sorted((_in_any_order(held) for held in value), key=repr)
-    return value
+def _said(tree: sqlglot.exp.Expr, rows: list[tuple], unordered: Any) -> tuple[list, list]:
+    """The rows as objects in one order, their lists in the order the read asks for; and, in the
+    order they came, what the read orders them by (rows alike in it are in no order)."""
+    golden = sys.modules["graphql_golden"]
+    outputs = tree.selects
+    order = tree.args.get("order")
+    by = [
+        n
+        for key in (order.expressions if order else ())
+        for n, output in enumerate(outputs)
+        if key.this in (output, output.unalias()) or key.this.name == output.alias
+    ]
 
-
-def _shown(rows: list[tuple]) -> Any:
     def cell(value: Any) -> Any:
-        read = isinstance(value, str) and value[:1] in "[{"
-        return json.loads(value) if read else value
+        return json.loads(value) if isinstance(value, str) and value[:1] in "[{" else value
 
-    return _in_any_order([[cell(v) for v in row] for row in rows])
+    names = [output.alias_or_name or f"output {n}" for n, output in enumerate(outputs)]
+    said = [
+        golden._in_read_order({c: cell(v) for c, v in zip(names, row, strict=True)}, unordered)
+        for row in rows
+    ]
+    return sorted(said, key=golden._canonical), [[row[n] for n in by] for row in rows]
+
+
+def _databases(golden: Any, pg: Any, config: Path) -> dict[str, Callable[[Path, set], None]]:
+    """How each catalog of ``config`` is put into a SQLite file: a SQLite source's own file as it
+    is, a seeded PostgreSQL database's tables copied."""
+    made: dict[str, Callable[[Path, set], None]] = {}
+    sources = yaml.safe_load(config.read_text()).get("sources", [])
+    for source in sources:
+        if source["type"] == "sqlite":
+            own = _REPO / "demo" / "files" / Path(source["path"]).name
+            made[source["id"].replace("-", "_")] = lambda file, _named, own=own: shutil.copy(
+                own, file
+            )
+    if config.parent in _DEMOS:
+        created = golden.seed_demo(pg, config.parent, f"sqd{os.getpid()}_{config.parent.name}")
+        for source_id, db in golden._pg_sources(config).items():
+            if db in created:
+                dsn = pg.dsn(created[db])
+                made[source_id.replace("-", "_")] = lambda file, named, dsn=dsn: _copied(
+                    dsn, file, named
+                )
+    return made
 
 
 def test_each_golden_read_of_a_file_is_answered_as_the_engine_answers_it(
@@ -96,63 +129,58 @@ def test_each_golden_read_of_a_file_is_answered_as_the_engine_answers_it(
 ):
     golden = _golden()
     kept: collections.Counter[str] = collections.Counter()
-    files, wrong = 0, []
-    for demo in _DEMOS:
-        config = demo / "config.yaml"
-        reads = [r for r in golden.corpus() if r.config == config]
-        if not reads:
+    by_file: collections.Counter[str] = collections.Counter()
+    wrong = []
+    corpus = golden.corpus()
+    for config in sorted({r.config for r in corpus}):
+        made = _databases(golden, embedded_postgres, config)
+        if not made:
             continue
-        created = golden.seed_demo(embedded_postgres, demo, f"sqd{os.getpid()}_{demo.name}")
-        catalogs = {
-            source.replace("-", "_"): created[db]
-            for source, db in golden._pg_sources(config).items()
-            if db in created
-        }
         schema, ctx = golden.model(config)
         view_sql = golden._view_sql(config)
-        statements = [
-            (read.origin, stmt)
-            for read in reads
-            for stmt in golden.physical_statements(schema, ctx, read, view_sql, row_ids=False)
-            if len(stmt["catalogs"]) == 1 and stmt["catalogs"][0] in catalogs
-        ]
-        for catalog in sorted({stmt["catalogs"][0] for _, stmt in statements}):
-            of = [(o, s) for o, s in statements if s["catalogs"] == [catalog]]
+        statements: dict[str, list[tuple[Any, dict]]] = {}
+        for read in [r for r in corpus if r.config == config]:
+            for stmt in golden.physical_statements(schema, ctx, read, view_sql, row_ids=False):
+                if len(stmt["catalogs"]) == 1 and stmt["catalogs"][0] in made:
+                    statements.setdefault(stmt["catalogs"][0], []).append((read, stmt))
+        for catalog, of in sorted(statements.items()):
+            trees = [sqlglot.parse_one(stmt["sql"], read="postgres") for _, stmt in of]
             named = {
                 (table.db, table.name)
-                for _, stmt in of
-                for table in sqlglot.parse_one(stmt["sql"], read="postgres").find_all(
-                    sqlglot.exp.Table
-                )
+                for tree in trees
+                for table in tree.find_all(sqlglot.exp.Table)
                 if table.catalog
             }
-            file = tmp_path / f"{demo.name}_{catalog}.sqlite"
-            _copied(embedded_postgres.dsn(catalogs[catalog]), file, named)
+            file = tmp_path / f"{config.parent.name}_{catalog}.sqlite"
+            made[catalog](file, named)
             declared = _declared(file)
             with duckdb.connect() as engine, sqlite3.connect(file) as con:
                 engine.execute(f"ATTACH '{file}' AS s (TYPE sqlite, READ_ONLY)")
-                for origin, stmt in of:
-                    tree = sqlglot.parse_one(stmt["sql"], read="postgres")
+                for (read, stmt), tree in zip(of, trees, strict=True):
                     why = sqlite_direct.engine_keeps(tree, declared)
                     if why is not None:
                         kept[why] += 1
                         continue
-                    files += 1
+                    by_file[f"{config.parent.name}: {catalog}"] += 1
                     over = tree.copy()
                     for table in over.find_all(sqlglot.exp.Table):
                         if table.catalog:
                             table.set("catalog", None)
                             table.set("db", sqlglot.exp.to_identifier("s"))
-                    engines = engine.execute(
+                    unordered = golden._unordered_levels(parse(read.text), stmt["root_field"])
+                    asked = engine.execute(
                         transpile_to_duckdb(over.sql("postgres"), generated=True), stmt["params"]
-                    ).fetchall()
+                    )
+                    engines = _said(over, asked.fetchall(), unordered)
                     sqlite_direct.mark_declared(tree, declared)
                     sent = lowered_statement(tree, "sqlite", generated=True)
-                    rows = con.execute(*sent.bound(NAMED, stmt["params"]).args(NAMED)).fetchall()
-                    if _shown(rows) != _shown(engines):
-                        wrong.append(f"{origin}: {str(rows)[:300]} is not {str(engines)[:300]}")
-    print(f"{files} answered by the file, {sum(kept.values())} the engine's:")
-    for why, count in kept.most_common():
-        print(f"  {count} for {why}")
+                    cur = con.execute(*sent.bound(NAMED, stmt["params"]).args(NAMED))
+                    files = _said(over, cur.fetchall(), unordered)
+                    if files != engines:
+                        wrong.append(f"{read.origin}: {files!s:.300} is not {engines!s:.300}")
+    print(f"{by_file.total()} answered by the file, {kept.total()} the engine's:")
+    for said in (by_file, kept):
+        for why, count in said.most_common():
+            print(f"  {count} {why}")
     assert not wrong, "\n".join(wrong)
-    assert files > 0
+    assert by_file

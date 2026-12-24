@@ -148,3 +148,5 @@ def test_a_nested_list_is_objects(kind):
         loop.close()
     print(kind, *said, sep="\n")
     assert not [s for s in said if "FAILED" in s], "\n".join(said)
+    # MySQL orders no JSON list; MariaDB and Oracle have no JSON literal for a list of no rows.
+    assert set(direct) == (set(UNORDERED) if kind == "mysql" else set()), "\n".join(said)

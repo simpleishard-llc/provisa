@@ -45,13 +45,11 @@ _RELATIONAL = frozenset({CTE, JOIN, GROUP_BY, WINDOW, SCALAR_SUBQUERY, EXISTS})
 _JSON = frozenset({JSON_AGGREGATE, JSON_OBJECT})
 _NESTED = frozenset({JSON_ORDERED, JSON_LITERAL})
 
-#: Each dialect's constructs, as its own SQL runs them once SQLGlot has written them for it. A
-#: source type that runs less or more than the dialect it is written in is listed by its own name.
+#: Each dialect's constructs, as its own SQL runs them once SQLGlot has written them for it.
 CAPABILITIES: dict[str, frozenset[str]] = {
     "postgres": _RELATIONAL | _JSON | _NESTED | {JSON_PATH, SIMILARITY, DURATION},
     "redshift": _RELATIONAL,
     "mysql": _RELATIONAL | _JSON | {JSON_LITERAL},
-    "mariadb": _RELATIONAL | _JSON | {JSON_ORDERED},
     "singlestore": _RELATIONAL | _JSON | _NESTED,
     "sqlite": _RELATIONAL | _JSON | _NESTED,
     "duckdb": _RELATIONAL | _JSON | _NESTED | {DURATION},
@@ -70,6 +68,9 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # REQ-2000: Qdrant's own similarity search; its route check names every other construct.
     "qdrant": frozenset({SIMILARITY}),
 }
+
+#: The source types that do not run what the dialect they are written in does.
+_OF_SOURCE_TYPE = {"mariadb": _RELATIONAL | _JSON | {JSON_ORDERED}}
 
 _JSON_AGGREGATES = frozenset({"json_agg", "jsonb_agg", "json_group_array", "json_arrayagg"})
 _JSON_OBJECTS = frozenset({"json_build_object", "jsonb_build_object", "json_object"})
@@ -150,10 +151,10 @@ def unsupported(
     source_type: str = "",
 ) -> str | None:
     """The first construct the statement ``tree`` (``said`` its PostgreSQL-dialect text, read only
-    by walk tests) holds that a source of ``dialect`` (and ``source_type``, where that is listed) does not run, or None. ``json_path``: the
+    by walk tests) holds that a source of ``dialect`` (or of ``source_type``, where that differs) does not run, or None. ``json_path``: the
     statement extracts JSON paths (the compiler says so for a path column it lowered). The tree
     is read, never changed (REQ-913)."""
-    supported = CAPABILITIES.get(source_type, CAPABILITIES.get(dialect, frozenset()))
+    supported = _OF_SOURCE_TYPE.get(source_type, CAPABILITIES.get(dialect, frozenset()))
     for construct in _constructs(tree, said, json_path):
         if construct not in supported:
             return construct

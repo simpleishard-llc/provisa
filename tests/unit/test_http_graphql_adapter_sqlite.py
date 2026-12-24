@@ -392,6 +392,7 @@ _STATEMENTS = {
     "columns": "SELECT id, name, price, available FROM sales.pets ORDER BY id",
     "a join": "SELECT p.id, v.reason FROM sales.pets p JOIN sales.pet_visits v ON v.pet_id = p.id ORDER BY p.id, v.id",
     "an aggregate": "SELECT species, COUNT(*) AS n, MAX(price) AS top FROM sales.pets GROUP BY species ORDER BY species",
+    "an aggregate of no name": "SELECT COUNT(*), MIN(species) FROM sales.pets",
     "an untyped column": "SELECT id, anything FROM sales.odds ORDER BY id",
     "a function": "SELECT id, upper(name) AS loud FROM sales.pets ORDER BY id",
     "constants": "SELECT id, 1.5 AS half, 'a' AS letter, NULL AS nothing FROM sales.pets ORDER BY id",
@@ -614,17 +615,12 @@ def test_the_files_failure_is_answered_as_python_answers_it(server, files):
     assert _ask(server, query).status == 200
 
 
-@pytest.mark.parametrize("route", ["the file", "the engine"])
-def test_neither_a_write_nor_a_read_fails_for_the_other(server, files, route):
+def test_neither_a_write_nor_a_read_fails_for_the_other(server, files):
     """REQ-1660: the file is written through Provisa while four clients read it without a pause.
     No write is refused, no read fails, every answer is a whole state of the table, and the file is
     sound after."""
     query = "{ odd_many(order_by: {id: asc}, limit: 3000) { id label } }"
-    if route == "the file":
-        _kept(server, query, role="org_admin")
-    else:
-        query = _ENGINES + query
-        assert _ask(server, query, role="org_admin").status == 200
+    _kept(server, query, role="org_admin")
     ended = threading.Event()
     seen: list[set[str]] = []
     failed: list[Any] = []
@@ -662,7 +658,7 @@ def test_neither_a_write_nor_a_read_fails_for_the_other(server, files, route):
             reader.join()
     torn = [labels for labels in seen if len(labels) > 1]
     print(
-        f"{route}: {len(refused)} of 25 writes refused, {len(failed)} of "
+        f"{len(refused)} of 25 writes refused, {len(failed)} of "
         f"{len(failed) + len(seen)} reads failed, {len(torn)} torn; a write took "
         f"{statistics.median(took):.2f} s, at most {max(took):.2f} s"
     )

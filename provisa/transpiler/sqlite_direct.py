@@ -28,6 +28,8 @@ where it goes into another object or list (REQ-2404)."""
 
 from __future__ import annotations
 
+import functools
+import re
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -223,6 +225,7 @@ class _Statement:
         grouped = bool(distinct) or group is not None
         answered: dict[str, str] = {}
         types: list[str] = []
+        unnamed: list[tuple[exp.Expr, str]] = []
         within = self.types
         for output in query.expressions:
             if output.is_star:
@@ -242,6 +245,10 @@ class _Statement:
                 kind = TEXT
             if root and kind == _ANY:
                 raise _Engines("a value of no type of its own")
+            if root and value is output and not isinstance(value, exp.Column):
+                name = _name_of(value)
+                if self._mark is not None:
+                    unnamed.append((output, name))
             types.append(_TYPES.get(kind.removesuffix(_OTHERWISE), kind))
             answered[output.alias_or_name.lower()] = kind
         if group is not None:
@@ -259,6 +266,8 @@ class _Statement:
             ):
                 raise _Engines(f"a computed {part.upper()}")
         self.types = types  # the outermost query's, read last
+        for output, name in unnamed:
+            output.replace(exp.alias_(output.copy(), name, quoted=True))
         return answered
 
     def _relation(
@@ -539,6 +548,38 @@ class _Statement:
     ) -> None:
         for ordered in order.expressions if order is not None else ():
             self._key(ordered.this, scopes, ctes, answered)
+
+
+def _name_of(aggregate: exp.Expr) -> str:
+    """The name the engine answers an output of no name by: SQLite would answer its text."""
+    called = _NAMED.get(type(aggregate))
+    of = aggregate.this
+    distinct = isinstance(of, exp.Distinct) and len(of.expressions) == 1
+    if distinct:
+        of = of.expressions[0]
+    if called == "count" and isinstance(of, exp.Star):
+        return "count_star()"
+    if called is None or not isinstance(of, exp.Column):
+        raise _Engines("an expression of no name")
+    parts = ".".join(_engine_identifier(part.name) for part in of.parts)
+    return f"{called}({'DISTINCT ' if distinct else ''}{parts})"
+
+
+_NAMED = {exp.Count: "count", exp.Min: "min", exp.Max: "max"}
+
+
+@functools.cache
+def _engine_keywords() -> frozenset[str]:
+    import duckdb
+
+    with duckdb.connect() as con:
+        words = con.execute("SELECT keyword_name FROM duckdb_keywords()").fetchall()
+    return frozenset(word for (word,) in words)
+
+
+def _engine_identifier(name: str) -> str:
+    plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in _engine_keywords()
+    return name if plain else '"' + name.replace('"', '""') + '"'
 
 
 def _passed_on(query: exp.Select) -> bool:
