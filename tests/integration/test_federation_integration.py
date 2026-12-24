@@ -135,7 +135,7 @@ class _Postgres:
                 conn.execute(statement)
             conn.execute(
                 "CREATE TABLE public.orders (id integer PRIMARY KEY, region varchar,"
-                " amount integer, customer varchar, internal_note varchar)"
+                " amount integer, customer varchar, internal_note varchar NOT NULL)"
             )
             conn.execute("CREATE TABLE public.payouts (id integer PRIMARY KEY, total integer)")
             conn.execute("INSERT INTO public.payouts VALUES (7, 70)")
@@ -584,6 +584,39 @@ def test_a_condition_on_a_field_the_caller_cannot_see_is_refused(provisa, tokens
     body = _graphql(provisa, tokens[_PARTNER], query).json()
     assert body.get("data") is None, body
     assert body["errors"], body
+
+
+def test_a_hidden_field_named_in_a_variable_is_refused(provisa, router, tokens, provisa_sdl):
+    root = re.search(r"^  orders\((.*?)\): ", provisa_sdl, re.M | re.S)
+    assert root, provisa_sdl[-4000:]
+    (where_type,) = re.findall(r"\bwhere: (\w+)", root.group(1))
+    (order_type,) = re.findall(r"\border_by: (\[?\w+!?\]?)", root.group(1))
+    asked = [
+        (f"$v: {where_type}", "where: $v", {"internal_note": {"eq": "n1"}}),
+        (f"$v: {order_type}", "order_by: $v", [{"internal_note": "desc"}]),
+    ]
+    for url, selected in (
+        (f"{provisa.base_url}/data/graphql", "id"),
+        (f"{provisa.base_url}/data/graphql", "id internal_note"),
+        (router, "id internal_note"),
+    ):
+        for declared, argument, value in asked:
+            query = f"query ({declared}) {{ orders({argument}) {{ {selected} }} }}"
+            resp = httpx.post(
+                url,
+                json={"query": query, "variables": {"v": value}},
+                headers=tokens[_PARTNER],
+                timeout=120,
+            )
+            assert not (resp.json().get("data") or {}).get("orders"), (query, resp.text)
+            assert _PUBLISHER not in resp.text
+
+
+def test_a_refused_write_says_nothing_of_the_declared_role(provisa, tokens):
+    query = "mutation { insert_payouts(objects: [{id: 8, total: 1}]) { affected_rows } }"
+    text = _graphql(provisa, tokens[_PARTNER], query).text
+    assert '"errors"' in text or '"detail"' in text or '"error"' in text, text
+    assert _PUBLISHER not in text
 
 
 # -- through the router ------------------------------------------------------------------------

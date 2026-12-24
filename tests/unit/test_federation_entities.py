@@ -481,6 +481,11 @@ class TestWhatIsNoRoutersRead:
     def test_declared_role_removed_since(self):
         assert _routed("{ orders { id note } }", published=None) is None
 
+    def test_mutation_is_never_read_by_the_published_schema(self, monkeypatch):
+        # What refuses a mutation names the role whose schema refused it: not the caller's to read.
+        monkeypatch.setattr(fed_mod, "parse_query", lambda *a, **k: pytest.fail("asked"))
+        assert _routed("mutation { insert_payouts(object: {total: 1}) { id } }") is None
+
     def test_introspection_beside_data(self):
         assert _routed("{ __typename orders { note } }") is None
 

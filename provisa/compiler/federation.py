@@ -30,7 +30,7 @@ from graphql import (
     GraphQLSchema,
     GraphQLString as _GraphQLString,
     GraphQLUnionType,
-    get_nullable_type,
+    parse,
     print_ast,
     print_schema,
 )
@@ -39,6 +39,8 @@ from graphql.language import (
     DirectiveNode,
     ListValueNode,
     NameNode,
+    NonNullTypeNode,
+    ObjectTypeDefinitionNode,
     SchemaExtensionNode,
     StringValueNode,
     ValueNode,
@@ -71,22 +73,22 @@ def _subgraph_schema(schema: GraphQLSchema) -> GraphQLSchema:
     """``schema`` as a subgraph publishes it: without Provisa's operation directives (@join,
     @route, @cached, ...). A router plans the operations it sends a subgraph itself and passes no
     client's operation directive on, and their names are the supergraph's own: Provisa's @join
-    is the name of the federation join spec, which composition cannot print back.
-
-    Every query root field is nullable: a root field the router's caller cannot see is answered
-    null (REQ-259), and a null at a non-null root field would void the whole answer."""
+    is the name of the federation join spec, which composition cannot print back."""
     kept = [d for d in schema.directives if not set(d.locations) <= _EXECUTABLE]
-    query = schema.query_type
-    if query is None:
-        raise ValueError("Base schema has no Query type")
-    fields = {
-        name: GraphQLField(**{**f.to_kwargs(), "type_": get_nullable_type(f.type)})
-        for name, f in query.fields.items()
-    }
-    published = GraphQLObjectType(**{**query.to_kwargs(), "fields": fields})
-    kwargs = schema.to_kwargs()
-    types = [t for t in kwargs.get("types") or () if t is not query]
-    return GraphQLSchema(**{**kwargs, "query": published, "types": types, "directives": kept})
+    return GraphQLSchema(**{**schema.to_kwargs(), "directives": kept})
+
+
+def _printed(schema: GraphQLSchema) -> str:
+    """``schema``'s SDL with every field of an object type nullable: a field the router's caller
+    cannot see is answered null (REQ-259), and a null at a non-null field would void the object
+    around it, and what holds that, for the caller who may see the rest."""
+    document = parse(print_schema(schema))
+    for definition in document.definitions:
+        if isinstance(definition, ObjectTypeDefinitionNode):
+            for held in definition.fields:
+                if isinstance(held.type, NonNullTypeNode):
+                    held.type = held.type.type
+    return print_ast(document)
 
 
 @dataclass
@@ -253,7 +255,7 @@ def generate_federation_sdl(  # REQ-259
     Returns:
         Federation-annotated SDL string.
     """
-    base_sdl = print_schema(_subgraph_schema(schema))
+    base_sdl = _printed(_subgraph_schema(schema))
 
     lines: list[str] = []
 

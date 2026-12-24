@@ -52,7 +52,6 @@ from graphql import (
     GraphQLObjectType,
     GraphQLSchema,
     GraphQLSkipDirective,
-    GraphQLSyntaxError,
     InlineFragmentNode,
     IntValueNode,
     ListValueNode,
@@ -67,6 +66,7 @@ from graphql import (
     VariableNode,
     get_directive_values,
     get_named_type,
+    parse,
     parse_type,
     validate,
     value_from_ast_untyped,
@@ -394,6 +394,11 @@ def routed_read(
     role sees, so only that role is given it), or what is left of it is not valid for the caller."""
     from provisa.api.role_surface import role_surface
 
+    # Decided before the published schema is asked: what refuses a mutation speaks of the role
+    # whose schema it is.
+    operations = [d for d in parse(query).definitions if isinstance(d, OperationDefinitionNode)]
+    if len(operations) != 1 or operations[0].operation != OperationType.QUERY:
+        return None
     declared = subgraph(state)
     if not declared.enabled:
         return None
@@ -405,10 +410,7 @@ def routed_read(
     fed = federated(published, org_id, declared.sdl_role)
     try:
         document = parse_query(fed.schema, query, ctx=published.context)
-    except (*UNSEEN, GraphQLSyntaxError):
-        return None
-    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
-    if len(operations) != 1 or operations[0].operation != OperationType.QUERY:
+    except UNSEEN:
         return None
     given = coerce_variable_defaults(document, variables)
     own = reader(surface, org_id, role_id)
@@ -416,14 +418,13 @@ def routed_read(
     if isinstance(read, ServiceRead):
         return None
     if read is None:
-        read = _fields_read(document, operations[0], given, own)
+        read = _fields_read(document, given, own)
     return None if read is None else (document, read)
 
 
-def _fields_read(
-    document: DocumentNode, operation: OperationDefinitionNode, variables: dict, own: Reader
-) -> FieldsRead | None:
+def _fields_read(document: DocumentNode, variables: dict, own: Reader) -> FieldsRead | None:
     schema = own.surface.schema
+    operation = next(d for d in document.definitions if isinstance(d, OperationDefinitionNode))
     kept, hidden = _Seen(own.surface, _fragments(document), variables).of(
         operation.selection_set.selections, schema.query_type
     )

@@ -13,6 +13,7 @@
 import pytest
 
 from graphql import (
+    GraphQLArgument,
     GraphQLField,
     GraphQLInt,
     GraphQLList,
@@ -111,12 +112,18 @@ class TestFederationConfig:
             )
 
 
-def test_published_root_fields_are_nullable():
-    """A root field the router's caller cannot see is null, which a non-null one would not hold."""
-    row = GraphQLObjectType("Orders", {"id": GraphQLField(GraphQLInt)})
-    root = GraphQLField(GraphQLNonNull(GraphQLList(GraphQLNonNull(row))))
+def test_published_fields_are_nullable():
+    """A field the router's caller cannot see is null, which a non-null one would not hold; what
+    a request is asked with stays as it is."""
+    row = GraphQLObjectType("Orders", {"id": GraphQLField(GraphQLNonNull(GraphQLInt))})
+    root = GraphQLField(
+        GraphQLNonNull(GraphQLList(GraphQLNonNull(row))),
+        args={"by": GraphQLArgument(GraphQLNonNull(GraphQLInt))},
+    )
     schema = GraphQLSchema(query=GraphQLObjectType("Query", {"orders_group_by": root}))
-    assert "orders_group_by: [Orders!]\n" in generate_federation_sdl(schema)
+    sdl = generate_federation_sdl(schema)
+    assert "orders_group_by(by: Int!): [Orders!]\n" in sdl
+    assert "id: Int\n" in sdl
 
 
 # --- build_federation_schema ---
