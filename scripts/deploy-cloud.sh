@@ -47,6 +47,9 @@
 #   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
 #                                          # on their private addresses, the front door switched,
 #                                          # the old pair deleted after the rollback window
+#   scripts/deploy-cloud.sh release-check <ref>  # before a release is published: what 'release' checks
+#                                          # first, for a branch or full sha with no tag yet.
+#                                          # Read-only: wakes, creates and records nothing
 #   scripts/deploy-cloud.sh release-rollback  # within the window: back to the old pair
 #   scripts/deploy-cloud.sh release-finish    # the inactive pair deleted (after the window or a
 #                                             # rollback)
@@ -114,15 +117,15 @@ trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # the shared library, which every arm here uses, the release arms included.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
-trap 'release_awake; close_private_site; end_run' EXIT
 
 TARGET="${1:-}"
-# The tag a release deploys (release <tag>).
+# The tag a release deploys (release <tag>), or the branch or commit release-check checks.
 RELEASE_TAG="${2:-}"
 case "$TARGET" in
   ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release-rollback|release-finish) ;;
   release) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release <tag, e.g. v0.1.0-alpha.519>" >&2; exit 2; } ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release <tag>|release-rollback|release-finish}" >&2; exit 2 ;;
+  release-check) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release-check <branch or full sha>" >&2; exit 2; } ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release <tag>|release-check <ref>|release-rollback|release-finish}" >&2; exit 2 ;;
 esac
 
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
@@ -2069,6 +2072,9 @@ end_run() {
   fi
   echo "resume: $TARGET stopped${RUN_STEP:+ in step $RUN_STEP}; what it completed is recorded in $RUN_DIR. Run scripts/deploy-cloud.sh $TARGET again on this tree to go on from there." >&2
 }
+# Set here, once end_run exists: set at the top, a refused command line (exit 2) ended in this trap's
+# "end_run: command not found", exit 127. Nothing before this line holds or opens anything.
+trap 'release_awake; close_private_site; end_run' EXIT
 
 # The sandbox arm builds nothing: it deploys this tree's package, configs and dependency set as a
 # code arm built them (kept in BUILD_DIR), so the sandbox tier can be brought to the release alone.
@@ -2232,9 +2238,12 @@ slot_address() {
     --project "$PROJECT" --format='value(address)'
 }
 
-# The fetched tag $1 is on this machine: a release's module and its demos are read from it.
+# The fetched tag $1 is on this machine: a release's module and its demos are read from it. A full
+# sha is release-check's commit, which has no tag yet.
 fetch_release_tag() {
-  git -C "$REPO" fetch -q origin "refs/tags/$1:refs/tags/$1" \
+  local ref="refs/tags/$1:refs/tags/$1"
+  [[ ! "$1" =~ ^[0-9a-f]{40}$ ]] || ref="$1"
+  git -C "$REPO" fetch -q origin "$ref" \
     || { echo "release: cannot fetch tag $1" >&2; return 1; }
 }
 
@@ -2248,18 +2257,19 @@ link_deployment_vars() {
   done
 }
 
-# TF_MODULE_DIR: tag $1's own terraform/gcp-saas, extracted in $STAGE with the files it reads
+# TF_MODULE_DIR: tag $1's (or release-check's commit's) own terraform/gcp-saas, extracted in $STAGE with the files it reads
 # outside itself (sandbox.tf, the front door's link into the splash), on the deployment's state and var files. The state stays the one file
 # in CLOUD_TF_DIR, locked and written there (a local backend naming its path), never a copy; the
 # providers are the ones initialised there. Each failure is named and returns 1 (callers test it, so
 # set -e does not reach in here), and leaves TF_MODULE_DIR empty.
 release_module() {
-  local tag="$1" src="$STAGE/tag-module" tf="$STAGE/tag-module/terraform/gcp-saas"
+  local tag="$1" ref="refs/tags/$1" src="$STAGE/tag-module" tf="$STAGE/tag-module/terraform/gcp-saas"
+  [[ ! "$tag" =~ ^[0-9a-f]{40}$ ]] || ref="$tag"
   TF_MODULE_DIR=""
   # The backend's path and the links are read from the module's own directory.
   [[ "$CLOUD_TF_DIR" = /* ]] || { echo "release: CLOUD_TF_DIR is not an absolute path: $CLOUD_TF_DIR" >&2; return 1; }
   { rm -rf "$src" && mkdir -p "$src"; } || { echo "release: cannot make $src" >&2; return 1; }
-  git -C "$REPO" archive "refs/tags/$tag" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores provisa-ui/splash/binary-streams.js \
+  git -C "$REPO" archive "$ref" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores provisa-ui/splash/binary-streams.js \
     | tar -x -C "$src" \
     || { echo "release: cannot read terraform/gcp-saas at $tag" >&2; return 1; }
   printf 'terraform {\n  backend "local" {\n    path = "%s/terraform.tfstate"\n  }\n}\n' "$CLOUD_TF_DIR" \
@@ -2412,7 +2422,9 @@ release_terraform_ready() {
 # control DB inside it: the new coordinator's startup script refuses that layout.
 release_disks_ready() {
   local coordinator="$1" ok=0 state pair disk resource user
-  state="$(cd "$CLOUD_TF_DIR" && terraform state list)" \
+  # The deployment's state, read through the release's own module as its applies do.
+  [ -n "$TF_MODULE_DIR" ] || { echo "release: the disks were not checked: the release's terraform module is not prepared" >&2; return 1; }
+  state="$(cd "$TF_MODULE_DIR" && terraform state list)" \
     || { echo "release: cannot list terraform's state in $CLOUD_TF_DIR" >&2; return 1; }
   for pair in "$CONTROL_DB_DISK google_compute_disk.control_db" "$OBJECT_STORE_DISK google_compute_disk.coordinator_data"; do
     disk="${pair% *}" resource="${pair#* }"
@@ -2434,20 +2446,14 @@ release_disks_ready() {
   return "$ok"
 }
 
-# Every check before anything is created, all of them, then the refusal: the tag is a published
-# release; its engine, Zaychik and demo images are on the registry; the deployment's terraform is
-# where the apply runs, with a value for every variable; the front door is there; no other release
-# is in flight; the tag's slot is not the active one; and, for a release that has not made its test
-# copies yet, both data disks are there to copy, on the active coordinator.
-release_preflight() {
-  local failed="" image active slot
-  slot="$(release_slot "$RELEASE_TAG")" || exit 2
-  echo "== release preflight: $RELEASE_TAG (slot $slot)"
-  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" --json tagName >/dev/null \
-    || { echo "release: $RELEASE_TAG is not a release of $GITHUB_REPO" >&2; failed="$failed release"; }
-  for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
-    registry_has "$image" || failed="$failed image"
-  done
+# What the release arm and release-check both require of the deployment, for the release whose slot is
+# $1 (empty for a commit with no tag, which has none): its terraform is where the apply runs, with a
+# value for every variable of the release's own module; the front door is there; no other release is
+# in flight; the slot is not the active one; and, for a release that has not made its test copies
+# yet, both data disks are there to copy, on the active coordinator. Each failure is named and added
+# to the caller's $failed. Read-only.
+release_deployment_ready() {
+  local slot="$1" active
   release_terraform_ready || failed="$failed terraform"
   gce_exists instances "$FRONT_DOOR" --zone "$ZONE" \
     || { echo "release: no front door $FRONT_DOOR" >&2; failed="$failed front-door"; }
@@ -2466,10 +2472,89 @@ release_preflight() {
   if [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = finished ] || [ -z "$CTL_COPY" ]; then
     release_disks_ready "$(slot_coordinator "$active")" || failed="$failed disks"
   fi
+}
+
+# Every check before anything is created, all of them, then the refusal: the tag is a published
+# release; its engine, Zaychik and demo images are on the registry; and the deployment is ready for
+# it (release_deployment_ready). release-check makes the same checks before there is a tag.
+release_preflight() {
+  local failed="" image slot
+  slot="$(release_slot "$RELEASE_TAG")" || exit 2
+  echo "== release preflight: $RELEASE_TAG (slot $slot)"
+  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" --json tagName >/dev/null \
+    || { echo "release: $RELEASE_TAG is not a release of $GITHUB_REPO" >&2; failed="$failed release"; }
+  for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
+    registry_has "$image" || failed="$failed image"
+  done
+  release_deployment_ready "$slot"
   if [ -n "$failed" ]; then
     echo "release preflight: refused before anything was created; failed:$failed (each named above)" >&2
     exit 1
   fi
+}
+
+# The jobs of a dry run of the release build (build-dmg.yml, publish off) that build the images a
+# release pushes: the demo image, every demo opened in it, and the Zaychik image. Its engine image is
+# built only by a publishing run.
+DRY_RUN_IMAGE_JOBS="Prebuilt inputs / Demo image (amd64)
+Attach and publish / Publish Arrow Flight SQL proxy image"
+
+# The image checks of a commit that is not published: nothing of it is on the registry, so the green
+# dry runs of the release build on that very commit answer for its images.
+dry_run_images() {
+  local sha="$1" runs id jobs="" job ok=0
+  echo "   engine image: not checked; no dry run builds it, the publishing run does"
+  runs="$(gh run list --repo "$GITHUB_REPO" --workflow build-dmg.yml --commit "$sha" --status success \
+    --limit 100 --json databaseId --jq '.[].databaseId')" \
+    || { echo "release-check: cannot list the dry runs of $sha" >&2; return 1; }
+  [ -n "$runs" ] || { echo "release-check: no green dry run of build-dmg.yml on $sha: nothing shows its images build" >&2; return 1; }
+  for id in $runs; do
+    jobs="$jobs$(gh run view "$id" --repo "$GITHUB_REPO" --json jobs --jq '.jobs[] | select(.conclusion == "success") | .name')
+" || { echo "release-check: cannot read dry run $id" >&2; return 1; }
+  done
+  while IFS= read -r job; do
+    if grep -qxF "$job" <<<"$jobs"; then
+      echo "   $job: built by the dry run of $sha"
+    else
+      echo "release-check: no green dry run of $sha built \"$job\"" >&2
+      ok=1
+    fi
+  done <<<"$DRY_RUN_IMAGE_JOBS"
+  return "$ok"
+}
+
+# The commit release-check's argument names: a full sha as it is, a branch as origin has it now
+# (never a local branch of that name).
+release_check_commit() {
+  local answer
+  if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
+  answer="$(git -C "$REPO" ls-remote --heads origin "refs/heads/$1")" \
+    || { echo "release-check: cannot read origin's branches" >&2; return 1; }
+  [ -n "$answer" ] || { echo "release-check: origin has no branch $1 (give a branch or a full sha)" >&2; return 1; }
+  printf '%s\n' "${answer%%[[:space:]]*}"
+}
+
+# release-check <ref>: whether a deploy of this commit would be refused, before it is tagged and
+# published (520 was published, then refused by its own deploy's first check, 2026-12-23). What
+# needs the published release says so; everything else is the release arm's own checks. The checks
+# are this checkout's: scripts/release_cut_gate.py runs it from a checkout of the commit.
+release_check() {
+  local failed="" ref="$RELEASE_TAG" held
+  RELEASE_TAG="$(release_check_commit "$ref")" || exit 1
+  echo "== release check: $ref at $RELEASE_TAG (read-only)"
+  echo "   published release: not checked; the cut makes it"
+  dry_run_images "$RELEASE_TAG" || failed="$failed image"
+  release_deployment_ready ""
+  if held="$(held_key_fingerprint)"; then
+    echo "   encryption key: the secret holds the key with fingerprint $held; not compared with the one the control plane records, which only an awake coordinator answers (the release compares them before it creates anything)"
+  else
+    failed="$failed encryption-key"
+  fi
+  if [ -n "$failed" ]; then
+    echo "release check: $RELEASE_TAG would be refused; failed:$failed (each named above)" >&2
+    exit 1
+  fi
+  echo "== release check: $RELEASE_TAG passed"
 }
 
 # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): every VM of a slot is given
@@ -2517,14 +2602,19 @@ SQL
   esac
 }
 
+# The fingerprint of the key the secret holds.
+held_key_fingerprint() {
+  gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint \
+    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; return 1; }
+}
+
 # The secret's key checked against the fingerprint the control plane of $1, the active
 # coordinator, records. Nothing recorded: no secret has been stored, and the slot's first stored
 # secret records the key it is given.
 release_key_matches() {
   local coordinator="$1" held recorded
   echo "== release: the deployment's encryption key"
-  held="$(gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint)" \
-    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; exit 1; }
+  held="$(held_key_fingerprint)" || exit 1
   recorded="$(recorded_key_fingerprint "$coordinator")" || { echo "release: nothing was created" >&2; exit 1; }
   if [ "$recorded" = none ]; then
     echo "   encryption key: fingerprint $held; the control plane on $coordinator records none yet"
@@ -2918,6 +3008,12 @@ if [ "$TARGET" = release ] || [ "$TARGET" = release-rollback ] || [ "$TARGET" = 
   STAGE="$RELEASE_DIR/stage"
   mkdir -p "$STAGE"
   release_load
+elif [ "$TARGET" = release-check ]; then
+  # It records nothing: a scratch directory of its own (a release in flight has the one above), gone
+  # on exit. The record of the release in flight is read.
+  STAGE="$(mktemp -d)"
+  trap 'release_awake; rm -rf "$STAGE"' EXIT
+  release_load
 elif [ "$TARGET" != verify-demos ]; then
   begin_run
 fi
@@ -2980,6 +3076,10 @@ case "$TARGET" in
     release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
+  release-check)
+    # Wakes, creates and records nothing: every step is a read.
+    release_check
+    exit 0 ;;
   release-rollback)
     release_rollback ;;
   release-finish)

@@ -497,6 +497,56 @@ def test_table_ids_follow_relationships_fragments_and_mutation_roots():
     assert document_table_ids("{ orders { ", _CTX) == ()  # does not parse: reached no table
 
 
+class _CountedJoins(dict):
+    """A context's joins, counting the lookups in them: one per field read under a table."""
+
+    looked_up = 0
+
+    def get(self, key, default=None):
+        self.looked_up += 1
+        return super().get(key, default)
+
+
+def test_each_fragment_is_read_once_per_document():
+    levels = 10
+    joins = _CountedJoins(_CTX.joins)
+    ctx = CompilationContext(tables=_CTX.tables, joins=joins)
+    document = " ".join(
+        [
+            "{ orders { ...F0 ...F0 } }",
+            *(f"fragment F{n} on Orders {{ id ...F{n + 1} ...F{n + 1} }}" for n in range(levels)),
+            f"fragment F{levels} on Orders {{ customer }}",
+        ]
+    )
+    assert document_table_ids(document, ctx) == (7, 9)
+    assert joins.looked_up == levels + 1  # each fragment's one field, once
+
+
+def test_fragments_that_spread_each_other_still_answer_their_tables():
+    assert document_table_ids(
+        "{ orders { ...F } } fragment F on Orders { ...G customer { name } } "
+        "fragment G on Orders { ...F }",
+        _CTX,
+    ) == (7, 9)
+
+
+def test_a_fragment_spread_under_two_tables_answers_the_tables_of_both():
+    regions = _table(11, "regions", "Regions")
+    to_region = JoinMeta(
+        source_column="region_id",
+        target_column="id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=regions,
+        cardinality="many-to-one",
+    )
+    ctx = CompilationContext(
+        tables=_CTX.tables, joins={**_CTX.joins, ("Customers", "region"): to_region}
+    )
+    document = "{ orders { ...F } customers { ...F } } fragment F on Any { region { id } }"
+    assert document_table_ids(document, ctx) == (7, 9, 11)
+
+
 # -- Guaranteed (REQ-2410): the request is recorded before any of it runs ---------------------------
 
 

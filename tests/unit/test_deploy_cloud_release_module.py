@@ -200,7 +200,7 @@ def test_the_module_outside_paths_the_archive_takes_are_the_ones_it_reads():
     outside = {p for p in linked if not p.is_relative_to(tf) and p.is_relative_to(_REPO)}
     assert outside
     read |= {p.relative_to(_REPO).as_posix() for p in outside}
-    archived = re.search(r'archive "refs/tags/\$tag" (.*) \\$', _function("release_module"), re.M)
+    archived = re.search(r'archive "\$ref" (.*) \\$', _function("release_module"), re.M)
     assert archived is not None
     paths = archived.group(1).split()
     for name in read:
@@ -400,5 +400,7 @@ def test_a_resume_at_live_records_with_the_module_its_preflight_prepared(deploym
     assert {c[2] for c in deployment.calls()} == {"tagged"}
     assert "PHASE=recorded" in (deployment.tmp / "state").read_text()
     # In the arm the preflight's result reaches the steps: no subshell around either call.
-    assert re.search(r"^  release_terraform_ready \|\| ", _function("release_preflight"), re.M)
+    assert re.search(
+        r"^  release_terraform_ready \|\| ", _function("release_deployment_ready"), re.M
+    )
     assert re.search(r"^    release_preflight; release_begin$", _SCRIPT.read_text(), re.M)

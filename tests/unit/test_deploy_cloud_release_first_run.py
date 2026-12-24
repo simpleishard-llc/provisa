@@ -361,6 +361,7 @@ release_module() {{ TF_MODULE_DIR="$CLOUD_TF_DIR"; }}
 {_function("release_variables_set")}
 {_function("release_terraform_ready")}
 {_function("release_disks_ready")}
+{_function("release_deployment_ready")}
 {_function("release_preflight")}
 release_preflight
 echo PREFLIGHT-PASSED
