@@ -81,7 +81,8 @@ DOWN_MAX_S = 5.0
 #: The longest the reader waits for a control-plane connection. Past this the pool is busy with
 #: requests: the pass is given up, and what it owed is the next one's.
 CHECKOUT_WAIT_S = 0.2
-#: The longest a pass's control-plane statements may run: the interval of the passes that re-read
+#: The longest the reader holds a control-plane connection for one step of a pass (a statement that
+#: re-reads up to :data:`READ_BATCH` records, or asks for the refresh of as many): the interval of the passes that re-read
 #: every entry (:data:`TICK_S` times :data:`EVERY_TICKS`). A control plane that takes a statement
 #: and then stalls holds the reader no longer; the pass fails as the control plane unreachable,
 #: and the org environment waits (:data:`DOWN_FIRST_S`).
@@ -418,15 +419,38 @@ class ReplicaStateView:
         keys: list[ReplicaKey],
         owed: dict[ReplicaKey, Any],
     ) -> None:
+        """Re-read the records of ``keys`` (those owed a request first) and publish them, a
+        statement's worth at a time, asking for the refresh of the owed ones among them before the
+        next: however many there are, what is done of a pass that fails is done. ``owed`` loses
+        each key once its request is made, or its record says that none is needed."""
+        from provisa.federation import replica_builds
+
+        made = False
+        try:
+            for at in range(0, len(keys), READ_BATCH):
+                batch = keys[at : at + READ_BATCH]
+                records = await self._publish_reread(state, org_id, table, batch)
+                asked = [key for key in batch if key in owed]
+                due = [k for k in asked if self._due(org_id, k, records.get(k), owed[k])]
+                if due:
+                    made |= await self._ask(state, due)
+                for key in asked:
+                    del owed[key]
+        finally:
+            if made:
+                replica_builds.kick(org_id)
+
+    async def _publish_reread(
+        self, state: Any, org_id: str | None, table: Any, keys: list[ReplicaKey]
+    ) -> dict[ReplicaKey, ReplicaRecord]:
+        """The records of ``keys`` as one statement reads them now, published."""
         # What each entry held before the records were read: a read that publishes one after this
         # read a newer record, and the reader leaves it (below).
         before = {key: table.known(key) for key in keys}
         asked_at = time.monotonic()
-        records: dict = {}
         with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
             async with state.tenant_db.acquire() as conn:
-                for at in range(0, len(keys), READ_BATCH):
-                    records.update(await replica_state.read_many(conn, keys[at : at + READ_BATCH]))
+                records = await replica_state.read_many(conn, keys)
         for key in keys:
             held = before[key]
             if held is None:
@@ -448,10 +472,7 @@ class ReplicaStateView:
                     read_at=asked_at,
                     if_seq=held[2],
                 )
-        due = [key for key, rule in owed.items() if self._due(org_id, key, records.get(key), rule)]
-        if due:
-            await self._ask(state, org_id, due)
-        owed.clear()
+        return records
 
     def _due(
         self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None, rule: Any
@@ -475,22 +496,16 @@ class ReplicaStateView:
             return due_at.timestamp() <= now
         return record.build_state == IDLE and not rule.allows(_at(record.current_at), now=now)
 
-    async def _ask(self, state: Any, org_id: str | None, keys: list[ReplicaKey]) -> None:
-        """Ask for the refresh of ``keys``, as the read that waits for one does, and start this
-        process's build pass once a request is made."""
-        from provisa.federation import replica_builds
-
-        retry, made = replica_state.retry_policy(), False
-        try:
-            with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
-                async with state.tenant_db.acquire() as conn:
-                    for key in keys:
-                        made |= await replica_state.request_build(
-                            conn, key, replica_state.REASON_READ, retry=retry
-                        )
-        finally:
-            if made:
-                replica_builds.kick(org_id)
+    @staticmethod
+    async def _ask(state: Any, keys: list[ReplicaKey]) -> bool:
+        """Ask for the refresh of ``keys``, as the read that waits for one does. True when this
+        made a request."""
+        with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
+            async with state.tenant_db.acquire() as conn:
+                made = await replica_state.request_refreshes(
+                    conn, keys, retry=replica_state.retry_policy()
+                )
+        return made > 0
 
 
 def _answers(record: ReplicaRecord, declared: _Declared) -> bool:

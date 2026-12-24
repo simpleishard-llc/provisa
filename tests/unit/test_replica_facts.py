@@ -542,17 +542,17 @@ async def test_a_burst_at_expiry_asks_once_and_the_rest_are_answered_from_the_fa
     the facts, and the background reader's next pass asks for the refresh, once."""
     wiring.hold = True  # the refresh is still running throughout
     requests: list[bool] = []
-    real_request = replica_state.request_build
+    real_request = replica_state.request_refreshes
 
-    async def counting(conn, key, reason, **kw):
-        made = await real_request(conn, key, reason, **kw)
-        requests.append(made)
+    async def counting(conn, keys, *, retry):
+        made = await real_request(conn, keys, retry=retry)
+        requests.append(made == 1)
         return made
 
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     at = await _expired(plane, pets)
-    monkeypatch.setattr("provisa.federation.replica_state.request_build", counting)
+    monkeypatch.setattr("provisa.federation.replica_state.request_refreshes", counting)
     view = view_for(state)
     view.kept = True
     real = view.judge
@@ -706,9 +706,12 @@ class _Down:
 
 
 @pytest.mark.asyncio
-async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones_go_to_python(
+async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones_by_the_reader(
     wiring, plane
 ):
+    """A copy no age makes stale answers as before. One past its TTL goes to Python where no
+    background reader runs, which fails as it does without the facts; where one runs, it is
+    answered from (REQ-2404, amended 2026-12-24)."""
     pushed = _table("feed-db", "orders", cache_ttl=60)
     timed = _table("pets-db", "pets", cache_ttl=60)
     feed, pets_source = _source("feed-db", change_signal="native"), _source("pets-db")
@@ -745,6 +748,14 @@ async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones
     # Python's path fails as it does without the reader.
     with pytest.raises(ConnectionRefusedError):
         await _check_python_fails(state)
+    # With the reader running, as in a worker, the same record allows its copy to be read.
+    org = current_org.get(None)
+    record = view.known(org, _key(timed))[1]
+    view.kept = True
+    view.read(org, _key(timed), record)
+    rule = replica_rule(pets_source, timed, None)
+    verdict = view.judge(org, _key(timed), rule, protected=False, store=STORE, now=later)[0]
+    assert verdict == freshness.OLD
 
 
 async def _check_python_fails(state):

@@ -67,7 +67,7 @@ async def test_probe3_a_refresh_that_completes_as_an_old_copy_is_read_is_not_ask
     await _built(plane, pets)  # another node
     async with plane.acquire() as conn:
         view.read(org, _key(pets), await replica_state.read(conn, _key(pets)))
-    monkeypatch.setattr(replica_state, "request_build", lambda *a, **kw: asked.append(a))
+    monkeypatch.setattr(replica_state, "request_refreshes", lambda *a, **kw: asked.append(a))
     await view.reread(state, everything=False)
     assert asked == [] and wiring.kicks == 0
     new = await _residency(state, {"pets-db"})

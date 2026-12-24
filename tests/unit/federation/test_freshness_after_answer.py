@@ -121,7 +121,8 @@ def _said_by_the_facts(state, table) -> int:
 
 @pytest.fixture
 def requests(monkeypatch) -> list[bool]:
-    """Every build asked for since: whether that call made the request."""
+    """Every build asked for since, by a read or by the background reader: whether that call made
+    a request."""
     made: list[bool] = []
     real = replica_state.request_build
 
@@ -129,7 +130,14 @@ def requests(monkeypatch) -> list[bool]:
         made.append(await real(conn, key, reason, **kw))
         return made[-1]
 
+    after = replica_state.request_refreshes
+
+    async def counting_after(conn, keys, *, retry):
+        made.append(await after(conn, keys, retry=retry) > 0)
+        return made[-1]
+
     monkeypatch.setattr(replica_state, "request_build", counting)
+    monkeypatch.setattr(replica_state, "request_refreshes", counting_after)
     return made
 
 
@@ -235,19 +243,19 @@ async def test_a_request_that_fails_is_made_again_though_nobody_reads_since(
     monkeypatch.setattr(replica_state_view, "DOWN_FIRST_S", 0.02)
     monkeypatch.setattr(replica_state_view, "DOWN_MAX_S", 0.02)
     tried: list[bool] = []
-    real = replica_state.request_build
+    real = replica_state.request_refreshes
 
-    async def failing(conn, key, reason, **kw):
+    async def failing(conn, keys, *, retry):
         tried.append(len(tried) >= 3)
         if not tried[-1]:
             raise ConnectionRefusedError("control plane down")
-        return await real(conn, key, reason, **kw)
+        return await real(conn, keys, retry=retry)
 
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     async with _reader(state):
         await _soon_past(state, plane, pets, monkeypatch)
-        monkeypatch.setattr(replica_state, "request_build", failing)
+        monkeypatch.setattr(replica_state, "request_refreshes", failing)
         await _residency(state, {"pets-db"})
 
         async def once():
@@ -262,6 +270,47 @@ async def test_a_request_that_fails_is_made_again_though_nobody_reads_since(
 
         await _until(refreshed)
     assert tried == [False, False, False, True]
+
+
+async def test_however_many_copies_expire_at_once_the_refresh_of_each_is_asked_for(
+    wiring,  # noqa: F811
+    plane,  # noqa: F811
+    monkeypatch,
+    caplog,
+):
+    """More than one step of the reader's may take is no outage: each statement and each request
+    has a time of its own, and what is done stays done."""
+    monkeypatch.setattr(replica_state_view, "READ_BATCH", 2)
+    monkeypatch.setattr(replica_state_view, "READ_S", 0.5)
+    wiring.hold = True
+    real_read, real_ask = replica_state.read_many, replica_state.request_refreshes
+    asked: list = []
+
+    async def slow_read(conn, keys):
+        await asyncio.sleep(0.2)  # four of them take longer than one may
+        return await real_read(conn, keys)
+
+    async def slow_ask(conn, keys, *, retry):
+        await asyncio.sleep(0.2)  # and so do the requests
+        asked.extend(keys)
+        return await real_ask(conn, keys, retry=retry)
+
+    tables = [_table("pets-db", f"pets_{i}", cache_ttl=60) for i in range(8)]
+    state = _state([_source("pets-db")], tables, _Backend(), plane)
+    for table in tables:
+        await _built(plane, table, at=datetime.now(UTC) - timedelta(seconds=600))
+    monkeypatch.setattr(replica_state, "read_many", slow_read)
+    monkeypatch.setattr(replica_state, "request_refreshes", slow_ask)
+    view = view_for(state)
+    view.kept = True
+    read = await _residency(state, {"pets-db"})
+    assert len(read.replicas_read) == 8 and asked == []
+    await view.reread(state, everything=False)
+    assert sorted(asked) == sorted(_key(table) for table in tables)
+    for table in tables:
+        record = await _record(plane, table)
+        assert (record.build_state, record.requested_reason) == ("requested", "read")
+    assert view._down == {} and "unreachable" not in caplog.text and wiring.kicks == 1
 
 
 async def test_a_failed_refresh_whose_retry_is_due_is_answered_with_its_warning_and_then_retried(
