@@ -242,6 +242,8 @@ class ObservedSql(ObservedStatement):
             plan, result = self.ran[0]
             if plan.audit_again is None:
                 raise kept_reads.Pythons("its plan answers no other request")
+            if plan.list_limit is not None:
+                raise kept_reads.Pythons("a list of its rows may be cut")
             given = params or []
             operands = _operands(state, role_id, sql, given)
             names = {at: (f"${at}", kind) for at, kind in operands.items()}
@@ -314,8 +316,6 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     for name in NOT_KEPT:
         if name not in judged and getattr(plan, name):
             raise kept_reads.Pythons(f"its plan has {name}")
-    if plan.list_limit is not None:
-        raise kept_reads.Pythons("a list of its rows may be cut")
     if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
         raise kept_reads.Pythons("its source's Python driver runs its statement")
     kept_reads.check_route(plan, result.libpq_columns, state)

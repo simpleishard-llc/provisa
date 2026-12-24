@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 13c6b67b-8b8b-487f-9559-77a583090807
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -60,9 +61,14 @@ _HOLDS = {
     GraphVarKind.EDGE: "edge",
     GraphVarKind.PATH: "path",
     GraphVarKind.PASSTHROUGH: "either",
+    GraphVarKind.JSON_VALUE: "json",
+    GraphVarKind.MAP: "json",
+    GraphVarKind.PROPERTIES: "properties",
     GraphVarKind.CUT: "value",
 }
 _NUMERIC_ARRAY = -1700
+#: The types JSON comes in; a list read from a column of lists comes as itself.
+_JSON = (25, 114, 3802)
 
 #: The numbers told to the adapter, of each model store.
 _numbers: weakref.WeakKeyDictionary[Database, http_graphql.Numbers] = weakref.WeakKeyDictionary()
@@ -155,6 +161,7 @@ class ObservedCypher(ObservedStatement):
             exact=exact_decimals(),  # REQ-2171
             numbers=_numbers_of(state),
             cut_at=cut_at(plan),
+            list_limit=None if plan.list_limit is None else plan.list_limit.limit,
             replicas=kept_reads.judged_replicas(plan),
             record=kept_reads.owed(self.records[0]),
         )
@@ -225,11 +232,17 @@ async def _columns(planned: PlannedRead, result: Any) -> list[tuple[str, str]]:
     ):
         raise kept_reads.Pythons("one of its columns is an array of decimals")
     columns = []
-    for name, is_money in zip(names, await money_columns(result, shape), strict=True):
-        kind = planned.graph_vars.get(name)
+    kinds = {name.lower(): kind for name, kind in planned.graph_vars.items()}
+    money = await money_columns(result, shape)
+    for name, is_money, (_oid, read) in zip(names, money, result.libpq_columns, strict=True):
+        kind = kinds.get(name.lower())  # as assembler.assemble_rows reads it
         if name in planned.node_ids:
             holds = "numbers"
-        elif kind is None or name == CUT_COLUMN:
+        elif (
+            kind is None
+            or name == CUT_COLUMN
+            or (kind is GraphVarKind.JSON_VALUE and read not in _JSON)
+        ):
             holds = "money" if is_money else "value"
         elif kind in _HOLDS:
             holds = _HOLDS[kind]

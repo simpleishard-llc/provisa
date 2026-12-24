@@ -32,11 +32,21 @@ from provisa import otel_compat
 from provisa.api import build_after_answer, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
 
-# Why a read was not kept, in the server's log.
+#: Why the last read that was not kept was not.
+_last: list[str] = [""]
+
+
+class _Last(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        _last[0] = record.getMessage()
+
+
+# Why a read was not kept, in the server's log and in its state.
 for _front in ("http_graphql", "http_sql", "http_cypher"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
+    _why.addHandler(_Last())
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -53,6 +63,7 @@ async def _state(_request: Request) -> JSONResponse:
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
             "passes": build_after_answer.pending(),
+            "why": _last[0],
         }
     )
 

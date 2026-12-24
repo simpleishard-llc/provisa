@@ -855,7 +855,7 @@ mod here {
         /// The rows of a Cypher statement, each column by its name and what it holds
         /// (`json_encoder::graph::Holds`); None when one is of a type only Python writes.
         #[staticmethod]
-        #[pyo3(signature = (open, template, lender, columns, read, *, exact, numbers, cut_at, replicas, record))]
+        #[pyo3(signature = (open, template, lender, columns, read, *, exact, numbers, cut_at, list_limit, replicas, record))]
         #[allow(clippy::too_many_arguments)]
         fn of_cypher(
             open: Vec<u8>,
@@ -866,6 +866,7 @@ mod here {
             exact: bool,
             numbers: &PyNumbers,
             cut_at: Option<u64>,
+            list_limit: Option<usize>,
             replicas: Vec<ReplicaParts>,
             record: Option<Py<PyAny>>,
         ) -> PyResult<Option<Self>> {
@@ -874,7 +875,7 @@ mod here {
                 None => Err(PyValueError::new_err(format!("a column holds no {holds:?}"))),
             };
             let columns = columns.into_iter().map(held).collect::<PyResult<Vec<_>>>()?;
-            let Some(field) = KeptField::of_graph(columns, exact, read, numbers.0.clone()) else { return Ok(None) };
+            let Some(field) = KeptField::of_graph(columns, exact, read, numbers.0.clone(), list_limit) else { return Ok(None) };
             let encoder = Arc::new(Written { field: Arc::new(field), to_one: Arc::default() });
             let replicas = self::replicas(replicas);
             Ok(Some(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }))

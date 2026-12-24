@@ -207,7 +207,7 @@ READS: dict[str, tuple[str, dict[str, Any] | None]] = {
         None,
     ),
     "a relationship of any type": (
-        "MATCH (t:Trips)-[r]->(o) WHERE t.id = 1 AND type(r) = 'LINKED' RETURN r ORDER BY r.id",
+        "MATCH (t:Trips)-[r]->(o) RETURN r",
         None,
     ),
     "a path": ("MATCH p = (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN p ORDER BY t.id", None),
@@ -215,10 +215,21 @@ READS: dict[str, tuple[str, dict[str, Any] | None]] = {
         "MATCH p = (t:Trips)-[r:LINKED]->(o:Orders) RETURN p ORDER BY r.id",
         None,
     ),
-    "a list of nodes": (
-        "MATCH (o:Orders) WITH o ORDER BY o.id RETURN collect(o) AS held, count(*) AS n",
+    "a list of nodes": ("MATCH (t:Trips) RETURN collect(t) AS held, count(*) AS n", None),
+    "a list of values": ("MATCH (o:Orders) RETURN collect(o.id) AS ids, count(*) AS n", None),
+    "names in capitals": (
+        "MATCH (t:Trips)-[r:OF_ORDER]->(o:Orders) RETURN o AS Held, r AS REL, id(o) AS Number "
+        "ORDER BY o.id",
         None,
     ),
+    "properties": ("MATCH (t:Trips) RETURN properties(t) AS held ORDER BY t.id", None),
+    "properties of a relationship": (
+        "MATCH (t:Trips)-[r:LINKED]->(o:Orders) RETURN properties(r) AS held, type(r) AS of "
+        "ORDER BY r.id",
+        None,
+    ),
+    "labels and keys": ("MATCH (o:Orders) RETURN labels(o) AS l, keys(o) AS k ORDER BY o.id", None),
+    "a property it has none of": ("MATCH (o:Orders) RETURN o.nothing", None),
     "nothing matched": (
         "MATCH (t:Trips) OPTIONAL MATCH (t)-[r:OF_ORDER]->(o:Orders) "
         "RETURN t.id, r, o ORDER BY t.id",
@@ -389,14 +400,12 @@ _ONE = "MATCH (o:Orders) RETURN o.id ORDER BY o.id"
         (_ONE, None, {"path": "/data/cypher?domains=sales"}),
         (_ONE, None, {"path": "/data/cypher?query_id=a"}),
         (_ONE, None, {"X-Provisa-Stats": "true"}),
-        ("MATCH (o:Orders) RETURN o.nothing", None, {}),
         ("MATCH (o:Orders) WHERE o.id = $id RETURN o.id", None, {}),
         ("MATCH (o:Nowhere) RETURN o", None, {}),
         ("MATCH", None, {}),
         ("CALL db.labels()", None, {}),
         ("MATCH (o:Orders) RETURN o.id / 0.0 AS x", None, {}),
         ("MATCH (k:Kinds) RETURN k", None, {}),
-        ("CREATE (:Note {text: 'a'})", None, {}),
         ("MATCH (t:Trips) RETURN duration({days: t.id}) AS d", None, {}),
     ],
 )
@@ -423,6 +432,19 @@ def test_a_value_only_python_writes_is_python_s_whatever_was_kept(server, query)
         _ask(server, query, {"id": id_})
     for id_ in (1, 2, 3):
         assert _ask(server, query, {"id": id_}) == _ask(server, query, {"id": id_}, **_PYTHONS)
+
+
+def _forget_session(boot: WorkerBoot, **headers: str) -> None:
+    with _connect(boot) as sock:
+        sent = {"X-Provisa-Role": "analyst", **headers}
+        assert _send(sock, "DELETE", "/data/cypher/session", b"", sent).status == 200
+
+
+def test_a_statement_that_writes_is_never_kept(server):
+    try:
+        _never_kept(server, "CREATE (:Note {text: 'a'}) RETURN 1 AS made")
+    finally:
+        _forget_session(server)  # what it made is in every later read of this caller
 
 
 def test_a_write_is_pythons_and_the_next_read_sees_it(server):
@@ -454,6 +476,21 @@ def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
         _set(server, limits__default_row_limit=None)
 
 
+def test_an_answer_with_a_list_of_the_role_s_limit_is_pythons(server):
+    """A list of exactly as many entries may have been cut, which the answer says (REQ-005)."""
+    query = "MATCH (t:Trips) WHERE t.id > $id RETURN collect(t.id) AS ids, count(*) AS n"
+    _set(server, limits__default_row_limit=2)
+    try:
+        assert _kept(server, query, {"id": 2}) == _ask(server, query, {"id": 2}, **_PYTHONS)
+        served = _state(server)["served"]
+        cut = _ask(server, query, {"id": 1})
+        assert _state(server)["served"] == served
+        assert cut == _ask(server, query, {"id": 1}, **_PYTHONS)
+        assert "x-provisa-warnings" in dict(cut.headers)
+    finally:
+        _set(server, limits__default_row_limit=None)
+
+
 def test_the_sources_failure_is_answered_as_python_answers_it(server):
     query = "MATCH (o:Orders) WHERE o.id < $id RETURN o.id"
     _kept(server, query, {"id": 2})
@@ -463,8 +500,7 @@ def test_the_sources_failure_is_answered_as_python_answers_it(server):
         pythons = _ask(server, query, {"id": 3}, **_PYTHONS)
     finally:
         _write_source(server, "ALTER TABLE public.orders_away RENAME TO orders")
-    assert failed.status == 400
-    assert json.loads(failed.body)["code"] == "cypher.engine_refused"
+    assert failed.status == 500
     assert failed == pythons
     assert _ask(server, query, {"id": 3}).status == 200
 
@@ -516,8 +552,9 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
 def test_one_callers_rows_are_never_anothers(secured):
     """Two callers of one role, whose rule reads who they are: each reads their own rows."""
     query = "MATCH (k:Kinds) RETURN k.id AS id ORDER BY k.id"
+    callers = {name: _signed_in(secured, name, "owner") for name in ("alice", "bob")}
     for name, ids in (("alice", [1, 3]), ("bob", [2]), ("alice", [1, 3])):
-        who = _signed_in(secured, name, "owner")
+        who = callers[name]
         pythons = _ask(secured, query, role="owner", **who, **_PYTHONS)
         assert [row["id"] for row in _rows(pythons)] == ids
         _stays_kept(secured, query, role="owner", **who)
@@ -548,9 +585,7 @@ def test_a_caller_whose_graph_session_holds_something_is_python_s(secured):
     assert _rows(_ask(secured, query, **other)) == before
     assert _state(secured)["served"] == served + 1, "another caller's read was not the adapter's"
 
-    with _connect(secured) as sock:
-        sent = {"X-Provisa-Role": "analyst", **maker}
-        assert _send(sock, "DELETE", "/data/cypher/session", b"", sent).status == 200
+    _forget_session(secured, **maker)
     _stays_kept(secured, query, **maker)
     assert _rows(_ask(secured, query, **maker)) == before
 

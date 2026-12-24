@@ -92,14 +92,16 @@ class Field:
         exact: bool,
         numbers: Numbers,
         cut_at: int | None,
+        list_limit: int | None,
         replicas: list[_Replica],
         record: object | None,
     ) -> Field | None:
         """The rows of a Cypher statement, as the graph route's response writes them, or None when
         a column is of a type only Python writes. ``columns``: each one's name and what it holds:
-        ``value``, ``money``, ``numbers`` (nodes' ids), ``node``, ``edge``, ``path`` or ``either``
-        a node or a relationship. ``numbers``: what each is registered by (REQ-394): an answer with
-        one it does not hold is Python's."""
+        ``value``, ``money``, ``numbers`` (nodes' ids), ``node``, ``edge``, ``path``, ``either``
+        a node or a relationship, ``json`` (a value read from it) or ``properties``. ``numbers``: what each is registered by (REQ-394): an answer with
+        one it does not hold is Python's, and so is one with a list of ``list_limit`` entries, which
+        may have been cut (REQ-005)."""
 
     @staticmethod
     def by_python(

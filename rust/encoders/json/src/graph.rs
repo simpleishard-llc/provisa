@@ -83,6 +83,10 @@ pub enum Holds {
     Path,
     /// A node or a relationship, as its JSON says.
     Either,
+    /// A value read from its JSON: a list's or a map's.
+    Json,
+    /// The properties that hold a value, of a node or a relationship.
+    Properties,
 }
 
 impl Holds {
@@ -95,12 +99,14 @@ impl Holds {
             "edge" => Self::Edge,
             "path" => Self::Path,
             "either" => Self::Either,
+            "json" => Self::Json,
+            "properties" => Self::Properties,
             _ => return None,
         })
     }
 
     pub fn is_json(self) -> bool {
-        matches!(self, Self::Node | Self::Edge | Self::Path | Self::Either)
+        !matches!(self, Self::Value { .. } | Self::Numbers)
     }
 }
 
@@ -116,11 +122,13 @@ struct Column {
 pub struct Rows {
     columns: Vec<Column>,
     exact: bool,
+    /// The entries at which a list may have been cut (compiler/list_cap.py): Python says so.
+    list_limit: Option<usize>,
 }
 
 impl Rows {
     /// None when a column is of a type whose values are not written here.
-    pub fn new(columns: Vec<(String, Holds)>, exact: bool, read: &[(u32, Kind)]) -> Option<Self> {
+    pub fn new(columns: Vec<(String, Holds)>, exact: bool, read: &[(u32, Kind)], list_limit: Option<usize>) -> Option<Self> {
         if columns.len() != read.len() {
             return None;
         }
@@ -136,7 +144,7 @@ impl Rows {
             let open = (!name.eq_ignore_ascii_case(CUT_COLUMN)).then(|| open.into());
             Some(Column { open, holds, decimal: DECIMAL.contains(&kind.abs()) })
         };
-        Some(Self { columns: columns.into_iter().zip(read).map(column).collect::<Option<_>>()?, exact })
+        Some(Self { columns: columns.into_iter().zip(read).map(column).collect::<Option<_>>()?, exact, list_limit })
     }
 
     /// Writes the `count` rows of `cells`, each column's, after a comma each when `more`.
@@ -151,6 +159,9 @@ impl Rows {
             let mut first = true;
             for (column, cells) in self.columns.iter().zip(cells) {
                 let cell = &cells[row];
+                if self.list_limit.is_some_and(|limit| holds_list_of(cell, limit)) {
+                    return Err(Unwritten::Python);
+                }
                 let Some(open) = &column.open else {
                     match cell {
                         P::None | P::Bool(false) => continue,
@@ -189,6 +200,8 @@ impl Rows {
                     _ => return Err(Unwritten::Python),
                 };
                 let drawn = match (holds, data) {
+                    (Holds::Json, value) => return json_value(out, value, 0),
+                    (Holds::Properties, P::Dict(held)) => return properties(out, held),
                     (Holds::Node | Holds::Edge, P::List(items)) => return elements(out, items, holds, held, 0),
                     (Holds::Node, P::Dict(data)) => node(out, data, held)?,
                     (Holds::Edge, P::Dict(data)) => edge(out, data, held)?,
@@ -247,6 +260,15 @@ impl Rows {
             _ => return Err(Unwritten::Python),
         }
         Ok(())
+    }
+}
+
+/// Whether `cell` holds a list of exactly `n` entries, at any depth (`list_cap.at_ceiling`).
+fn holds_list_of(cell: &P, n: usize) -> bool {
+    match cell {
+        P::Str(s) => matches!(s.first(), Some(b'[' | b'{')) && s.len() > 2 * n && json::holds_list_of(s, n),
+        P::List(items) => items.len() == n || items.iter().any(|item| holds_list_of(item, n)),
+        _ => false,
     }
 }
 
@@ -357,9 +379,17 @@ fn said<'p>(data: &'p Dict, name: &str) -> Result<&'p [u8], Unwritten> {
     }
 }
 
-fn properties_of<'p, 'a>(data: &'p Dict<'a>) -> Result<&'p Dict<'a>, Unwritten> {
+/// What a node and a relationship are of beside their properties.
+const OF_NODE: [&[u8]; 4] = [b"id", b"label", b"tableLabel", b"properties"];
+const OF_EDGE: [&[u8]; 9] =
+    [b"id", b"identity", b"type", b"start", b"end", b"startNode", b"endNode", b"properties", b"junctionTable"];
+
+/// The properties of a node or a relationship; one that says none has those it holds beside `own`,
+/// and of any such Python writes them.
+fn properties_of<'p, 'a>(data: &'p Dict<'a>, own: &[&[u8]]) -> Result<&'p Dict<'a>, Unwritten> {
     match get(data, "properties") {
         Some(P::Dict(held)) => Ok(held),
+        None | Some(P::None) if data.iter().all(|(name, _)| own.contains(&&**name)) => Ok(&[]),
         _ => Err(Unwritten::Python),
     }
 }
@@ -395,7 +425,7 @@ impl<'p, 'a> Node<'p, 'a> {
         out.extend_from_slice(b",\"tableLabel\":");
         string(out, said(self.data, "tableLabel")?)?;
         out.extend_from_slice(b",\"properties\":");
-        properties(out, properties_of(self.data)?)?;
+        properties(out, properties_of(self.data, &OF_NODE)?)?;
         out.push(b'}');
         Ok(())
     }
@@ -419,13 +449,14 @@ fn end<'p, 'a>(data: &'p Dict<'a>, name: &str, id: &str) -> Result<Option<Node<'
 
 /// Writes a relationship, or nothing for one with a null end: whether it wrote one.
 fn edge(out: &mut Vec<u8>, data: &Dict, held: &Held) -> Result<bool, Unwritten> {
-    // The forms of old: Python's to read.
-    if !has(data, "identity") || has(data, "start_node") || has(data, "end_node") {
+    // An end named the other way is Python's to read.
+    if has(data, "start_node") || has(data, "end_node") {
         return Err(Unwritten::Python);
     }
     let (start, end) = (end(data, "startNode", "start")?, end(data, "endNode", "end")?);
     let (Some(start), Some(end)) = (start, end) else { return Ok(false) };
-    let own = identity(get(data, "identity").expect("it has one"))?;
+    // One of an untyped hop is identified by its `id` (gql/translator_union.py).
+    let own = identity(get(data, "identity").or_else(|| get(data, "id")).ok_or(Unwritten::Python)?)?;
     out.extend_from_slice(b"{\"identity\":");
     fmt::write_int(out, held.edges.get(&*own).copied().ok_or(Unwritten::Python)?.into());
     out.extend_from_slice(b",\"start\":");
@@ -435,7 +466,7 @@ fn edge(out: &mut Vec<u8>, data: &Dict, held: &Held) -> Result<bool, Unwritten> 
     out.extend_from_slice(b",\"type\":");
     string(out, said(data, "type")?)?;
     out.extend_from_slice(b",\"properties\":");
-    properties(out, properties_of(data)?)?;
+    properties(out, properties_of(data, &OF_EDGE)?)?;
     out.extend_from_slice(b",\"startNode\":");
     start.write(out, held)?;
     out.extend_from_slice(b",\"endNode\":");
@@ -600,7 +631,7 @@ mod tests {
 
     fn one(holds: Holds, oid: i64, cell: P) -> Result<String, Unwritten> {
         let numbers = numbers_of(&[("A|1", 7), ("B|2", 8)], &[("R:1-2", 9)]);
-        let rows = Rows::new(vec![("x".into(), holds)], false, &[(oid as u32, Kind::Type(oid))]).expect("written");
+        let rows = Rows::new(vec![("x".into(), holds)], false, &[(oid as u32, Kind::Type(oid))], None).expect("written");
         let mut out = Vec::new();
         rows.write(&mut out, &[vec![cell]], 1, false, &numbers)?;
         Ok(String::from_utf8(out).unwrap())
@@ -640,6 +671,8 @@ mod tests {
         let written = format!(r#"{{"identity":9,"start":7,"end":8,"type":"R","properties":{{}},{ends},"junctionTable":"j"}}"#);
         assert_eq!(drawn(Holds::Edge, &r(b)).unwrap(), format!(r#"{{"x":{written}}}"#));
         assert_eq!(drawn(Holds::Either, &r(b)).unwrap(), format!(r#"{{"x":{written}}}"#));
+        let untyped = r(b).replace(r#""identity":"R:1-2","start":"A|1","end":"B|2""#, r#""id":"R:1-2""#);
+        assert_eq!(drawn(Holds::Edge, &untyped).unwrap(), format!(r#"{{"x":{written}}}"#));
         let nothing = r#"{"id":null,"label":"B"}"#;
         assert_eq!(drawn(Holds::Edge, &r(nothing)).unwrap(), r#"{"x":null}"#);
         let path = |r: &str| format!(r#"{{"nodes":[{A},{b}],"edges":[{r}]}}"#);
@@ -649,11 +682,26 @@ mod tests {
     }
 
     #[test]
+    fn a_value_read_from_its_json_is_written_as_it_was_read() {
+        assert_eq!(drawn(Holds::Json, r#"[1.50, null, {"k": null}, "é"]"#).unwrap(), r#"{"x":[1.5,null,{"k":null},"é"]}"#);
+        assert_eq!(drawn(Holds::Json, "3").unwrap(), r#"{"x":3}"#);
+        assert_eq!(drawn(Holds::Properties, r#"{"a": 1, "b": null}"#).unwrap(), r#"{"x":{"a":1}}"#);
+        assert_eq!(drawn(Holds::Properties, "[1]"), Err(Unwritten::Python));
+    }
+
+    #[test]
+    fn one_that_says_no_properties_has_none() {
+        let none = r#"{"x":{"id":7,"label":"A","tableLabel":"","properties":{}}}"#;
+        assert_eq!(drawn(Holds::Node, r#"{"id":"A|1","label":"A"}"#).unwrap(), none);
+        assert_eq!(drawn(Holds::Node, r#"{"id":"A|1","label":"A","properties":null}"#).unwrap(), none);
+    }
+
+    #[test]
     fn what_python_alone_writes_is_python_s() {
         for (holds, json) in [
             (Holds::Node, r#"{"id":"A|9","label":"A","properties":{}}"#),
             (Holds::Node, r#"{"id":"A|1","label":null,"properties":{}}"#),
-            (Holds::Node, r#"{"id":"A|1","label":"A"}"#),
+            (Holds::Node, r#"{"id":"A|1","label":"A","hue":1}"#),
             (Holds::Node, r#"{"id":"A|1","label":"A","properties":{"p":"NaN"}}"#),
             (Holds::Node, r#"{"id":"A|1","label":"A","properties":{"p":1e999}}"#),
             (Holds::Node, r#"{"id":"A|1","label":"A","properties":{"p":"\ud800"}}"#),
@@ -661,7 +709,7 @@ mod tests {
             (Holds::Node, "null"),
             (Holds::Node, "3"),
             (Holds::Path, r#"{"start":"A|1","end":"B|2","length":1}"#),
-            (Holds::Edge, r#"{"id":"R:1-2","type":"R","startNode":{"id":"A|1"},"endNode":{"id":"B|2"}}"#),
+            (Holds::Edge, r#"{"id":"R:1-2","type":"R","start_node":{"id":"A|1"},"end_node":{"id":"B|2"}}"#),
         ] {
             assert_eq!(drawn(holds, json), Err(Unwritten::Python), "{json}");
         }
@@ -669,7 +717,7 @@ mod tests {
         assert_eq!(one(Holds::Value { money: false }, 701, P::Float(f64::INFINITY)), Err(Unwritten::Python));
         assert_eq!(one(Holds::Value { money: false }, 1082, P::Date(-1_000_000)), Err(Unwritten::Python));
         assert_eq!(one(Holds::Numbers, 25, P::str("provisa:node-number:A|9")), Err(Unwritten::Python));
-        assert!(Rows::new(vec![("x".into(), Holds::Value { money: false })], false, &[(3802, Kind::Type(3802))]).is_none());
+        assert!(Rows::new(vec![("x".into(), Holds::Value { money: false })], false, &[(3802, Kind::Type(3802))], None).is_none());
     }
 
     #[test]
@@ -696,7 +744,7 @@ mod tests {
     fn the_column_that_says_a_walk_was_cut_is_no_answer_s() {
         let read = [(23, Kind::Type(23)), (16, Kind::Type(16))];
         let value = Holds::Value { money: false };
-        let rows = Rows::new(vec![("n".into(), value), ("__CUT".into(), value)], false, &read).unwrap();
+        let rows = Rows::new(vec![("n".into(), value), ("__CUT".into(), value)], false, &read, None).unwrap();
         let write = |cut| {
             let mut out = Vec::new();
             rows.write(&mut out, &[vec![P::Int(1)], vec![P::Bool(cut)]], 1, true, &Numbers::default()).map(|()| out)

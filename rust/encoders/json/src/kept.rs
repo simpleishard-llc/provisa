@@ -100,9 +100,10 @@ impl KeptField {
         exact: bool,
         read: Vec<(u32, Kind)>,
         numbers: Arc<graph::Numbers>,
+        list_limit: Option<usize>,
     ) -> Option<Self> {
         let json = (0..).zip(&columns).filter(|(_, (_, holds))| holds.is_json()).map(|(j, _)| j).collect();
-        let rows = graph::Rows::new(columns, exact, &read)?;
+        let rows = graph::Rows::new(columns, exact, &read, list_limit)?;
         Some(Self { spec: Vec::new(), shape: Shape::Graph(rows, numbers), columns: read, json })
     }
 
