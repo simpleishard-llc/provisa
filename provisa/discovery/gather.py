@@ -56,7 +56,7 @@ from provisa.discovery.columns import (
     type_groups,
 )
 from provisa.discovery.context import sample_text
-from provisa.discovery.direction import Edge, Known, Sampled
+from provisa.discovery.direction import Edge, Known, Sampled, stored_pairs
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -531,8 +531,8 @@ async def _read_facts(
 async def known(conn: "Connection") -> Known:
     """Existing relationships, pending and rejected suggestions. REQ-413 (amended 2026-11-16):
     a junction relationship's two legs (the junction's key to each end's key) count as existing,
-    and so does a pair once accepted: a decided pair is never proposed again."""
-    from provisa.compiler.sql_types import key_list
+    and so does a pair once accepted: a decided pair is never proposed again. Existing pairs are
+    given column by column: a key of several columns is each of its column pairs."""
     from provisa.core.schema_org import relationship_candidates as rc
     from provisa.core.schema_org import relationships as rel
 
@@ -563,17 +563,20 @@ async def known(conn: "Connection") -> Known:
             )
         )
     ).fetchall()
+
+    def by_column(start: Any, start_cols: str, end: Any, end_cols: str) -> set[Edge]:
+        return {(int(start), a, int(end), b) for a, b in stored_pairs(start_cols, end_cols)}
+
     legs: set[Edge] = set()
     for r in existing:
         if r[4] is None:
             continue
         for via_cols, end_id, end_cols in ((r[5], r[0], r[1]), (r[6], r[2], r[3])):
-            pairs = zip(key_list(via_cols), key_list(end_cols), strict=True)
-            legs |= {(int(r[4]), via_col, int(end_id), end_col) for via_col, end_col in pairs}
+            legs |= by_column(r[4], via_cols, end_id, end_cols)
+    whole = {edge(r) for r in existing if r[2] is not None and r[3] is not None}
+    whole |= {edge(r) for r in candidates if r[4] == "accepted"}
     return Known(
-        existing={edge(r) for r in existing if r[2] is not None and r[3] is not None}
-        | legs
-        | {edge(r) for r in candidates if r[4] == "accepted"},
+        existing=whole.union(legs, *(by_column(*e) for e in whole)),
         pending={edge(r) for r in candidates if r[4] == "suggested"},
         rejected={edge(r) for r in candidates if r[4] == "rejected"},
         relationships_ending={int(r[2]) for r in existing if r[2] is not None},

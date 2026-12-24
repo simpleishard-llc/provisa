@@ -11,6 +11,11 @@
     "colNote": "Note",
     "colNotAgain": "Never suggest",
     "notAgainAria": "Never suggest {{name}} again",
+    "check": {
+      "passed": "Passed",
+      "failed": "Failed",
+      "not_checked": "Not checked"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantic",
