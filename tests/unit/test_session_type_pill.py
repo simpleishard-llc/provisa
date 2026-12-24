@@ -22,6 +22,7 @@ from dataclasses import replace
 
 import psycopg
 import pytest
+import sqlglot
 
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.security.selected_domains import wildcards_within
@@ -161,15 +162,21 @@ def test_a_label_test_names_a_model_row_in_a_session(session, start, test, found
     ],
     ids=["session node", "unlabelled", "model row"],
 )
-def test_postgresql_reads_an_open_ends_labels_from_its_json(embedded_postgres, node, labels):
-    """PostgreSQL casts no json to an array, so the labels are its elements' texts."""
-    sql = transpile(
+@pytest.mark.parametrize("rewritten", [False, True], ids=["as compiled", "as governed"])
+def test_postgresql_reads_an_open_ends_labels_from_its_json(
+    embedded_postgres, node, labels, rewritten
+):
+    """PostgreSQL casts no json to an array, so the labels are its elements' texts, also where the
+    governed pipeline has written the statement as PostgreSQL's text already."""
+    semantic = (
         "SELECT CAST(JSON_EXTRACT(n, '$.labels') AS VARCHAR[]) AS l, "
         "COALESCE(CAST(JSON_EXTRACT(n, '$.labels') AS VARCHAR[]), "
         "ARRAY[JSON_EXTRACT_SCALAR(n, '$.label')]) @> ARRAY['Sales:City'] AS city "
-        f"FROM (SELECT CAST('{json.dumps(node)}' AS JSON) AS n) AS t",
-        "postgres",
-        generated=True,
+        f"FROM (SELECT CAST('{json.dumps(node)}' AS JSON) AS n) AS t"
     )
+    if rewritten:
+        semantic = sqlglot.parse_one(semantic, read="postgres").sql(dialect="postgres")
+        assert "JSON_EXTRACT_PATH(" in semantic
+    sql = transpile(semantic, "postgres", generated=True)
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
         assert conn.execute(sql).fetchone() == (labels, labels is None)
