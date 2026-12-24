@@ -332,14 +332,13 @@ jobs:
 
       # Not setup-java's `cache: maven`: that entry is the unit job's `mvn test` set, without the
       # package- and verify-phase plugins (release 520 run 51126072038: HTTP 429 fetching them).
-      # A miss fails here, naming the key, rather than sending every core lane to Maven Central.
+      # From the run's artifact, never a cache: GitHub evicted the entry the filling job had saved
+      # before the lane restored it (run 51464088022).
       - name: Restore the JDBC driver's Maven repository
         if: inputs.jdbc-driver-maven
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/jdbc-driver-maven
         with:
-          path: ~/.m2/repository
-          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
-          fail-on-cache-miss: true
+          phase: restore
 
       - name: Restore Trino plugins
         id: trino-plugins

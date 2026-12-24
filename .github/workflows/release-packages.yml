@@ -770,11 +770,17 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-          # ~/.m2/repository restored and saved under the pom's hash: a build that resolved every
-          # plugin afresh got HTTP 429 from Maven Central for maven-failsafe-plugin (packaging
-          # dry run 48420799558). The CycloneDX plugin below resolves into the same repository.
-          cache: maven
-          cache-dependency-path: jdbc-driver/pom.xml
+
+      # ~/.m2/repository restored and, off a tag, saved under the pom's hash: a build that resolved
+      # every plugin afresh got HTTP 429 from Maven Central for maven-failsafe-plugin (packaging
+      # dry run 48420799558). The CycloneDX plugin below resolves into the same repository. Not
+      # setup-java's `cache: maven`, which cannot restore without saving.
+      - name: Maven repository
+        id: maven
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-jdbc-driver-package-${{ hashFiles('jdbc-driver/pom.xml') }}
 
       - name: Build shaded JAR
         run: mvn -f jdbc-driver/pom.xml -B package -DskipTests
@@ -792,6 +798,13 @@ jobs:
           mvn -f jdbc-driver/pom.xml -q org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
           mkdir -p sbom
           cp jdbc-driver/target/bom.json sbom/provisa-jdbc-sbom.cdx.json
+
+      - name: Save the Maven repository
+        if: github.ref_type != 'tag' && steps.maven.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-jdbc-driver-package-${{ hashFiles('jdbc-driver/pom.xml') }}
 
       - name: Install grype
         # pipefail: a failed download otherwise hands `sh` nothing and the step passes.

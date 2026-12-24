@@ -23,6 +23,10 @@ on:
         type: string
         default: '["parquet_fdw", "parquet_s3_fdw", "pg_analytics"]'
 
+# A run on a tag restores main's caches and saves none: no other ref can read a tag's entry, and one
+# release's (four builds of 1.4 GB, two vcpkg trees of 0.6 GB) took 7 GB of the repository's 10 GB, so
+# GitHub deleted the entries other runs were using (Integration suite run 51464088022).
+
 permissions:
   contents: write   # upload release assets
 
@@ -92,8 +96,9 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: vcpkg cache
-        uses: actions/cache@v4
+      - name: The vcpkg tree
+        id: vcpkg
+        uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg
           key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
@@ -122,8 +127,9 @@ jobs:
             vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
 
       # v2: the arrow FDWs relink -Bsymbolic, a link flag make does not see in a cached tree.
-      - name: Cache the PG source build
-        uses: actions/cache@v4
+      - name: The PG source build
+        id: pg-build
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-fdw
           key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v2
@@ -148,7 +154,7 @@ jobs:
           files="$(cd "${VCPKG_DOWNLOADS:?}" && find . -path ./temp -prune -o -type f -print | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
           echo "key=$PREFIX$files" >> "$GITHUB_OUTPUT"
       - name: Save vcpkg source downloads
-        if: always() && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
+        if: always() && github.ref_type != 'tag' && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
         uses: actions/cache/save@v4
         with:
           path: |
@@ -161,6 +167,20 @@ jobs:
           bash scripts/ci/smoke_pg_ext_bundle.sh
           "dist/pg-ext-extra/${{ matrix.ext }}-${{ matrix.target.bundle }}"
           "${{ matrix.target.pg }}" "${{ matrix.target.smoke }}" --require "${{ matrix.ext }}"
+
+      - name: Save the vcpkg tree
+        if: github.ref_type != 'tag' && steps.vcpkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/vcpkg
+          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
+
+      - name: Save the PG source build
+        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/provisa-fdw
+          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v2
 
       - name: Upload the extra's tree
         uses: actions/upload-artifact@v4
@@ -220,8 +240,9 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Bootstrap vcpkg (unshallow — pinned baselines) + cache
-        uses: actions/cache@v4
+      - name: The vcpkg tree (unshallow — pinned baselines)
+        id: vcpkg
+        uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg
           key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-v1
@@ -232,8 +253,9 @@ jobs:
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
 
-      - name: Cache PG source build + FDW clones
-        uses: actions/cache@v4
+      - name: The PG source build and FDW clones
+        id: pg-build
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-fdw
           key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.1.1
@@ -257,6 +279,20 @@ jobs:
 
       - name: Smoke-test the bundle (CREATE EXTENSION each, with nothing of the build tree present)
         run: bash scripts/ci/smoke_pg_ext_bundle.sh "dist/pg-ext/${{ matrix.bundle }}" "${{ matrix.pg }}" "${{ matrix.smoke }}"
+
+      - name: Save the vcpkg tree (unshallow — pinned baselines)
+        if: github.ref_type != 'tag' && steps.vcpkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/vcpkg
+          key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-v1
+
+      - name: Save the PG source build and FDW clones
+        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/provisa-fdw
+          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.1.1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -299,8 +335,9 @@ jobs:
           python-version: '3.12'
       - name: flex and bison (PostgreSQL's meson build)
         run: choco install winflexbison3 -y --no-progress
-      - name: Cache the PG source build
-        uses: actions/cache@v4
+      - name: The PG source build
+        id: pg-build
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-fdw
           key: pgext-windows-x64-pg${{ env.PG_VERSION }}-msvc-v1
@@ -313,6 +350,13 @@ jobs:
           python -m pip install -q pixeltable-pgserver==0.5.1
           python scripts/ci/smoke_pg_extensions.py dist/pg-ext/windows-x64 \
             --require file_fdw --require postgres_fdw --require fuzzystrmatch
+      - name: Save the PG source build
+        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/provisa-fdw
+          key: pgext-windows-x64-pg${{ env.PG_VERSION }}-msvc-v1
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
