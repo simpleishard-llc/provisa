@@ -145,6 +145,35 @@ async def test_the_first_check_records_a_configured_tables_types_and_refuses_non
     assert _refused(worker) == {}
 
 
+async def test_the_first_record_is_one_commit_of_the_environments_branch(plane) -> None:
+    """The check is detached, so no request's change owns what it writes (REQ-1524)."""
+    from provisa.core import model_change
+    from provisa.core.env_deploy import PROJECTED
+
+    committed: list[str] = []
+
+    async def commit(_conn, _platform, _org, _env, _schema, message, _actor) -> str:
+        committed.append(message)
+        return "sha"
+
+    worker = await plane.worker()
+    plane.db.model = model_change.ModelPlane("default", "prod")
+    model_change.attach(
+        object(),  # type: ignore[arg-type]
+        commit=commit,
+        projected=PROJECTED,
+        uri_org=lambda org_id: org_id,
+    )
+    try:
+        await plane.check(worker)
+        assert set(await plane.recorded()) == {_ID, _AMOUNT, _TAGS}
+        await plane.build(worker)
+        await plane.check(worker)  # nothing more to record: no second commit
+    finally:
+        model_change.detach()
+    assert committed == ["the types the sources give their columns (table_columns)"]
+
+
 async def test_a_change_is_found_by_every_worker_and_recorded_by_no_check(plane) -> None:
     first, second = await plane.worker(), await plane.worker()
     await plane.check(first)

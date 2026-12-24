@@ -922,12 +922,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             if not await model_current(store):
                 # Recorded as the view's error: a rebuild waiting on it (view_rebuild) ends, and
                 # the model this worker loads next registers the view anew and builds it.
-                behind = (
-                    "its stored rows are of another definition and this worker has not loaded "
-                    "the model stored yet: it is built once it has"
-                )
-                registry.mark_refresh_failed(mv.id, behind)
-                log.info("MV %s not refreshed: %s", mv.id, behind)
+                registry.mark_refresh_failed(mv.id, MODEL_BEHIND)
+                log.info("MV %s not refreshed: %s", mv.id, MODEL_BEHIND)
                 if window is not None:
                     raise SealedBuildNotDone(mv.id, window, "held")
                 return
@@ -1333,6 +1329,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
             left_unfinished(registry, mv.id, started.version)
         log.exception("Failed to refresh MV %s", mv.id)
+
+
+#: The failure of a refresh that would replace another definition's rows on a worker behind the
+#: model as stored: a caller that loads that model may ask for the refresh again.
+MODEL_BEHIND = (
+    "its stored rows are of another definition and this worker has not loaded "
+    "the model stored yet: it is built once it has"
+)
 
 
 def refresh_failure(mv: MVDefinition) -> str | None:

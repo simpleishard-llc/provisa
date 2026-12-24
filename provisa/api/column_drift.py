@@ -184,6 +184,7 @@ async def settle_column_drift(state: Any) -> None:
     drifted, and build the model again where that is not what it was built with."""
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import _rebuild_schemas
+    from provisa.core import model_change
     from provisa.core.repositories.table import listed_types, record_first_listed
     from provisa.synthetic.datasets import synthetic_sources
 
@@ -202,7 +203,11 @@ async def settle_column_drift(state: Any) -> None:
     # Such a source's types are recorded by the first check that finds its driver up.
     first = {key: listed for key, listed in first.items() if key[0] not in down}
     if first:
-        async with state.model_db.acquire() as conn:
+        # REQ-1524: the check is detached, so what it writes of the model is a change of its own.
+        async with (
+            model_change.scope("the types the sources give their columns"),
+            state.model_db.acquire() as conn,
+        ):
             await record_first_listed(conn, first)
     if now == runtime.column_drift:
         return
