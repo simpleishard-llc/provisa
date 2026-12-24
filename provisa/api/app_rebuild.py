@@ -32,7 +32,10 @@ from provisa.federation.replica_address import view_table_name
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from provisa.core.database import Connection
+    from provisa.core.models import Metric
 
 log = logging.getLogger(__name__)
 
@@ -660,6 +663,26 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
         catalog_name=catalog,
         # REQ-1914: the stamp the build read the store after, which its rows are of.
         made_at=state._active_runtime().sources_at,
+    )
+
+
+def compile_model_metrics(  # REQ-2438
+    state: Any,
+    metrics: "Mapping[str, Metric]",
+    registered: list[dict],
+    relationships: list[dict],
+) -> None:
+    """Compile every metric of the model being built, before the contexts that serve them: one
+    that no longer compiles fails the build, naming it, and the model in force stays.
+
+    ``registered``: every registered table, those the build withdraws (REQ-1921) or leaves out of
+    its schemas among them -- such a metric is answered again when its table is served."""
+    from provisa.compiler.metric_expand import compile_metrics
+
+    compile_metrics(
+        metrics,
+        [*registered, *state.class_tables.values()],
+        relationships,
     )
 
 

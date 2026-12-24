@@ -128,6 +128,7 @@
     },
     "reachHeading": "טווח הגעה",
     "restrictedColumns": "עמודות מוגבלות",
+    "restrictedColumnsCount": "עמודות מוגבלות ({{count}})",
     "reachError": "לא ניתן היה לקרוא את הגבלות העמודה של התפקיד: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, מוגבלת ל-<role>{{role}}</role>"
   }

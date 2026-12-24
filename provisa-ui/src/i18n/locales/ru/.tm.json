@@ -8029,6 +8029,7 @@
   "ru/securityPage.json::securityPage.reachHeading": "Reach",
   "ru/securityPage.json::securityPage.restrictedColumn": "<column>{{column}}</column>, restricted to <role>{{role}}</role>",
   "ru/securityPage.json::securityPage.restrictedColumns": "Restricted columns",
+  "ru/securityPage.json::securityPage.restrictedColumnsCount": "Restricted columns ({{count}})",
   "ru/securityPage.json::securityPage.rlsHeading": "RLS Rules",
   "ru/securityPage.json::securityPage.role": "Role",
   "ru/securityPage.json::securityPage.roleDescription": "Description",
@@ -8579,6 +8580,8 @@
   "ru/serverErrors.json::serverErrors.microsoft_365.directory_refused_granted": "Microsoft would not list the organization's mailboxes ({{status}} {{reason}}), though the client's token carries what the listing needs ({{carries}}).",
   "ru/serverErrors.json::serverErrors.microsoft_365.mailboxes_invalid": "The choice of mailboxes cannot be read: {{error}}",
   "ru/serverErrors.json::serverErrors.microsoft_365.throttled": "Microsoft is limiting requests for now. Try again in {{retry_after}} seconds.",
+  "ru/serverErrors.json::serverErrors.model.metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
+  "ru/serverErrors.json::serverErrors.model.metric_unread": "Not saved: a metric outside your grants uses what this save changes.",
   "ru/serverErrors.json::serverErrors.mv.change_cursor_backwards": "{{function}}'s cursor went backwards: it returned {{returned}}, before the stored {{stored}}",
   "ru/serverErrors.json::serverErrors.mv.change_key_missing": "{{function}} returned a row without its key column {{column}}",
   "ru/serverErrors.json::serverErrors.mv.change_key_repeated": "{{function}} returned the key {{key}} twice in one result",
@@ -12941,5 +12944,15 @@
   "ru/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ru/yourData.json::yourData.rest": "REST",
   "ru/yourData.json::yourData.sql": "SQL",
-  "ru/yourData.json::yourData.title": "Your data"
+  "ru/yourData.json::yourData.title": "Your data",
+  "ru/columnsByTable.json::columnsByTable.search": "Search tables and columns",
+  "ru/columnsByTable.json::columnsByTable.searchWithRole": "Search tables, columns and roles",
+  "ru/columnsByTable.json::columnsByTable.noMatch": "No column matches.",
+  "ru/columnsByTable.json::columnsByTable.open": "Show the columns of {{table}}",
+  "ru/columnsByTable.json::columnsByTable.close": "Hide the columns of {{table}}",
+  "ru/columnsByTable.json::columnsByTable.restrictedTo": "restricted to <roles></roles>",
+  "ru/columnsByTable.json::columnsByTable.count_one": "{{count}} column",
+  "ru/columnsByTable.json::columnsByTable.count_other": "{{count}} columns",
+  "ru/columnsByTable.json::columnsByTable.countFound_one": "{{found}} of {{count}} column",
+  "ru/columnsByTable.json::columnsByTable.countFound_other": "{{found}} of {{count}} columns"
 }

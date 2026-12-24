@@ -34,8 +34,10 @@ from provisa.core.schema_org import (
     domains,
     metrics,
     registered_tables,
+    relationships,
     roles,
     sources,
+    table_columns,
     user_role_assignments,
 )
 from provisa.entitlements.owners import (
@@ -84,6 +86,41 @@ async def plane(monkeypatch, control_plane):
                     source_id="pg", domain_id=domain_id, schema_name="public", table_name=table_name
                 )
             )
+            # What its metrics read: each compiles against the model when it is saved (REQ-2438).
+            for column in ("id", "amount", "total", "paid"):
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=(
+                            await conn.execute_core(
+                                select(registered_tables.c.id).where(
+                                    registered_tables.c.table_name == table_name
+                                )
+                            )
+                        ).scalar_one(),
+                        column_name=column,
+                        data_type="integer",
+                        visible_to=[],
+                    )
+                )
+        by_name = {
+            r.table_name: r.id
+            for r in (
+                await conn.execute_core(
+                    select(registered_tables.c.table_name, registered_tables.c.id)
+                )
+            ).fetchall()
+        }
+        await conn.execute_core(
+            insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
+                id="invoiced",
+                source_table_id=by_name["orders"],
+                target_table_id=by_name["invoices"],
+                source_column="id",
+                target_column="id",
+                cardinality="many-to-one",
+            )
+        )
         for name, expression in (
             ("revenue", "SUM(orders.amount)"),
             ("collected", "SUM(orders.amount) - SUM(invoices.amount)"),
