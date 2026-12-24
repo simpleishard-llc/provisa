@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
 import time
 import urllib.error
 import urllib.request
 import warnings
+from collections.abc import Callable
+from functools import partial
 
 import pytest
 import sqlalchemy as sa
@@ -347,36 +350,32 @@ def test_a_node_is_found_by_its_id_over_http_and_bolt(server, label, name):
     assert numbers == [r["id"] for r in _bolt_rows(server, ordered)]
 
 
-def _read_of_events(engine, run) -> tuple[int, float]:
-    """The rows PostgreSQL read of ``events`` while ``run`` ran, by a scan or by its key, and the
-    seconds it took. The server adds a connection's counts some time after it goes idle, so they
-    are read once they stay as they are."""
+def _read_of_events(engine, runs: list[Callable[[], None]]) -> tuple[int, float]:
+    """The rows PostgreSQL counts as read of ``events``, by a scan or by its key, while ``runs``
+    ran, and the median seconds of one. A connection's counts are added by its next statement a
+    second or more after the last were, so the runs are a second apart, and the last ones of a
+    connection may be left out: a scan is told by its size, not by an exact count."""
     counted = sa.text(
         "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_user_tables "
         "WHERE schemaname = 'public' AND relname = 'events'"
     )
 
-    def settled(unlike: int | None = None) -> int:
-        held, since = None, time.monotonic()
-        deadline = since + 180
-        while held is None or held == unlike or time.monotonic() - since < 12:
-            assert time.monotonic() < deadline, "PostgreSQL counted no read of events"
-            with engine.connect() as conn:
-                now = conn.execute(counted).scalar_one()
-            if now != held:
-                held, since = now, time.monotonic()
-            time.sleep(0.5)
-        return held
+    def now() -> int:
+        with engine.connect() as conn:
+            return conn.execute(counted).scalar_one()
 
-    before, started = settled(), time.monotonic()
-    run()
-    took = time.monotonic() - started
-    return settled(unlike=before) - before, took
+    before, took = now(), []
+    for run in runs:
+        started = time.monotonic()
+        run()
+        took.append(time.monotonic() - started)
+        time.sleep(1.2)
+    return now() - before, statistics.median(took)
 
 
 def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(server):
     """REQ-394: MATCH (n) WHERE id(n) = $p asks the table for the node's key, as WHERE n.id = $k
-    does: it reads no more of the table, and gives no other node a number."""
+    does: it does not scan the table, and gives no other node a number."""
     engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
@@ -395,25 +394,29 @@ def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(serve
                     )
                 ).scalar_one()
 
-        last = f"MATCH (n:Events) WHERE n.id = {_EVENTS} RETURN id(n) AS id"
-        (row,) = _rows(server, last)
-        assert registered() == 1
-        by_key, key_s = _read_of_events(engine, lambda: _rows(server, last))
+        keys = [_EVENTS - 7 * i for i in range(16)]
+        ids: dict[int, int] = {}
 
-        def by_number() -> None:
-            read = f"MATCH (n:Events) WHERE id(n) = {row['id']} RETURN n.name AS name"
-            assert _rows(server, read) == [{"name": f"e{_EVENTS}"}]
+        def by_key(key: int) -> None:
+            (row,) = _rows(server, f"MATCH (n:Events) WHERE n.id = {key} RETURN id(n) AS id")
+            ids[key] = row["id"]
 
-        by_id, id_s = _read_of_events(engine, by_number)
+        def by_id(key: int) -> None:
+            read = f"MATCH (n:Events) WHERE id(n) = {ids[key]} RETURN n.name AS name"
+            assert _rows(server, read) == [{"name": f"e{key}"}]
+
+        key_rows, key_s = _read_of_events(engine, [partial(by_key, k) for k in keys])
+        assert registered() == len(keys)
+        id_rows, id_s = _read_of_events(engine, [partial(by_id, k) for k in keys])
         warnings.warn(  # the measurement, in the summary of a run that passes
-            f"{_EVENTS} events: by key {by_key} rows read, {key_s:.3f}s; "
-            f"by id(n) {by_id} rows read, {id_s:.3f}s",
+            f"{len(keys)} reads of one of {_EVENTS} events: by key {key_rows} rows read, median "
+            f"{key_s:.3f}s; by id(n) {id_rows} rows read, median {id_s:.3f}s",
             stacklevel=1,
         )
-        assert by_id <= by_key
-        assert registered() == 1
+        assert 0 < key_rows < 1000 and 0 < id_rows < 1000
+        assert registered() == len(keys)
         assert _rows(server, "MATCH (n:Events) WHERE id(n) = 999999999 RETURN n") == []
-        assert registered() == 1
+        assert registered() == len(keys)
     finally:
         engine.dispose()
 
@@ -458,5 +461,49 @@ def test_an_id_given_as_a_parameter_finds_the_node_over_http_and_bolt(server):
                 )
                 assert (status, answer["rows"]) == (200, [{"id": first}]), answer
                 assert _bolt_rows(server, read, **params) == [{"id": first}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_the_nodes_a_list_of_ids_is(server, rows):
+    """REQ-2448: gds.util.asNodes gives the nodes of its ids in the list's order, of any label,
+    leaving out an id that is no node."""
+    try:
+        rows(server, "CREATE (:Scratch {name: 'own'})")
+        ids = {
+            name: rows(server, f"MATCH (n:{label}) WHERE n.name = '{name}' RETURN id(n) AS id")[0][
+                "id"
+            ]
+            for label, name in (("People", "bo"), ("Seats", "one"), ("Scratch", "own"))
+        }
+        asked = f"[{ids['own']}, 999999999, {ids['one']}, {ids['bo']}]"
+        read = f"RETURN [n IN gds.util.asNodes({asked}) | n.name] AS names"
+        assert rows(server, read) == [{"names": ["own", "one", "bo"]}]
+        read = f"RETURN size(gds.util.asNodes({asked})) AS n, gds.util.asNodes([999999999]) AS none"
+        assert rows(server, read) == [{"n": 3, "none": []}]
+        rows(
+            server,
+            "CALL gds.graph.project.cypher('all', 'MATCH (p:People) RETURN id(p) AS id', "
+            "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+        )
+        read = (
+            "CALL gds.pageRank.stream('all') YIELD nodeId "
+            "RETURN [n IN gds.util.asNodes(collect(nodeId)) | n.name] AS names"
+        )
+        ((names,),) = [list(r.values()) for r in rows(server, read)]
+        assert sorted(names) == ["ann", "bo"]
+        # An id a statement matches is the same node.
+        read = "MATCH (p:People) RETURN gds.util.asNode(id(p)).name AS a, p.name AS b"
+        assert all(r["a"] == r["b"] for r in rows(server, read))
+        held = _call(server, "GET", "/data/cypher/session")[1]
+        assert held["empty"] is False
+        # A raw key is refused by name: it may be another node's id.
+        status, refused = _cypher(
+            server,
+            "CALL gds.graph.project.cypher('raw', 'MATCH (p:People) RETURN p.id AS id', "
+            "'MATCH (p:People) WHERE false RETURN id(p) AS source, id(p) AS target')",
+        )
+        assert status == 400 and "id(n)" in json.dumps(refused), refused
     finally:
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

@@ -300,3 +300,48 @@ class TestAnywhereElse:
             tree, ordered, _ = cypher_to_sql(parse_cypher(query, graph), graph, {"p": 1})
             put = await node_numbers.put(tree, state, "analyst", graph, ordered, {"p": 1})
             assert put.kept is kept, query
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "RETURN id(o) AS id ORDER BY id(o) DESC",
+        "WHERE id(o) < 9 RETURN o.status",
+        "RETURN id(o) % 2, count(*)",
+        "RETURN elementId(o) AS e ORDER BY e",
+    ],
+)
+async def test_every_statement_it_makes_is_one_governance_reads(monkeypatch, asked):
+    """The read of the nodes a number can be of, and the statement their numbers are joined to, are
+    each governed as the tree they are."""
+    from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.compiler.stage2 import governed_tree
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+    from provisa.graph_analytics import node_numbers
+    from provisa.pgwire.governed_plan import role_governance
+    from provisa.api.role_surface import role_surface
+    from tests.unit.test_polly_graph_cypher import _state
+
+    shop = _state()
+    surface = role_surface(shop, "analyst")
+    assert surface is not None
+    gov = role_governance(shop, surface, "analyst")
+    read = []
+
+    async def rows(tree, _values, _role, _state):
+        read.append(governed_tree(tree.copy(), gov))
+        return [("Shop:Orders|1",)]
+
+    async def ids_of(_state, identities):
+        return {i: 7 for i in identities}
+
+    monkeypatch.setattr(node_numbers, "rows", rows)
+    monkeypatch.setattr(nodes, "ids_of", ids_of)
+    label_map = _build_label_map(surface.context, "analyst", shop)
+    tree, ordered, _ = cypher_to_sql(parse_cypher(f"MATCH (o:Shop:Orders) {asked}"), label_map, {})
+    semantic = make_semantic_sql(tree, surface.context)
+    put = await node_numbers.put(semantic, shop, "analyst", label_map, ordered, {})
+    assert len(read) == 1
+    governed_tree(put.tree, gov)

@@ -777,7 +777,11 @@ class _Putting:
             page = exp.column("identity", table="_nodes", quoted=True)
             asked = (
                 exp.select(page)
-                .from_(exp.Subquery(this=query.copy(), alias=exp.TableAlias(this="_nodes")))
+                .from_(
+                    exp.Subquery(
+                        this=query.copy(), alias=exp.TableAlias(this=exp.to_identifier("_nodes"))
+                    )
+                )
                 .where(exp.Not(this=exp.Is(this=page.copy(), expression=exp.Null())))
             )
             if cap is not None:
