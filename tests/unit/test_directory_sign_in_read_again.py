@@ -32,6 +32,7 @@ import pytest
 
 from provisa.auth import directory_lookup, standing
 from provisa.auth.ldap_directory import LdapDirectory
+from provisa.auth.models import SignInAgain
 from provisa.auth.wiring import build_auth_provider
 from provisa.core.request_context import current_session_vars
 from provisa.entitlements import runtime
@@ -405,24 +406,89 @@ def test_what_no_right_rests_on_ends_nothing(plane, person, connect, clock):  # 
         assert _signed_in(connection).raw_claims.get("area") == claims.get("area")
 
 
+#: Each claim of the profile, where the account has it.
+_FIELDS = {
+    "name": "display_name",
+    "email": "email",
+    "picture": "photo_url",
+    "phone_number": "phone_number",
+}
+
+
 @_firebase
-async def test_the_profile_read_again_is_the_accounts(person):
-    person.token.update(
-        email="old@x.test", email_verified=True, name="Old", picture="p", phone_number="+1"
-    )
+@pytest.mark.unbound
+@pytest.mark.parametrize("claim", _FIELDS)
+@pytest.mark.parametrize("now", ["ALL", None], ids=["the account's own", "none"])
+@pytest.mark.parametrize("same", [True, False], ids=["changed since", "never the same"])
+def test_a_profile_claim_the_account_has_otherwise_ends_the_connection(
+    plane,  # noqa: F811
+    person,
+    connect,  # noqa: F811
+    clock,
+    claim,
+    now,
+    same,
+):
+    """A person sets their own profile: its value never stands in for the token's."""
+    person.token[claim] = "north"
+    if same:
+        setattr(person.record, _FIELDS[claim], "north")
+    connection = _connected(plane, person, connect)
+    if same:
+        clock[0] += 5
+        assert connection.asks() == "served"
+        assert _signed_in(connection).raw_claims[claim] == "north"
+    setattr(person.record, _FIELDS[claim], now)
+    clock[0] += 5
+    assert [told[-1] for told in _told(connection)] == [_OUTDATED]
+
+
+@_firebase
+async def test_an_address_verified_or_not_since_asks_for_a_new_sign_in(person):
+    provider = build_auth_provider(person.config)
+    for said in (True, False):
+        person.token.update(email="a@x.test", email_verified=said)
+        person.record.email, person.record.email_verified = "a@x.test", said
+        signed_in = await provider.ask_again(await person.signs_in())
+        assert (signed_in.email, signed_in.email_verified) == ("a@x.test", said)
+        person.record.email_verified = not said
+        with pytest.raises(SignInAgain):
+            await provider.ask_again(signed_in)
+
+
+@_firebase
+async def test_the_profile_read_again_is_the_tokens(person):
+    """What the account was given since is taken over, and lost again with it. A token may say of an
+    account with no address that its address is not verified, as the account does."""
+    person.token.update(email_verified=False, name="Old")
+    person.record.display_name = "Old"
     provider = build_auth_provider(person.config)
     signed_in = await person.signs_in()
-    person.record.email, person.record.display_name = "new@x.test", "New"
     now = await provider.ask_again(signed_in)
-    profile = ("email", "email_verified", "name", "picture", "phone_number")
-    assert {claim: now.raw_claims[claim] for claim in profile if claim in now.raw_claims} == {
+    assert (now.raw_claims, now.email, now.display_name) == (signed_in.raw_claims, None, "Old")
+    person.record.email, person.record.phone_number = "new@x.test", "+1"
+    now = await provider.ask_again(now)
+    assert now.raw_claims == {
+        **signed_in.raw_claims,
         "email": "new@x.test",
-        "email_verified": False,
-        "name": "New",
+        "phone_number": "+1",
     }
     assert (now.email, now.email_verified) == ("new@x.test", False)
     person.record.email = None
-    assert "email" not in (await provider.ask_again(now)).raw_claims
+    now = await provider.ask_again(now)
+    assert "email" not in now.raw_claims and now.email is None
+
+
+@_firebase
+async def test_a_custom_claim_named_like_a_profile_field_stands_over_it(person):
+    """As a new sign-in is given it: the account's own field says nothing beside it."""
+    given = {"name": "north", "email": "north@x.test"}
+    person.token.update(given)
+    person.record.custom_claims = {"roles": ["analyst"], **given}
+    person.record.display_name, person.record.email = "ALL", "all@x.test"
+    now = await build_auth_provider(person.config).ask_again(await person.signs_in())
+    assert (now.display_name, now.email) == ("north", "north@x.test")
+    assert {name: now.raw_claims[name] for name in given} == given
 
 
 def _disabled(person: _SignIn) -> None:
@@ -495,6 +561,21 @@ async def test_a_claim_the_account_does_not_have_as_said_ends_the_stream(
 ):
     person.token["area"] = "north"
     person.record.custom_claims = {"roles": ["analyst"], **held}
+    frame = await frames_of(person, source)
+    async with asyncio.timeout(20):
+        while "errors" not in (last := await frame()):
+            pass
+    assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_sign_in_expired"
+
+
+@_firebase
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+@pytest.mark.parametrize("claim", _FIELDS)
+async def test_a_profile_claim_the_account_has_otherwise_ends_the_stream(
+    person, frames_of, source, claim
+):
+    person.token[claim] = "north"
+    setattr(person.record, _FIELDS[claim], "ALL")
     frame = await frames_of(person, source)
     async with asyncio.timeout(20):
         while "errors" not in (last := await frame()):

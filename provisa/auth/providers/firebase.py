@@ -48,9 +48,6 @@ _SIGN_IN_CLAIMS = frozenset(
     "uid user_id".split()
 )
 
-#: The claims an ID token carries of the account's profile.
-_PROFILE_CLAIMS = frozenset("email email_verified name picture phone_number".split())
-
 
 def _said_of_the_sign_in(token: dict) -> dict:
     """The claims of ``token`` that Firebase issued for the sign-in itself."""
@@ -60,14 +57,15 @@ def _said_of_the_sign_in(token: dict) -> dict:
     return said
 
 
-def _profile(record) -> dict:
-    """The profile claims a token issued now for the account ``record`` carries: each it has."""
+def _profile(record, token: dict) -> dict:
+    """The profile claims a token issued now for the account ``record`` carries: each it has.
+    Whether an address is verified is said beside one, or where ``token`` said it without."""
     profile = {
         "name": record.display_name,
         "picture": record.photo_url,
         "phone_number": record.phone_number,
     }
-    if record.email is not None:
+    if record.email is not None or "email_verified" in token:
         profile.update(email=record.email, email_verified=record.email_verified is True)
     return {name: value for name, value in profile.items() if value is not None}
 
@@ -136,8 +134,8 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """The Firebase user behind ``identity``, its profile and custom claims read again through
         the Admin SDK: the ``roles`` claim an ID token carries is one of them. :class:`SignInAgain`
-        when the token carries a custom claim Provisa reads that the account does not have, or has
-        with another value."""
+        when the token carries a claim Provisa reads, of the profile or a custom one, that the
+        account does not have, or has with another value."""
         import asyncio
 
         try:
@@ -152,46 +150,48 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             raise ValueError(f"Firebase user {identity.user_id!r} is disabled")
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,
         # exactly as an ID token without a ``roles`` claim has none (validate_token).
-        claims = record.custom_claims or {}
+        # A custom claim named like one of the profile's stands over it.
         token = identity.raw_claims if identity.token_claims is None else identity.token_claims
+        held = {**_profile(record, token), **(record.custom_claims or {})}
         said = _said_of_the_sign_in(token)
         # REQ-2440: a claim changed on the account since, or taken off it, looks the same as one the
         # token alone was given (a blocking function's sessionClaims stand over the account's). What
-        # a new token would say cannot be asked, and is not guessed.
+        # a new token would say cannot be asked, and is not guessed. The profile's are no different:
+        # a person sets their own name, which must not replace one their token was given.
         others = sorted(
             name
             for name, value in token.items()
-            if name not in said and self._says_other(name, value, claims)
+            if name not in said and self._says_other(name, value, held)
         )
         if others:
             log.warning(
-                "Firebase user %r must sign in again: the account's custom claims do not have %s "
-                "as its token carries it",
+                "Firebase user %r must sign in again: the account does not have %s as its token "
+                "carries it",
                 identity.user_id,
                 ", ".join(others),
             )
-            raise SignInAgain("the account's custom claims are not those of its token")
+            raise SignInAgain("the account's claims are not those of its token")
         return AuthIdentity(
             user_id=record.uid,
-            email=record.email,
-            email_verified=record.email_verified is True,
-            display_name=record.display_name,
-            roles=claims.get("roles", []),
-            raw_claims={**said, **_profile(record), **claims},
+            email=held.get("email"),
+            email_verified=held.get("email_verified") is True,
+            display_name=held.get("name"),
+            roles=held.get("roles", []),
+            raw_claims={**said, **held},
             entitlements_claim=self._entitlements_claim,
             token_claims=token,
         )
 
-    def _says_other(self, name: str, value: object, claims: dict) -> bool:  # REQ-2440
-        """Whether a token's claim ``name`` is not the account's own of ``claims``, and Provisa
+    def _says_other(self, name: str, value: object, held: dict) -> bool:  # REQ-2440
+        """Whether a token's claim ``name`` is not the account's own of ``held``, and Provisa
         reads the one or the other: a value it reads nothing in may stand over one it does."""
-        if name not in claims:
-            return name not in _PROFILE_CLAIMS and self._is_read(name, value)
-        held = claims[name]
-        return value != held and (self._is_read(name, value) or self._is_read(name, held))
+        if name not in held:
+            return self._is_read(name, value)
+        now = held[name]
+        return value != now and (self._is_read(name, value) or self._is_read(name, now))
 
     def _is_read(self, name: str, value: object) -> bool:
-        """Whether Provisa reads the custom claim ``name`` for a role, a list or an attribute."""
+        """Whether Provisa reads the claim ``name`` for a role, a list or an attribute."""
         return (
             name in ("roles", self._entitlements_claim)
             or name in self._mapped_claims
