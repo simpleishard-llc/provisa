@@ -753,11 +753,13 @@ export interface DiscoveryScope {
   threshold: number;
   /** The distinct sample values read and shown to the model of each compared column. */
   samples_per_column: number;
-  /** Key value overlap's settings, given while it is chosen, else null: its measure cutoff (0 to
-   *  1), its sample size (the most non-null values read of each column), the share of a source's
-   *  values in a key target at which a pair is a key relationship (0 to 1), and the most a pair
-   *  scores when neither side is a key (0 to 1). */
+  /** Key value overlap's measure cutoff (0 to 1), given while it is chosen, else null. */
   measure_cutoff: number | null;
+  /** How a pair is measured, sent with every run, since every run measures what would start
+   *  selected (REQ-413, amended 2026-12-23): the sample size (the most non-null values read of
+   *  each column), the share of a source's values in a key target at which a pair is a key
+   *  relationship (0 to 1), and the most a pair scores when neither side is a key (0 to 1). Null
+   *  only in a run recorded without them, and in the review's start, which reads none. */
   sample_size: number | null;
   contained_at: number | null;
   shared_ceiling: number | null;
@@ -894,7 +896,7 @@ export interface MeasuredSide {
   values: number | null;
   more: boolean;
   distinct: boolean | null;
-  unmeasured: "not_read" | "not_readable" | null;
+  unmeasured: "not_read" | "not_readable" | "unreadable" | "stopped" | null;
 }
 
 /** REQ-413: a proposed pair's values measured against each other, at most `bound` distinct values
@@ -905,7 +907,13 @@ export interface PairMeasure {
   target: MeasuredSide;
   source_in_target: number | null;
   target_in_source: number | null;
+  /** Why the pair's query could not be read (each side `unreadable`); null where it was. */
+  unreadable: string | null;
 }
+
+/** REQ-413 (amended 2026-12-23): what the data said of a proposal. Passed: the target is a key and
+ *  holds the run's share of the source's values. Not checked: no values were compared. */
+export type ProposalCheck = "passed" | "failed" | "not_checked";
 
 /** REQ-413: a proposal a run read. `reason` null: one of the run's suggestions. One that named no
  *  two compared columns has no tables or confidence, and `answer` is the element as the model
@@ -927,6 +935,8 @@ export interface RunProposal {
   key_match: number | null;
   measured: boolean;
   measure: PairMeasure | null;
+  /** Only a proposal that passed starts selected; a junction's is its two legs'. */
+  check: ProposalCheck;
   /** The model's confidence (a rule's, for a constraint or name match); null where none was
    *  stated, never shown as 0. */
   confidence: number | null;

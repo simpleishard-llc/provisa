@@ -87695,8 +87695,8 @@ Then it is refused, saying a row rule needs a description'
   - security.md
   - sources.md
 - id: REQ-2082
-  status: in-progress
-  since: 2026-10
+  status: complete
+  since: 2026-12
   group: 11. Platform, Infrastructure & Delivery
   category: MCP Authentication
   feature: mcp-server-identity
@@ -87724,6 +87724,7 @@ And a role its token does not hold is not listed'
   - provisa/api/mcp/server.py
   tests:
   - tests/unit/test_mcp_describe_role.py
+  - tests/unit/test_polly_by_rights.py
   stakeholders:
   - compliance
   - app-developer
@@ -98227,9 +98228,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     '
 - id: REQ-2246
-  status: in-progress
-  since: 2026-11
-  target: 2026-Q4
+  status: complete
+  since: 2026-12
   group: 10. UI & Admin Surfaces
   category: MCP & AI Integration
   feature: mcp-server-identity
@@ -98287,6 +98287,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_mcp_sip_mode.py
   - provisa-ui/src/__tests__/McpServerTab.test.tsx
   - tests/unit/test_mcp_tools_by_role.py
+  - tests/unit/test_polly_by_rights.py
+  - tests/unit/test_admin_rights.py
+  - tests/unit/test_polly_commands.py
 - id: REQ-2247
   status: complete
   since: 2026-11
@@ -101289,8 +101292,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-03 ("otherwise - chaos"). A wildcard is limited to the domains selected in the domain filter; an explicit reference is governed by the role and its entitlements alone. A wildcard is anything that reaches objects the query does not name: a Cypher node or relationship with no label or type, a variable-length path ([*], [*1..n]), a SPARQL triple pattern with an unbound predicate or class, a search, and a schema or catalog listing. Each reaches only objects in the selected domains (system domains included). An explicit reference (a named label, relationship type, table, column, class or predicate) reaches what the role may read whether or not its domain is selected. The filter never widens what the role may read; it only narrows what a wildcard reaches. Queries the UI generates from a filtered view therefore return what that view shows. (Amended 2026-12-03, maintainer, GENERATED QUERIES HAVE NO WILDCARDS:) A query the product generates (Open as query from a graph or list view, a query Polly or the NL surface writes, a saved or shared query) contains no wildcard: each label, relationship type, table, class and predicate it reaches is named explicitly, expanded from the view or the filter at the time it was generated, so it returns the same result for anyone whose role may read those names, whatever their domain filter. A variable-length path is generated with an explicit relationship type list and node labels and a bounded length. (Amended 2026-12-03, accepted recommendation, A TRANSLATION NEVER INVENTS A WILDCARD:) When SQL is translated to Cypher and a join pair''s relationship type cannot be resolved (none or more than one), the statement has no Cypher form and says so by name; it is never written as an anonymous undirected hop. (Amended 2026-12-16, maintainer.) A relationship type''s chip names its end nodes and returns them with the relationship: MATCH (a:Source)-[r:TYPE]->(b:Target) RETURN a, r, b LIMIT 25, one branch per pair of end labels joined by UNION. (Amended 2026-12-23, maintainer) A PUSHED QUERY BRINGS ITS DOMAINS: when a query is opened in an Explore page from somewhere else (Open as query from a map, graph or list, a saved, pinned or shared query, one Polly or the NL surface wrote, a hand-over from another page), the domains of the objects it names are added to the domain filter, so the editor''s schema, completion and sidebar match the query. Only the domains the query names are added, a system domain included, none is removed, and a domain the role may not read is not added. A short message names what was added, with Undo, which puts the selection back. This holds on every Explore page (GraphQL, Cypher, SPARQL, SQL, OData and the rest that narrow by the filter). A query a person types never changes the selection: a name whose domain is not selected and which the role may read is not marked as an error, but as outside the selected domains, naming the domain, with an action that adds it.'
   scenario: 'Given the domain filter set to pet_store and shelter and a role that reads every domain; When the user runs MATCH p = (t:Ontology:Terms {id: 29})-[*]-(n) RETURN p; Then the path reaches only nodes in pet_store, shelter and the system domains; And when the user runs MATCH (o:Finance:Orders) RETURN o, Then the finance rows the role may read are returned.'
 - id: REQ-2377
-  status: proposed
-  target: "2026-Q4"
+  status: complete
+  since: 2026-12
   group: 10. UI & Admin Surfaces
   category: UI
   feature: explorers-query-pages
@@ -101298,6 +101301,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-12-04. The SQL explorer has a Convert to API icon button in its toolbar, an icon with a tooltip like the 3D graph toggle, not a labelled control. It asks the server whether the editor''s statement has an equivalent GraphQL query and, from that, the equivalents on the other APIs served from GraphQL (REST, JSON:API, gRPC, MCP), plus Cypher where SQL-to-Cypher applies. When it has one, it shows each equivalent with a link that opens it in that explorer. When it has none, it says which part of the statement has no equivalent (for example a window function, a join no relationship approves, or an aggregate the table does not serve on GraphQL). The conversion is done on the server from the statement''s syntax tree, one converter for every caller; a metric''s GraphQL Query it (REQ-1319) uses the same conversion of the metric''s SQL. (Amended 2026-12-04, maintainer) Convert to API also gives the SPARQL equivalent, derived from the Cypher equivalent by the existing Cypher-to-SPARQL export (sparql_query/export.py ir_to_sparql); where the statement has no Cypher equivalent it has no SPARQL one, and the reason shown is the same. (Amended 2026-12-04, accepted recommendations, WHAT CONVERTS:) The conversion reads one root-field read of one registered table: columns and aliases; filters of comparisons, IN, LIKE, ILIKE, IS NULL, BETWEEN and AND, OR, NOT; ORDER BY with NULLS placement; literal LIMIT and OFFSET; count(*), sum, avg, stddev, variance, min and max, count of a non-null column; GROUP BY and HAVING over aggregates. Joins, subqueries, CTEs, set operations, DISTINCT, window functions, computed expressions and count(DISTINCT) are refused with the clause named. Each derived surface is exact or refuses what its request cannot say: REST refuses OR and NOT, NULLS placement, HAVING and aliases; JSON:API also refuses a missing or over-1000 LIMIT and an OFFSET that is not a whole page; gRPC accepts only equality filters and counts. The MCP equivalent is run_sql with the statement, offered where a GraphQL equivalent exists; Cypher comes from the SQL-to-Cypher translator and SPARQL from that Cypher. (Amended 2026-12-21, maintainer: "an approved rel must have a gql equivalent") [superseded: Joins ... are refused with the clause named] A JOIN along an approved relationship always has a GraphQL equivalent: the joined table is read as that relationship''s field nested under the root field (an object field for many-to-one, a list for one-to-many), with the joined table''s selected columns, filters and order on that field, and an inner join keeping only rows that have a match. Only a join no relationship approves is refused, naming the join. The other surfaces follow from the GraphQL equivalent as before.'
   scenario: 'Given SELECT species, COUNT(*) FROM pet_store.pets GROUP BY species and pets serving GraphQL aggregates with group by; When the user clicks Convert to API; Then the equivalent GraphQL aggregate query and the REST, JSON:API and gRPC equivalents are shown, each opening in its explorer; And for a statement using ROW_NUMBER() OVER (...) it shows that the window function has no GraphQL equivalent.'
+  tests:
+  - tests/unit/test_sql_to_api.py
+  - provisa-ui/src/pages/sql/__tests__/convertToApi.test.tsx
+  - provisa-ui/src/pages/metrics/__tests__/MetricQueryLinks.test.tsx
+  - tests/integration/test_sql_to_api_joins_e2e.py
 - id: REQ-2378
   status: proposed
   target: "2026-Q4"
@@ -101692,8 +101700,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-13 (relates to REQ-2406, REQ-2407, REQ-2408, REQ-1008). PROPOSED TOOL. An agent that repeats the same kind of analysis proposes a tool for it, for example a path, a graph analysis or a statistic over named tables. A proposed tool is a fixed composition of existing queries and commands with declared inputs, and a name and description in business terms; it holds no code an agent wrote. An agent proposes one only after the analysis has been repeated, three times by default and an operator setting, and only when no existing tool does it: the proposal names the nearest ones. It waits in the queue of REQ-2406 and exists only after a person approves it. Once approved it is a command like any other: called on every query surface and over MCP, run as the caller''s role, and flagged needs review when an object it uses changes. Its calls are counted and shown, so one nobody uses can be retired.'
   scenario: 'Given an agent that has run the same supplier concentration analysis three times with a different region; When it proposes a tool with region as an input; Then a pending request holds the composition, the input, the description and the nearest existing tools; And after a steward approves it the tool answers over MCP and SQL under the caller''s row filters; And a proposal that carries program code is refused by name.'
 - id: REQ-2410
-  status: proposed
-  target: "2027-Q1"
+  status: complete
+  since: 2026-12
   group: 1. Access Governance & Security
   category: Audit Logging
   feature: audit-query-log
@@ -101701,6 +101709,16 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-12-14, relayed by another session (relates to REQ-2404, REQ-1386). WHAT HAPPENS WHEN THE QUERY AUDIT LOG FAILS IS AN OPERATOR SETTING, decided by the security level an install needs. Two levels. BEST EFFORT, the default: a request hands its record over in memory and never waits; when the queue is full the record is dropped and counted and the query is answered. Records are never lost silently: the operator is alerted, the drops are counted, and on recovery a gap entry is written with its start, its end and how many records are missing. These land together with the default. GUARANTEED: nothing runs without a saved audit record. Before a statement runs, a record of who, what and when is committed to the audit store and the request waits for that commit; the statement then runs; its outcome (status, rows, duration) is added in the background. A record with no outcome means started, outcome unknown, and the log and its reports show it so. When the record cannot be committed the statement is refused at once with a clear, translated error, and requests do not pile up while the store is down. It holds for reads, writes, each statement of a request that has several, and answers from the cache, on every protocol. Saved means committed in the control database, as durable as that database is set up to be. Guaranteed with the query audit log turned off is refused by name. High security mode means Guaranteed: that is its level when none was set, and an explicit Best effort is refused by name. Changing the level is audited and is for administrators only. The setting is in the settings API and on the admin page. A failure to save usage counts never stops a query at either level. Only the query audit log''s records may be dropped; any other record that uses the same writer (denials, grant use, admin actions) is dropped only after the maintainer has decided so.'
   scenario: 'Given an install with the level never set and its audit store down; When queries keep arriving; Then they are answered, the operator is alerted and, once the store is back, a gap entry holds as many records as were dropped; And with the level at Guaranteed a statement is refused at once while the store is down and runs when it is back; And when the process is killed after a write is committed at its source and before its outcome is added, its record is there and shows the outcome as unknown; And an explicit Best effort is refused by name in high security mode.'
+  tests:
+  - tests/unit/test_audit_failure_level.py
+  - tests/unit/test_audit_kept_records.py
+  - tests/unit/test_audit_stop_signal.py
+  - tests/unit/test_audit_store_isolation.py
+  - tests/unit/test_security_mode_endpoint.py
+  - tests/unit/test_settings_catalog_router.py
+  - tests/integration/test_audit_failure_level_e2e.py
+  - provisa-ui/src/components/admin/__tests__/AuditFailureLevelSetting.test.tsx
+  - provisa-ui/src/__tests__/DeploymentWarnings.test.tsx
 - id: REQ-2411
   status: proposed
   target: "2027-Q1"
@@ -101990,8 +102008,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-21 (relates to REQ-1387, REQ-1591, REQ-2122, REQ-2165). PER-DOMAIN GLOSSARY AND ONTOLOGY CATALOG SYNC. A catalog connection has allowed domains, modelled on a source''s allowed domains: one catalog connection serves many domains, an organization may have several catalog connections, and allowed domains expand down the domain tree. OUTBOUND ROUTING: each domain''s terms and ontology are published only to the catalog connections allowed for that domain; a catalog receives the terms of its allowed domains and no others. Each exported term already carries its domains (REQ-1591); what changes is routing, since today the whole term graph goes as one container per organization to every catalog. A term in several domains goes to every catalog allowed for any of them. INBOUND: a domain reads the glossary of a catalog connection allowed for it, its own part only, and that domain''s steward accepts or rejects each term; an accepted term is that domain''s term, a rejected one is not offered again until it changes in the catalog. One catalog connection per domain is the simplest case of this design, not a separate one. Entities are not part of this sync: a domain already adopts an entity as its own view (REQ-2281).'
   scenario: 'Given domains retail and banksecrecy, catalog A allowed for retail and catalog B allowed for banksecrecy; When the glossary is published; Then A holds the retail terms and no banksecrecy term, and B holds the banksecrecy terms and no retail term; And given catalog A also allowed for banksecrecy, when published again, then A holds both domains'' terms, each kept to its domain; And when banksecrecy reads catalog B''s glossary, then each term is offered to the banksecrecy steward, an accepted term becomes a banksecrecy term, and no term reaches retail.'
 - id: REQ-2438
-  status: proposed
-  target: "2027-Q1"
+  status: complete
+  since: 2026-12
   group: 3. Source Registration & Data Modeling
   category: Semantic Metrics
   feature: metrics-and-aggregates-metric-objects
@@ -102000,6 +102018,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'A table change that breaks a metric fails the build that makes it, not the first query that uses the metric.'
   description: 'Maintainer 2026-12-21 (relates to REQ-1317, REQ-1318). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today. (Amended 2026-12-24, lead''s decision while the maintainer had asked for no questions; open to their review: A RENAME NEVER STORES A BROKEN METRIC:) A rename of a table or column that a metric names is refused by name, saying which metric, where a view''s rename is only reported: a metric that does not compile is never stored. The metric is first rewritten to the physical name, and the rename then goes through. A deletion or a change of a relationship a metric joins over is refused the same way.'
   scenario: 'Given a metric over orders.amount; When a model change drops orders.amount and the model is rebuilt; Then the build fails naming the metric, and the model in force is unchanged.'
+  tests:
+  - tests/unit/test_metrics_compile_every_build.py
+  - tests/unit/test_metric_refused_at_save.py
+  - tests/unit/test_retire_not_delete_loaders.py
 - id: REQ-2439
   status: proposed
   target: "2027-Q1"
@@ -102087,8 +102109,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-22 (relates to REQ-2442, REQ-2404). ONE RUST EXTENSION MODULE: Provisa loads a single Rust extension module into Python. It is built from a Cargo workspace of separate crates, one per job (encoders, the compiled read path, tracing, audit and later speedups), linked into that one module, so each crate builds and tests on its own. The module owns one shared thread pool and one background thread for recorded work (spans, audit); no crate starts threads of its own. The wheel ships one native library per platform, built once in CI. New Rust speedups are added as crates of this workspace. (Amended 2026-12-22, maintainer) THREE KINDS OF THREAD, ALL THE RUNTIMES: the shared runtime owns every thread the module runs. Besides its pool (one thread per core, for short jobs) and its one background thread for recorded work, it starts a long-lived serving thread on request (ops_runtime serve with a name and a job) for a loop that lives as long as the server, such as the listeners event loop, so a long-lived loop never holds a pool thread and never starves short jobs such as query cancels. A serving thread starts again after a fork and is counted in threads(). No crate starts a thread of its own, including through a dependency at run time (tokio spawn_blocking included); test code may. (Amended 2026-12-22, maintainer) A RECORDER MAY BE DRAINED BY ITS CONSUMER: where handing each record to the runtimes background thread costs more than the work it saves (measured for request spans: 11.4 microseconds a span through the runtime thread, one wake each, against 1.5 through a lock-free queue), the recorder starts no thread of its own and is drained in batches by its consumer, such as the Python thread that redacts and writes spans. The request path still only queues the record and wakes nothing per record.'
   scenario: 'Given an installed wheel; When Python imports Provisa; Then exactly one Rust extension library is loaded; And the encoders, the compiled read path and the recorder are reached through it; And one background thread serves every recorded span and audit entry.'
 - id: REQ-2446
-  status: proposed
-  target: "2027-Q1"
+  status: complete
+  since: 2026-12
   group: 5. Query Languages, Compilation & Operations
   category: Cypher Mutations
   feature: cypher-and-graph-analytics-writes
@@ -102097,6 +102119,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'A graph session can be taken away and run again by its author later or by anyone else, each getting only what their own rights let them read.'
   description: 'Maintainer 2026-12-22 (relates to REQ-2176). GRAPH SESSION AS A CYPHER SCRIPT: a principal''s graph session keeps, with the session, the ordered list of the write statements that built it (CREATE, MERGE, SET, REMOVE, DELETE, with their parameters), each as it was run; the list is cleared with the session and ends with it. On the Cypher page, beside Clear session, a download icon saves that list as one Cypher script file. Running the script, in any session, by any principal, rebuilds the session from its statements under the runner''s own rights: a statement that reads registered data (MATCH ... CREATE) reads it again for the runner, so the runner gets only the rows and the values that runner may read, and a literal value is carried as written. A statement the session refused is not in the list.'
   scenario: 'Given a session built by CREATE (a:Gizmo {id: 1}) and MATCH (p:Pets) CREATE (:Shortlist {name: p.name}); When its author downloads the session script; Then the file holds those two statements in order; And when a role that reads fewer pets runs the file in an empty session; Then its session holds the Gizmo node and only the Shortlist nodes for the pets that role reads.'
+  tests:
+  - tests/unit/test_graph_session_script.py
+  - provisa-ui/src/components/graph/__tests__/SessionPills.test.tsx
 - id: REQ-2447
   status: proposed
   target: "2027-Q1"
@@ -102278,8 +102303,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2229
   - REQ-2230
 - id: REQ-2455
-  status: proposed
-  target: "2027-Q1"
+  status: complete
+  since: 2026-12
   group: 10. UI & Admin Surfaces
   category: Chat UI
   feature: chat-assistant-panel
@@ -102290,6 +102315,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   scenario: 'Given the reader asks Polly to register a table, relate it to orders and chart the result; Then a list of three steps in plain words appears; When the first step finishes; Then it is ticked and its result is shown under it, and the second step shows as running; And the strip of tool names still names each tool used; When the reader asks how many orders there are; Then no plan is shown.'
   related_reqs:
   - REQ-2434
+  tests:
+  - tests/unit/test_polly_plan.py
+  - provisa-ui/src/__tests__/ChatPlan.test.tsx
 - id: REQ-2456
   status: proposed
   target: "2027-Q1"

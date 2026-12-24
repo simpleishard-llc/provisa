@@ -25012,7 +25012,7 @@ Every row (RLS) rule carries a required description of what it is for, refused w
 
 ### REQ-2082 · MCP Authentication {#REQ-2082}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 MCP tool describe_role returns only the caller's resolved role (for a meta-role, also its members, derived roles among them) with each one's description ([REQ-2080](#REQ-2080)), and the roles the caller may switch to: the set named_role checks a named role against (remote: the token's held roles, the role it maps to and its principal's derived roles; stdio: the pinned mcp.role set), each with its description. It never returns row rules, masks, grants, conditions or rule descriptions. Agents are not told why results are narrowed, since that would invite probing, and results carry no filtered flag: a role's data is its whole view. (Amended 2026-12-23, maintainer) describe_role ALSO SAYS WHAT THE CALLER CAN DO. It lists the actions the role's rights allow, in each domain and across the org, read when it is asked, so a right granted or removed during a conversation shows. Polly has the tool as every MCP client does. It says nothing about data the caller is not served, as before: no row rule, mask, hidden table or hidden column, and no reason a result was narrowed.
 
@@ -25020,7 +25020,7 @@ MCP tool describe_role returns only the caller's resolved role (for a meta-role,
 
 **Code:** `provisa/api/mcp/tools.py`, `provisa/api/mcp/server.py`
 
-**Tests:** `tests/unit/test_mcp_describe_role.py`
+**Tests:** `tests/unit/test_mcp_describe_role.py`, `tests/unit/test_polly_by_rights.py`
 
 **Docs:** [security.md](../security.md)
 
@@ -27076,13 +27076,13 @@ Maintainer 2026-11-13: asked which values of a column may indicate non-complianc
 
 ### REQ-2246 · MCP & AI Integration {#REQ-2246}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-11-13: an LLM client is sent every MCP tool's definition on every model call, and the server's full list is large (88 tools, about 15,000 tokens, measured that day). The MCP server has a sip mode for clients that mostly ask questions. A client chooses its mode when it connects, by a parameter on the MCP address; an operator setting, with its field in the settings UI, gives the mode of a client that names none. In sip mode the client is listed only the tools nearly every question uses: finding, describing, querying and reading a metric by name, plus one tool that lists the other groups of tools, each with a line saying what it is for (statistics, graph, glossary, data products, metric management, proposals, test data and environments), and adds a group to the session when asked, after which the client's list holds that group too. Nothing is unreachable in sip mode, and a group costs tokens only once it is added. A tool's rights are unchanged: what a role may call is decided as in full mode. Full mode lists every tool, as before. Sip mode changes only which tools are listed; result sizes keep their own settings. (Amended 2026-11-16, AN MCP SESSION LISTS ONLY WHAT ITS ROLES MAY USE, AND EACH VISIBLE COMMAND IS ITS OWN TOOL:) Maintainer 2026-11-16. As a principal's GraphQL schema is reduced to its roles, so is its MCP tool list: tools/list names only the built-in tools the principal's roles' capabilities allow, within the session's mode. Each command visible to the role, where its MCP binding offers it, is listed as its own typed tool (its name from the binding, its input schema from the command's arguments) and runs the command under that role. Over remote HTTP the role is resolved from the bearer token when the list is asked for; over stdio it is the pinned mcp.role. A call to a tool the list does not offer is refused by name, as before. (Amended 2026-11-16, COMMAND TOOLS ARE LISTED IN FULL MODE ONLY:) Maintainer 2026-11-16. A session in sip mode keeps its short list: commands are not listed as their own tools there and stay reachable through list_commands and run_sql. A session in full mode lists each command visible to its role as its own tool. (Amended 2026-12-12, SIP IS THE DEFAULT MODE:) Maintainer 2026-12-12. The operator setting's default is sip: a client that names no mode, on a server whose operator set none, is listed the core tools and the tool that names and adds the other groups. Full mode is chosen by the client's address parameter or by the operator setting. (Amended 2026-12-13, ON EVERY WORKER.) What a session has added or set holds on whichever worker answers its next request ([REQ-1900](#REQ-1900), sessions of the deployment). (Amended 2026-12-23, maintainer) POLLY IS GIVEN ONLY THE TOOLS THE PERSON MAY USE. On every surface that runs her, a turn offers the model the tools the rights of the roles the turn acts as allow, read from the same table of rights the MCP list is, so the two cannot differ; a tool with no entry there fails the build. A tool that covers many actions (admin_mutation, admin_request, admin_query) is offered when the person may do at least one of them, and names only those. One short line tells her which kinds of action the person may not do and the right each needs, so she says who can do it and does not say Provisa cannot. A right held in one domain and not in another cannot show in a list: the check when a tool runs stays as it is. (Amended 2026-12-23, maintainer) POLLY IS TOLD WHO SHE IS HELPING. Her instructions carry a short profile of the person: the roles the turn acts as, with their descriptions, and what the person can do by domain and cannot do, in sentences written beforehand and filled in by code from the same table of rights. No model writes it. The same rights give the same bytes, so the instructions stay cached. Guidance that applies only to actions the person may not take is left out. A role's description is text an admin typed: it is given to her as information about the role, never as an instruction. A person with rights in many domains has them summarised there, and describe_role gives the whole list. The profile and the list of tools are advice to her; every right is still checked when a tool runs.
 
 **Code:** —
 
-**Tests:** `tests/unit/test_mcp_sip_mode.py`, `provisa-ui/src/__tests__/McpServerTab.test.tsx`, `tests/unit/test_mcp_tools_by_role.py`
+**Tests:** `tests/unit/test_mcp_sip_mode.py`, `provisa-ui/src/__tests__/McpServerTab.test.tsx`, `tests/unit/test_mcp_tools_by_role.py`, `tests/unit/test_polly_by_rights.py`, `tests/unit/test_admin_rights.py`, `tests/unit/test_polly_commands.py`
 
 ## 3. Source Registration & Data Modeling
 
@@ -28564,13 +28564,13 @@ Maintainer 2026-12-03 ("otherwise - chaos"). A wildcard is limited to the domain
 
 ### REQ-2377 · UI {#REQ-2377}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-12-04. The SQL explorer has a Convert to API icon button in its toolbar, an icon with a tooltip like the 3D graph toggle, not a labelled control. It asks the server whether the editor's statement has an equivalent GraphQL query and, from that, the equivalents on the other APIs served from GraphQL (REST, JSON:API, gRPC, MCP), plus Cypher where SQL-to-Cypher applies. When it has one, it shows each equivalent with a link that opens it in that explorer. When it has none, it says which part of the statement has no equivalent (for example a window function, a join no relationship approves, or an aggregate the table does not serve on GraphQL). The conversion is done on the server from the statement's syntax tree, one converter for every caller; a metric's GraphQL Query it ([REQ-1319](#REQ-1319)) uses the same conversion of the metric's SQL. (Amended 2026-12-04, maintainer) Convert to API also gives the SPARQL equivalent, derived from the Cypher equivalent by the existing Cypher-to-SPARQL export (sparql_query/export.py ir_to_sparql); where the statement has no Cypher equivalent it has no SPARQL one, and the reason shown is the same. (Amended 2026-12-04, accepted recommendations, WHAT CONVERTS:) The conversion reads one root-field read of one registered table: columns and aliases; filters of comparisons, IN, LIKE, ILIKE, IS NULL, BETWEEN and AND, OR, NOT; ORDER BY with NULLS placement; literal LIMIT and OFFSET; count(*), sum, avg, stddev, variance, min and max, count of a non-null column; GROUP BY and HAVING over aggregates. Joins, subqueries, CTEs, set operations, DISTINCT, window functions, computed expressions and count(DISTINCT) are refused with the clause named. Each derived surface is exact or refuses what its request cannot say: REST refuses OR and NOT, NULLS placement, HAVING and aliases; JSON:API also refuses a missing or over-1000 LIMIT and an OFFSET that is not a whole page; gRPC accepts only equality filters and counts. The MCP equivalent is run_sql with the statement, offered where a GraphQL equivalent exists; Cypher comes from the SQL-to-Cypher translator and SPARQL from that Cypher. (Amended 2026-12-21, maintainer: "an approved rel must have a gql equivalent") [superseded: Joins ... are refused with the clause named] A JOIN along an approved relationship always has a GraphQL equivalent: the joined table is read as that relationship's field nested under the root field (an object field for many-to-one, a list for one-to-many), with the joined table's selected columns, filters and order on that field, and an inner join keeping only rows that have a match. Only a join no relationship approves is refused, naming the join. The other surfaces follow from the GraphQL equivalent as before.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_sql_to_api.py`, `provisa-ui/src/pages/sql/__tests__/convertToApi.test.tsx`, `provisa-ui/src/pages/metrics/__tests__/MetricQueryLinks.test.tsx`, `tests/integration/test_sql_to_api_joins_e2e.py`
 
 ## 3. Source Registration & Data Modeling
 
@@ -28894,13 +28894,13 @@ Maintainer 2026-12-13 (relates to [REQ-2406](#REQ-2406), [REQ-2407](#REQ-2407), 
 
 ### REQ-2410 · Audit Logging {#REQ-2410}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Maintainer 2026-12-14, relayed by another session (relates to [REQ-2404](#REQ-2404), [REQ-1386](#REQ-1386)). WHAT HAPPENS WHEN THE QUERY AUDIT LOG FAILS IS AN OPERATOR SETTING, decided by the security level an install needs. Two levels. BEST EFFORT, the default: a request hands its record over in memory and never waits; when the queue is full the record is dropped and counted and the query is answered. Records are never lost silently: the operator is alerted, the drops are counted, and on recovery a gap entry is written with its start, its end and how many records are missing. These land together with the default. GUARANTEED: nothing runs without a saved audit record. Before a statement runs, a record of who, what and when is committed to the audit store and the request waits for that commit; the statement then runs; its outcome (status, rows, duration) is added in the background. A record with no outcome means started, outcome unknown, and the log and its reports show it so. When the record cannot be committed the statement is refused at once with a clear, translated error, and requests do not pile up while the store is down. It holds for reads, writes, each statement of a request that has several, and answers from the cache, on every protocol. Saved means committed in the control database, as durable as that database is set up to be. Guaranteed with the query audit log turned off is refused by name. High security mode means Guaranteed: that is its level when none was set, and an explicit Best effort is refused by name. Changing the level is audited and is for administrators only. The setting is in the settings API and on the admin page. A failure to save usage counts never stops a query at either level. Only the query audit log's records may be dropped; any other record that uses the same writer (denials, grant use, admin actions) is dropped only after the maintainer has decided so.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_audit_failure_level.py`, `tests/unit/test_audit_kept_records.py`, `tests/unit/test_audit_stop_signal.py`, `tests/unit/test_audit_store_isolation.py`, `tests/unit/test_security_mode_endpoint.py`, `tests/unit/test_settings_catalog_router.py`, `tests/integration/test_audit_failure_level_e2e.py`, `provisa-ui/src/components/admin/__tests__/AuditFailureLevelSetting.test.tsx`, `provisa-ui/src/__tests__/DeploymentWarnings.test.tsx`
 
 ## 8. Client Access & Protocols
 
@@ -29208,13 +29208,13 @@ Maintainer 2026-12-21 (relates to [REQ-1387](#REQ-1387), [REQ-1591](#REQ-1591), 
 
 ### REQ-2438 · Semantic Metrics {#REQ-2438}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Maintainer 2026-12-21 (relates to [REQ-1317](#REQ-1317), [REQ-1318](#REQ-1318)). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today. (Amended 2026-12-24, lead's decision while the maintainer had asked for no questions; open to their review: A RENAME NEVER STORES A BROKEN METRIC:) A rename of a table or column that a metric names is refused by name, saying which metric, where a view's rename is only reported: a metric that does not compile is never stored. The metric is first rewritten to the physical name, and the rename then goes through. A deletion or a change of a relationship a metric joins over is refused the same way.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_metrics_compile_every_build.py`, `tests/unit/test_metric_refused_at_save.py`, `tests/unit/test_retire_not_delete_loaders.py`
 
 ## 4. Source Connectors
 
@@ -29304,13 +29304,13 @@ Maintainer 2026-12-22 (relates to [REQ-2442](#REQ-2442), [REQ-2404](#REQ-2404)).
 
 ### REQ-2446 · Cypher Mutations {#REQ-2446}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-12-22 (relates to [REQ-2176](#REQ-2176)). GRAPH SESSION AS A CYPHER SCRIPT: a principal's graph session keeps, with the session, the ordered list of the write statements that built it (CREATE, MERGE, SET, REMOVE, DELETE, with their parameters), each as it was run; the list is cleared with the session and ends with it. On the Cypher page, beside Clear session, a download icon saves that list as one Cypher script file. Running the script, in any session, by any principal, rebuilds the session from its statements under the runner's own rights: a statement that reads registered data (MATCH ... CREATE) reads it again for the runner, so the runner gets only the rows and the values that runner may read, and a literal value is carried as written. A statement the session refused is not in the list.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_graph_session_script.py`, `provisa-ui/src/components/graph/__tests__/SessionPills.test.tsx`
 
 ### REQ-2447 · Cypher Mutations {#REQ-2447}
 
@@ -29402,13 +29402,13 @@ Maintainer 2026-12-23 (relates to [REQ-2452](#REQ-2452), [REQ-2229](#REQ-2229), 
 
 ### REQ-2455 · Chat UI {#REQ-2455}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** ui
 
 Maintainer 2026-12-23. POLLY SHOWS ITS PLAN: for a request that needs several steps, Polly lists the steps in plain words before it begins, ticks each off with animation as it finishes, and shows each step's result under that step. A step that fails is shown as failed with its reason, and a step added or dropped on the way changes the list. The plan does not wait for approval. A simple question shows no plan. The strip of tool names stays as it is: it identifies which tools were used, and is not a checklist. The animation respects the reader's reduced-motion setting.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_polly_plan.py`, `provisa-ui/src/__tests__/ChatPlan.test.tsx`
 
 ## 4. Source Connectors
 
