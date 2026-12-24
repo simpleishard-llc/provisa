@@ -34,6 +34,10 @@
     "overCapDomains": "Domeinen selecteren",
     "overCapFilter": "Filteren",
     "includeParameterized": "Geparametriseerde tabellen opnemen",
-    "includeViews": "Views opnemen"
+    "includeViews": "Views opnemen",
+    "standing": {
+      "source": "Bron van de entiteit",
+      "reference": "Verwijst naar de entiteit"
+    }
   }
 }

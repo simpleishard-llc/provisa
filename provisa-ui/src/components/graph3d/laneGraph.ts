@@ -29,13 +29,19 @@ const statusOf = (n: GraphNode): GraphNodeSpec["status"] =>
 /** The lane diagram as the one graph draws it. A line between lanes runs left to right, from the
  * product side, and has no direction to show; a link inside the term lane runs from the broader term
  * down, its arrow at the narrower end's other side (it points from the narrower term to the
- * broader); a fold node's line is indirect. */
+ * broader); a fold node's line is indirect. REQ-2459 (amended 2026-12-24): a table that feeds an
+ * entity, and its columns, are drawn solid, one that only refers to it outlined, its lines dashed. */
 export function laneGraph(
   d: LaneDiagram,
   moreLabel: (count: number) => string,
   entityLabel: (kind: EntityKind) => string,
 ): GraphSpec {
   const g = d.graph;
+  const placed = (id: string): Pick<GraphNodeSpec, "section" | "standing"> => {
+    const section = d.section.get(id);
+    if (section === undefined) return {};
+    return section === "other" ? { section } : { section, standing: section };
+  };
   const nodes: GraphNodeSpec[] = [
     ...g.nodes.map((n) => {
       const status = statusOf(n);
@@ -44,6 +50,7 @@ export function laneGraph(
         type: typeOf(n),
         name: n.label,
         lane: d.lane.get(n.id) as Lane,
+        ...placed(n.id),
         ...(status ? { status } : {}),
         // REQ-2281 (amended 2026-12-03): a term with an entity block carries its entity badge,
         // a key line naming its kind.
@@ -56,6 +63,7 @@ export function laneGraph(
       kind: "more" as const,
       name: moreLabel(m.count),
       lane: "column",
+      ...placed(m.id),
       data: { table: m.table },
     })),
   ];
@@ -69,7 +77,7 @@ export function laneGraph(
             id: k.id,
             source: k.to,
             target: k.from,
-            ...(more.has(k.from) || more.has(k.to) ? { dashed: true } : {}),
+            ...(more.has(k.from) || more.has(k.to) || d.refers.has(k.id) ? { dashed: true } : {}),
           };
     }),
     ...d.arcs.map((k) => ({

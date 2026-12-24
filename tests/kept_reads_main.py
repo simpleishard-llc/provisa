@@ -31,6 +31,7 @@ import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, column_drift, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.pgwire import served_plan
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -42,6 +43,20 @@ for _front in ("http_graphql", "http_sql"):
 _usleep = ctypes.PyDLL(None).usleep
 
 
+#: The pgwire requests given a kept plan (pgwire/served_plan.py), since the start.
+_pgwire: collections.Counter[str] = collections.Counter()
+_plan_served = served_plan.served
+
+
+def _counted_served(*args: Any) -> Any:
+    plan = _plan_served(*args)
+    _pgwire["served"] += plan is not None
+    return plan
+
+
+served_plan.served = _counted_served
+
+
 async def _state(_request: Request) -> JSONResponse:
     serving = http_graphql._serving
     assert serving is not None
@@ -49,6 +64,7 @@ async def _state(_request: Request) -> JSONResponse:
         {
             "pid": os.getpid(),
             "served": http_graphql.served(),
+            "pgwire_served": _pgwire["served"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),

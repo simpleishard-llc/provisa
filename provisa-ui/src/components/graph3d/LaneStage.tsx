@@ -22,7 +22,15 @@ import type { CameraCommand } from "../../pages/tables/profile3d/Stage3D";
 import type { GraphHover } from "./graphScene";
 import { hoverBody } from "./hoverBody";
 import { MoreFacts } from "./nodeFacts";
-import { connectedTo, laneMermaid, type Lane, type LaneDiagram } from "./laneDiagram";
+import {
+  SECTIONS,
+  connectedTo,
+  laneMermaid,
+  type Lane,
+  type LaneDiagram,
+  type Section,
+} from "./laneDiagram";
+import type { SourcesByEntity } from "./entitySources";
 import { ProvisaGraph } from "../provisa-graph/ProvisaGraph";
 import type { LanesOptions } from "../provisa-graph/lanes";
 import { laneGraph } from "./laneGraph";
@@ -30,6 +38,8 @@ import type { EntityKind } from "../../api/entities";
 
 export function LaneStage({
   diagram,
+  sources,
+  onMap,
   selected,
   setSelected,
   hover,
@@ -42,6 +52,10 @@ export function LaneStage({
   bare = false,
 }: {
   diagram: LaneDiagram;
+  /** The entities' confirmed sources (REQ-2459): what a line's card calls it. Null: not read. */
+  sources: SourcesByEntity | null;
+  /** This is the entity map. */
+  onMap: boolean;
   selected: string | null;
   setSelected: (id: string) => void;
   hover: GraphHover | null;
@@ -65,13 +79,24 @@ export function LaneStage({
     () => laneGraph(diagram, moreLabel, entityLabel),
     [diagram, moreLabel, entityLabel],
   );
+  // REQ-2459 (amended 2026-12-24): the tables, and their columns, by what they are to the entity.
+  const sectionTitle = useCallback(
+    (s: Section) =>
+      t(
+        s === "reference" && diagram.entities > 1
+          ? "graph3d.section_referenceMany"
+          : `graph3d.section_${s}`,
+      ),
+    [t, diagram.entities],
+  );
   const lanes = useMemo<LanesOptions>(
     () => ({
       lanes: diagram.lanes.map((l) => ({ id: l, title: laneTitle(l) })),
       beside: diagram.beside,
+      sections: SECTIONS.map((s) => ({ id: s, title: sectionTitle(s) })),
       tight: bare,
     }),
-    [diagram.lanes, diagram.beside, laneTitle, bare],
+    [diagram.lanes, diagram.beside, laneTitle, sectionTitle, bare],
   );
   const neighbourhood = useCallback((id: string) => connectedTo(diagram, id), [diagram]);
   // A "+N columns" node's line is no edge of the graph: it has no card.
@@ -87,7 +112,11 @@ export function LaneStage({
         <MoreFacts columns={more.columns} testId={`${testId}-tip-facts`} />
       </>
     ) : (
-      hoverBody(diagram.graph, h, t, { data: diagram.data, testId: `${testId}-tip-facts` })
+      hoverBody(diagram.graph, h, t, sources, {
+        data: diagram.data,
+        onMap,
+        testId: `${testId}-tip-facts`,
+      })
     );
   };
   return (
@@ -113,7 +142,7 @@ export function LaneStage({
         copy={{
           label: t("graph3d.copyMermaid"),
           done: t("graph3d.mermaidCopied"),
-          text: () => laneMermaid(diagram, laneTitle, moreLabel),
+          text: () => laneMermaid(diagram, laneTitle, moreLabel, sectionTitle),
           testId: `${testId}-mermaid`,
         }}
         hint={t("provisaGraph.hint")}

@@ -214,8 +214,7 @@ async def _sse_generator(job_id: str) -> AsyncGenerator[str, None]:
                 emitted.add(target)
                 payload = {
                     "target": target,
-                    "query": branch.query,
-                    "result": branch.result,
+                    **branch.to_dict(),
                     "error": client_value(branch.error),
                 }
                 yield f"event: branch\ndata: {dumps(payload).decode()}\n\n"

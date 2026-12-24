@@ -21,10 +21,18 @@ import { Link } from "react-router-dom";
 import { entityHref } from "../../lib/entityHref";
 import type { GraphData, GraphNode } from "./graphModel";
 import { entityMapHref, nodeHref } from "./nodeHref";
+import { useIsHere } from "./useIsHere";
 import { BreakableName } from "../list/BreakableName";
 
-/** A link to ``to``, named ``name``. */
+/** A link to ``to``, named ``name``; its name alone where ``to`` is the address already shown. */
 function Named({ to, name, testId }: { to: string; name: string; testId?: string }) {
+  const isHere = useIsHere();
+  if (isHere(to))
+    return (
+      <span data-testid={testId}>
+        <BreakableName name={name} />
+      </span>
+    );
   return (
     <Anchor component={Link} to={to} size="xs" data-testid={testId}>
       <BreakableName name={name} />
@@ -49,12 +57,15 @@ export function NodeFacts({
   node,
   data,
   definition = false,
+  onMap = false,
   testId,
 }: {
   node: GraphNode;
   /** The whole graph read: a column's table and a product's members are found in it. */
   data: GraphData;
   definition?: boolean;
+  /** Drawn on the entity map itself: an entity leads to its own panel, not to the map. */
+  onMap?: boolean;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -83,12 +94,12 @@ export function NodeFacts({
         info.stewards.length === 0 ? t("graph3d.factNone") : info.stewards.join(", "),
       ]);
     // REQ-2281 (amended 2026-12-03): a term with an entity block names its kind, a link to the
-    // entity map opened on it.
+    // entity map opened on it; on that map (REQ-2459, amended 2026-12-24) to the entity's own panel.
     if (node.entity)
       rows.push([
         t("termEntity.tabEntity"),
         <Named
-          to={entityMapHref(node.label)}
+          to={onMap ? entityHref("entity", node.label) : entityMapHref(node.label)}
           name={t(`termEntity.kind_${node.entity}`)}
           testId={`${testId}-entity`}
         />,
