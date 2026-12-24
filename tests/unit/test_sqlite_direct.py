@@ -25,15 +25,26 @@ import pytest
 import sqlglot
 
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.core import source_indexes
 from provisa.core.source_indexes import SourceIndexes
 from provisa.pgwire import _pipeline
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.bind_style import NAMED
 from provisa.transpiler.duckdb_keywords import DUCKDB_KEYWORDS
+from provisa.transpiler.router import Route, RouteDecision
+from provisa.transpiler.sqlite_direct import DeclaredTable
 from provisa.transpiler.transpile import lowered_statement, transpile, transpile_to_duckdb
 from tests import city_rows
+from tests.bound_statements import handed
 from tests.nested_forms import QUERIES, answer, city, compiled
+from tests.sql_text import entry_statement
+from tests.unit.asked_as import _a_person_asks  # noqa: F401
+from tests.unit.test_approval_hook_holds import two  # noqa: F401
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+
+#: The routing itself, which the ``pipeline`` fixture stands in for.
+_ROUTE = _pipeline._optimize_and_route
 
 ORDERS_LISTS = sqlite3.sqlite_version_info >= (3, 44)
 
@@ -209,8 +220,13 @@ def test_a_remote_file_is_not_read_as_a_local_one(file, declared):
 
 def test_a_file_whose_declarations_are_not_read_is_the_engines(declared):
     tree = sqlglot.parse_one("SELECT id FROM pets", read="postgres")
-    assert _pipeline.file_keeps(tree, _state_with({"pets-file": declared}), "pets-file") is None
-    why = _pipeline.file_keeps(tree, _state_with({}), "pets-file")
+
+    def why_kept(state):
+        told = source_indexes.declared_of(state, "pets-file")
+        return _pipeline.file_keeps(tree, state, "pets-file", told)
+
+    assert why_kept(_state_with({"pets-file": declared})) is None
+    why = why_kept(_state_with({}))
     assert why == "what the file of 'pets-file' declares is not read on this node"
 
 
@@ -337,3 +353,84 @@ def test_text_that_reads_as_json_stays_text(file, declared):
         "FROM visits v GROUP BY v.pet_id) q WHERE q.pet_id = 4"
     )
     assert json.loads(_direct(file, declared, sql)[1][0][0]) == [{"note": "[1]"}]
+
+
+# -- what the file declares changes while a statement is answered -----------------------------------
+
+
+@pytest.fixture
+def of_a_file(two, monkeypatch):  # noqa: F811
+    """``sales.orders`` kept in a SQLite file, routed for real. ``during``: what the file is read
+    to declare once the next statement is routed, before it is written for the file."""
+    state = two.state
+    state.source_types = {**state.source_types, "pg": "sqlite"}
+    state.source_dialects = {**state.source_dialects, "pg": "sqlite"}
+    state.source_dsns = {}
+    state.schema_build_cache = {"column_types": {}}
+    state.source_pools = handed(SimpleNamespace(source_ids={"pg"}, has=lambda sid: sid == "pg"))
+    state.kafka_table_physical = {}
+    during: list[str | None] = []
+    decided: list[RouteDecision] = []
+    turns = iter(range(1, 100))
+
+    def declare(kind: str | None) -> None:
+        """Its ``id`` of that kind, or, for None, a file that can no longer be read."""
+        tables = {"orders": DeclaredTable({"id": kind, "region": "text", "note": "text"})}
+        state.source_indexes = SourceIndexes(
+            declared={} if kind is None else {"pg": tables}, turns={"pg": next(turns)}
+        )
+
+    async def route(*args, **kwargs):
+        routed = await _ROUTE(*args, **kwargs)
+        decided.append(routed[1])
+        if during:
+            declare(during.pop())
+        return routed
+
+    two.mod._optimize_and_route.side_effect = route
+
+    async def planned(path: str, sql: str):
+        if path == "raw":
+            return await two.mod._govern_and_route(sql, "analyst")
+        return await two.mod._govern_and_route_compiled(
+            entry_statement(sql), "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True
+        )
+
+    declare("integer")
+    return SimpleNamespace(state=state, during=during, decided=decided, planned=planned)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["raw", "compiled"])
+@pytest.mark.parametrize("now", ["untyped", None])
+async def test_a_file_that_declares_otherwise_mid_request_answers_as_it_was_routed(
+    of_a_file, path, now
+):
+    """REQ-1660: what the file declares is read once per statement. The next one reads it anew."""
+    sql = "SELECT id FROM sales.orders WHERE id = 1"
+
+    of_a_file.during.append(now)
+    changed = await of_a_file.planned(path, sql)
+    assert changed.route == Route.DIRECT, changed.route_reason
+    assert "column id is not integer" in changed.sql
+
+    of_a_file.state.schema_version += 1  # as the change itself does (source_indexes._put_from)
+    with pytest.raises(AttributeError, match="engine"):  # the state has no engine to run it
+        await of_a_file.planned(path, sql)
+    assert of_a_file.decided[-1].route == Route.ENGINE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["raw", "compiled"])
+async def test_a_statement_written_by_what_a_file_declared_is_not_kept_for_what_it_declares_now(
+    of_a_file, path
+):
+    sql = "SELECT id FROM sales.orders"
+
+    of_a_file.during.append("text")
+    changed = await of_a_file.planned(path, sql)
+    of_a_file.state.schema_version += 1
+    after = await of_a_file.planned(path, sql)
+    assert changed.route == after.route == Route.DIRECT, after.route_reason
+    assert "column id is not integer" in changed.sql
+    assert "column id is not text" in after.sql

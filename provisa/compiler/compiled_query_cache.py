@@ -93,7 +93,7 @@ import functools
 import hashlib
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
@@ -103,6 +103,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_types import CompilationContext
+    from provisa.transpiler.sqlite_direct import FileDeclared
 
 
 def _default_ttl_seconds() -> float:
@@ -267,6 +268,8 @@ class RoutingOutcome:
     dialect: str | None
     reason: str
     sources: frozenset[str]
+    # REQ-1660: what a SQLite file declared when the route was decided (RouteDecision.declared).
+    declared: FileDeclared | None = field(default=None, compare=False, repr=False)
 
 
 def routing_cache_key(

@@ -83,7 +83,7 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
     from provisa.executor.drivers.base import DirectDriver
     from provisa.transpiler.null_order import Required
-    from provisa.transpiler.sqlite_direct import Declared
+    from provisa.transpiler.sqlite_direct import Declared, FileDeclared
 
 log = logging.getLogger(__name__)
 
@@ -472,10 +472,15 @@ def required_of(state: Any, source_id: str) -> Required:
     return _held(state).required.get(source_id, {})
 
 
-def declared_of(state: Any, source_id: str) -> Declared | None:
+def declared_of(state: Any, source_id: str) -> FileDeclared | None:
     """What the file of the SQLite source ``source_id`` declares of its tables; None until it is
-    read, or where it could not be."""
-    return _held(state).declared.get(source_id)
+    read, or where it could not be. It may be replaced at any time, so a statement asks once, as
+    it is routed, and its route carries the answer (``RouteDecision.declared``)."""
+    from provisa.transpiler.sqlite_direct import FileDeclared
+
+    held = _held(state)
+    tables = held.declared.get(source_id)
+    return None if tables is None else FileDeclared(tables, held.turns.get(source_id, 0))
 
 
 def of_copies(state: Any) -> Indexes:

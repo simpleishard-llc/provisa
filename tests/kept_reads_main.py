@@ -83,8 +83,8 @@ _engines: collections.deque[tuple[str, str]] = collections.deque(maxlen=20)
 _file_keeps = _pipeline.file_keeps
 
 
-def _recorded_reason(physical: Any, state: Any, source_id: str) -> str | None:
-    why = _file_keeps(physical, state, source_id)
+def _recorded_reason(physical: Any, state: Any, source_id: str, declared: Any) -> str | None:
+    why = _file_keeps(physical, state, source_id, declared)
     if why is not None:
         _engines.append((why, physical.sql("postgres")))
     return why

@@ -99,6 +99,15 @@ class DeclaredTable:
 Declared = Mapping[str, DeclaredTable]
 
 
+@dataclass(frozen=True)
+class FileDeclared:
+    """What a SQLite source's file declares of its tables, as one statement read it (REQ-1660)."""
+
+    tables: Declared
+    #: The source's turn it was read at: what is made by it is kept under this.
+    turn: int
+
+
 def collated_relations(definitions: Mapping[str, str]) -> set[str]:
     """The relations, of those a file defines by name, that may compare by a collation of their
     own: one whose definition names a collation, and a view whose definition names such a one."""

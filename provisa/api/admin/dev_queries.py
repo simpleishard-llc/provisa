@@ -15,10 +15,13 @@ from provisa.api.role_surface import role_surface
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.rls import rule_text
 from provisa.core.domain_policy import without_key_marks
+
+if TYPE_CHECKING:
+    from provisa.transpiler.sqlite_direct import FileDeclared
 
 
 log = logging.getLogger(__name__)
@@ -176,16 +179,19 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
 
 def _of_file(
     sources: Any, tree: sqlglot.Expr, ctx: Any, state: Any
-) -> tuple[sqlglot.Expr, str | None] | None:
-    """A read of SQLite sources alone in its file's own names, and why the engine keeps it, as the
-    run decides it (REQ-1660); None for any other statement."""
+) -> tuple[sqlglot.Expr, str | None, FileDeclared | None] | None:
+    """A read of SQLite sources alone in its file's own names, why the engine keeps it, as the run
+    decides it (REQ-1660), and what the file declared; None for any other statement."""
+    from provisa.core import source_indexes
     from provisa.compiler.sql_rewrite import lowered_to_physical
     from provisa.pgwire._pipeline import answered_by_file, file_keeps
 
     if not answered_by_file(sources, state):
         return None
     physical = lowered_to_physical(tree.copy(), ctx)
-    return physical, file_keeps(physical, state, min(sources))
+    source_id = min(sources)
+    declared = source_indexes.declared_of(state, source_id)
+    return physical, file_keeps(physical, state, source_id, declared), declared
 
 
 def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
@@ -221,7 +227,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     )
     if of_file is not None and decision.route == Route.DIRECT:
         tree = of_file[0]
-        mark_file_columns(tree, state, str(decision.source_id))
+        mark_file_columns(tree, state, str(decision.source_id), of_file[2])
 
     engine_sql = (
         state.federation_engine.transpile_physical(compiled.sql, generated=True)
