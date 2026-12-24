@@ -1405,7 +1405,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM metrics
         WHERE NOT retired
     """,
-    # REQ-2125: product_id is the tagged data product, when the object is one.
+    # REQ-2125: product_id is the tagged data product, when the object is one. REQ-1375: domain_id is
+    # the tagged domain, when the object is one.
     "tag_assignments": """
         CREATE OR REPLACE VIEW tag_assignments_meta AS
         SELECT id, tag_id, base_tag_id, object_type, source_id, table_id, column_name,
@@ -1417,7 +1418,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
                tenant_id,
                product_id,
                term_id,  -- the glossary term, when the object is one
-               domain_id  -- the domain, when the object is one (REQ-1375)
+               domain_id  -- the domain, when the object is one
         FROM tag_assignments
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
