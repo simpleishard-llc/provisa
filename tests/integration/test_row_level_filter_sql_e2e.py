@@ -146,20 +146,23 @@ def _rows(resp: httpx.Response) -> list[dict]:
     return resp.json()["data"]["sql"]
 
 
-def _source_reads(seed) -> int:
-    """Statements naming the table that reached MariaDB from any connection but the test's own
+def _source_reads(seed) -> list[str]:
+    """The statements naming the table that reached MariaDB from any connection but the test's own
     (its general log, on for this test's own container)."""
     with seed.cursor() as cur:
         cur.execute(
-            "SELECT COUNT(*) FROM mysql.general_log WHERE thread_id <> CONNECTION_ID() "
-            "AND command_type IN ('Query', 'Execute') AND argument LIKE %s",
+            "SELECT CONVERT(argument USING utf8mb4) FROM mysql.general_log "
+            "WHERE thread_id <> CONNECTION_ID() "
+            "AND command_type IN ('Query', 'Execute') AND argument LIKE %s "
+            "ORDER BY event_time",
             (f"%{_TABLE}%",),
         )
-        return cur.fetchone()[0]
+        return [statement for (statement,) in cur.fetchall()]
 
 
 def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
     from tests.integration.isolated_server import IsolatedServer
+    from tests.integration.worker_boot_harness import model_settled
 
     seed = _mariadb()
     with seed.cursor() as cur:
@@ -175,14 +178,20 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(_config(regions_db)))
     # The control plane is PostgreSQL, a database of the server's own (REQ-2014).
-    server = IsolatedServer(_ORG, engine="duckdb", config=str(path), control_plane="own")
+    server = IsolatedServer(
+        _ORG,
+        engine="duckdb",
+        config=str(path),
+        control_plane="own",
+        app="tests.settled_main:app",
+    )
     server.start(timeout=240)
 
-    def read(sql: str) -> tuple[httpx.Response, int]:
-        """The response, and how many statements naming the table reached the source for it."""
-        before = _source_reads(seed)
+    def read(sql: str) -> tuple[httpx.Response, list[str]]:
+        """The response, and the statements naming the table that reached the source for it."""
+        before = len(_source_reads(seed))
         resp = _sql(server, sql)
-        return resp, _source_reads(seed) - before
+        return resp, _source_reads(seed)[before:]
 
     # The row-level table joined to the SQLite one: a federated read, which the engine serves
     # from the row-level copy.
@@ -197,14 +206,18 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
         f"SELECT order_id, region FROM rowlevel.{_TABLE} WHERE amount > 100 ORDER BY order_id"
     )
     try:
+        # A fresh server lists the sources' columns and builds its model once more (REQ-2320): a
+        # listing names the table to MariaDB, and is no read of it.
+        model_settled(server.base_url)
+
         # DIRECT: a single-source read goes live through MariaDB's own driver -- read once, with
         # nothing fetched into the copy, and an unfiltered read is not refused.
         resp, reads = read(f"SELECT order_id FROM rowlevel.{_TABLE} ORDER BY order_id")
         assert _rows(resp) == [{"order_id": n} for n in (1, 2, 3, 4)]
-        assert reads == 1
+        assert len(reads) == 1, reads
         resp, reads = read(single_over_100)
         assert _rows(resp) == [{"order_id": 2, "region": "west"}, {"order_id": 3, "region": "east"}]
-        assert reads == 1
+        assert len(reads) == 1, reads
 
         # Federated, no filter: refused at planning, naming the table; the source is not read.
         resp, reads = read(
@@ -214,13 +227,13 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
         assert resp.status_code == 400, resp.text
         assert resp.json()["code"] == "data.row_level_filter_required"
         assert resp.json()["params"] == {"table": _TABLE}
-        assert reads == 0
+        assert reads == []
 
         # Federated, a range filter: pushed to the source once, answered with exactly its rows.
         over_100 = joined("o.amount > 100")
         resp, reads = read(over_100)
         assert _rows(resp) == [{"order_id": 2, "label": "West"}, {"order_id": 3, "label": "East"}]
-        assert reads == 1
+        assert len(reads) == 1, reads
 
         # The same filter within its TTL is served from the copy, without reading the source: a
         # change made at the source since is not seen.
@@ -228,17 +241,17 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
             cur.execute(f"UPDATE {_TABLE} SET region = 'north' WHERE order_id = 2")
         resp, reads = read(over_100)
         assert _rows(resp)[0] == {"order_id": 2, "label": "West"}
-        assert reads == 0
+        assert reads == []
 
         # A DIRECT read meanwhile is live: it sees the change, whatever the copy holds.
         resp, reads = read(single_over_100)
         assert _rows(resp)[0] == {"order_id": 2, "region": "north"}
-        assert reads == 1
+        assert len(reads) == 1, reads
 
         # A different filter has no fetch of its own yet: read from the source, change included.
         resp, reads = read(joined("o.amount BETWEEN 100 AND 200"))
         assert _rows(resp) == [{"order_id": 2, "label": "North"}]
-        assert reads == 1
+        assert len(reads) == 1, reads
 
         # A key read keeps its own path.
         resp, _reads = read(joined("o.order_id = 4"))
