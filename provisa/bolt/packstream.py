@@ -34,6 +34,7 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.core.numeric_type import decimal_text
+from provisa.ephemeral.store import is_session_node_key, session_node_number
 
 
 # ── Struct tag constants ───────────────────────────────────────────────────────
@@ -300,11 +301,16 @@ def _is_path_dict(d: dict) -> bool:
 
 
 def _element_id(raw: Any) -> int:
-    """A node's or relationship's Bolt element id: its registered integer id, or one derived from
-    its identity (a graph session's objects are never registered, REQ-2176), so two of them are
-    never one element to the driver."""
+    """A node's or relationship's Bolt element id: its registered integer id; a graph session's
+    own node's, its number in the session negated, the ``nodeId`` a gds procedure answers it by
+    (REQ-2448) on every worker; or one derived from its identity (a graph session's objects are
+    never registered, REQ-2176), so two of them are never one element to the driver."""
     if isinstance(raw, int):
         return raw
+    if isinstance(raw, str):
+        own = raw.rpartition("|")[2]  # ``e:7``, or under a label it was read by, ``Note|e:7``
+        if is_session_node_key(own):
+            return session_node_number(own)
     return abs(hash(raw)) & 0x7FFFFFFF if raw else 0
 
 

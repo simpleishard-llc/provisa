@@ -47,6 +47,8 @@ def _group_keys(expr: CypherExpr) -> list[CypherExpr]:
 class GroupByMixin:  # REQ-653
     """Mixin for _Translator: builds implicit GROUP BY for aggregating queries."""
 
+    _all_rels_name: str
+
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         raise NotImplementedError
 
@@ -84,7 +86,7 @@ class GroupByMixin:  # REQ-653
             held_in = (
                 var_table[expr.name][0]
                 if expr.name in getattr(self, "_cte_sources", set())
-                else getattr(self, "_all_rels_var_alias", {}).get(expr.name, "_all_rels")
+                else getattr(self, "_all_rels_var_alias", {}).get(expr.name, self._all_rels_name)
             )
             keys: list[exp.Expression] = [exp.column(expr.name, table=held_in)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if expr.name in getattr(self, "_all_rels_rel_vars", set()):

@@ -220,6 +220,7 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | מסירה גרף מוטל |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | נותנת ציון לכל צומת לפי הקשרים שמובילים אליו |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מוצאת את הרכיבים הקשירים בחולשה: קבוצות של צמתים שאין קשר בין קבוצה אחת לאחרת |
+| `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
 
 לכל אלגוריתם שלושה מצבים. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.wcc` אותם שלושה מצבים. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
 
@@ -228,8 +229,8 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 ```cypher
 CALL gds.graph.project.cypher(
   'companions',
-  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
-  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
 )
 YIELD graphName, nodeCount, relationshipCount
 ```
@@ -240,19 +241,18 @@ YIELD graphName, nodeCount, relationshipCount
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
 ```
 
-`nodeId` הוא ה-`id` שהחזירה שאילתת הצמתים שלכם, כטקסט. בגרף שנוצר עם `gds.graph.project` הוא התווית והמפתח, למשל `PetStore:Pets|1`. התאימו לפיו כדי לקרוא את חיות המחמד עצמן:
+`nodeId` הוא מספר שלם: אותו מזהה שלקוחות Neo4j מקבלים עבור הצומת. בשתי השאילתות `id(p)` מייצג אותו. הציונים מחושבים לפי הנוסחה של Neo4j, ולכן הם אינם מנורמלים לסכום 1. העבירו את `nodeId` אל `gds.util.asNode` כדי לקרוא את חיות המחמד עצמן:
 
 ```cypher
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
-MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
-RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 ```
 
 | name | score |
 | --- | --- |
-| Rabbit 1 | 0.233 |
-| Lion 3 | 0.193 |
-| Dog 1 | 0.188 |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
 
 הסירו את הגרף כשתסיימו:
 
