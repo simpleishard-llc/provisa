@@ -21,6 +21,7 @@ from provisa.gql.label_map import (
     RelationshipMapping,
 )
 from provisa.gql.translator import cypher_to_sql, cypher_calls_to_sql_list
+from provisa.gql.translator_types import NODE_NUMBER
 from tests.unit.join_side_trees import side
 
 
@@ -582,16 +583,22 @@ def test_id_function():
     lm = _make_label_map()
     ast = parse_cypher("MATCH (n:Person) RETURN id(n)")
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
-    sql = sql_ast.sql(dialect="trino")
-    # id(n) → n."id" (id_column is "id" in test label map)
-    assert '"id"' in sql
+    # REQ-394: the node's number, put in place of the marker by graph_analytics.node_numbers from
+    # the node's identity (its label and key), never the key itself.
+    (number,) = [f for f in sql_ast.find_all(exp.Anonymous) if f.name == NODE_NUMBER]
+    assert sql_ast.selects[0].unalias() is number
+    (identity,) = number.expressions
+    assert {lit.this for lit in identity.find_all(exp.Literal)} == {"Person", "|"}
+    assert [c.name for c in identity.find_all(exp.Column)] == ["id"]
 
 
 def test_id_function_on_domain_node():
     lm = _make_label_map(with_domains=True)
-    # domain __id is now 'Label|pk' — string comparison, no integer cast needed
-    ast = parse_cypher("MATCH (n:Sales) WHERE NOT id(n) IN ['Person|1', 'Company|2'] RETURN n")
+    # REQ-394: a node of any of the domain's labels by its number, read from its __id ('Label|pk').
+    ast = parse_cypher("MATCH (n:Sales) WHERE NOT id(n) IN [1, 2] RETURN n")
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
+    (number,) = [f for f in sql_ast.find_all(exp.Anonymous) if f.name == NODE_NUMBER]
+    assert [c.name for c in number.find_all(exp.Column)] == ["__id"]
     sql = sql_ast.sql(dialect="trino")
     assert '"__id"' in sql
     assert "id(n)" not in sql
