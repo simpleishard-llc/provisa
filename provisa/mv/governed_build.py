@@ -398,8 +398,9 @@ def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
         return semantic
     # The inputs its readers find in it: the same definition, named by the model as theirs is.
     definition = model_definition(mv.id, semantic, state.view_context, commands)
-    kept = kept_inputs(definition, context_table_map(state.view_context), roles_rules(state))
-    return with_rule_inputs(semantic, kept)
+    model = state.view_context
+    kept = kept_inputs(definition, context_table_map(model), roles_rules(state))
+    return with_rule_inputs(semantic, kept, model.rule_column_written)
 
 
 async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:

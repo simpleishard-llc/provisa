@@ -443,6 +443,11 @@ def test_an_approved_join_reads_the_stored_key(engine, model, rights):
 def _writing(model, rights):
     """:func:`_served`, by a role that may also write every column."""
     person = _served(model, rights)
+    _may_write(person)
+    return person
+
+
+def _may_write(person):
     gov = person.gov
     operations = ("insert", "update", "delete")
     gov.can_write = True
@@ -463,7 +468,6 @@ def _writing(model, rights):
             for operation in operations
         }
     }
-    return person
 
 
 @pytest.mark.parametrize("named", ["as published", "as stored"])
@@ -522,3 +526,64 @@ def test_an_api_table_is_read_as_it_was_materialized(engine, model, rights):
                 for c, name in person.published.items()
             },
         }
+
+
+#: Two columns whose stored names are one by the SQL convention, each published under an alias.
+_ALIKE = {
+    "in order": (("photo_urls", "photoUrls"), {"photoUrls": "pics", "photo_urls": "mine"}),
+    "turned": (("photoUrls", "photo_urls"), {"photoUrls": "pics", "photo_urls": "mine"}),
+    "one crossed": (("photoUrls", "photo_urls"), {"photo_urls": "mine", "photoUrls": "photourls"}),
+}
+
+
+@pytest.mark.parametrize("masked", [(), (0,), (1,)], ids=["none", "first", "second"])
+@pytest.mark.parametrize("model", _ALIKE)
+@pytest.mark.parametrize("in_a_view", [False, True], ids=["statement", "view body"])
+def test_a_stored_name_reads_its_own_column(engine, model, masked, in_a_view):
+    person = _Person(*_ALIKE[model], masked=masked)
+    with engine(person.columns[1:]) as run:
+        for column in person.columns[1:]:
+            for said in (f'p."{column}"', f'"{column}"'):
+                sql = f"SELECT {said} AS a FROM s.person p"
+                if in_a_view:
+                    sql = f'SELECT a FROM ({sql}) AS "{VIEW_MARK}v"'
+                assert _answers(run, person.sql(sql)) == [(person.value(column),)]
+
+
+@pytest.mark.parametrize("model", _ALIKE)
+def test_a_stored_name_writes_its_own_column(engine, model):
+    person = _Person(*_ALIKE[model])
+    _may_write(person)
+    person.gov.role_wrote = True
+    with engine(person.columns[1:]) as run:
+        for column in person.columns[1:]:
+            row = "SELECT * FROM s.person WHERE id = 1"
+            before = dict(zip(person.columns, run(sqlglot.parse_one(row)).fetchone(), strict=True))
+            update = (
+                f"UPDATE s.person SET \"{column}\" = 'set' WHERE \"{column}\" = 'raw-{column}' "
+                f'RETURNING "{column}" AS a'
+            )
+            assert _answers(run, person.sql(update)) == [("set",)]
+            after = dict(zip(person.columns, run(sqlglot.parse_one(row)).fetchone(), strict=True))
+            assert after == {**before, column: "set"}
+
+
+def test_a_stored_name_writes_the_column_the_role_is_served(engine):
+    """Another, which the role is not served, goes by that name by the SQL convention."""
+    person = _Person(("homeTown", "home_town"), {"home_town": "pics"}, hidden=(0,))
+    _may_write(person)
+    person.gov.role_wrote = True
+    with engine(person.columns[1:]) as run:
+        run(person.sql("UPDATE s.person SET \"home_town\" = 'set' WHERE id = 1"))
+        row = run(sqlglot.parse_one("SELECT * FROM s.person")).fetchone()
+        assert row == (1, "raw-homeTown", "set")
+
+
+@pytest.mark.parametrize("model", _ALIKE)
+def test_the_approval_hooks_filter_names_its_own_column(model):
+    from provisa.compiler.approval_filter import _registered, _rule_name
+
+    person = _Person(*_ALIKE[model])
+    for column in person.columns:
+        assert _registered(person.gov, _TABLE, column) == column
+        assert _rule_name(person.gov, _TABLE, column) == column

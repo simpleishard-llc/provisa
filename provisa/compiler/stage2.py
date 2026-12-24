@@ -184,6 +184,11 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # (table id, physical name) -> the alias a column the role's compilation does not hold is
     # published under: the name is that column's for every role (REQ-040).
     withheld_name: dict[tuple[int, str], str] = field(default_factory=dict)
+    # Per table, the alias of each column that has one, and the columns no relation of it holds: with
+    # ``all_columns``, what its columns are published as to a role served every one of them, whoever
+    # reads (:func:`stored_view_column`).
+    aliases: dict[int, dict[str, str]] = field(default_factory=dict)
+    columns_outside: dict[int, list[str]] = field(default_factory=dict)
     # table id -> the names its columns are exposed under, made once (:func:`_names`).
     names_memo: NamesMemo = field(default_factory=lambda: NamesMemo(), compare=False, repr=False)
     # The joins the registered relationships approve, (table, table, column, column) by physical
@@ -234,6 +239,7 @@ class NamesMemo:
 
     def __init__(self) -> None:
         self.made: dict[int, _Names] = {}
+        self.whole: dict[int, _WholeNames] = {}
 
 
 def registered_name(gov_ctx: GovernanceContext, table_id: int, name: str) -> str:  # REQ-040
@@ -302,6 +308,120 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
     )
     gov_ctx.names_memo.made[tid] = made
     return made
+
+
+class _Places:  # REQ-039, REQ-040
+    """Where each form of name a reference finds a column by finds one, among ``columns``, each the
+    name it is exposed under and its physical name."""
+
+    def __init__(self, columns: Sequence[tuple[str, str]]) -> None:
+        from provisa.compiler.naming import apply_sql_name
+
+        self._outs: dict[str, int] = {}
+        self._outs_folded: dict[str, int] = {}
+        self._physicals: dict[str, int] = {}
+        self._sql_names: dict[str, int] = {}
+        self._sql_folded: dict[str, int] = {}
+        for i, (out, physical) in enumerate(columns):
+            sql_name = apply_sql_name(physical)
+            self._outs.setdefault(out, i)
+            self._outs_folded.setdefault(out.lower(), i)
+            self._physicals.setdefault(physical, i)
+            self._sql_names.setdefault(sql_name, i)
+            self._sql_folded.setdefault(sql_name.lower(), i)
+
+    def exposed(self, name: str, quoted: bool) -> int | None:
+        """The column exposed under ``name``, as PostgreSQL folds an unquoted one."""
+        return self._outs.get(name) if quoted else self._outs_folded.get(name.lower())
+
+    def stored(self, name: str, quoted: bool, physical: str, published: bool) -> int | None:
+        """The column ``name``, which none is exposed under, reads: the one stored as ``physical``,
+        which ``name`` resolves to, else, where ``name`` is not ``published`` as one, the one whose
+        name by the SQL convention it is. A stored name is that column's, whatever another's is by
+        the convention."""
+        found = self._physicals.get(physical)
+        if found is None and not published:
+            found = self._sql_names.get(physical)
+        if found is None and not published:
+            found = self._sql_folded.get(name if quoted else name.lower())
+        return found
+
+
+@dataclass(frozen=True)
+class _WholeNames:  # REQ-039, REQ-2131
+    """The names of one table's columns to a role served every one of them, as the build of a view
+    reads them."""
+
+    #: The lists they were made from, by identity: another in their place makes them anew.
+    made_from: tuple[Any, ...]
+    #: Each column's exposed name and its physical name.
+    columns: list[tuple[str, str]]
+    #: Each exposed name (lowercased) that is not its column's physical name -> that name.
+    reads: dict[str, str]
+    places: _Places
+
+
+def _whole_names(gov_ctx: GovernanceContext, tid: int) -> _WholeNames:
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    columns = gov_ctx.all_columns.get(tid, [])
+    computed = gov_ctx.computed_columns.get(tid, [])
+    aliases = gov_ctx.aliases.get(tid, {})
+    outside = gov_ctx.columns_outside.get(tid, [])
+    made_from = (columns, computed, aliases, outside)
+    held = gov_ctx.names_memo.whole.get(tid)
+    if held is not None and all(a is b for a, b in zip(held.made_from, made_from, strict=True)):
+        return held
+    names = [name for name, _expression in computed]
+    exposed = unique_names(
+        {
+            physical: aliases[physical] if physical in aliases else apply_sql_name(physical)
+            for physical in (*(name for name, _dtype in columns), *outside)
+        },
+        names,
+    )
+    pairs = [(exposed[physical], physical) for physical, _dtype in columns]
+    pairs += [(name, name) for name in names]
+    made = _WholeNames(
+        made_from,
+        pairs,
+        {out.lower(): physical for out, physical in pairs if out != physical},
+        _Places(pairs),
+    )
+    gov_ctx.names_memo.whole[tid] = made
+    return made
+
+
+def stored_view_column(  # REQ-039, REQ-2131
+    gov_ctx: GovernanceContext, tid: int, column: exp.Expr
+) -> str:
+    """The physical name of the column of table ``tid`` that ``column``, a reference in the
+    definition of a view read from its stored rows, named when they were built: found as a view
+    body's reference is (:meth:`_Relation.exposed`), among the names the columns have to a role
+    served every one of them, since one build is every reader's. A name the table registers no
+    column by is given as written."""
+    named = column.this if isinstance(column, exp.Column) else column
+    quoted = isinstance(named, exp.Identifier) and bool(named.quoted)
+    whole, name = _whole_names(gov_ctx, tid), named.name
+    found = whole.places.exposed(name, quoted)
+    if found is None:
+        published = name.lower() in whole.reads
+        physical = whole.reads[name.lower()] if published else name
+        found = whole.places.stored(name, quoted, physical, published)
+    return name if found is None else whole.columns[found][1]
+
+
+def rule_column(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-2131
+    """The physical name of the column a row rule of table ``tid`` calls ``name``."""
+    held = [physical for physical, _dtype in gov_ctx.all_columns.get(tid, [])]
+    names = row_names(held, gov_ctx.published.get(tid, {}))
+    return names.get(name, names.get(name.lower(), name))
+
+
+def stored_view_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str]:  # REQ-2131
+    """Each name a star over table ``tid`` in the definition of a stored view gave a column when it
+    was built, to that column's physical name."""
+    return dict(_whole_names(gov_ctx, tid).columns)
 
 
 def _published_as(gov_ctx: GovernanceContext, tid: int, physical: str) -> str:  # REQ-040
@@ -1081,6 +1201,21 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         }
         if embeddings:
             gov.embedding_columns[table_id] = embeddings
+        aliases = {
+            c["column_name"]: c["alias"]
+            for c in cols
+            if c.get("alias") and not c.get("native_filter_type")
+        }
+        if aliases:
+            gov.aliases[table_id] = aliases
+        held = {name for name, _dtype in gov.all_columns[table_id]}
+        outside = [
+            c["column_name"]
+            for c in cols
+            if c["column_name"] not in held and not c.get("native_filter_type")
+        ]
+        if outside:
+            gov.columns_outside[table_id] = outside
         for c in cols:
             key = (table_id, c["column_name"])
             if key in gov.published_name:
@@ -1740,47 +1875,23 @@ class _Relation:  # REQ-039
         return dict(self.columns)
 
     @cached_property
-    def _places(self) -> tuple[dict[str, int], ...]:
-        """The first column of each form of name a reference finds one by (:meth:`exposed`): its
-        exposed name, that in lower case, its physical name, that by the SQL convention, and the
-        last in lower case."""
-        from provisa.compiler.naming import apply_sql_name
-
-        places: tuple[dict[str, int], ...] = ({}, {}, {}, {}, {})
-        for i, (out, phys) in enumerate(self.columns):
-            sql_name = apply_sql_name(phys)
-            for place, form in zip(places, (out, out.lower(), phys, sql_name, sql_name.lower())):
-                place.setdefault(form, i)
-        return places
+    def _places(self) -> _Places:
+        return _Places(self.columns)
 
     def exposed(self, name: str, quoted: bool, gov_ctx: GovernanceContext) -> str | None:
         """The exposed name of the column a reference reads as ``name``: by its exposed name as
-        PostgreSQL folds an unquoted one, its published name or its physical name. A published name
-        is that column's alone, never another's physical name. None when the relation exposes no
+        PostgreSQL folds an unquoted one, its published name or its physical name, else its name by
+        the SQL convention. A published name is that column's alone, never another's physical name. None when the relation exposes no
         such column."""
-        folded = name if quoted else name.lower()
-        physical = read_name(gov_ctx, self.tid, name)
-        outs, outs_folded, physicals, sql_names, sql_folded = self._places
         if name.lower() in self.repeated:
             raise NameNotBound(f'[V006] column reference "{name}" is ambiguous')
-        found = (outs if quoted else outs_folded).get(folded)
+        found = self._places.exposed(name, quoted)
         if found is None and self.withholds(name, quoted):
             return None
-        if found is None and name.lower() in gov_ctx.published.get(self.tid, {}):
-            found = physicals.get(physical)
-        elif found is None:
-            found = min(
-                (
-                    place[form]
-                    for place, form in (
-                        (physicals, physical),
-                        (sql_names, physical),
-                        (sql_folded, folded),
-                    )
-                    if form in place
-                ),
-                default=None,
-            )
+        if found is None:
+            published = name.lower() in gov_ctx.published.get(self.tid, {})
+            physical = read_name(gov_ctx, self.tid, name)
+            found = self._places.stored(name, quoted, physical, published)
         return None if found is None else self.columns[found][0]
 
 
@@ -4454,8 +4565,15 @@ def _registered_as(
         exact = isinstance(name, exp.Identifier) and name.quoted
         out = {c: _exposed_name(tid, c, gov_ctx) for c in columns}
         found = [c for c, o in out.items() if said == (o if exact else folded(o))]
+        served = next((c for c in found if _served(gov_ctx, tid, c)), None)
+        if served is not None:
+            return served
+        # As _Names.own_reads: a column the role is served is written by the name it is stored
+        # under, though one it is not served goes by that name.
+        if gov_ctx.role_wrote and said in columns and _served(gov_ctx, tid, said):
+            return said
         if found:
-            return next((c for c in found if _served(gov_ctx, tid, c)), found[0])
+            return found[0]
     return _column_named(columns, registered_name(gov_ctx, tid, name.name))
 
 

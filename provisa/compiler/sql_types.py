@@ -455,6 +455,18 @@ class CompilationContext:
             return self.physical_to_sql[key]
         return self.withheld_to_sql.get(key, stored)
 
+    def rule_column_written(self, table_id: int, name: str) -> str:  # REQ-039, REQ-2131
+        """The name a definition writes, to read the column a row rule of table ``table_id`` calls
+        ``name``: a rule's name is the column stored under it, else the one published so
+        (``rls.row_names``); one the table has no column by is given as it is."""
+        from provisa.compiler.rls import row_names
+        from provisa.compiler.sql_rewrite import published_columns
+
+        held = [c for t, c in (*self.physical_to_sql, *self.withheld_to_sql) if t == table_id]
+        names = row_names(held, published_columns(self).get(table_id, {}))
+        stored = names.get(name, names.get(name.lower()))
+        return name if stored is None else self.written(table_id, stored)
+
     def written_side(self, table_id: int, side: exp.Expr) -> exp.Expr:  # REQ-1586
         """``side``, a relationship's registered expression over table ``table_id``, with each
         column it names as :meth:`written`."""

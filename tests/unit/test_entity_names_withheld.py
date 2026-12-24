@@ -382,7 +382,7 @@ def _stored(state: RoleState, role_id: str, definition: str, *, history: bool = 
     if "rank_parties" in definition:
         built = "SELECT hub_key AS key FROM entities.party"
     else:
-        built = rules.with_rule_inputs(definition, kept)
+        built = rules.with_rule_inputs(definition, kept, lambda _table_id, column: column)
     con.execute(
         "CREATE TABLE sales.parties AS "
         + sqlglot.transpile(built, read="postgres", write="duckdb")[0]

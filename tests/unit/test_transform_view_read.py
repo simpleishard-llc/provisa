@@ -329,7 +329,7 @@ def test_the_build_keeps_the_inputs_every_roles_row_rules_read():
     kept = kept_inputs(DEFINITION, _gov().table_map, roles_rules(state))
     # A column of a subquery in a rule is the subquery's, not the input's.
     assert kept == [("suppliers", 1, "id"), ("suppliers", 1, "region")]
-    built = with_rule_inputs(DEFINITION, kept)
+    built = with_rule_inputs(DEFINITION, kept, lambda _table_id, column: column)
     assert built == (
         'SELECT id, clean_address(raw_address), "suppliers"."id" AS "__rule_input_suppliers__id", '
         '"suppliers"."region" AS "__rule_input_suppliers__region" FROM fx.suppliers'
