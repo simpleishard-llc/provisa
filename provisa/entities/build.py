@@ -2245,7 +2245,7 @@ class Resolution:
         (REQ-2394)."""
         version = func("substring", c("row_key"), num(15), num(1))
         random = case([(eq(version, lit("4")), c("row_key"))])
-        own = exp.Count(this=exp.Distinct(expressions=[random]))
+        own = count(random, distinct=True)
         held = self.targets.row_keys_table(self.entity.name)
         return query([exp.Sub(this=count(), expression=own)], held.copy())
 

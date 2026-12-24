@@ -396,7 +396,9 @@ async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(sca
         "SELECT from_key, type, to_key, origin, span, spelling, score, source_ref "
         "FROM catalog.catalog_entity_edges",
     )
-    [manual] = await _sql(srv, "SELECT hub_key FROM entities.manual")
+    [manual] = await _sql(
+        srv, "SELECT hub_key FROM entities.manual WHERE display_name = 'Charging handbook'"
+    )
     [product] = await _sql(srv, "SELECT hub_key FROM entities.product")
     at = _MANUAL.index("Widget Pro")
     assert edges == [
