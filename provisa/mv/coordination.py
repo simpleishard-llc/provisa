@@ -39,6 +39,8 @@ this requirement fixes. Callers fail loud.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import socket
 import threading
@@ -55,6 +57,9 @@ from provisa.core.schema_org import mv_build_state as _mvt
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
     from provisa.mv.models import MVDefinition
+
+
+log = logging.getLogger(__name__)
 
 
 def _definition(mv: "MVDefinition") -> dict[str, Any]:
@@ -130,6 +135,9 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 # A lease long enough to outlive a single refresh step but short enough that a crashed
 # writer's claim is reclaimed promptly. Renewed by the heartbeat during a long refresh.
 DEFAULT_LEASE_SECONDS: int = 120
+
+# How often one waiting for a claim another refresh holds asks whether it has ended.
+CLAIM_POLL_SECONDS: float = 0.25
 
 #: The claims this process holds, by (state store, view): the store, the writer, and the
 #: definition version its build writes the stored rows as once it has begun to write them (None
@@ -267,6 +275,33 @@ async def claim_refresh(
         _hold(store, mv_id, writer, None)
         return True
     return False
+
+
+async def claim_holder(store: Database, mv_id: str) -> str | None:
+    """The writer holding a live claim on ``mv_id`` in this region (``store``: its state store):
+    the one that keeps :func:`claim_refresh` from winning it. None when no refresh holds it."""
+    async with store.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(_mvt.c.writer).where(
+                    _mvt.c.mv_id == mv_id,
+                    _mvt.c.status == "refreshing",
+                    _mvt.c.lease_until > datetime.now(UTC),
+                )
+            )
+        ).first()
+    return None if row is None else row.writer
+
+
+async def wait_for_claim(store: Database, mv_id: str) -> None:
+    """Return once no refresh holds a live claim on ``mv_id``: its holder committed or released
+    it, or -- a process that crashed holding it -- its lease ran out."""
+    waited_for: str | None = None
+    while (holder := await claim_holder(store, mv_id)) is not None:
+        if holder != waited_for:
+            log.info("MV %s: waiting for %s's refresh of it", mv_id, holder)
+            waited_for = holder
+        await asyncio.sleep(CLAIM_POLL_SECONDS)
 
 
 async def renew_lease(
