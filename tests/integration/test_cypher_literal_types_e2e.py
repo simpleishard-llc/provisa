@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -185,6 +186,33 @@ def _names(server, predicate: str, params: dict | None = None) -> list[str]:
     )
     assert response.status_code == 200, response.text
     return [row["name"] for row in response.json()["rows"]]
+
+
+def _newest_route(server) -> str | None:
+    import sqlalchemy as sa
+
+    from provisa.core.database import create_engine_from_url
+
+    engine = create_engine_from_url(server.plane.url)
+    try:
+        with engine.connect() as conn:
+            log = f"org_{server.org_id}.query_audit_log"
+            return conn.execute(
+                sa.text(f"SELECT route FROM {log} ORDER BY id DESC LIMIT 1")
+            ).scalar()  # noqa: S608
+    finally:
+        engine.dispose()
+
+
+def test_each_server_is_read_by_the_route_it_is_named_for(server):
+    """First of the module: a file's declared types are read once the server is up, and its reads
+    are the engine's until then (REQ-1660)."""
+    expected = "direct" if "direct" in server.org_id else "engine"
+    deadline = time.monotonic() + 60
+    while (route := _newest_route(server)) != expected and time.monotonic() < deadline:
+        assert _names(server, "t.active = true") == ["seven"]
+        time.sleep(1)
+    assert route == expected
 
 
 @pytest.mark.parametrize(
