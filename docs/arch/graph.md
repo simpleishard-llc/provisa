@@ -71,7 +71,7 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 `mutate` modes write their result onto the projection's nodes. No mode writes to the model or to a source.
 
-**Write mode.** `gds.pageRank.write` and `gds.wcc.write` set `writeProperty` on the nodes in the caller's graph session. For each label they run a Cypher `UNWIND ... MATCH ... SET` as the calling role, in batches no larger than the role's row limit. The session records each batch as it records any write, so the session's script replays it. The recorded values are the ones that were computed: a replay sets them again on the nodes its runner may read, and does not run the algorithm. A `writeProperty` that names a column of a projected label is refused before anything is written, because setting it would write to the source.
+**Write mode.** `gds.pageRank.write` and `gds.wcc.write` set `writeProperty` on the nodes in the caller's graph session. For each label they run a Cypher `MATCH ... SET` as the calling role, in batches no larger than the role's row limit. The session records each batch as it records any write, so the session's script replays it. The recorded values are the ones that were computed: a replay sets them again on the nodes its runner may read, and does not run the algorithm. A `writeProperty` that names a column of a projected label is refused before anything is written, because setting it would write to the source.
 
 ## In the Graph Explorer
 

@@ -166,7 +166,7 @@ async def test_a_score_is_written_read_back_scripted_and_gone_with_the_session(g
     # Nothing reached a source.
     assert g.h.sent == [] and _source(g) == before
     text = await g.script()
-    assert text.count(";\n") == 2 and "SET n.score = row.value" in text and "0.405" in text
+    assert text.count(";\n") == 2 and "SET n.score = CASE id(n) WHEN " in text and "0.405" in text
     await graph_session.clear(g.state, "ann")
     assert await g.held() == dict.fromkeys(_SCORES)
     assert await g.script() == ""
