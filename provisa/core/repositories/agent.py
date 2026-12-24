@@ -22,11 +22,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.models import Agent
-from provisa.core.repositories.integrity import ObjectRef, discard
+from provisa.core.repositories.integrity import ObjectRef, remove_parts
 from provisa.core.schema_org import agents, domains, roles, tracked_functions, tracked_webhooks
 
 if TYPE_CHECKING:
@@ -106,5 +107,6 @@ async def delete(conn: "Connection", name: str) -> bool:
     model_change.name(  # REQ-1524
         "delete", model_change.uri(model_uri.agent_uri, held["domain_id"], name)
     )
-    await discard(conn, ObjectRef("agent", name))
+    await remove_parts(conn, ObjectRef("agent", name))
+    await conn.execute_core(_delete(agents).where(agents.c.name == name))
     return True
