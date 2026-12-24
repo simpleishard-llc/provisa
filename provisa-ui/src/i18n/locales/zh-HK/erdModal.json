@@ -40,6 +40,8 @@
     "overCap": "所選內容包含 {{tables}} 個表格，超過圖表可繪製的 {{cap}} 個。請選擇較少的域，或篩選表格。",
     "overCapDomains": "選擇域",
     "overCapFilter": "篩選表格",
-    "cardJoin": "連接"
+    "cardJoin": "連接",
+    "cardState": "狀態",
+    "cardNeedsReview": "待審核"
   }
 }

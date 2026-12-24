@@ -40,6 +40,8 @@
     "overCap": "La sélection contient {{tables}} tables, au-delà des {{cap}} que le diagramme affiche. Sélectionnez moins de domaines ou filtrez les tables.",
     "overCapDomains": "Sélectionner des domaines",
     "overCapFilter": "Filtrer les tables",
-    "cardJoin": "Jointure"
+    "cardJoin": "Jointure",
+    "cardState": "État",
+    "cardNeedsReview": "À examiner"
   }
 }
