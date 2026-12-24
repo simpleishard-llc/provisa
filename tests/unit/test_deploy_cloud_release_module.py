@@ -46,9 +46,20 @@ esac
 """
 
 
+# As the tag's: a key given in the environment, and the site's base domain.
+_VARIABLES = """variable "encryption_key" {
+  type = string
+}
+
+variable "tls_domain" {
+  type = string
+}
+"""
+
+
 def _function(name: str) -> str:
     text = _LIB.read_text() + _SCRIPT.read_text()
-    found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.S | re.M)
+    found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n|^{name}\(\) \{{ [^\n]*\}}$", text, re.S | re.M)
     assert found is not None, f"no {name}"
     return found.group(0)
 
@@ -73,6 +84,7 @@ class _Deployment:
         self.tf = origin / "terraform" / "gcp-saas"
         for path, text in (
             ("terraform/gcp-saas/main.tf", "tagged"),
+            ("terraform/gcp-saas/variables.tf", _VARIABLES),
             ("terraform/gcp-saas/front-door/proxy.py", "tagged proxy"),
             ("scripts/demo_stores.py", "tagged stores"),
             ("packaging/linux/demo-stores/demo-stores.env", "tagged env"),
@@ -228,6 +240,7 @@ def test_a_tag_whose_module_is_incomplete_is_refused_in_the_preflight(deployment
     """521's branch once named a secret its module did not declare."""
     done = deployment.run(
         "tf_unset_variables() { echo tls_domain; }\n"
+        + _function("release_variables_set")
         + _function("release_terraform_ready")
         + "release_terraform_ready || echo refused",
         INVALID="1",
@@ -259,3 +272,123 @@ def test_every_release_apply_is_of_the_tags_module():
     rollback, finish = _function("release_rollback"), _function("release_finish")
     assert rollback.index('release_module "$TAG"') < rollback.index("front_door_close")
     assert finish.index('release_module "$TAG"') < finish.index("slots_json remove")
+
+
+_ARM_FUNCTIONS = (
+    "tf_unset_variables",
+    "tf_variable_value",
+    "org_base_domain",
+    "release_variables_set",
+    "release_terraform_ready",
+    "release_set",
+    "phase_index",
+    "phase_reached",
+    "slot_coordinator",
+    "slot_sandbox",
+    "slot_coordinator_address",
+    "slot_sandbox_address",
+    "slot_actions",
+    "release_record",
+    "release_rollback",
+    "release_finish",
+)
+# Every step of the arms that reaches the cloud, recorded in place of being run.
+_ARM_STAND_INS = (
+    "release_awake",
+    "close_private_site",
+    "open_private_site",
+    "front_door_close",
+    "front_door_switch",
+    "gce_zonal",
+    "coordinator_disks_back",
+    "wake_vm",
+    "wake_and_hold",
+    "verify",
+    "verify_api",
+    "require_gone",
+    "delete_test_copy",
+)
+
+
+def _arm(deployment: _Deployment, call: str, phase: str, **env: str):
+    """The release arms' steps as written, on a deployment whose new slot is ``phase``."""
+    names = re.findall(r'^RELEASE_(?:KEYS|PHASES)="[^"]*"$', _SCRIPT.read_text(), re.M)
+    assert len(names) == 2
+    active = "base" if phase == "live" else "new"
+    slots = {
+        "coordinator_slots": {"base": {}, "new": {"provisa_version": _TAG}},
+        "active_slot": active,
+    }
+    (deployment.tf / "blue-green.auto.tfvars.json").write_text(json.dumps(slots))
+    (deployment.tf / "terraform.tfvars").write_text('tls_domain = "example.test"\n')
+    body = "\n".join(
+        [
+            *names,
+            f'RELEASE_DIR="{deployment.tmp}" RELEASE_STATE="{deployment.tmp}/state"',
+            "SITE=https://cloud.example.test ZONE=us-central1-a PROJECT=p",
+            "CONTROL_DB_DISK=ctl OBJECT_STORE_DISK=obj ROLLBACK_WINDOW_SECONDS=0",
+            "SLOT=new OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 CUTOVER_AT=0 TIER_RESET=live",
+            f"PHASE={phase}",
+            *(_function(name) for name in _ARM_FUNCTIONS),
+            *(
+                f'{name}() {{ echo "{name} $*" >> "{deployment.tmp}/steps"; }}'
+                for name in _ARM_STAND_INS
+            ),
+            "slot_address() { echo 10.0.0.2; }",
+            'disk_user() { slot_coordinator "$(slots_json active)"; }',
+            'test_copy_snapshot() { echo "$1"; }',
+            call,
+        ]
+    )
+    done = deployment.run(body, **env)
+    steps = deployment.tmp / "steps"
+    return done, steps.read_text().splitlines() if steps.exists() else []
+
+
+@pytest.mark.parametrize("arm", ["release_rollback", "release_finish"])
+def test_an_arm_in_a_shell_without_the_key_is_refused_before_anything_moves(deployment, arm):
+    """TF_VAR_encryption_key is set in the release's shell; a rollback may be run from another. Its
+    plan would fail only at the last step, the disks and the front door moved."""
+    done, steps = _arm(deployment, arm, "recorded")
+    assert done.returncode == 1
+    assert "release: terraform variable encryption_key has no value" in done.stderr
+    assert "nothing was moved" in done.stderr or "nothing deleted" in done.stderr
+    assert steps == []
+    assert not [c for c in deployment.calls() if c[1].split()[0] in ("plan", "apply")]
+    slots = json.loads((deployment.tf / "blue-green.auto.tfvars.json").read_text())
+    assert set(slots["coordinator_slots"]) == {"base", "new"} and slots["active_slot"] == "new"
+    assert not (deployment.tmp / "state").exists()
+
+
+@pytest.mark.parametrize("arm", ["release_rollback", "release_finish"])
+def test_a_rollback_and_a_finish_apply_the_recorded_tags_module(deployment, arm):
+    done, steps = _arm(deployment, arm, "recorded", TF_VAR_encryption_key="k")
+    assert done.returncode == 0, done.stderr
+    assert steps
+    applies = [c for c in deployment.calls() if c[1].split()[0] in ("plan", "apply")]
+    assert [c[1].split()[0] for c in applies] == ["plan", "apply"]
+    assert {c[2] for c in applies} == {"tagged"}
+
+
+def test_a_resume_at_live_records_with_the_module_its_preflight_prepared(deployment):
+    """The preflight runs again on every resume, in the arm's own shell; nothing between it and the
+    record prepares the module."""
+    done, _ = _arm(
+        deployment,
+        "release_terraform_ready || exit 1\nrelease_record",
+        "live",
+        TF_VAR_encryption_key="k",
+    )
+    assert done.returncode == 0, done.stderr
+    assert [c[1].split()[0] for c in deployment.calls()] == [
+        "init",
+        "validate",
+        "plan",
+        "show",
+        "apply",
+    ]
+    assert {c[2] for c in deployment.calls()} == {"tagged"}
+    assert "PHASE=recorded" in (deployment.tmp / "state").read_text()
+    # In the arm the preflight's result reaches the steps: no subshell around either call.
+    assert re.search(r"^  release_terraform_ready \|\| ", _function("release_preflight"), re.M)
+    assert re.search(r"^    release_preflight; release_begin$", _SCRIPT.read_text(), re.M)

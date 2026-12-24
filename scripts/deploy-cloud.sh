@@ -2348,6 +2348,20 @@ print(value)
 PY
 }
 
+# A value for every variable the tag's module requires, each missing one named. Also before a rollback
+# and a finish, which may run in another shell than the release did: TF_VAR_encryption_key unset, the
+# plan would fail only once the disks and the front door had moved, or the slot had left SLOTS_FILE.
+release_variables_set() {
+  local ok=0 name unset
+  unset="$(tf_unset_variables)" \
+    || { echo "release: cannot read the variables of the module in $TF_MODULE_DIR" >&2; return 1; }
+  for name in $unset; do
+    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
+    ok=1
+  done
+  return "$ok"
+}
+
 # The deployment's terraform, as the release's applies run it: its state with initialised
 # providers and its terraform.tfvars in CLOUD_TF_DIR, the tag's own module on them (release_module),
 # complete (terraform validate, before any test copy is made), and a value for every variable it requires,
@@ -2356,7 +2370,7 @@ PY
 # created with tls_domain=cloud.provisa.dev, carried cloud.provisa.dev and
 # https://cloud.cloud.provisa.dev (2026-12-19).
 release_terraform_ready() {
-  local ok=0 unset name base domain
+  local ok=0 unset base domain
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
     || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
   [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
@@ -2364,12 +2378,8 @@ release_terraform_ready() {
   { fetch_release_tag "$RELEASE_TAG" && release_module "$RELEASE_TAG"; } || return 1
   (cd "$TF_MODULE_DIR" && terraform validate -no-color) > "$STAGE/tf-validate.log" 2>&1 \
     || { echo "release: $RELEASE_TAG's terraform module is not valid:" >&2; grep -A12 '^Error' "$STAGE/tf-validate.log" >&2; ok=1; }
-  unset="$(tf_unset_variables)" \
-    || { echo "release: cannot read the variables of $RELEASE_TAG's module" >&2; return 1; }
-  for name in $unset; do
-    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
-    ok=1
-  done
+  release_variables_set || ok=1
+  unset="$(tf_unset_variables)" || return 1
   # A tls_domain with no value is named above.
   if ! grep -qx tls_domain <<<"$unset"; then
     base="$(org_base_domain)" || exit 1
@@ -2813,7 +2823,7 @@ release_finish() {
     [ "$user" = "$keep_c" ] \
       || { echo "release-finish: $disk is not on $keep_c, the active coordinator; nothing deleted" >&2; exit 1; }
   done
-  release_module "$TAG" || { echo "release-finish: nothing deleted" >&2; exit 1; }
+  { release_module "$TAG" && release_variables_set; } || { echo "release-finish: nothing deleted" >&2; exit 1; }
   coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
   echo "== release-finish: deleting slot $doomed ($coord${HAS_SANDBOX:+, $sandbox})"
   slots_json remove "$doomed"
@@ -2860,7 +2870,7 @@ release_rollback() {
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
   # Before anything moves: a rollback recorded as done is not run again for its last apply.
-  release_module "$TAG" || { echo "release-rollback: nothing was moved" >&2; exit 1; }
+  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved" >&2; exit 1; }
   echo "== release-rollback: $new_c -> $old_c"
   release_awake
   close_private_site

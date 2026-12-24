@@ -312,6 +312,7 @@ def _run_finish(
             _function("test_copy_snapshot"),
             f'disk_user() {{ echo "disk_user $1" >> "$LOG"; echo {disks_on}; }}',
             'release_module() { [ "$1" = "$TAG" ]; }',
+            "release_variables_set() { :; }",
             'release_apply() { echo "tf_apply $*" >> "$LOG"; }',
             'require_gone() { echo "require_gone $*" >> "$LOG"; }',
             'delete_test_copy() { echo "delete_test_copy $*" >> "$LOG"; }',

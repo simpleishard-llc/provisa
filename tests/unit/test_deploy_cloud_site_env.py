@@ -91,6 +91,7 @@ terraform() {{ [ "$1" = validate ]; }}
 {_function("org_base_domain")}
 {_function("tf_unset_variables")}
 {_function("tf_variable_value")}
+{_function("release_variables_set")}
 {_function("release_terraform_ready")}
 release_terraform_ready
 echo READY

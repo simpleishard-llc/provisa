@@ -358,6 +358,7 @@ registry_has() {{ :; }}
 # The tag's own module (test_deploy_cloud_release_module.py) is stood in for by this directory.
 fetch_release_tag() {{ :; }}
 release_module() {{ TF_MODULE_DIR="$CLOUD_TF_DIR"; }}
+{_function("release_variables_set")}
 {_function("release_terraform_ready")}
 {_function("release_disks_ready")}
 {_function("release_preflight")}
