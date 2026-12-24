@@ -424,8 +424,23 @@ def test_cypher_yield_as_and_return_shape_the_rows(server, source, surface):
 
 @pytest.mark.parametrize("surface", sorted(_CYPHER))
 def test_cypher_a_return_it_cannot_apply_is_refused(server, source, surface):
-    ok, text = _CYPHER[surface](server, "reader", "CALL region_count('east') YIELD n RETURN n + 1")
-    assert not ok and "RETURN after CALL region_count" in text, text
+    for tail in ("YIELD n RETURN region", "RETURN n"):  # a column not yielded; no YIELD at all
+        ok, text = _CYPHER[surface](server, "reader", f"CALL region_count('east') {tail}")
+        assert not ok and "RETURN after CALL region_count" in text, (tail, text)
+
+
+@pytest.mark.parametrize("surface", sorted(_CYPHER))
+def test_cypher_a_return_of_an_expression_is_computed_over_the_yield(server, source, surface):
+    """REQ-2168: a RETURN of anything but names composes the call in a statement; the call is
+    admitted there as it is standing alone."""
+    call = "CALL {}('east') YIELD n RETURN n + 1"
+    ok, text = _CYPHER[surface](server, "reader", call.format("region_count"))
+    assert ok, text
+    assert _rows(surface, text) == [{"n + 1": 3}]
+    hidden = _CYPHER[surface](server, "outsider", call.format("region_count"))
+    unknown = _CYPHER[surface](server, "outsider", call.format("nosuch_cmd"))
+    _same_answer(hidden, unknown, "region_count", "nosuch_cmd")
+    assert "Unknown command" in hidden[1]
 
 
 # --- GraphQL command fields -----------------------------------------------------------------------
