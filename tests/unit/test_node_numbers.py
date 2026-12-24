@@ -345,3 +345,43 @@ async def test_every_statement_it_makes_is_one_governance_reads(monkeypatch, ask
     put = await node_numbers.put(semantic, shop, "analyst", label_map, ordered, {})
     assert len(read) == 1
     governed_tree(put.tree, gov)
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "gds.util.asNode(7)",
+        "gds.util.asNodes([7, 8])",
+        "[n IN gds.util.asNodes([7, 8]) | n.status]",
+        "size(gds.util.asNodes([]))",
+    ],
+)
+async def test_the_nodes_of_ids_are_put_as_governance_reads_them(monkeypatch, asked):
+    """REQ-2448, REQ-005: a role with a row limit has the list bounded, never refused."""
+    from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.api.role_surface import role_surface
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.compiler.stage2 import governed_tree
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+    from provisa.graph_analytics import as_node
+    from provisa.pgwire.governed_plan import role_governance
+    from tests.unit.test_polly_graph_cypher import _state
+
+    shop = _state()
+    surface = role_surface(shop, "analyst")
+    assert surface is not None
+
+    async def nodes_of(_state, _role, ids):
+        return {
+            i: {"id": f"Shop:Orders|{i}", "label": "Shop:Orders", "properties": {}} for i in ids
+        }
+
+    monkeypatch.setattr(nodes, "nodes_of", nodes_of)
+    label_map = _build_label_map(surface.context, "analyst", shop)
+    tree, _, _ = cypher_to_sql(parse_cypher(f"RETURN {asked} AS n"), label_map, {})
+    put = await as_node.put(make_semantic_sql(tree, surface.context), "analyst", shop, [])
+    governed = governed_tree(put, role_governance(shop, surface, "analyst")).sql("postgres")
+    assert "asnode" not in governed.lower()
+    if "[n IN" in asked or asked.startswith("gds.util.asNodes"):
+        assert "ORDER BY" in governed and "LIMIT 100" in governed

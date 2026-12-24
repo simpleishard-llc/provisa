@@ -223,27 +223,21 @@ def _listed(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
         offset=exp.to_identifier("at", quoted=True),
     )
     node = exp.column("node", table="_nodes", quoted=True)
-    ordered = exp.Order(expressions=[exp.Ordered(this=exp.column("at", table="_ids", quoted=True))])
-    none = exp.Cast(
-        this=exp.Array(expressions=[]), to=exp.DataType.build("JSON[]", dialect="postgres")
-    )
-    read = (
-        exp.select(
-            exp.Coalesce(
-                this=exp.ArrayAgg(this=exp.Order(this=node, expressions=ordered.expressions)),
-                expressions=[none],
+    # ARRAY(SELECT ...), as COLLECT { } is written: the form a role's row limit bounds (REQ-005).
+    return exp.Array(
+        expressions=[
+            exp.select(node)
+            .from_(ids)
+            .join(
+                _found(found),
+                on=exp.EQ(
+                    this=exp.column("id", table="_nodes", quoted=True),
+                    expression=exp.column("id", table="_ids", quoted=True),
+                ),
             )
-        )
-        .from_(ids)
-        .join(
-            _found(found),
-            on=exp.EQ(
-                this=exp.column("id", table="_nodes", quoted=True),
-                expression=exp.column("id", table="_ids", quoted=True),
-            ),
-        )
+            .order_by(exp.column("at", table="_ids", quoted=True))
+        ]
     )
-    return exp.Subquery(this=read)
 
 
 def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
