@@ -31,7 +31,7 @@ from provisa.entities.mention_edges import documents_of, mention_rows
 from provisa.entities.model import Entity
 from provisa.entities.plans import DocumentTexts, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.runner import ScanBook, mentions_table, refresh_edges, refresh_plan
-from provisa.entities.served import EDGES, HUB, edge_relationships, edge_table
+from provisa.entities.served import EDGES, HUB, edge_relationships, edge_table, hub_table
 from provisa.entities.text import mentions
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.patterns import ENTITY, PatternKey
@@ -77,6 +77,13 @@ def _hubs(store, sources=None) -> None:
             keys=KEYRING,
         )
     )
+
+
+def _companies(con, store) -> None:
+    """The hub of the entity the memos name, holding the two hub rows they name."""
+    ref = store_ref(store, hub_table("company"))
+    con.execute(f"CREATE TABLE {ref} (hub_key VARCHAR)")
+    con.executemany(f"INSERT INTO {ref} VALUES (?)", [(ACME,), (GLOBEX,)])
 
 
 def _scan(store, found, target=TARGET) -> None:
@@ -153,6 +160,7 @@ FOUND = [
 def scanned(con):
     store = _store(con)
     _hubs(store)
+    _companies(con, store)
     _scan(store, FOUND)
     return store
 
@@ -220,6 +228,7 @@ def test_a_section_s_mention_is_an_edge_from_the_document_it_is_part_of(con):
     )
     store = _store(con)
     _hubs(store, [_ground(library, "title", "name", ("id",))])
+    _companies(con, store)
     target = ScanTarget(4, "pg", "src", sections, "crm", "body", sections=True)
     _scan(store, FOUND, target)
     [document] = documents_of([target], [_source(3, library)])

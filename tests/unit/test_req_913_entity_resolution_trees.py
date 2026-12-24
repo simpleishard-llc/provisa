@@ -415,6 +415,19 @@ def _given_statements(finish: list[exp.Expr]) -> list[exp.Expr]:
     return found
 
 
+def _forgetting(finish: list[exp.Expr]) -> exp.Expr:
+    """The statement of ``finish`` that removes the keys of source rows that are gone."""
+    [found] = [
+        s
+        for s in finish
+        if isinstance(s, exp.Delete)
+        and s.find(exp.Table).name.startswith("row_keys")
+        and "given_" not in s.sql()
+        and "raw" in s.sql()
+    ]
+    return found
+
+
 def _case_statements(name: str, *, until_refused: str | None = None) -> int:
     """How many statements case ``name``'s resolution sends: all of them, or those before the
     first one engine ``until_refused`` refuses."""
@@ -424,8 +437,10 @@ def _case_statements(name: str, *, until_refused: str | None = None) -> int:
         for k in BUILT
         if k.startswith(f"{name}/") and not k.endswith(("/step", "/changed", "/advance", "/finish"))
     )
-    unsent = {id(s) for s in _given_statements(BUILT[f"{name}/finish"])}
-    finish = [s for s in BUILT[f"{name}/finish"] if id(s) not in unsent]
+    # No key is asked for and no source row is gone, so none is written and none removed.
+    every = BUILT[f"{name}/finish"]
+    unsent = {id(s) for s in (*_given_statements(every), _forgetting(every))}
+    finish = [s for s in every if id(s) not in unsent]
     if until_refused is not None:
         runtime = _runtime(until_refused)
         refused = [

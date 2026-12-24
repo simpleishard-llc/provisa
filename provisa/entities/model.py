@@ -44,6 +44,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
+from provisa.entities.failures import OwnWords
 from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
@@ -136,7 +137,7 @@ MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 DEFAULT_BLOCK_SIZE_LIMIT = 1000
 
 
-class EntityRefused(ValueError):
+class EntityRefused(OwnWords, ValueError):
     """An entity change refused, with the API code and parameters that name why."""
 
     def __init__(self, message: str, code: str, **params: str | int | None) -> None:

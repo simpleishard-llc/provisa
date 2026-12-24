@@ -94,7 +94,7 @@ from provisa.entities.sql_tree import (
 )
 from provisa.entities.attribute_checks import CheckState
 from provisa.entities.crosswalk_store import CrosswalkTable
-from provisa.entities.failures import failure_text
+from provisa.entities.failures import OwnWords, failure_text
 from provisa.entities.plans import (
     DeclaredEdges,
     DocumentTexts,
@@ -141,10 +141,19 @@ Signals = Callable[
     Awaitable["str | None"],
 ]
 
-#: REQ-2394: the org's keys (``hub_keys.settle`` on its model store): for a kind of key and an
-#: entity, the key of each identity or locator, given with the key the store holds for it (NULL
-#: where it holds none).
-OrgKeys = Callable[[str, str, "pa.Array", "pa.Array"], Awaitable["pa.Array"]]
+
+class OrgKeys(Protocol):
+    """REQ-2394: the org's keys, in its model store (:mod:`provisa.entities.hub_keys`)."""
+
+    async def __call__(self, kind: str, entity: str, of: pa.Array, held: pa.Array, /) -> pa.Array:
+        """For a kind of key and an entity, the key of each identity or locator, given with the
+        key the store holds for it (NULL where it holds none)."""
+        ...
+
+    async def forget_rows(self, entity: str, locators: pa.Array) -> None:
+        """The keys of the entity's source rows that are gone, removed."""
+        ...
+
 
 #: How many keys one INSERT writes to a store that takes no Arrow batch, and one load otherwise.
 _KEY_BATCH = 1000
@@ -240,7 +249,7 @@ class KeysMissing(RuntimeError):
         )
 
 
-class EntityRefreshFailed(RuntimeError):
+class EntityRefreshFailed(OwnWords, RuntimeError):
     """REQ-2281: a refresh of entity ``entity_name`` that failed, answered by the entity's name and
     the failure; its scan status records it (``failed``, with the error)."""
 
@@ -250,7 +259,7 @@ class EntityRefreshFailed(RuntimeError):
         self.error = error
 
 
-class EdgesRefreshFailed(RuntimeError):
+class EdgesRefreshFailed(OwnWords, RuntimeError):
     """REQ-2394: a refresh of domain ``domain_id``'s entity edges that failed with a driver's error,
     told by its kind (``failures.failure_text``)."""
 
@@ -645,6 +654,9 @@ class ScanBook:
     #: REQ-2394: the entities whose store's keys this process has settled with the org's: a
     #: store may be a copy of another org's or environment's, whose keys it keeps.
     keyed: set[str] = field(default_factory=set)
+    #: REQ-2394: the domains whose tables this process has found with no mention under a key made
+    #: of its value, as a build of before keys were random left them.
+    cleared: set[str] = field(default_factory=set)
     fed: dict[str, set[str]] = field(default_factory=dict)
     #: REQ-2281 (amended 2026-11-30): the entity graph's last refresh, the token each domain's
     #: edges were last built at, and the domains whose edge tables it wrote.
@@ -861,9 +873,11 @@ async def _resolve(
     *,
     book: ScanBook,
     keys: OrgKeys,
+    scanned: Iterable[str] = (),
 ) -> None:
     """``resolution`` run on ``store``: its links written aside, then put in place in one step
-    with ``gone`` (the links of domains that ground the entity no more, removed)."""
+    with ``gone`` (the links of domains that ground the entity no more, removed). ``scanned``: the
+    domains whose texts may mention the entity."""
     name = resolution.entity.name
     every = name not in book.keyed
     await _run(store, resolution.setup())
@@ -880,9 +894,68 @@ async def _resolve(
         [(missing,)] = await store.read(resolution.keyless(kind))
         if int(missing):
             raise KeysMissing(name, kind.name, int(missing))
+    replaced = await _replaced_mentions(resolution, store, scanned) if every else []
+    await store.publish([*resolution.served(), *replaced], [*resolution.placed(), *gone])
     book.keyed.add(name)
-    await store.publish(resolution.served(), [*resolution.placed(), *gone])
+    await _forget_gone_rows(resolution, store, keys)
     await _run(store, resolution.cleared())
+
+
+async def _replaced_mentions(
+    resolution: Resolution, store: EntityStore, domains: Iterable[str]
+) -> list[exp.Expr]:
+    """REQ-2394: the statements removing the entity's mentions in ``domains`` under a hub key the
+    store held and the org has another for; the scanner writes them again under the org's."""
+    from provisa.entities.text.mentions import replaced_removed
+
+    out: list[exp.Expr] = []
+    for domain_id in sorted(domains):
+        links, mentions = link_table(domain_id), mentions_table(domain_id)
+        if await store.exists(links):
+            out += replaced_removed(
+                resolution.entity.name,
+                resolution.replaced_hub_keys(),
+                link_table=_node(store, links),
+                mentions_table=_node(store, mentions) if await store.exists(mentions) else None,
+            )
+    return out
+
+
+async def _forget_gone_rows(resolution: Resolution, store: EntityStore, keys: OrgKeys) -> None:
+    """REQ-2394: the keys of source rows that are gone removed, the org's first: a refresh that
+    ends between the two finds them again."""
+    import pyarrow as pa
+
+    gone = await store.read_table(resolution.gone_rows())
+    if not gone.num_rows:
+        return
+    await keys.forget_rows(resolution.entity.name, _whole(gone.column(0), pa.large_string()))
+    await store.run(resolution.gone_rows_forgotten())
+
+
+async def clear_former_mentions(
+    store: EntityStore, domains: Iterable[str], *, book: ScanBook
+) -> None:
+    """REQ-2394: what the text scans of ``domains`` wrote before keys were random removed, once in
+    this process: the mentions under a key made of a value, in the link table and the mentions
+    table, and their MENTIONS edges. No identity holds such a key, and the scanner, which has none
+    in its patterns (``patterns.FORMER_KEY``), writes the mentions again."""
+    from provisa.entities.text.mentions import (
+        former_edges_removed,
+        former_mentions_removed,
+        former_removed,
+    )
+
+    for domain_id in sorted(set(domains) - book.cleared):
+        removals: tuple[tuple[Table, Callable[[exp.Table], exp.Delete]], ...] = (
+            (mentions_table(domain_id), former_mentions_removed),
+            (edge_table(domain_id), former_edges_removed),
+            (link_table(domain_id), former_removed),
+        )
+        for table, removed in removals:
+            if await store.exists(table):
+                await store.run(removed(_node(store, table)))
+        book.cleared.add(domain_id)
 
 
 async def refresh_observations(
@@ -919,10 +992,12 @@ async def refresh_plan(
     now: str,
     signals: Signals,
     keys: OrgKeys,
+    scanned: Iterable[str] = (),
 ) -> RefreshResult:
     """Refresh ``plan``'s entity: the observations of each domain whose signal moved, then the
     resolution of every feeding domain's observations into links, the hub and its values, each hub
-    row and each linked row under the key ``keys`` gives it."""
+    row and each linked row under the key ``keys`` gives it. ``scanned``: domains besides those
+    whose texts may mention the entity."""
     entity = plan.entity
     name = entity.name
     hub = hub_table(name)
@@ -982,7 +1057,9 @@ async def refresh_plan(
             found=plan.found,
             untold=plan.untold,
         )
-        await _resolve(resolution, store, gone_links, book=book, keys=keys)
+        mentioning = feeding | set(scanned)
+        await clear_former_mentions(store, mentioning, book=book)
+        await _resolve(resolution, store, gone_links, book=book, keys=keys, scanned=mentioning)
         book.fed[name] = set(feeding)
     except Exception as exc:
         error = failure_text(f"entity {name!r}", exc)
@@ -1120,14 +1197,17 @@ async def refresh_edges(
                 hub_exclusions=plan.hub_exclusions,
             )
             scanned = mentions_table(domain_id)
+            stands = await store.exists(scanned)
+            documented = stands and any(m.domain_id == domain_id for m in plan.mentions)
             mentioned = mention_statements(
                 plan.mentions,
                 domain_id,
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
-                mentions_table=_node(store, scanned) if await store.exists(scanned) else None,
+                mentions_table=_node(store, scanned) if stands else None,
                 link_tables=link_tables,
                 row_keys=row_keys,
+                hub_tables=await _mentioned_hubs(store, scanned) if documented else {},
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             )
@@ -1145,6 +1225,7 @@ async def refresh_edges(
                     mentions_table=None,
                     link_tables={},
                     row_keys={},
+                    hub_tables={},
                 ):
                     await store.run(statement)
             book.edge_tokens.pop(domain_id, None)
@@ -1161,6 +1242,13 @@ async def refresh_edges(
         raise
     book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
+
+
+async def _mentioned_hubs(store: EntityStore, mentions: StoreTable) -> dict[str, exp.Table]:
+    """The hub of each entity the rows of ``mentions`` name whose hub stands."""
+    named = await store.read(select([col("entity")], _node(store, mentions), distinct=True))
+    hubs = {str(name): hub_table(str(name)) for (name,) in named}
+    return {name: _node(store, hub) for name, hub in hubs.items() if await store.exists(hub)}
 
 
 async def _refuse_cycles(

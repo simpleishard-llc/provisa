@@ -162,27 +162,43 @@ class SchemaTable:
     columns: tuple[tuple[str, str | None], ...] = ()
 
 
+#: REQ-2394: how a hub key was written before keys were random. No identity holds one: a hub row a
+#: build of before then wrote has one until its entity is built again.
+FORMER_KEY = "^[0-9a-f]{32}$"
+
+
+def _former(key: str) -> bool:
+    return re.match(FORMER_KEY, key) is not None
+
+
 def unheld_names(
     rows: Iterable[tuple[str, str, str]],
     names: Iterable[tuple[str, str]],
     aliases: dict[str, str],
 ) -> list[str]:
     """The names ``aliases`` stand for that no hub row of the entity (:class:`EntityValues`'s
-    ``rows`` and ``names``) holds."""
-    held = {canonical for _, canonical, _ in rows} | {name for _, name in names}
+    ``rows`` and ``names``) holds under a key of its identity (:data:`FORMER_KEY`)."""
+    held = {canonical for key, canonical, _ in rows if not _former(key)}
+    held |= {name for key, name in names if not _former(key)}
     return sorted(set(aliases.values()) - held)
 
 
 def entity_patterns(entity: EntityValues) -> list[Pattern]:
+    """The patterns of ``entity``'s names and aliases. A hub row under a key no identity holds
+    (:data:`FORMER_KEY`) is none: its names are patterns once its entity is built again."""
     negatives = {phrase_of(n) for n in entity.negative_aliases}
     out: list[Pattern] = []
     # The hub rows holding each normalized name: an alias stands for every row its name is a name of.
     keys: dict[str, set[str]] = {}
     for key, canonical, display in entity.rows:
+        if _former(key):
+            continue
         keys.setdefault(canonical, set()).add(key)
         for value in (canonical, display):
             out.append(Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name)))
     for key, name in entity.names:
+        if _former(key):
+            continue
         keys.setdefault(name, set()).add(key)
         out.append(Pattern(phrase_of(name), PatternKey(ENTITY, key, entity=entity.name)))
     for alias, canonical in entity.aliases.items():

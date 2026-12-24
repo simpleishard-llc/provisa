@@ -16,8 +16,9 @@ key of: a hub row's identity (``build.identity_expr``), a source row's locator
 (``sql_tree.row_key_expr``). It is derived from no value and no secret. Kept once for the org: a hub
 is built in each region's own store, a store may be built again from nothing, a text scan runs
 beside a build, and a steward's exclusion names a hub row by its key in all of them, so each asks
-here. The first to ask for an identity's key gives it one; everyone after is answered that key. No
-key is removed, so none is given to a second identity.
+here. The first to ask for an identity's key gives it one; everyone after is answered that key. A
+hub row's key is never removed, and a source row's is once the row is gone (:func:`forget_rows`).
+None is given to a second identity.
 
 An identity and a locator are digests of values, so neither is in a statement, a parameter or an
 error raised here: they go to the store as COPY data, and a failure is raised as
@@ -60,8 +61,8 @@ from provisa.core.schema_org import (
     entity_row_keys,
     entity_text_edges,
 )
-from provisa.entities.failures import failure_kind, holds_driver_text
-from provisa.entities.text.patterns import name_identity
+from provisa.entities.failures import OwnWords, failure_kind, holds_driver_text
+from provisa.entities.text.patterns import FORMER_KEY, name_identity
 
 if TYPE_CHECKING:
     import numpy as np
@@ -78,11 +79,8 @@ _TABLES = {HUB: entity_hub_keys, ROW: entity_row_keys}
 #: Namespace of the advisory lock under which an entity's keys of one kind are settled ('EKEY').
 _LOCK = 0x454B4559
 
-#: How a key made of a value was written, before keys were random: an md5's hexadecimal text.
-_FORMER_KEY = "^[0-9a-f]{32}$"
 
-
-class KeysNotSettled(RuntimeError):
+class KeysNotSettled(OwnWords, RuntimeError):
     """The org's keys of entity ``entity_name`` could not be read or written: the kind of failure
     alone, as the store's own text may hold the identities asked for."""
 
@@ -243,6 +241,38 @@ async def settle(
     return call_function("replace_with_mask", [offered, pa.array(replaced), keys])
 
 
+async def forget_rows(conn: "Connection", entity: str, locators: "pa.Array") -> None:
+    """The keys of the source rows ``locators`` of ``entity`` removed: the rows are gone, and one
+    that returns is given a new key. Another store that still holds such a row's key offers it
+    (:func:`settle`)."""
+    import numpy as np
+    import pyarrow as pa
+
+    count = len(locators)
+    if not count:
+        return
+    table = entity_row_keys
+    named = np.frombuffer(_octets(locators.cast(pa.large_string())), "V16")
+    with _untold(entity):
+        async with conn.transaction():
+            schema = (await conn.execute_core(select(func.current_schema()))).scalar_one()
+            await conn.advisory_xact_lock(_lock(schema, ROW, entity))
+            gone = Table(
+                f"gone_rows_{uuid.uuid4().hex}",
+                MetaData(),
+                Column("locator", Uuid(as_uuid=False), nullable=False),
+                prefixes=["TEMPORARY"],
+                postgresql_on_commit="DROP",
+            )
+            await conn.execute_core(CreateTable(gone))
+            await conn.copy_binary(gone, ["locator"], _records(count, named))
+            listed = select(gone.c.locator)
+            await conn.execute_core(
+                table.delete().where(table.c.entity == entity, table.c.locator.in_(listed))
+            )
+            await conn.execute_core(DropTable(gone))
+
+
 def _lock(schema: str, kind: str, entity: str) -> int:
     return (_LOCK << 32) | zlib.crc32(f"{schema}|{kind}|{entity}".encode())
 
@@ -273,4 +303,4 @@ async def remove_former(conn: "Connection") -> None:
 
 
 def _former(column: Any) -> Any:
-    return column.regexp_match(_FORMER_KEY)
+    return column.regexp_match(FORMER_KEY)

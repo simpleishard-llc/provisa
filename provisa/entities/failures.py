@@ -40,33 +40,48 @@ def _of_a_driver(exc: BaseException) -> bool:
     return root != "provisa" and root not in sys.stdlib_module_names
 
 
+class OwnWords(Exception):
+    """An error whose text is Provisa's own words alone: it repeats nothing of the error it was
+    raised from, or tells that by its kind (:func:`failure_kind`)."""
+
+
 def _drivers(exc: BaseException) -> list[BaseException]:
-    """The drivers' errors among ``exc`` and what it was raised from, or while handling."""
-    found, at = [], exc
-    while at is not None:
+    """The drivers' errors among ``exc`` and all it was raised from or while handling, whether or
+    not a traceback shows them (``raise ... from None``): any of their texts may be repeated."""
+    found: list[BaseException] = []
+    seen: set[int] = set()
+    left: list[BaseException | None] = [exc]
+    while left:
+        at = left.pop(0)
+        if at is None or id(at) in seen:
+            continue
+        seen.add(id(at))
         if _of_a_driver(at):
             found.append(at)
-        at = at.__cause__ or (None if at.__suppress_context__ else at.__context__)
+        left += [at.__cause__, at.__context__]
     return found
 
 
 def holds_driver_text(exc: BaseException) -> bool:
-    """Whether ``exc``, or what it was raised from, is a driver's or an engine's error."""
-    return bool(_drivers(exc))
+    """Whether a traceback of ``exc`` may hold a driver's or an engine's text: an error it shows is
+    a driver's, or is one of Provisa's own that may repeat a driver's (:class:`OwnWords`)."""
+    at: BaseException | None = exc
+    while at is not None:
+        if _of_a_driver(at) or (not isinstance(at, OwnWords) and _drivers(at)):
+            return True
+        at = at.__cause__ or (None if at.__suppress_context__ else at.__context__)
+    return False
 
 
 def failure_text(subject: str, exc: BaseException) -> str:
     """What the scan status of ``subject`` (``entity 'party'``) says of its refresh failed with
-    ``exc``. A driver's error is its kind; one of Provisa's own that repeats a driver's text keeps
-    its own words, with the kind in that text's place."""
+    ``exc``. A failure a driver's error is behind is told by kind alone, ``exc``'s and the
+    driver's: the driver's text may be repeated in ``exc``'s whole, cut short or reworded, so none
+    of it is told. An error of Provisa's own words (:class:`OwnWords`), or with no driver behind
+    it, is told in them."""
     if _of_a_driver(exc):
         return f"{subject}: {failure_kind(exc)}"
-    text = str(exc)
-    for driver in _drivers(exc):
-        # The whole text, else whichever of its lines is repeated (``replica_indexes.DuplicateKey``
-        # holds the first).
-        said = str(driver)
-        lines = sorted({line.strip() for line in said.splitlines()}, key=len, reverse=True)
-        for told in filter(None, (said, *lines)):
-            text = text.replace(told, failure_kind(driver))
-    return text
+    drivers = _drivers(exc)
+    if not drivers or isinstance(exc, OwnWords):
+        return str(exc)
+    return f"{subject}: {type(exc).__name__}: {failure_kind(drivers[0])}"

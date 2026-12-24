@@ -160,8 +160,8 @@ async def test_a_failure_before_the_build_records_this_refresh_not_an_earlier_on
 
 
 async def test_a_build_failure_is_raised_by_the_entitys_name(tables, monkeypatch):
-    async def refresh_plan(plan, _store, *, book, now, signals, keys):
-        del signals, keys
+    async def refresh_plan(plan, _store, *, book, now, signals, keys, scanned):
+        del signals, keys, scanned
         book.statuses[plan.entity.name] = ScanStatus("failed", now, (), "no such table", None)
         raise RuntimeError("no such table")
 
@@ -245,7 +245,7 @@ async def test_a_drivers_failure_is_told_by_its_kind_everywhere(
         await tables.tables.refresh_entities({"party"}, edges=False)
     status = tables.book.status("party")
     kind = "ConversionException"
-    told = f"the rows cannot be read: {kind}" if wrapped else f"entity 'party': {kind}"
+    told = f"entity 'party': RuntimeError: {kind}" if wrapped else f"entity 'party': {kind}"
     assert (failed.value.entity_name, failed.value.error, status.error) == ("party", told, told)
     assert all(value not in str(mv.last_error) for mv in tables.registry.all())
     assert value not in "".join(traceback.format_exception(failed.value))

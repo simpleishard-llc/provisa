@@ -736,16 +736,28 @@ def edge_statements(
     return out
 
 
+def _hub_rows(hub_tables: Mapping[str, exp.Table]) -> exp.Query:
+    """Each entity of ``hub_tables`` and each key of its hub."""
+    return union_all(
+        [
+            select([aliased(lit(name), "entity"), col("hub_key")], hub_tables[name].copy())
+            for name in sorted(hub_tables)
+        ]
+    )
+
+
 def _mention_edges(
     source: MentionSource,
     obs_table: exp.Table,
     mentions_table: exp.Table,
     link_tables: Iterable[exp.Table],
     row_keys: exp.Table,
+    hub_rows: exp.Query,
 ) -> exp.Select:
     """The MENTIONS edges of ``source``: each document row's hub row (through its entity's links of
     the row) to the hub row each mention in its text names, with the mention's score, span and
-    spelling. A row naming its own hub row states no edge."""
+    spelling. A row naming its own hub row states no edge, nor does a mention under a key none of
+    ``hub_rows`` (each entity mentioned and a key of its hub) has."""
     observations, mentions = obs_table.copy(), mentions_table.copy()
     observations.set("alias", exp.TableAlias(this=exp.to_identifier("e")))
     mentions.set("alias", exp.TableAlias(this=exp.to_identifier("m")))
@@ -779,6 +791,15 @@ def _mention_edges(
                     ]
                 ),
             ),
+            (
+                derived(hub_rows, "h"),
+                and_all(
+                    [
+                        eq(col("entity", "h"), col("entity", "m")),
+                        eq(col("hub_key", "h"), col("hub_key", "m")),
+                    ]
+                ),
+            ),
         ],
         where=and_all(
             [
@@ -799,19 +820,29 @@ def mention_statements(
     mentions_table: exp.Table | None,
     link_tables: Mapping[str, list[exp.Table]],
     row_keys: Mapping[str, exp.Table],
+    hub_tables: Mapping[str, exp.Table],
     exclusions: Iterable[EdgeExclusion] = (),
     hub_exclusions: Iterable[Exclusion] = (),
 ) -> list[exp.Expr]:
     """REQ-2281 rule 13: replace the MENTIONS edges of domain ``domain_id``'s edge table with those
     its document texts' mentions give (``mentions_table``: the domain's scanned mentions; None
-    before its first scan). Exclusions withhold them as they do a declared edge."""
+    before its first scan; ``hub_tables``: the hub of each entity they mention that has one: a
+    mention no hub row stands for states no edge). Exclusions withhold them as they do a declared edge."""
     out: list[exp.Expr] = [delete(edge_table.copy(), eq(col("type"), lit(MENTIONS)))]
     parts = [
         _mention_edges(
-            s, obs_table, mentions_table, link_tables[s.row_entity], row_keys[s.row_entity]
+            s,
+            obs_table,
+            mentions_table,
+            link_tables[s.row_entity],
+            row_keys[s.row_entity],
+            _hub_rows(hub_tables),
         )
         for s in sources
-        if s.domain_id == domain_id and mentions_table is not None and link_tables.get(s.row_entity)
+        if s.domain_id == domain_id
+        and mentions_table is not None
+        and hub_tables
+        and link_tables.get(s.row_entity)
     ]
     if not parts:
         return out

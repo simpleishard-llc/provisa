@@ -22,6 +22,7 @@ import pytest
 import sqlalchemy as sa
 
 from provisa.entities.failures import failure_text, holds_driver_text
+from provisa.entities.hub_keys import KeysNotSettled
 from provisa.observability.system_statement import without_values
 from provisa.transpiler.bind_style import BoundStatement
 
@@ -114,30 +115,58 @@ def test_a_drivers_error_is_told_by_the_entity_and_its_kind():
     assert holds_driver_text(refused)
 
 
-def test_provisas_own_error_keeps_its_words_without_the_drivers():
-    refused = _refused_row()
-    own = RuntimeError(f"table party cannot be read: {refused}")
-    own.__cause__ = refused
-    assert failure_text("entity 'party'", own) == "table party cannot be read: IntegrityError"
+def test_a_refusal_with_no_driver_behind_it_keeps_its_words():
     plain = RuntimeError("the source is unreachable")
     assert failure_text("entity 'party'", plain) == "the source is unreachable"
     assert not holds_driver_text(plain)
 
 
-@pytest.mark.parametrize("chained", [True, False])
-def test_an_error_quoting_a_line_of_a_drivers_text_is_told_without_it(chained):
-    """REQ-2394: a refusal of Provisa's own may repeat one line of the driver's text
-    (``replica_indexes.DuplicateKey``), and may be raised with no ``from``."""
+def _whole(text: str) -> str:
+    return text
+
+
+def _one_line(text: str) -> str:
+    return next(x for x in text.splitlines() if "one value" in x)
+
+
+def _cut_short(text: str) -> str:
+    return text[: text.index("one value") + 7]
+
+
+def _reworded(text: str) -> str:
+    return " ".join(text.split()).rstrip(".)").upper()
+
+
+@pytest.mark.parametrize("raised", ["from it", "while handling it", "from None"])
+@pytest.mark.parametrize("repeats", [_whole, _one_line, _cut_short, _reworded, repr])
+def test_an_error_a_drivers_is_behind_is_told_by_the_kinds_alone(repeats, raised):
+    """REQ-2394: an error of Provisa's own may repeat a driver's text whole, cut short or
+    reworded, and may be raised with no ``from`` or from nothing: none of its text is told."""
     refused = _refused_row()
-    line = next(x for x in str(refused).splitlines() if "one value" in x)
+    said = repeats(str(refused))
+    assert "one val" in said.lower()
     try:
         try:
             raise refused
         except sa.exc.IntegrityError as exc:
-            if chained:
-                raise RuntimeError(f"the rows repeat the key ({line})") from exc
-            raise RuntimeError(f"the rows repeat the key ({line})")  # noqa: B904
-    except RuntimeError as raised:
-        own = raised
-    assert holds_driver_text(own)
-    assert failure_text("entity 'party'", own) == "the rows repeat the key (IntegrityError)"
+            if raised == "from it":
+                raise RuntimeError(f"table party cannot be read ({said})") from exc
+            if raised == "from None":
+                raise RuntimeError(f"table party cannot be read ({said})") from None
+            raise RuntimeError(f"table party cannot be read ({said})")  # noqa: B904
+    except RuntimeError as own:
+        assert holds_driver_text(own)
+        assert failure_text("entity 'party'", own) == "entity 'party': RuntimeError: IntegrityError"
+
+
+def test_an_error_that_repeats_no_driver_says_so_by_its_class():
+    refused = _refused_row()
+    try:
+        raise KeysNotSettled("party", "IntegrityError") from None
+    except KeysNotSettled as own:
+        own.__context__ = refused
+        assert not holds_driver_text(own)
+        assert failure_text("entity 'party'", own) == str(own)
+        # A traceback that shows the driver's error holds its text.
+        own.__suppress_context__ = False
+        assert holds_driver_text(own)

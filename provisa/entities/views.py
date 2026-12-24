@@ -661,15 +661,29 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
-def _org_keys(state: Any) -> "OrgKeys":
-    """REQ-2394: the org's keys, kept once in its model store for every region's build."""
-    from provisa.entities import hub_keys
+class _ModelKeys:
+    """REQ-2394: the org's keys, kept once in its model store ``db`` for every region's build."""
 
-    async def keys(kind: str, entity: str, of: "pa.Array", held: "pa.Array") -> "pa.Array":
-        async with state.model_db.acquire() as conn:
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    async def __call__(
+        self, kind: str, entity: str, of: "pa.Array", held: "pa.Array", /
+    ) -> "pa.Array":
+        from provisa.entities import hub_keys
+
+        async with self._db.acquire() as conn:
             return await hub_keys.settle(conn, kind, entity, of, held)
 
-    return keys
+    async def forget_rows(self, entity: str, locators: "pa.Array") -> None:
+        from provisa.entities import hub_keys
+
+        async with self._db.acquire() as conn:
+            await hub_keys.forget_rows(conn, entity, locators)
+
+
+def _org_keys(state: Any) -> "OrgKeys":
+    return _ModelKeys(state.model_db)
 
 
 async def _record_sources(state: Any, name: str, held: Iterable[str]) -> None:
@@ -689,6 +703,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import (
         EntityRefreshFailed,
+        clear_former_mentions,
         held_sources,
         map_broader,
         refresh_observations,
@@ -703,6 +718,8 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
     now = _now()
     if kind == LINKS:
         await _ensure(store, view)
+        # The mentions of an entity no longer built go with its domain's, as no hub's build is.
+        await clear_former_mentions(store, [key], book=book)
         for plan in await _plans(state, book, ()):
             if key not in plan.domains:
                 continue
@@ -741,7 +758,13 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             # they are read, where they moved since the views were registered (:func:`sync`).
             await _record_sources(state, key, ())
             await refresh_plan(
-                plan, store, book=book, now=now, signals=signals, keys=_org_keys(state)
+                plan,
+                store,
+                book=book,
+                now=now,
+                signals=signals,
+                keys=_org_keys(state),
+                scanned={v.key for v, _mv in _registered_builds(state) if v.kind == LINKS},
             )
             # And every source its rows name, a retired row's included, that none of those is.
             await _record_sources(state, key, await held_sources(store, key))

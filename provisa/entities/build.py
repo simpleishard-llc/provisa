@@ -142,6 +142,8 @@ of the entity and the component's least node) and a source row by its locator
   the one holding its least node keeps its key, and each other part has its own identity's; a hub
   row whose least node changes has the new identity's key, and its old row is retired. A retired
   key is given to no other identity: only the same identity, returning, has it again.
+* A source row that is gone loses its row key at the refresh that finds it gone
+  (:meth:`Resolution.gone_rows`); one that returns is given a new one.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -2336,6 +2338,36 @@ class Resolution:
         staged = query([num(1)], self._t("row", "r"), where=_by(("r.row_key", "i.row_key")))
         return query([count()], self._t("idn", "i"), where=not_(exists(staged)))
 
+    def replaced_hub_keys(self) -> exp.Select:
+        """The hub keys the store held for identities the org has others for (:meth:`given`)."""
+        return query(
+            [_as(c("a.held"), "hub_key")],
+            self._t(f"asked_{HUB_KEYS.name}", "a"),
+            joins=[join(self._t(f"given_{HUB_KEYS.name}", "g"), _by(("g.place", "a.place")))],
+            where=is_not_null(c("a.held")),
+        )
+
+    def gone_rows(self) -> exp.Select:
+        """The locators the store holds a row key for whose source row no source the entity is
+        built from holds any more (REQ-2394): read before the stage tables are dropped."""
+        held = [self._t("raw")]
+        if self._suggests:
+            held.append(self._t(self.SUGGESTED_STAGE))
+        kept = [
+            not_(exists(query([num(1)], table_as(t, "r"), where=_by(("r.row_key", "k.locator")))))
+            for t in held
+        ]
+        return query(
+            [_as(c("k.locator"), ROW_KEYS.of)],
+            table_as(self._held(ROW_KEYS), "k"),
+            where=and_all(kept),
+            distinct=True,
+        )
+
+    def gone_rows_forgotten(self) -> exp.Delete:
+        """The store's row keys of :meth:`gone_rows` removed."""
+        return delete(self._held(ROW_KEYS), in_query(col(ROW_KEYS.of), self.gone_rows()))
+
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""
         return [drop(t) for t in self.stages()]
@@ -2999,6 +3031,12 @@ class Resolution:
         def staged() -> exp.Select:
             return query([c("hub_key")], self._t("hub"))
 
+        def unheld_by(table: exp.Table) -> exp.Not:
+            """No row of ``table`` has the hub row's key. NOT EXISTS, never NOT IN, which
+            PostgreSQL reads once per hub row where the keys outgrow its memory for hashing."""
+            same = eq(c("k.hub_key"), col_of(hub, "hub_key"))
+            return not_(exists(query([num(1)], table_as(table, "k"), where=same)))
+
         shown = ("display_name", "display_source", "display_reason", "norm_name")
         sets: list[tuple[str, exp.Expr]] = [
             ("last_seen", ts),
@@ -3032,12 +3070,11 @@ class Resolution:
         )
         whole = self._excluded_whole()
         flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
-        held = query([c("hub_key")], self._held(HUB_KEYS))
         return [
             create_table(hub.copy(), HUB_COLUMNS),
             # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as
             # this one does: a derived row, replaced, never served under that key again.
-            delete(hub.copy(), not_(in_query(col("hub_key"), held))),
+            delete(hub.copy(), unheld_by(self._held(HUB_KEYS))),
             update(hub.copy(), sets, in_query(col("hub_key"), staged())),
             update(
                 hub.copy(),
@@ -3045,7 +3082,7 @@ class Resolution:
                 and_all(
                     [
                         eq(col("retired"), boolean(False)),
-                        not_(in_query(col("hub_key"), staged())),
+                        unheld_by(self._t("hub")),
                     ]
                 ),
             ),

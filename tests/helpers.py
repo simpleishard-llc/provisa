@@ -800,6 +800,8 @@ def finishing(resolution: Any) -> list[Any]:
         resolution.keyless(ROW_KEYS),
         *resolution.served(),
         *placed,
+        resolution.gone_rows(),
+        resolution.gone_rows_forgotten(),
         *resolution.cleared(),
     ]
 
@@ -819,6 +821,10 @@ class HubKeyring:
         assert len(set(of.to_pylist())) == len(of)
         given = self.give(entity, dict(zip(of.to_pylist(), held.to_pylist(), strict=True)), kind)
         return pa.array(given.values(), pa.large_string())
+
+    async def forget_rows(self, entity: str, locators: Any) -> None:
+        for locator in locators.to_pylist():
+            self.rows.pop((entity, locator), None)
 
     def give(
         self, entity: str, offered: dict[str, str | None], kind: str = "hub"

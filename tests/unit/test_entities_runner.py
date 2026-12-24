@@ -533,12 +533,12 @@ def test_a_refresh_that_fails_leaves_the_old_links(linked, monkeypatch):
         nth += every
         stopped = refresh_stopped_at(nth)
     # Only once the step was taken did a reader see another state, and that one is the whole new
-    # one: the refresh was stopped dropping its stage tables.
+    # one: the refresh was stopped reading which source rows are gone, or dropping its stage tables.
     changed = linked.links()
     linked.refresh(billing_gone)
     assert changed == linked.links(), stopped
     assert changed["billing"] == [] and "fuzzy" in {how for *_, how in changed["crm"]}
-    assert stopped.startswith("DROP TABLE") and nth > 10
+    assert stopped.startswith(("DROP TABLE", "SELECT DISTINCT k.locator")) and nth > 10
 
 
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):

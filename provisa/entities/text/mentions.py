@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from sqlglot import exp
 
 from provisa.entities.build import LINK_COLUMNS, link_table_statements
+from provisa.entities.graph import MENTIONS
 from provisa.entities.sql_tree import (
     and_all,
     cast,
@@ -54,6 +55,7 @@ from provisa.entities.sql_tree import (
     create_table,
     delete,
     eq,
+    in_query,
     insert_values,
     like,
     lit,
@@ -219,6 +221,47 @@ def store_statements(
             for r in rows[i : i + _INSERT_BATCH]
         ]
         out.append(insert_values(link_table.copy(), LINK_COLUMNS, values))
+    return out
+
+
+#: Matches a hub key as one was written before keys were random (``patterns.FORMER_KEY``: 32
+#: characters; a key now has a UUID's 36).
+_FORMER = "_" * 32
+
+
+def former_removed(link_table: exp.Table) -> exp.Delete:
+    """REQ-2394: the entity mentions of ``link_table`` under a key no identity holds removed. A
+    term's or a table's mention is keyed by its id."""
+    held = and_all([like(col("entity"), ENTITY_MENTION + "%"), like(col("hub_key"), _FORMER)])
+    return delete(link_table.copy(), held)
+
+
+def former_mentions_removed(table: exp.Table) -> exp.Delete:
+    """REQ-2394: the rows of mentions table ``table`` under a key no identity holds removed."""
+    return delete(table.copy(), like(col("hub_key"), _FORMER))
+
+
+def former_edges_removed(edge_table: exp.Table) -> exp.Delete:
+    """REQ-2394: the MENTIONS edges of ``edge_table`` to a key no identity holds removed."""
+    held = and_all([eq(col("type"), lit(MENTIONS)), like(col("to_key"), _FORMER)])
+    return delete(edge_table.copy(), held)
+
+
+def replaced_removed(
+    entity: str, replaced: exp.Query, *, link_table: exp.Table, mentions_table: exp.Table | None
+) -> list[exp.Expr]:
+    """REQ-2394: the mentions of ``entity`` under one of the hub keys ``replaced`` by others
+    removed from ``link_table`` and ``mentions_table`` (None: it does not stand)."""
+    named = in_query(col("hub_key"), replaced)
+    out: list[exp.Expr] = [
+        delete(
+            link_table.copy(),
+            and_all([eq(col("entity"), lit(ENTITY_MENTION + entity)), named]),
+        )
+    ]
+    if mentions_table is not None:
+        of_entity = eq(col("entity"), lit(entity))
+        out.append(delete(mentions_table.copy(), and_all([of_entity, named.copy()])))
     return out
 
 
