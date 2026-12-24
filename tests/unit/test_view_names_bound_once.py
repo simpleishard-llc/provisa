@@ -17,6 +17,8 @@ PostgreSQL, and through a registered view as a SQL client reads it."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import json
 import uuid
 from types import SimpleNamespace
@@ -330,10 +332,20 @@ def test_a_view_body_names_one_column_whoever_reads_it(rows, name):
         (f'SELECT * FROM ({said}) AS "{VIEW_MARK}v"', None),
         (said, "D-region"),
     ):
-        governed = stage2.apply_governance(
-            sqlglot.parse_one(sql, read="postgres"), _title_not_served()
-        )
+        gov = dataclasses.replace(_title_not_served(), role_wrote=True)
+        governed = stage2.apply_governance(sqlglot.parse_one(sql, read="postgres"), gov)
         assert rows(governed) == [(expected,)]
+
+
+@pytest.mark.parametrize(
+    "where", ["x.region = 'D-region'", "x.region IN (SELECT y.region FROM s.emp y)"]
+)
+def test_a_statement_a_surface_built_reads_no_other_column_by_a_published_name(where):
+    """A relationship's own condition names the column published as ``region``; it is refused, as
+    one the role is not served, and never read as the column stored under that name."""
+    said = sqlglot.parse_one(f"SELECT x.id FROM s.dept x WHERE {where}", read="postgres")
+    with pytest.raises(PermissionError, match="V003"):
+        stage2.apply_governance(said, _title_not_served())
 
 
 @pytest.mark.parametrize("rule", [_faked, _read_by_two_members])

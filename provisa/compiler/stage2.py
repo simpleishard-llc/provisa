@@ -171,6 +171,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # model; and the registered models' dimensions, which the pipeline sets for the statement.
     embedding_columns: dict[int, dict[str, str]] = field(default_factory=dict)
     embedding_dims: dict[str, int] = field(default_factory=dict)
+    # REQ-039: whether the statement is SQL the role wrote, which reads a column it is served by the
+    # name it is stored under, though one it is not served is published by that name
+    # (:attr:`_Names.own_reads`). A statement a surface built names every column as published.
+    role_wrote: bool = False
     # Per table, each published column name (lowercased) that is not its physical name, to that
     # physical name (sql_rewrite.published_columns): a statement is governed before its published
     # names are lowered, and the grants and masks above are by physical name.
@@ -250,9 +254,9 @@ class _Names:  # REQ-039, REQ-040
     exposed: dict[str, str]
     #: Each exposed name (lowercased) that is not its column's physical name -> that name.
     reads: dict[str, str]
-    #: Those of ``reads`` a statement of the role's own reads so: a name one of the columns it is
-    #: served is stored under is never the one of a column it is not served. (An administrator's
-    #: view body names the same column whoever reads the view.)
+    #: Those of ``reads`` SQL the role wrote reads so: a name one of the columns it is served is
+    #: stored under is never the one of a column it is not served. (An administrator's view body,
+    #: and a statement a surface built, name the same column whoever reads.)
     own_reads: dict[str, str]
 
 
@@ -318,11 +322,18 @@ def names_read(gov_ctx: GovernanceContext, tid: int) -> set[str]:  # REQ-040
     return stored | set(exposed_names(gov_ctx, tid).values())
 
 
+def _statement_reads(gov_ctx: GovernanceContext, tid: int) -> Mapping[str, str]:
+    """The names of table ``tid`` the statement governed reads by, those of a view's body aside:
+    ``_Names.own_reads`` for SQL the role wrote, else ``_Names.reads``."""
+    names = _names(gov_ctx, tid)
+    return names.own_reads if gov_ctx.role_wrote else names.reads
+
+
 def read_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-039, REQ-040
     """The physical name of the column of ``tid`` a read written ``name`` answers: the one its
     governed relation exposes under that name, else the one stored under it. What a write's
     target names is :func:`registered_name`'s, which lowering resolves."""
-    found = _names(gov_ctx, tid).own_reads.get(name.lower())
+    found = _statement_reads(gov_ctx, tid).get(name.lower())
     return registered_name(gov_ctx, tid, name) if found is None else found
 
 
@@ -1962,7 +1973,7 @@ def _governed_relation(
         return mask_expression(rule, value, mask_type)
 
     names = iter(renamed)
-    names_own = _names(gov_ctx, tid).own_reads
+    names_own = _statement_reads(gov_ctx, tid)
     for physical, _dtype in gov_ctx.all_columns.get(tid, []):
         served = _served(gov_ctx, tid, physical)
         out = _published_as(gov_ctx, tid, physical)
