@@ -28,6 +28,8 @@ const NOT_PANELS: Readonly<Record<string, string>> = {
   "components/sql-modeling/SchemaSidebar.tsx": "an explorer's schema tree",
   "pages/sql/SchemaBrowser.tsx": "an explorer's schema tree",
   "components/list/ListTable.tsx": "a list's group headings",
+  "components/detail/ColumnsByTable.tsx":
+    "a table's row in a list that draws only the rows in view, opened to its columns",
   "components/relationships/RelationshipRow.tsx": "a list row's selection",
   "pages/DataProductsPage.tsx": "a list row's expansion",
   "components/admin/LocalUsersTab.tsx": "a list row's detail",
