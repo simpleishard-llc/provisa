@@ -97,11 +97,14 @@ describe("the columns of a detail panel, by table", () => {
     expect(texts()).toEqual(["sales.orders1 of 2 columnsrestricted to analyst, steward"]);
   });
 
-  it("says so when nothing matches", () => {
+  it("says so when nothing matches, and clears the search", () => {
     render(<ColumnsByTable columns={COLUMNS} testId="cols" />);
     search("zebra");
     expect(screen.getByTestId("cols-none")).toHaveTextContent("No column matches.");
     expect(lines()).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("cols-none-action"));
+    expect(screen.getByTestId("cols-search")).toHaveValue("");
+    expect(lines()).toHaveLength(2);
   });
 
   it("takes only the height a short list needs", () => {

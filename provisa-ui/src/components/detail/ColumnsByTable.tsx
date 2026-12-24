@@ -15,6 +15,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { matchesSearch, searchItems } from "../../lib/searchItems";
 import { FilterInput } from "../admin/FilterInput";
 import { EntityLink } from "../EntityLink";
+import { EmptyState } from "../list/EmptyState";
 import { useCut } from "../list/useCut";
 import { Tip } from "../Tip";
 import { COLUMNS_MAX_HEIGHT, COLUMNS_ROW_HEIGHT } from "./columnsByTableSize";
@@ -146,9 +147,11 @@ export function ColumnsByTable({
         remember={false}
       />
       {rows.length === 0 ? (
-        <Text size="sm" c="dimmed" data-testid={`${testId}-none`}>
-          {t("columnsByTable.noMatch")}
-        </Text>
+        <EmptyState
+          message={t("columnsByTable.noMatch")}
+          action={{ label: t("detailInList.clearSearch"), onClick: () => search("") }}
+          testId={`${testId}-none`}
+        />
       ) : (
         <div
           ref={scroller}
