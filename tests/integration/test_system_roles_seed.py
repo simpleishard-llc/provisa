@@ -225,8 +225,7 @@ async def test_an_upgrade_gives_chat_to_the_standard_roles_and_to_no_org_made_ro
                 "INSERT INTO roles (id, capabilities, domain_access, parents, org_id) VALUES "
                 "('org_made', '[\"query_development\", \"usage\"]'::jsonb, '[\"*\"]'::jsonb, "
                 "'[\"analyst\"]'::jsonb, :org)"
-            ),
-            {"org": _ORG_ID},
+            ).bindparams(org=_ORG_ID)
         )
     before = await _system_roles(tenant_db)
     assert not [r for r, held in before.items() if "chat" in held]
