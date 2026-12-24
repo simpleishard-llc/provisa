@@ -977,6 +977,56 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_page_rank_write
+  description: PageRank over a projected graph, each node's score set as writeProperty on the node, in the
+    caller's graph session.
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_page_rank_write
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.pageRank.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.pageRank.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_wcc_stream
   description: 'Weakly connected components of a projected graph: one row per node, its component.'
   domain_id: meta
@@ -1096,6 +1146,54 @@ functions:
   language_bindings:
     cypher:
       name: gds.wcc.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_wcc_write
+  description: Weakly connected components of a projected graph, each node's component set as writeProperty
+    on the node, in the caller's graph session.
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_wcc_write
+  returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.wcc.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.wcc.write
     graphql:
       exclude: true
     rest:

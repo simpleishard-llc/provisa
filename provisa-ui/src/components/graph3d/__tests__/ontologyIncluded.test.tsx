@@ -186,6 +186,107 @@ describe("the GraphQL a graph opens as answers what it draws", () => {
   });
 });
 
+// Four products of one table each, each table with a column shift is: a view that computes another
+// column (mixed), one passing its only column through (copy), a parameterized table (lookup) and a
+// stored table (plain); and one of no table (new).
+const ONE_TABLE_EACH: World = world({
+  products: ["mixed", "copy", "lookup", "plain", "new"].map((id) => ({ id, name: id })),
+  tables: [
+    { id: 1, name: "mixed", product: "mixed", columns: ["shift", "hours"], passes: ["shift"] },
+    { id: 2, name: "copy", product: "copy", columns: ["shift"], passes: ["shift"] },
+    { id: 3, name: "lookup", product: "lookup", columns: ["shift"], parameter: "_nf_id" },
+    { id: 4, name: "plain", product: "plain", columns: ["shift"] },
+  ],
+  terms: [
+    {
+      id: 9,
+      name: "shift",
+      columns: [
+        [1, "shift"],
+        [2, "shift"],
+        [3, "shift"],
+        [4, "shift"],
+      ],
+    },
+    { id: 10, name: "rota", columns: [], grounds: [2, 3, 4] },
+  ],
+  links: [[10, 9, "RELATED_TO"]],
+});
+
+describe("a data product keeps no view, and is not drawn with none of its tables", () => {
+  /** What the graph ``s`` reads draws by ``include``, and what its GraphQL answers. */
+  const both = async (s: QueryScope, include: Included) => {
+    wire.read = server(ONE_TABLE_EACH).read;
+    const loaded = await loadOntology("analyst", s);
+    if (loaded === null || loaded.over !== undefined) throw new Error("not read");
+    const keep = new Set(include.centres);
+    const params = include.parameterized
+      ? loaded.data
+      : withoutParameterized(loaded.data, keep).graph;
+    const drawn = include.views ? params : withoutViews(params, keep).graph;
+    return { drawn: sorted(drawn), answered: await ran(ONE_TABLE_EACH, loaded.openAs(include), s) };
+  };
+  const products = (g: { nodes: string[] }) => g.nodes.filter((n) => n.startsWith("p:"));
+  const [PARAMS_OFF, VIEWS_OFF, NEITHER, BOTH] = OPTIONS.map(([, include]) => include);
+
+  const REACHED: [string, QueryScope, string[]][] = [
+    ["a column", scope(["columns", "data"]), ["p:mixed"]],
+    ["a class term", scope(["ontology", "data"], { focus: "term:10" }), []],
+    [
+      "a column, by the Product map's rules",
+      scope(["columns", "data"], { products: true }),
+      ["p:mixed"],
+    ],
+  ];
+  it.each(REACHED)("reached by %s", async (_name, s, mixed) => {
+    for (const [include, expected] of [
+      [PARAMS_OFF, ["p:copy", ...mixed, "p:plain"]],
+      [VIEWS_OFF, ["p:lookup", "p:plain"]],
+      [NEITHER, ["p:plain"]],
+      [BOTH, ["p:copy", "p:lookup", ...mixed, "p:plain"]],
+    ] as [Included, string[]][]) {
+      const { drawn, answered } = await both(s, include);
+      expect(products(drawn)).toEqual(expected);
+      expect(drawn).toEqual(answered);
+    }
+  });
+
+  // The Product map reads every product itself, so its query answers each whatever its tables.
+  it.each([
+    ["its products", scope(["data", "productLinks"], { focus: null, products: true })],
+    ["every layer", scope(["ontology", "columns", "data"], { focus: null, products: true })],
+  ])("the Product map, %s, draws every product", async (_name, s) => {
+    for (const [, include] of OPTIONS) {
+      const { drawn, answered } = await both(s, include);
+      expect(products(drawn)).toEqual(["p:copy", "p:lookup", "p:mixed", "p:new", "p:plain"]);
+      expect(products(answered)).toEqual(products(drawn));
+    }
+  });
+
+  it("the product a graph is centred on stays, without its tables", async () => {
+    const s = scope(["columns", "data"]);
+    for (const [id, table] of [
+      ["p:mixed", "t:1"],
+      ["p:copy", "t:2"],
+      ["p:lookup", "t:3"],
+    ]) {
+      const { drawn, answered } = await both(s, { ...NEITHER, centres: [id] });
+      expect(drawn.nodes).not.toContain(table);
+      // The terms' query reaches a product by its tables alone: the centre is the one node over.
+      expect(drawn.nodes.filter((n) => !answered.nodes.includes(n))).toEqual([id]);
+      expect(answered.nodes.filter((n) => !drawn.nodes.includes(n))).toEqual([]);
+    }
+  });
+
+  it("counts the tables and views left out, never a product", async () => {
+    wire.read = server(ONE_TABLE_EACH).read;
+    const loaded = await loadOntology("analyst", scope(["columns", "data"]));
+    if (loaded === null || loaded.over !== undefined) throw new Error("not read");
+    expect(withoutParameterized(loaded.data, new Set()).hidden).toBe(1);
+    expect(withoutViews(loaded.data, new Set()).hidden).toBe(2);
+  });
+});
+
 /** The term department's graph, expanded in 3D, opened as ``language`` with its options now. */
 async function openedAs(language: "graphql" | "cypher" | "sparql"): Promise<string> {
   const open = screen.getByTestId("graph3d-open-as-query");

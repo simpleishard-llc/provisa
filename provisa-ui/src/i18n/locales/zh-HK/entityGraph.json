@@ -26,6 +26,9 @@
       "moreOf": "更多 {{type}}",
       "moreEdges": "顯示更多",
       "hint": "按兩下記錄可將其展開或摺疊",
+      "noRelationships": "{{entity}} 與其他實體沒有關係。",
+      "addRelationship": "請在「關係」頁面新增。",
+      "noConnections": "{{name}} 未與任何其他記錄相連。",
       "pickHint": "選擇一筆記錄或一條線以查看其詳細資料。",
       "fromRelationship": "來自關係"
     }

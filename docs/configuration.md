@@ -111,7 +111,7 @@ All sources share a common field set.
 | `neo4j` | [UNVERIFIED end-to-end mapping] | |
 | `sparql` | [UNVERIFIED end-to-end mapping] | |
 | **File** | | |
-| `sqlite` | `path` | Always routes through engine (no direct pool) |
+| `sqlite` | `path` | A local file is read directly; the engine runs joins with other sources, reads of a remote file, and statements the file would answer differently |
 | `csv` | `path` | |
 | `parquet` | `path` | |
 | `files` | `path` (directory) | Glob crawler; surfaces CSV/Parquet/XLSX/JSON as tables |

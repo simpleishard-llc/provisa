@@ -26,6 +26,9 @@
       "moreOf": "More {{type}}",
       "moreEdges": "Show more",
       "hint": "Double-click a record to expand or collapse it",
+      "noRelationships": "{{entity}} has no relationships to other entities.",
+      "addRelationship": "Add one on the Relationships page.",
+      "noConnections": "{{name}} is not connected to any other record.",
       "pickHint": "Pick a record or a line to see its details.",
       "fromRelationship": "From relationship"
     }

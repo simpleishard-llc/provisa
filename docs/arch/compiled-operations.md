@@ -22,6 +22,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | the core every front uses (section 8), HTTP framing, and the GraphQL front | rust-ops-http-graphql, adapter-shared-core |
 | `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
+| `rust/ops/sqliteexec` | `provisa._encoders.sqliteexec` | the SQLite files the adapter reads: a file's read-only connections, one statement up to the deadline, its cells (REQ-2444) | adapter-sqlite |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 
@@ -276,6 +277,20 @@ The Python pipeline writes session values into the governed statement as literal
 
 **The result.** Each column carries the rule PyMySQL reads it by (`Rule`: its encoding and converter). `value::read` applies it, PyMySQL's fallbacks included: a zero date is its text. `RawResult.rows()` builds the Python values PyMySQL would. `myraw.rs` reads the same cells into the encoders' values with the GIL released (`json.MyBatches`), and builds no Python object.
 
+### SQLite execute (REQ-2444)
+
+**Owns.** `sqliteexec::File` holds one file's read-only connections. `Reading` is one statement under way with the connection it runs on, read a page of rows at a time by whichever pool thread has the job. The library is SQLite's own source, compiled in by rusqlite (MIT; SQLite is in the public domain).
+
+**Who runs it.** Only the GraphQL front keeps a SQLite source's read (`kept_reads.opened_file`). `core/file.rs` implements `Statements` with it, so the request sees what it sees of a statement Python runs. Each page is one job on the shared pool. A client that reads slowly holds a connection between pages, and no thread. The pool is for short jobs, so a statement with no page after half a second is ended and its request goes to Python, as every later request of that read does.
+
+**A second SQLite in the process.** Python's `sqlite3` links its own copy. SQLite's file locks belong to the process, so neither copy sees the other's, and when either closes the file the process loses both's locks. Three rules follow:
+
+- A write through Provisa pauses the file (`file_locks.paused`): the reads under way end, every connection is closed, and the next read opens one again.
+- A file in WAL mode is never kept. A file changed to WAL mode later is refused at the first page of its next read, before any of the answer is sent.
+- A statement is bound only values SQLite has a class for. A timestamp variable that the compiler rewrites stays in the read's key, because SQLite compares it as text.
+
+**What is Python's.** A locked file, a paused one, a statement this SQLite does not take, a cell that is not UTF-8: with nothing of the answer sent, the request goes to Python whole. A failure after that ends the field with SQLite's message, as `(sqlite3.OperationalError) ...`.
+
 ## 6. Audit queue
 
 **Owns.** The bounded queue between requests and `audit/writer.py`'s thread. That thread still resolves tables, encrypts, meters, counts hot tables and writes.
@@ -382,7 +397,7 @@ Every request of these is Python's too:
 
 | Where | Why |
 |---|---|
-| A root field read from anything but one PostgreSQL source or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | There is one executor, pgexec. A cached answer runs no statement, so its sources do not matter. |
+| A root field read from anything but one PostgreSQL source, one SQLite file, one source whose Python driver runs the statement or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | Nothing else runs a statement for the adapter. A cached answer runs no statement, so its sources do not matter. |
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
 | A plan that reads a session value (kept by the SQL front alone, section 8), a view within its load window, or a replica that more than the replica facts judge (section 3) | More than the plan decides the answer. |
 | A request for which the replica facts say neither that a copy is fresh nor that its old copy may answer | Python asks for the refresh. |
@@ -554,7 +569,7 @@ Two things follow for the fronts still to build:
 |---|---|
 | An `Accept` other than JSON, a `Content-Type` other than JSON, any `X-Provisa-*` header but the role's | Another answer form, or a step Python owns |
 | `results: "each"`, several statements, a write, a registered command, a temporary table | Not one read |
-| A statement on the federation engine, or on a source whose Python driver runs it | The front runs statements through pgexec alone |
+| A statement on the federation engine, on a source whose Python driver runs it, or on a SQLite file | The front runs statements through pgexec alone |
 | A redirect, a comment directive other than the response cache's | Python decides each request |
 | Two columns of one name, an array of decimals | Python writes them in a form the front's writer does not |
 | A role constant that is a secret reference, a session value used other than in a comparison with a column | The value is not known to select the same rows when bound |

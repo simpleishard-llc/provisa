@@ -9,19 +9,27 @@
 // permission from the copyright holder.
 
 // The Entities map (EntityMap, a canvas jsdom cannot draw) as a page's test stands it in: what it is
-// opened on, and a click on it picking the entity "company".
+// opened on, a click on it picking the entity "company", and what its detail offers of company.
+
+import type { ReactNode } from "react";
 
 export const EntityMap = ({
   focus,
   onEntity,
+  recordsOf,
 }: {
   focus: string | null;
   onEntity: (name: string) => void;
+  recordsOf: (name: string) => ReactNode;
 }) => (
-  <button data-testid="entity-map-stub" onClick={() => onEntity("company")}>
-    {focus ?? "every entity"}
-  </button>
+  <>
+    <button data-testid="entity-map-stub" onClick={() => onEntity("company")}>
+      {focus ?? "every entity"}
+    </button>
+    <div data-testid="entity-map-stub-detail">{recordsOf("company")}</div>
+  </>
 );
 
 /** A reader whose graph serves no hub: the map with no record search above it. */
 export const fetchHubGraph = async () => ({ hubs: [], edges: [] });
+export const findHubRows = async () => ({ rows: [], more: false });

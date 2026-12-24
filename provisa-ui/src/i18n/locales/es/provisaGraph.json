@@ -34,6 +34,10 @@
     "overCapDomains": "Seleccionar dominios",
     "overCapFilter": "Filtrar",
     "includeParameterized": "Incluir tablas parametrizadas",
-    "includeViews": "Incluir vistas"
+    "includeViews": "Incluir vistas",
+    "standing": {
+      "source": "Origen de la entidad",
+      "reference": "Hace referencia a la entidad"
+    }
   }
 }
