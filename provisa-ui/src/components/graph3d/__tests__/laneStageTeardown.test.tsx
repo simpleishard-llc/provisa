@@ -93,6 +93,8 @@ const answerAll = () => {
 const stage = (diagram: ReturnType<typeof laneDiagram>) => (
   <LaneStage
     diagram={diagram}
+    sources={null}
+    onMap={false}
     selected={null}
     setSelected={vi.fn()}
     hover={null}

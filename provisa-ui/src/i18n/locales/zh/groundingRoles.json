@@ -5,7 +5,8 @@
       "identifier": "标识符",
       "attribute": "属性",
       "alias": "别名",
-      "key": "权威键"
+      "key": "权威键",
+      "locator": "同一性关系"
     },
     "none": "不是来源",
     "undecided": "未决定",

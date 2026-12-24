@@ -163,6 +163,14 @@
     "lateral": "אסוציאציות",
     "lateralHelp": "הצגת הקווים שמקשרים בין מונחים בלי לדרג אותם: קשור, מילה נרדפת, מונח מועדף, תרגום והפכי.",
     "grounding_grounded": "מעוגן",
-    "grounding_grounded_pending": "מעוגן, דרך טיוטה"
+    "grounding_grounded_pending": "מעוגן, דרך טיוטה",
+    "section_source": "מקורות",
+    "section_reference": "מפנה לישות זו",
+    "section_referenceMany": "מפנה לישות",
+    "section_other": "אחר",
+    "refersTo": "מפנה אל",
+    "sourceTable": "מקור",
+    "sourcesUnread": "לא ניתן להבחין בין טבלאות שמזינות ישות לבין טבלאות שמפנות אליה: {{error}}",
+    "sourcesHidden": "חלק ממקורות הישות נמצאים בדומיינים שאין לך הרשאה לקרוא. טבלה שעשויה להיות אחד מהם אינה מסומנת."
   }
 }
