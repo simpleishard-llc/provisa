@@ -617,9 +617,9 @@ async def test_the_two_stages_never_share_a_plan_for_the_same_text(pipeline):
     assert pipeline.calls["govern"] == 2
 
 
-def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
-    """Building a plan-cache key must not cost a parse per lookup: the routing key parses its text
-    once, and the validation key reads the tree the rules judge and parses nothing."""
+def test_a_cache_key_parses_no_statement_text(monkeypatch):
+    """Building a plan-cache key must not cost a parse per lookup: the routing key and
+    the validation key read the trees they are given and parse nothing."""
     import sqlglot
 
     from provisa.compiler import compiled_query_cache as cqc
@@ -627,6 +627,7 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
     cqc.digest_held.cache_clear()
     sql = "SELECT o.id FROM sales.orders o WHERE o.id = 7"
     judged = sqlglot.parse_one(sql, read="postgres")
+    other = sqlglot.parse_one(sql.replace("7", "8"), read="postgres")
     read = sqlglot.Dialect.parse
     texts: list[str] = []
 
@@ -636,21 +637,20 @@ def test_a_cache_key_parses_a_statement_text_once(monkeypatch):
 
     monkeypatch.setattr(sqlglot.Dialect, "parse", _reading)
     validated = cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
-    assert texts == []
-    first = cqc.routing_cache_key(sql, "analyst", "boot", 1, 0)
+    first = cqc.routing_cache_key(sql, "analyst", "boot", 1, 0, judged)
     for _ in range(25):
-        assert cqc.routing_cache_key(sql, "analyst", "boot", 1, 0) == first
+        assert cqc.routing_cache_key(sql, "analyst", "boot", 1, 0, judged) == first
         assert (
             cqc.compiled_query_cache_key(judged, frozenset(), "analyst", None, "boot", 1, False)
             == validated
         )
-    assert texts == [sql]
+    assert texts == []
     # The shape still collapses literal-only differences onto one entry.
-    assert cqc.routing_cache_key(sql.replace("7", "8"), "analyst", "boot", 1, 0) == first
+    assert cqc.routing_cache_key(sql.replace("7", "8"), "analyst", "boot", 1, 0, other) == first
     # REQ-826: a route is decided under one set of replica-served tables; when that set changes
     # (a busy table promoted or demoted, a replica completed) the generation moves and the
     # route is decided again — with no schema build.
-    assert cqc.routing_cache_key(sql, "analyst", "boot", 1, 1) != first
+    assert cqc.routing_cache_key(sql, "analyst", "boot", 1, 1, judged) != first
 
 
 # -- the ENGINE route's statement-only work is kept with the plan ---------------------------------

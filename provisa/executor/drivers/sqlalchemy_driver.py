@@ -51,27 +51,18 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _open_file(path: str) -> Any:  # noqa: ANN401 -- the DBAPI's connection
+def _open_file(path: str, dialect: Any, _record: Any, _args: Any, options: Any) -> Any:  # noqa: ANN401 -- SQLAlchemy's ``do_connect``
     """A connection to the SQLite file at ``path`` as it is: no read creates it (REQ-1660). SQLite
     makes an empty database at a path with nothing there, and a source whose file had gone would
     answer that its tables are missing."""
-    import sqlite3
     from pathlib import Path
     from urllib.parse import quote
 
     uri = f"file:{quote(str(Path(path).resolve()))}?mode=rw"
     try:
-        # As SQLAlchemy opens a file for a pool: a connection moves between threads.
-        return sqlite3.connect(uri, uri=True, check_same_thread=False)
-    except sqlite3.OperationalError as failed:
+        return dialect.loaded_dbapi.connect(uri, uri=True, **options)
+    except dialect.loaded_dbapi.OperationalError as failed:
         raise type(failed)(f"{failed}: {path}") from None
-
-
-def _make_file(path: str) -> None:
-    """The empty database a write to a path with nothing there is made in."""
-    import sqlite3
-
-    sqlite3.connect(path).close()
 
 
 def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[str, Any]]:
@@ -149,7 +140,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         min_pool: int = 1,
         max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
-        from sqlalchemy import create_engine
+        from sqlalchemy import create_engine, event
         from sqlalchemy.engine import URL
 
         # REQ-1997: a file database's path written with the org's tokens ({files}/...) is opened
@@ -171,9 +162,10 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         # REQ-1895: the source's own sizes, every connection kept until unused for POOL_IDLE_S.
         # Engine construction is cheap but blocking.
         pool = kept_pool(url, least=min_pool, most=max_pool)
+        engine = await loop.run_in_executor(None, lambda: create_engine(url, **pool))
         if self._drivername == "sqlite" and database and database != ":memory:":
-            pool["creator"] = functools.partial(_open_file, database)
-        self._engine = await loop.run_in_executor(None, lambda: create_engine(url, **pool))
+            event.listen(engine, "do_connect", functools.partial(_open_file, database))
+        self._engine = engine
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
         loop = asyncio.get_running_loop()
@@ -261,7 +253,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         database = engine.url.database or ""
         refuse_unprotected(database, self._shown)
         if self.reads_sqlite_file and not os.path.exists(database):
-            _make_file(database)
+            engine.dialect.loaded_dbapi.connect(database).close()  # an empty database
         try:
             with paused(database), engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
@@ -301,6 +293,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         from sqlalchemy import exc, text
 
         from provisa.transpiler.sqlite_direct import (
+            ORDERED_AGGREGATES,
             DeclaredTable,
             collated_relations,
             kind_of,
@@ -308,6 +301,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
 
         found: dict[str, DeclaredTable] = {}
         with self._transaction(writes=False) as conn:
+            orders_lists = conn.dialect.dbapi.sqlite_version_info >= ORDERED_AGGREGATES
             relations = conn.exec_driver_sql(
                 "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'view')"
             ).fetchall()
@@ -323,6 +317,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
                 found[name.lower()] = DeclaredTable(
                     {column.lower(): kind_of(declared) for column, declared in columns},
                     collated=name in collated,
+                    orders_lists=orders_lists,
                 )
         return found
 

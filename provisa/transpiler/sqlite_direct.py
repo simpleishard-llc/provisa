@@ -28,13 +28,13 @@ where it goes into another object or list (REQ-2404)."""
 
 from __future__ import annotations
 
-import functools
 import re
-import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 import sqlglot.expressions as exp
+
+from provisa.transpiler.duckdb_keywords import DUCKDB_KEYWORDS
 
 INTEGER, REAL, NUMERIC, TEXT, UNTYPED = "integer", "real", "numeric", "text", "untyped"
 #: A row's place among others, which no arithmetic on it takes past what an integer holds.
@@ -66,7 +66,7 @@ _HOLDS = {
 }
 
 #: SQLite takes ORDER BY inside an aggregate from this version on.
-_ORDERED_AGGREGATES = (3, 44)
+ORDERED_AGGREGATES = (3, 44)
 
 #: What :func:`mark_declared` leaves on a column the statement answers.
 _KIND = "sqlite_kind"
@@ -91,6 +91,8 @@ class DeclaredTable:
     kinds: Mapping[str, str | None]
     #: A column of it compares by a collation of its own.
     collated: bool = False
+    #: The SQLite that reads the file takes an ORDER BY inside an aggregate.
+    orders_lists: bool = False
 
 
 #: What a file declares of its tables, by their names in lower case.
@@ -442,8 +444,8 @@ class _Statement:
         listed, order = built.this, built.args.get("order")
         if isinstance(listed, exp.Order):
             listed, order = listed.this, listed
-        if order is not None and sqlite3.sqlite_version_info < _ORDERED_AGGREGATES:
-            raise _Engines(f"an ordered list in SQLite {sqlite3.sqlite_version}")
+        if order is not None and not all(table.orders_lists for table in self._declared.values()):
+            raise _Engines("an ordered list, which this SQLite does not make")
         self._order(order, scopes, ctes, {})
         self._member(listed, scopes, ctes)
         return _JSON
@@ -568,17 +570,8 @@ def _name_of(aggregate: exp.Expr) -> str:
 _NAMED = {exp.Count: "count", exp.Min: "min", exp.Max: "max"}
 
 
-@functools.cache
-def _engine_keywords() -> frozenset[str]:
-    import duckdb
-
-    with duckdb.connect() as con:
-        words = con.execute("SELECT keyword_name FROM duckdb_keywords()").fetchall()
-    return frozenset(word for (word,) in words)
-
-
 def _engine_identifier(name: str) -> str:
-    plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in _engine_keywords()
+    plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in DUCKDB_KEYWORDS
     return name if plain else '"' + name.replace('"', '""') + '"'
 
 

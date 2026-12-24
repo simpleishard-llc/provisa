@@ -125,7 +125,7 @@ def test_the_shape_digest_is_the_text_digest():
     assert sorted(kinds) == ["number", "number", "text", "text"]
     said = "\x00".join([_blanked_as_written(_STATEMENT), *kinds])
     expected = hashlib.sha256(said.encode()).hexdigest()
-    assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT)
+    assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT, tree)
 
 
 # -- stage 2: the governed relation's builders --------------------------------------------------------

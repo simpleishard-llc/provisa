@@ -30,6 +30,7 @@ from provisa.core.source_indexes import SourceIndexes
 from provisa.pgwire import _pipeline
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.bind_style import NAMED
+from provisa.transpiler.duckdb_keywords import DUCKDB_KEYWORDS
 from provisa.transpiler.transpile import lowered_statement, transpile, transpile_to_duckdb
 from tests import city_rows
 from tests.nested_forms import QUERIES, answer, city, compiled
@@ -318,7 +319,13 @@ def test_an_ordered_list_is_the_file_s_where_its_sqlite_orders_one(town, name):
         for t, columns in city_rows.TABLES.items()
     }
     why = sqlite_direct.engine_keeps(compiled(query)[1], told)
-    assert why is not None and "an ordered list in SQLite" in why
+    assert why is not None and "an ordered list" in why
+
+
+def test_the_words_held_are_the_engine_s_own():
+    with duckdb.connect() as con:
+        words = con.execute("SELECT keyword_name FROM duckdb_keywords()").fetchall()
+    assert DUCKDB_KEYWORDS == {word for (word,) in words}
 
 
 def test_text_that_reads_as_json_stays_text(file, declared):
