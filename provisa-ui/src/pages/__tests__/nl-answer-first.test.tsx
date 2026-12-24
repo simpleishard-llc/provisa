@@ -32,10 +32,11 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
   }),
 }));
 const toggleDomain = vi.hoisted(() => vi.fn());
+const checkedDomains = vi.hoisted(() => new Set(["sales"]));
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
     domains: ["sales", "support"],
-    checkedDomains: new Set(["sales"]),
+    checkedDomains,
     domainsEnabled: true,
     toggleDomain,
   }),

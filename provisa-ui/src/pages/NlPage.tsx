@@ -13,7 +13,6 @@ import { useState, useRef, useCallback, useEffect, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom";
 import { useTranslation, Trans } from "react-i18next";
 import {
-  ActionIcon,
   Alert,
   Anchor,
   Button,
@@ -38,6 +37,8 @@ import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { ResultPanel } from "../components/explore/ResultPanel";
 import "./NlPage.css";
 import { Tip } from "../components/Tip";
+import { ShortcutActionIcon } from "../components/shortcut/ShortcutButton";
+import { shortcutLabel } from "../components/shortcut/shortcuts";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { fetchNlMode, submitNlQuery, streamNlResult, type NlBranchEvent } from "../api/admin";
@@ -84,8 +85,6 @@ const NL_STRICT_KEY = "nl-strict";
 const NL_LANGUAGE_KEY = "nl-language";
 
 const EXAMPLES = ["nlPage.example1", "nlPage.example2", "nlPage.example3"] as const;
-
-const SEND_KEYS = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? "⌘ ↵" : "Ctrl ↵";
 
 /** The link that opens how to write a good question. */
 function Guidance() {
@@ -336,12 +335,6 @@ export function NlPage() {
               maxRows={12}
               data-testid="nl-question-input"
               onChange={(e) => editQuestion(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  void ask(question);
-                }
-              }}
             />
             <Group gap="xs">
               <DomainChip />
@@ -392,22 +385,21 @@ export function NlPage() {
                   }
                 />
                 <Text size="xs" c="dimmed">
-                  {t("nlPage.sendHint", { keys: SEND_KEYS })}
+                  {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
                 </Text>
-                <Tip text={t("nlPage.ask")} named>
-                  <ActionIcon
-                    size="xl"
-                    radius="xl"
-                    variant="filled"
-                    aria-label={t("nlPage.ask")}
-                    disabled={!question.trim()}
-                    loading={submitting}
-                    onClick={() => void ask(question)}
-                    data-testid="nl-submit-button"
-                  >
-                    <ArrowUp size={20} aria-hidden />
-                  </ActionIcon>
-                </Tip>
+                <ShortcutActionIcon
+                  shortcut="run"
+                  label={t("nlPage.ask")}
+                  size="xl"
+                  radius="xl"
+                  variant="filled"
+                  disabled={!question.trim() || submitting}
+                  loading={submitting}
+                  onClick={() => void ask(question)}
+                  data-testid="nl-submit-button"
+                >
+                  <ArrowUp size={20} aria-hidden />
+                </ShortcutActionIcon>
               </Group>
             </Group>
           </Paper>
