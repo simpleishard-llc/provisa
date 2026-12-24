@@ -64,6 +64,8 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("entity_held_whole", frozenset())
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
+        # As the real state of an org with no column transform registered (REQ-2131).
+        attrs.setdefault("column_transforms", {})
         # As the real state bound to no org: no control plane (AppState.model_db).
         attrs.setdefault("model_db", None)
         # As the real state before startup: no gRPC server started and no HTTP surface mounted.

@@ -1017,8 +1017,8 @@ class _Plain:
 
 
 def _transforms(state: Any) -> dict[str, dict]:
-    registered = getattr(state, "column_transforms", None) or {}
-    return {name.lower(): command for name, command in registered.items()}
+    """The registered column transforms, by their lower-cased names."""
+    return {name.lower(): command for name, command in state.column_transforms.items()}
 
 
 def narrowing(
