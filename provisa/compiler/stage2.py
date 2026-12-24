@@ -3027,6 +3027,12 @@ def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[repor
     (:mod:`name_binding`)."""
     alias = _alias_of(item)
     of_its_column = names_its_column(item)
+
+    def owner(col: exp.Column) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The nearest item with a column of the alias's name, which the bare name reads before
+        it reads any item's whole row."""
+        return next((i for s in _scopes(col) for i in s.seen if _has_column(i, alias)), None)
+
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     n = 1
     while f"{alias}_{n}".lower() in taken:
@@ -3038,8 +3044,11 @@ def _own_alias(tree: exp.Expr, item: exp.Expr) -> None:  # pyright: ignore[repor
             continue
         if _folded(col.this if whole else col.args["table"]) != alias:
             continue
-        if _item_named(col, alias) is item:
-            reads.append((col, whole))
+        if _item_named(col, alias) is not item:
+            continue
+        holder = owner(col) if whole and not of_its_column else None
+        if holder is None or holder is item:
+            reads.append((col, whole and holder is None))
     name = exp.to_identifier(f"{alias}_{n}", quoted=True)
     for col, whole in reads:
         if whole and not of_its_column:

@@ -660,6 +660,21 @@ def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
 
 
+def test_a_key_output_is_masked_as_what_is_read_beside_the_command():
+    """What the definition itself reads into the key's output is no part of what the command was
+    given: a mask on it holds."""
+    definition = (
+        "SELECT CASE WHEN s.region = 'east' THEN r.supplier_id END AS id, r.score "
+        "FROM rank_suppliers('fx.suppliers') AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
+    assert items["id"] == "CAST(NULL AS INT)"
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",))))
+    assert items["id"] == '"clean_suppliers"."id"'
+
+
 #: suppliers to suppliers through the view, keyed on the view's id at each end: a code resolver
 #: set's one relationship (REQ-2249, its two plain relationships not saved, REQ-1586).
 SUPPLIERS_THROUGH_VIEW = {

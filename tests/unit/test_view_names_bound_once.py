@@ -137,6 +137,23 @@ _ANSWERS = [
     ),
     ("SELECT x.id FROM s.dept x WHERE EXISTS (SELECT 1 FROM s.emp e WHERE title = e.region)", []),
     ("SELECT title FROM s.dept, s.emp WHERE emp.region IS NOT NULL", [("D-title",)]),
+    # a derived table or a named query that goes by the name of one of its columns
+    (
+        "SELECT region AS a FROM (SELECT id, region FROM s.emp) region "
+        "WHERE EXISTS (SELECT 1 FROM s.emp x WHERE x.id = region.id)",
+        [("E-region",)],
+    ),
+    (
+        "WITH region AS (SELECT id, region FROM s.emp) SELECT region AS a FROM region "
+        "WHERE EXISTS (SELECT 1 FROM s.emp x WHERE x.id = region.id)",
+        [("E-region",)],
+    ),
+    # one that goes by the name of another's column, read by its bare name beside it
+    (
+        "SELECT label AS a FROM (SELECT id FROM s.emp) label, (SELECT label FROM s.emp) z "
+        "WHERE EXISTS (SELECT 1 FROM s.emp x WHERE x.id = label.id)",
+        [("E-label",)],
+    ),
     # the nearer relation goes by the same alias
     (
         "SELECT (SELECT title FROM s.emp x WHERE x.region IS NOT NULL LIMIT 1) AS a, x.label "

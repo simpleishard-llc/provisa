@@ -34,6 +34,7 @@ from provisa.core import region_admin
 from provisa.mv import governed_build, transform_view_rules
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
+from provisa.mv.transform_view_rules import UNPLACED, output_lineage
 from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
@@ -60,6 +61,8 @@ _MODELS = {
     "moved": (("title", "region"), {"title": "region", "region": "label"}),
     "one moved": (("title", "region"), {"title": "region"}),
     "swapped": (("title", "region"), {"title": "region", "region": "title"}),
+    "no alias": (("title", "region"), {}),
+    "capital": (("title", "region"), {"title": "Title"}),
 }
 
 
@@ -98,11 +101,13 @@ class _View:
         history=False,
         outputs=("id", "a"),
         inner=None,
+        computed=None,
     ):
         self.columns, aliases = _MODELS[model]
         self.definition, self.outputs, self.history = definition, outputs, history
         self.monkeypatch, self.aliases = monkeypatch, aliases
         self.ruled = _DEPT if inner is None else _INNER  # the table a row rule is on
+        self.computed = computed  # a column of ``s.dept`` computed from its others
         self.inner = inner  # the aliases the columns of the plain view ``s.plain`` have
 
     def state(self, hidden=(), masked=(), rule=None, inner_hidden=(), inner_masked=()):
@@ -111,6 +116,16 @@ class _View:
             _table(_SAID, "said", self.outputs),
             _table(_OTHER, "other", ("key", "note")),
         ]
+        if self.computed is not None:
+            name, expression = self.computed
+            tables[0]["computed_columns"] = [
+                {
+                    "name": name,
+                    "expression": expression,
+                    "data_type": "varchar",
+                    "visible_to": [region_admin.ROLE, _READER],
+                }
+            ]
         if self.inner is not None:
             tables.append(_table(_INNER, "plain", ("id", "p", "q"), inner_hidden, self.inner))
         st = _state(["*"])
@@ -473,3 +488,175 @@ async def test_a_row_rule_on_a_view_it_reads_filters_by_its_own_column(
     stored = await view.build(run, rule)
     read = await view.read(run, stored, "SELECT v.id FROM s.said v", rule=rule)
     assert read == [(1,)]
+
+
+async def _derives_from_title(engine, monkeypatch, model, definition, **view_of):
+    """Whether output ``a`` of the stored view is masked, and refused, as ``title`` is, while the
+    view's ``id`` is as stored."""
+    history = "clean(" not in definition
+    view = _View(monkeypatch, model, definition, history=history, **view_of)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    held = run.execute("SELECT a FROM s.said").fetchall()
+    assert "raw-title" in str(held).lower()
+    assert sorted(await view.read(run, stored), key=repr) == sorted(held, key=repr)
+    assert await view.read(run, stored, masked=("title",)) == [("MASK",), ("MASK",)]
+    with pytest.raises(PermissionError, match="V003"):
+        await view.read(run, stored, hidden=("title",))
+    return await view.read(run, stored, "SELECT v.id FROM s.said v", masked=("title",))
+
+
+#: Definitions only DuckDB builds, which matches a column's name in any letter case.
+_ANY_CASE = [
+    ("no alias", 'SELECT z.id, z.Title AS a FROM (SELECT id, title AS "Title" FROM s.dept) z'),
+    ("no alias", 'WITH w AS (SELECT id, title AS "Title" FROM s.dept) SELECT w.id, w.Title AS a FROM w'),
+    ("no alias", 'SELECT id, clean(Title) FROM (SELECT id, title AS "Title" FROM s.dept) z'),
+    ("no alias", 'SELECT z.id, z."TITLE" AS a FROM (SELECT * FROM s.dept) z'),
+    ("capital", "SELECT z.id, z.title AS a FROM (SELECT * FROM s.dept) z"),
+    ("capital", "WITH w AS (SELECT * FROM s.dept) SELECT id, title AS a FROM w"),
+    ("capital", "SELECT id, clean(title) FROM (SELECT * FROM s.dept) z"),
+    # two columns of one name: DuckDB gives the later another
+    ("no alias", 'SELECT z.id, z.TITLE AS a FROM (SELECT id, title AS "Title", region AS title FROM s.dept) z'),
+    ("no alias", "SELECT z.id, z.title_1 AS a FROM (SELECT id, region AS title, title FROM s.dept) z"),
+]  # fmt: skip
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("model, definition", _ANY_CASE)
+async def test_a_name_in_another_letter_case_is_the_column_the_engine_read(
+    engine, monkeypatch, model, definition
+):
+    ids = await _derives_from_title(engine, monkeypatch, model, definition)
+    assert ids == [(1,), (2,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT x.id, (SELECT x.title) AS a FROM s.dept x",
+        "SELECT x.id, (SELECT x.title || o.note FROM s.other o WHERE o.key = x.id) AS a FROM s.dept x",
+        "SELECT x.id, q.v AS a FROM s.dept x, LATERAL (SELECT x.title AS v) q",
+        "SELECT z.id, z.b AS a FROM (SELECT id, title FROM s.dept) z(id, b)",
+        "SELECT x.k AS id, x.b AS a FROM s.dept x(k, b, c)",
+        "WITH w(id, b) AS (SELECT id, title FROM s.dept) SELECT id, b AS a FROM w",
+        "WITH W AS (SELECT * FROM s.dept) SELECT w.id, w.title AS a FROM w",
+        "SELECT x.id, x::text AS a FROM s.dept x",
+        "SELECT x.id, row_to_json(x)::text AS a FROM s.dept x",
+        "SELECT id, (ARRAY(SELECT title FROM s.dept))::text AS a FROM s.dept",
+        "SELECT id, u AS a FROM s.dept, unnest(ARRAY[title]) AS u",
+        "SELECT d.id, d.title AS a FROM (s.dept d JOIN s.other o ON o.key = d.id)",
+        "SELECT id, loud AS a FROM s.dept",
+        "SELECT id, clean(loud) FROM s.dept",
+        "SELECT id, max(title) OVER w AS a FROM s.dept WINDOW w AS (PARTITION BY id)",
+        "WITH q AS (SELECT id, title FROM s.dept) SELECT id, title AS a FROM q WHERE id = 1 "
+        "UNION ALL SELECT id, title FROM q WHERE id = 2",
+        "WITH RECURSIVE w(id, b) AS (SELECT id, title FROM s.dept WHERE id = 1 "
+        "UNION ALL SELECT id + 1, b FROM w WHERE id < 2) SELECT id, b AS a FROM w",
+    ],
+)
+async def test_an_output_is_masked_as_what_it_is_computed_from(engine, monkeypatch, definition):
+    ids = await _derives_from_title(
+        engine, monkeypatch, "no alias", definition, computed=("loud", 'upper("title")')
+    )
+    assert ids == [(1,), (2,)]
+
+
+#: Forms the lineage has no case for: a star that renames or leaves out, a table turned on its
+#: side, a function and a reuse of an output's name known to one engine.
+_NOT_KNOWN = [
+    "SELECT id, a FROM (SELECT * RENAME (title AS a) FROM s.dept) z",
+    "SELECT id, a FROM (SELECT * EXCLUDE (region) FROM s.dept) AS z(id, a)",
+    "SELECT id, v AS a FROM s.dept UNPIVOT (v FOR k IN (title))",
+    "SELECT id, list_aggregate([title], 'string_agg', '') AS a FROM s.dept",
+    "SELECT id, title AS b, b || '' AS a FROM s.dept",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("definition", _NOT_KNOWN)
+async def test_a_form_not_known_is_masked_as_all_it_may_hold(engine, monkeypatch, definition):
+    outputs = ("id", "b", "a") if " AS b" in definition else ("id", "a")
+    await _derives_from_title(engine, monkeypatch, "no alias", definition, outputs=outputs)
+
+
+class _NewForm(exp.Expression):
+    """An expression no release of the parser gives."""
+
+
+def _lineage(definition):
+    columns = {1: ("id", "title"), 2: ("key", "note")}
+    return output_lineage(
+        definition,
+        {"s.dept": 1, "s.other": 2},
+        lambda table_id: {c: c for c in columns[table_id]},
+        lambda _table_id, column: column.name.lower(),
+        {},
+        {},
+        {},
+    )
+
+
+_ALL_OF_DEPT = {(1, "id"), (1, "title")}
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["nowhere", "x.nowhere", "y.id", "brand_new('title')", "COLUMNS('t.*')", "(SELECT nowhere)"],
+)
+def test_what_is_not_placed_derives_from_everything_in_sight(said):
+    assert _lineage(f"SELECT id, {said} AS a FROM s.dept x").of("a") == _ALL_OF_DEPT
+
+
+def test_an_expression_of_a_new_class_derives_from_everything_in_sight(monkeypatch):
+    tree = exp.select("id", exp.alias_(_NewForm(), "a")).from_("s.dept")
+    monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition: tree)
+    assert _lineage("").of("a") == _ALL_OF_DEPT
+
+
+@pytest.mark.parametrize(
+    "relation", ["s.unregistered", "brand_new('s.dept')", "s.other, brand_new('s.dept')"]
+)
+def test_rows_of_no_registered_table_are_told_apart(relation):
+    assert UNPLACED in _lineage(f"SELECT z.a AS a FROM {relation} AS z(a)").of("a")
+
+
+def test_a_constant_derives_from_nothing():
+    found = _lineage("SELECT id, count(*) OVER () AS n, 'x' || 1 AS c, now() AS t FROM s.dept")
+    assert {o.name: o.lineage for o in found.outputs} == {
+        "id": {(1, "id")},
+        "n": set(),
+        "c": set(),
+        "t": set(),
+    }
+
+
+@pytest.mark.asyncio
+async def test_rows_not_told_whose_they_are_are_refused_a_reader_with_rules(engine, monkeypatch):
+    view = _View(monkeypatch, "no alias", "SELECT id, title AS a FROM s.dept", history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    not_told = _lineage("SELECT z.a AS a FROM s.unregistered AS z(a)")
+    monkeypatch.setattr(transform_view_rules, "output_lineage", lambda *_a, **_k: not_told)
+    assert await view.read(run, stored) == [("raw-title",), ("two-title",)]
+    with pytest.raises(PermissionError, match="V003"):
+        await view.read(run, stored, masked=("region",))
+
+
+@pytest.mark.parametrize("beside", ["SELECT * FROM s.wider", "SELECT * EXCLUDE (c) FROM s.wider"])
+def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside):
+    """Its rows are first found while the query's own are not, and no less is kept of them."""
+    columns = {1: ("id", "title"), 2: ("key", "note"), 3: ("a", "b", "c")}
+    found = output_lineage(
+        "WITH RECURSIVE w AS (SELECT id, a FROM s.inner UNION ALL "
+        "SELECT id + 1, a FROM w WHERE id < 2) SELECT id, a FROM w",
+        {"s.dept": 1, "s.other": 2, "s.wider": 3},
+        lambda table_id: {c: c for c in columns[table_id]},
+        lambda _table_id, column: column.name.lower(),
+        {"s.inner": f"SELECT key AS id, note AS a FROM s.other UNION ALL {beside}"},
+        {},
+        {},
+    )
+    assert found.of("a") >= {(2, "note"), (3, "a"), (3, "b"), (3, "c")}
