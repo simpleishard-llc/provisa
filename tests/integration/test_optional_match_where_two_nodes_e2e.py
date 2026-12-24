@@ -14,9 +14,11 @@ engine: a real server over real rows in the test stack's PostgreSQL.
 
 People: Ann 40, Bo 30, Cy 50, Di 20; companies: Acme 35, Beta 60. LIKES (Ann->Bo, Ann->Cy, Bo->Cy,
 Cy->Di, and Cy's of a person no longer there) and OWNS (Bo->Acme, Cy->Acme, Cy->Beta, Di->Beta) are
-junction tables, KNOWS (Ann->Bo, Bo->Cy) a column of the person."""
+junction tables, KNOWS (Ann->Bo, Bo->Cy) a column of the person. A condition over two tables that is
+no equality of a relationship's columns takes the right to relate tables freely, which the role
+reading them holds (REQ-264)."""
 
-# Requirements: REQ-345
+# Requirements: REQ-345, REQ-264
 
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
 ]
 
-_ROLE = "org_admin"
+_ROLE = "analyst"
 _SCHEMA = "optional_where_e2e"
 
 _DDL = [
@@ -109,7 +111,9 @@ def _config() -> dict:
         "auth": {
             "provider": "none",
             "assignments_source": "provisa",
-            "default_assignments": [{"domain_id": "*", "role_id": _ROLE}],
+            "default_assignments": [
+                {"domain_id": "*", "role_id": role} for role in ("org_admin", _ROLE)
+            ],
         },
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
@@ -143,7 +147,14 @@ def _config() -> dict:
                 "alias": "KNOWS",
             },
         ],
-        "roles": [],
+        "roles": [
+            {
+                "id": _ROLE,
+                "description": "Reads people and firms, relating them freely.",
+                "capabilities": ["query_development", "full_results", "ignore_relationships"],
+                "domain_access": ["*"],
+            }
+        ],
     }
 
 
