@@ -1173,3 +1173,17 @@ async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypat
     except duckdb.BinderException:
         return
     assert "title" not in str(rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize("read", ["title.*", "title.k AS k, title.id AS id"])
+async def test_a_column_named_as_an_item_around_it_is_not_that_items_row(engine, monkeypatch, read):
+    definition = (
+        f"SELECT title.id, p.k AS p, 'x' AS q FROM s.dept title LEFT JOIN (SELECT {read} FROM "
+        "(SELECT struct_pack(k := note, id := key) AS title FROM s.other) z) p ON p.id = title.id"
+    )
+    view = _Expanded(monkeypatch, "no alias", definition, inner={})
+    run = engine(view.columns)
+    for hidden in ((), ("title",)):
+        assert await view.read(run, (), "SELECT v.p FROM s.plain v", hidden=hidden) == [("n",)] * 2

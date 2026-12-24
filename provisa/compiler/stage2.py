@@ -3375,11 +3375,13 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             name = _folded(col.this)
         else:
             continue
-        item = _item_named(col, name)
-        relation = _relation(item)
-        if relation is None or not _private_columns(relation):
+        named = _named(col, name)
+        relation = None if named is None else _relation(named[0])
+        if named is None or relation is None or not _private_columns(relation):
             continue
         if not isinstance(col.this, exp.Star):
+            if any(_has_column(i, name) for i in named[1]):
+                continue  # a column of that name of an item no farther
             found = _resolve(col, gov_ctx)
             if found is not None and not _names_a_row(col, found):
                 continue  # a column of that name, not the row
