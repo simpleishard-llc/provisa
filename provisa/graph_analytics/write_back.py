@@ -75,15 +75,16 @@ async def write(
     _refuse_governed(state, role, procedure, prop, {a.label for a in asked if not a.own})
     with counting_apart() as counted:
         for some in asked:
-            # Written into the statement, not bound: a source's own driver binds no list of maps.
-            cases = " ".join(f"WHEN {i} THEN {values[i]!r}" for i in some.ids)
+            # Two lists of scalars and an index, not a list of maps: a source's own driver binds
+            # no map. The ids are tested apart, so only their nodes are read.
             try:
                 await projection.read(
                     state,
                     role,
-                    f"MATCH ({some.pattern}) WHERE id(n) IN $ids "
-                    f"SET n.{projection.quoted(prop)} = CASE id(n) {cases} END",
-                    {"ids": some.ids},
+                    f"UNWIND range(0, size($ids) - 1) AS i MATCH ({some.pattern}) "
+                    f"WHERE id(n) IN $ids AND id(n) = $ids[i] "
+                    f"SET n.{projection.quoted(prop)} = $values[i]",
+                    {"ids": some.ids, "values": [values[i] for i in some.ids]},
                 )
             except CypherParseError as exc:  # the session's bounds (REQ-1926)
                 raise ApiError(

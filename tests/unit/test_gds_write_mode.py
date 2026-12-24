@@ -166,7 +166,7 @@ async def test_a_score_is_written_read_back_scripted_and_gone_with_the_session(g
     # Nothing reached a source.
     assert g.h.sent == [] and _source(g) == before
     text = await g.script()
-    assert text.count(";\n") == 2 and "SET n.score = CASE id(n) WHEN " in text and "0.405" in text
+    assert text.count(";\n") == 2 and "SET n.score = [" in text and "0.405" in text
     await graph_session.clear(g.state, "ann")
     assert await g.held() == dict.fromkeys(_SCORES)
     assert await g.script() == ""
@@ -262,7 +262,8 @@ async def test_a_capped_role_has_every_node_written(g):
     assert await g.held() == pytest.approx(_SCORES)
 
 
-async def test_more_nodes_than_one_statement_holds(g):
+async def test_more_nodes_than_one_statement_holds(g, monkeypatch):
+    monkeypatch.setitem(g.state.roles["analyst"], "max_rows", 10_000)  # the product's default
     g.h.duck.execute("INSERT INTO s.pet SELECT i, 'p' || i, NULL, 1 FROM range(100, 1000) AS t(i)")
     await g.run(_PROJECT)
     g.asked.clear()
