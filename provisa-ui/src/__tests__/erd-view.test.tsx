@@ -198,6 +198,9 @@ const TABLES = {
     // A domain of orphan tables only: no relationship touches it.
     table(5, "audit_log", "ops"),
     table(6, "scratch", "ops"),
+    // The platform's own sources' tables, which the ERD draws and the Tables list leaves out.
+    { ...table(8, "registered_tables", "meta"), sourceId: "provisa-admin" },
+    { ...table(9, "traces", "ops"), sourceId: "provisa-otel" },
   ],
   loading: false,
   refetch: REFETCH,
@@ -213,20 +216,12 @@ const ALL_RELS = { ...RELS };
 // REQ-1921: what Show withdrawn reads besides: a withdrawn table and its relationship, marked.
 const WITHDRAWN_TABLE = { ...table(7, "staging", "sales"), withdrawn: true };
 const WITHDRAWN_REL = { ...relationship("orders-staging", 1, 7), withdrawn: true };
-// The tables of the platform's own sources, which the ERD draws and the Tables list leaves out.
-const PLATFORM = {
-  tables: [
-    { ...table(8, "registered_tables", "meta"), sourceId: "provisa-admin" },
-    { ...table(9, "traces", "ops"), sourceId: "provisa-otel" },
-  ],
-};
-const PLATFORM_DRAWN = { ...TABLES, tables: [...TABLES.tables, ...PLATFORM.tables] };
 const asked = vi.hoisted(() => ({ tables: [] as unknown[], relationships: [] as unknown[] }));
 const tablesRead = (opts?: { includeWithdrawn?: boolean }) => {
   asked.tables.push(opts);
   return opts?.includeWithdrawn
-    ? { ...PLATFORM_DRAWN, tables: [...PLATFORM_DRAWN.tables, WITHDRAWN_TABLE] }
-    : PLATFORM_DRAWN;
+    ? { ...TABLES, tables: [...TABLES.tables, WITHDRAWN_TABLE] }
+    : TABLES;
 };
 const relationshipsRead = (opts?: { includeWithdrawn?: boolean }) => {
   asked.relationships.push(opts);
@@ -291,7 +286,7 @@ vi.mock("../hooks/useAdminOpsQueries", async (importOriginal) => ({
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
   useTables: (opts?: { includeWithdrawn?: boolean }) => tablesRead(opts),
-  useTableDetails: () => PLATFORM_DRAWN,
+  useTableDetails: () => TABLES,
   useSources: () => ({ sources: NONE, loading: false, refetch: REFETCH }),
   useDomains: () => DOMAINS,
   useRoles: () => ({ roles: NONE, loading: false, refetch: REFETCH }),
