@@ -232,7 +232,12 @@ def editor_input(request: Any, t: Any) -> Any:
             "id": t.id,
             "domain_id": t.domain_id,
             "columns": [
-                {"column_name": c.name, "visible_to": c.visible_to, "scope": c.scope}
+                {
+                    "column_name": c.name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
                 for c in edited.columns
             ],
         }
