@@ -196,7 +196,7 @@ def _config(port: int) -> dict:
                 "target_table_id": f"goods_{name}",
                 "source_column": "id",
                 "target_column": "id",
-                "cardinality": "many-to-many",
+                "cardinality": "one-to-many",
                 "alias": f"BOUGHT_{name.upper()}",
                 "via_table": f"purchases_{name}",
                 "via_source_column": "party_id",
