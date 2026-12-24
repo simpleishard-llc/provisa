@@ -179,23 +179,25 @@ def _ask(
         return _send(sock, "POST", "/data/sql", _sent(sql, params, body or {}), sent)
 
 
-def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once Python has answered one like it."""
     answer = None
     for _ in range(4):
         before = _state(boot)["served"]
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any) -> None:
+def _stays_kept(
+    boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, ask: Any = _ask, **how: Any
+) -> None:
     """Ask until the adapter alone has answered for two seconds."""
     since, deadline = None, time.monotonic() + 30
     while since is None or time.monotonic() - since < 2:
         served = _state(boot)["served"]
-        _ask(boot, *asked, **how)
+        ask(boot, *asked, **how)
         if _state(boot)["served"] == served:
             since = None
         elif since is None:
@@ -204,9 +206,9 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any
         time.sleep(pause_s)
 
 
-def _never_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _never_kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     before = _state(boot)["served"]
-    answers = [_ask(boot, *asked, **how) for _ in range(4)]
+    answers = [ask(boot, *asked, **how) for _ in range(4)]
     assert _state(boot)["served"] == before, answers[-1]
     return answers[-1]
 
