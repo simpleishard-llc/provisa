@@ -19,6 +19,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.pgwire.catalog import classify
 from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
@@ -117,7 +118,7 @@ def test_a_regclass_literal_never_reads_the_server():
     written = _addressed("SELECT 1 FROM pg_class c WHERE c.oid = 'sales.orders'::regclass")
     assert "regclass" not in written.lower()
     assert "meta.catalog_pg_class" in written
-    assert "provisa_raise('42p01'" in written.lower()
+    assert "provisa_raise('postgresql-error 42p01'" in as_any_process_writes(written).lower()
 
 
 def test_a_catalogs_own_relation_is_postgresqls_oid():

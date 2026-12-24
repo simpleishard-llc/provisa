@@ -39,7 +39,7 @@ from typing import Any
 
 import pytest
 
-from provisa.core.pg_error import PostgresError, from_engine
+from provisa.core.pg_error import END, MARK, PostgresError, from_engine
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID
@@ -203,16 +203,16 @@ def test_a_records_refusal_is_its_own_message(runtime, function):
 def test_a_mark_in_the_echoed_statement_is_no_raise():
     echoed = RuntimeError(
         "Code: 46. DB::Exception: Function with name `ROW` does not exist. In scope SELECT "
-        "CONCAT('postgresql-error 0A000: ', 'record_send does not read this value', "
-        "'<end of postgresql-error>') AS v. (UNKNOWN_FUNCTION)"
+        f"CONCAT('{MARK} 0A000: ', 'record_send does not read this value', "
+        f"'{END}') AS v. (UNKNOWN_FUNCTION)"
     )
     assert from_engine(echoed) is None
 
 
 def test_a_raise_ends_where_clickhouse_writes_what_raised_it():
     raised = RuntimeError(
-        'Code: 395. DB::Exception: postgresql-error 58P01: could not open directory "x": '
-        "No such file or directory: while executing 'FUNCTION throwIf(1_UInt8 ...'"
+        "Code: 395. DB::Exception: " + MARK + ' 58P01: could not open directory "x": '
+        f"No such file or directory{END}: while executing 'FUNCTION throwIf(1_UInt8 ...'"
     )
     error = from_engine(raised)
     assert error is not None

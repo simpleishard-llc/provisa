@@ -318,8 +318,11 @@ def is_trusted_mark(key: str) -> bool:  # REQ-039
 def without_key_marks(text: str) -> str:  # REQ-039
     """``text`` with :data:`KEY_MARK` taken out of every name in it: ``"<mark>id"`` reads
     ``"id"``. No text that leaves the server carries it: an error, a log, a span and an audit
-    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics."""
-    return _KEY_MARKS.sub("", text)
+    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics. So with the
+    secret of the mark Provisa raises an error with (``pg_error``, REQ-2087)."""
+    from provisa.core.pg_error import without_secret
+
+    return without_secret(_KEY_MARKS.sub("", text))
 
 
 def value_without_key_marks(value: Any) -> Any:  # REQ-039

@@ -67,7 +67,7 @@ from provisa.transpiler.bind_style import (
     written_once,
 )
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
-from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -1023,6 +1023,7 @@ def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
     tree = tree.transform(duckdb_eras, copy=False)  # REQ-2236: a literal BC
     # REQ-2006: nested JSON objects written once, within a sandbox's memory cap.
     tree = json_written_once(tree)
+    _tells_no_mark(said, tree, "duckdb")  # of what these steps wrote
     return tree
 
 
@@ -1776,7 +1777,8 @@ def _pg_raised(sqlstate: str, message: exp.Expression) -> exp.Expression:  # pyr
     provisa_raise, which the pg engine installs (pg_runtime), as an integer. It is volatile, so
     it is never folded, and raised, when the statement is planned."""
     raised = exp.Anonymous(
-        this=SERVER_FORM_RAISE, expressions=[exp.Literal.string(sqlstate), message.copy()]
+        this=SERVER_FORM_RAISE,
+        expressions=[exp.Literal.string(marked_state(sqlstate)), message.copy()],
     )
     return exp.Cast(this=raised, to=exp.DataType.build("INT"))
 
@@ -2575,6 +2577,7 @@ class Lowered:  # REQ-913
                 bound_text(tree, self.dialect, self.identify, style, given),
                 rerender=rerender,
                 lowered=tree,
+                served=self.served,
             )
             _traced(self.dialect, bound.text)
             return bound
@@ -3018,7 +3021,54 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    _tells_no_mark(said, tree, target_dialect)
     return tree, identify
+
+
+#: The functions that answer with the statement's own text, as Provisa wrote it.
+_SAYS_THE_STATEMENT = re.compile(r"\b(?:alias|current_query)\b", re.IGNORECASE)
+
+
+def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
+    """``tree`` made, in place, a statement whose answer cannot hold the mark a form of it raises
+    with, whose secret no client may read (``pg_error.MARK``). An engine names an unaliased
+    result by its expression's text, in the answer and in the fields of a row it is read as: each
+    that holds a mark is given PostgreSQL's name. A function that answers with the statement's
+    text is refused: DuckDB's ``alias``, which writes out the macros it is given too."""
+    marked = [
+        node
+        for node in tree.walk(prune=_only_numbers)
+        if isinstance(node, exp.Literal) and node.is_string and MARK in node.name
+    ]
+    # REQ-913: walk-test, decides only the walk
+    if (marked or dialect == "duckdb") and _SAYS_THE_STATEMENT.search(said):
+        for call in tree.find_all(exp.Anonymous):
+            name = call.name.lower()
+            if name == "alias" and dialect == "duckdb" or name == "current_query" and marked:
+                raise function_macros.FunctionRefused(name, dialect)
+    named = False
+    for node in marked:
+        while node.parent is not None:
+            holder = node.parent
+            if (
+                isinstance(holder, (exp.Select, exp.Returning))
+                and node.arg_key == "expressions"
+                and not isinstance(node, (exp.Alias, exp.Aliases, exp.Column))
+            ):
+                function_macros.name_result(node)
+                named = True
+            node = holder
+    if named and dialect == "clickhouse":  # which refuses two results of one name
+        from provisa.transpiler.polyfill.clickhouse import distinct_result_names
+
+        distinct_result_names(tree)
+
+
+def _only_numbers(node: exp.Expr) -> bool:
+    """Whether ``node`` is a list of nothing but numbers, a vector's: no form is in it."""
+    return isinstance(node, (exp.Array, exp.Tuple)) and all(
+        isinstance(item, exp.Literal) and not item.is_string for item in node.expressions
+    )
 
 
 def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:

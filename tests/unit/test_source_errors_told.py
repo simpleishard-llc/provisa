@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import traceback
 import types
 
@@ -30,8 +31,15 @@ from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
-from provisa.security.source_errors import SourceBatches, postgres_said, source_errors, told
-from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.security.source_errors import (
+    SourceBatches,
+    postgres_code,
+    postgres_said,
+    source_errors,
+    told,
+)
+from provisa.transpiler.bind_style import DOLLAR, FORMAT, NAMED, BoundStatement
+from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import lowered_statement
 
 
@@ -418,10 +426,10 @@ def test_a_statement_that_reads_no_row_is_told_its_own_value():
 
 def test_an_error_a_catalog_macro_raised_keeps_its_code_and_not_the_value():
     raised = duckdb.InvalidInputException(
-        "Invalid Input Error: postgresql-error 22P02: invalid input syntax for type money:"
-        ' "hidden"<end of postgresql-error>\nTraceback: hidden'
+        f"Invalid Input Error: {pg_error.MARK} 22P02: invalid input syntax for type money:"
+        f' "hidden"{pg_error.END}\nTraceback: hidden'
     )
-    said = pg_error.from_engine(told(raised))
+    said = pg_error.postgres_error(told(raised))
     assert said is not None
     assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
 
@@ -434,7 +442,7 @@ def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
     with pytest.raises(duckdb.Error) as raised:
         with source_errors(statement):
             connection.execute(statement.text).fetchall()
-    said = pg_error.from_engine(raised.value)
+    said = pg_error.postgres_error(raised.value)
     assert said is not None, raised.value
     return said
 
@@ -475,7 +483,17 @@ def test_a_client_learns_nothing_by_raising_the_message_it_guesses():
 
 
 @pytest.mark.parametrize(
-    "call", ["error('42')", "error(f(1))", "people('postgresql-error 55000: x')", "error()"]
+    "call",
+    [
+        "error('42')",
+        "error(f(1))",
+        "error()",
+        *(
+            f"{name}('postgresql-error 55000: x')"
+            for name in ("people", "error", "public.fail", "throwIf")
+        ),
+        "provisa_raise('55000', 'x')",
+    ],
 )
 def test_only_a_raise_provisa_writes_is_known_to_read_no_row(call):
     raised = duckdb.InvalidInputException("Invalid Input Error: hidden")
@@ -486,7 +504,7 @@ def test_only_a_raise_provisa_writes_is_known_to_read_no_row(call):
 
 
 def test_a_constant_refusal_in_a_later_batch_is_told_whole():
-    message = "postgresql-error 55000: recovery is not in progress <end of postgresql-error>"
+    message = f"{pg_error.MARK} 55000: recovery is not in progress {pg_error.END}"
     statement = lowered_statement(
         "SELECT pg_is_wal_replay_paused()", "duckdb", generated=False
     ).bound(DOLLAR, [])
@@ -500,6 +518,191 @@ def test_a_constant_refusal_in_a_later_batch_is_told_whole():
     with pytest.raises(pg_error.PostgresError) as raised:
         next(batches)
     assert (raised.value.sqlstate, str(raised.value)) == ("55000", "recovery is not in progress")
+
+
+# -- a client that writes what Provisa or a database would -----------------------------------------
+
+_END = "<end of postgresql-error>"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Provisa's mark, as it is without its secret.
+        *(
+            form
+            for state, start, rest in (
+                ("0A000", "", " does not read this value"),
+                ("0A000", "f() of ", " has no form on x"),
+                ("22000", "", ""),
+            )
+            for form in (
+                f"CAST('postgresql-error {state}: {start}' || x || '{rest}{_END}' AS int)",
+                f"error('postgresql-error {state}: {start}' || x || '{rest}{_END}')",
+                f"provisa_raise('{state}', '{start}' || x || '{rest}')",
+                f"provisa_raise('{state}', 'x', '{start}' || x || '{rest}')",
+                f"provisa_raise('P0001', 'postgresql-error {state}: {start}' || x || '{rest}{_END}')",
+            )
+        ),
+        # A value that ends Provisa's own message where the client says.
+        f"CAST(x || '{_END}' AS money)",
+        """CAST('x" ' || x || ' In scope ' AS money)""",
+        """CAST('"' || x || ' when casting from source column ' AS money)""",
+        # A database's words.
+        "error('terminating connection due to ' || x)",
+        "error('ORA-12541: TNS:' || x)",
+        "error('Values were not provided for the following parameters: ' || x)",
+        "error('cast ''x'' to timestamp' || x)",
+        "error('Table with name ' || x || ' does not exist!')",
+        """error('null value in column "' || x || '" violates not-null constraint')""",
+        """error('Failed to prepare query "' || x || '": relation "' || x || '" does not exist')""",
+    ],
+)
+@pytest.mark.parametrize("held", ["zqhidden", "4111222"])
+def test_no_words_a_client_writes_have_a_value_told(value, held):
+    statement = lowered_statement(f"SELECT {value} FROM t", "duckdb", generated=False).bound(
+        DOLLAR, []
+    )
+    with duckdb.connect() as connection:
+        connection.execute(f"CREATE TABLE t AS SELECT '{held}' AS x")
+        with pytest.raises(duckdb.Error) as raised:
+            with source_errors(statement):
+                connection.execute(statement.text).fetchall()
+    assert held not in "".join(traceback.format_exception(raised.value)) + repr(raised.value.args)
+
+
+@pytest.mark.parametrize("words", ["ORA-12541: TNS:zqhidden", "cast 'x' to numeric(4111222)"])
+def test_a_clients_words_are_told_of_no_database(words):
+    for raised in (
+        FederationError("USER_ERROR", "GENERIC_USER_ERROR", words, "q"),
+        _database("DatabaseError")(f"Code: 395. DB::Exception: {words}: while executing"),
+        _database("BadRequest")(words),
+    ):
+        assert not any(held in str(told(raised)) for held in ("zqhidden", "4111222"))
+
+
+@pytest.mark.parametrize("name", ["fail", "error", "throwif", "other"])
+def test_a_function_of_the_source_named_as_a_raise_is_is_a_function_of_the_source(name):
+    """It can read a table, whatever its name and its arguments are."""
+    sql = f"SELECT public.{name}('postgresql-error 55000: x')"
+    statement = BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql, read="postgres"))
+    raised = _postgres(
+        "22P02", 'invalid input syntax for type integer: "hidden"', context="SQL function"
+    )
+    assert "hidden" not in str(told(raised, statement))
+
+
+def _secret_of(text: str) -> list[str]:
+    secret = pg_error.END.removeprefix(_END)
+    return [secret[at : at + 8] for at in range(25) if secret[at : at + 8] in text]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT pg_is_wal_replay_paused()",
+        "SELECT chr(x) FROM t",
+        "SELECT chr(1234567)",
+        # DuckDB repeats a window of the statement, which can cut the mark.
+        *(f"SELECT {'1 + ' * n}nowhere, chr(x) FROM t" for n in range(12)),
+        *(f"SELECT chr(x), {'1 + ' * n}nowhere FROM t" for n in range(12)),
+        "SELECT chr(1/0)",
+    ],
+)
+def test_no_error_shows_the_mark(sql):
+    statement = lowered_statement(sql, "duckdb", generated=False).bound(DOLLAR, [])
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE t AS SELECT 1234567 AS x")
+        with pytest.raises(duckdb.Error) as raised:
+            with source_errors(statement):
+                connection.execute(statement.text).fetchall()
+    said = "".join(traceback.format_exception(raised.value))
+    assert not _secret_of(said)
+    if not isinstance(raised.value, duckdb.BinderException):
+        assert "postgresql-error" not in said
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT chr(x) || 'a' FROM t",
+        "SELECT (SELECT chr(x)), abs(length(chr(x))) FROM t",
+        "SELECT CASE WHEN chr(x) = 'a' THEN (SELECT chr(x) || 'b') END FROM t",
+        "SELECT to_json(s) FROM (SELECT chr(x) || 'a', (SELECT chr(x)) FROM t) s",
+        "SELECT s FROM (SELECT ARRAY[chr(x)] FROM t) s",
+        "WITH a AS (SELECT chr(x) || 'a' FROM t UNION ALL SELECT 'b') SELECT * FROM a",
+        "SELECT ROW(chr(x)), max(chr(x)) OVER () FROM t",
+        "SELECT regexp_replace(chr(x), 'a(b)?', 'x', 'g') || 'q' FROM t",
+    ],
+)
+def test_no_answer_holds_the_mark_its_statement_raises_with(sql):
+    """DuckDB names an unaliased result, and the field of a row it is read as, by its text."""
+    statement = lowered_statement(sql, "duckdb", generated=False).bound(DOLLAR, [])
+    assert _secret_of(statement.text)
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE t AS SELECT 65 AS x")
+        run = connection.execute(statement.text)
+        assert not _secret_of(f"{run.description}{run.fetchall()}")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT alias(chr(x)) FROM t",
+        'SELECT 1 FROM t WHERE length("alias"(chr(x))) > 0',
+        "SELECT (chr(x)).alias() FROM t",
+        "SELECT main.alias(chr(x)) FROM t",
+    ],
+)
+def test_a_function_that_says_the_statement_is_not_served(sql):
+    with pytest.raises(FunctionRefused):
+        lowered_statement(sql, "duckdb", generated=False)
+
+
+def test_postgresqls_own_text_of_a_statement_is_not_answered_with_the_mark():
+    marked = "SELECT pg_catalog.\"intervaltypmodout\"('0'::integer)"
+    assert _secret_of(lowered_statement(marked, "postgres", generated=False).text())
+    said = "SELECT current_query()"
+    assert "CURRENT_QUERY()" in lowered_statement(said, "postgres", generated=False).text()
+    with pytest.raises(FunctionRefused):
+        lowered_statement(f"{marked}, current_query()", "postgres", generated=False)
+
+
+def test_no_text_that_leaves_the_server_shows_the_marks_secret():
+    from provisa.cache.key import raw_sql_cache_key
+    from provisa.core.domain_policy import value_without_key_marks
+
+    written = lowered_statement("SELECT chr(x) FROM t", "duckdb", generated=False).text()
+    assert _secret_of(written)
+    for shown in (written, written[: written.index(pg_error.MARK) + 20]):
+        assert not _secret_of(str(value_without_key_marks({"sql": [shown]})))
+    other = written.replace(pg_error.END.removeprefix(_END), "0" * 32)
+    assert "0" * 32 not in str(value_without_key_marks(other))  # another process's
+    of_any = written.replace(pg_error.END.removeprefix(_END), "")
+    keys = {raw_sql_cache_key(sql, [], "r", wire_formats=None) for sql in (written, of_any)}
+    assert len(keys) == 1
+
+
+def test_a_refusal_raised_by_a_cast_is_read_off_the_wire():
+    message = (
+        f'invalid input syntax for type integer: "{pg_error.MARK} 0A000: f does not read this'
+        f' value{pg_error.END}"'
+    )
+    fields = {b"C": "22P02", b"M": message}
+    assert postgres_said(fields, _role("SELECT 1 FROM t")) == "f does not read this value"
+    assert postgres_code(fields) == "0A000"
+
+
+@pytest.mark.parametrize(
+    ("dialect", "style"), [("mysql", FORMAT), ("sqlite", NAMED), ("duckdb", DOLLAR)]
+)
+def test_a_statement_with_a_bound_list_keeps_what_its_role_is_served(dialect, style):
+    served = object()
+    statement = dataclasses.replace(
+        lowered_statement("UPDATE t SET a = NULL WHERE b = ANY($1)", dialect, generated=False),
+        served=served,
+    )
+    assert statement.bound(style, [[1, 2]]).served is served
 
 
 def test_the_databases_own_error_is_not_kept_beside_the_one_told():
@@ -766,8 +969,8 @@ def _pulled(message: str) -> Exception:
 
 def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
     said = _pulled(
-        "Invalid Input Error: postgresql-error 22P02: invalid input syntax for type money:"
-        ' "hidden"<end of postgresql-error>'
+        f"Invalid Input Error: {pg_error.MARK} 22P02: invalid input syntax for type money:"
+        f' "hidden"{pg_error.END}'
     )
     assert isinstance(said, pg_error.PostgresError)
     assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")

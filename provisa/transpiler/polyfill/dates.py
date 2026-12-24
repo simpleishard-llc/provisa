@@ -39,7 +39,7 @@ import re
 
 import sqlglot.expressions as exp
 
-from provisa.core.pg_error import raising
+from provisa.core.pg_error import END, MARK, raising
 from provisa.transpiler.polyfill import instants, trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite
@@ -217,8 +217,8 @@ _CH_MAKE_DATE = (
     "WHEN $y BETWEEN 1900 AND 2299 AND $m BETWEEN 1 AND 12 "
     "AND $d BETWEEN 1 AND toDayOfMonth(toLastDayOfMonth(makeDate32($y, $m, 1))) "
     "THEN makeDate32($y, $m, $d) "
-    "ELSE CAST(throwIf(1, 'postgresql-error 0A000: make_date does not read this value"
-    "<end of postgresql-error>') AS Nullable(Date32)) END"
+    f"ELSE CAST(throwIf(1, '{MARK} 0A000: make_date does not read this value"
+    f"{END}') AS Nullable(Date32)) END"
 )
 
 # REQ-913: template date forms of constant pieces, authored once

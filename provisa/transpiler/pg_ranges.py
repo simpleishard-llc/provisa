@@ -38,7 +38,7 @@ from dataclasses import dataclass, replace
 import sqlglot.expressions as exp
 
 from provisa.core import pg_range
-from provisa.core.pg_error import MARK, PostgresError
+from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES, Multirange, Range, RangeType
 from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_literals import array_input, values_cast
@@ -812,7 +812,7 @@ class _Writer:
 
     def raised(self, sqlstate: str, message: str) -> exp.Expr:
         """An expression of integer type raising PostgreSQL's error ``message``."""
-        text = _string(f"{MARK} {sqlstate}: {message}")
+        text = _string(f"{MARK} {sqlstate}: {message}{END}")
         if self.dialect == "clickhouse":
             return _call("throwIf", _int(1), text)
         name = _RAISE.get(self.dialect)

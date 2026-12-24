@@ -79,6 +79,7 @@ import struct
 
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import END, MARK
 from provisa.pgwire import function_types
 from provisa.transpiler.polyfill import clocks, dates, instants, trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
@@ -1329,7 +1330,7 @@ def _counted(offset: exp.Expr, name: str) -> exp.Expr:
         this="throwIf",
         expressions=[
             exp.Anonymous(this="ifNull", expressions=[below, exp.Literal.number(0)]),
-            exp.Literal.string(f"postgresql-error {sqlstate}: {message}<end of postgresql-error>"),
+            exp.Literal.string(f"{MARK} {sqlstate}: {message}{END}"),
         ],
     )
     count = exp.Add(
@@ -1508,8 +1509,8 @@ def _scale_of(value: str) -> str:
 # REQ-913: template forms of constant pieces, authored at import
 _NUMERIC_MOD = (
     "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS Nullable(String)) "
-    "WHEN $b = 0 THEN CAST(throwIf(1, 'postgresql-error 22012: division by zero"
-    "<end of postgresql-error>') AS Nullable(String)) "
+    f"WHEN $b = 0 THEN CAST(throwIf(1, '{MARK} 22012: division by zero"
+    f"{END}') AS Nullable(String)) "
     "ELSE trimRight(toDecimalString(CAST($a AS Nullable(Decimal(76, 38))) % "
     "CAST(nullIf($b, 0) AS Nullable(Decimal(76, 38))), "
     f"greatest({_scale_of('$a')}, {_scale_of('$b')})), '.') END"

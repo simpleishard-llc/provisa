@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.transpiler import are_re2
 from provisa.transpiler.polyfill import regex
 from provisa.transpiler.transpile import transpile
@@ -51,7 +52,7 @@ def _answer(statement: str, dialect: str) -> str:
 
 @pytest.mark.parametrize(("dialect", "statement", "want"), _CASES)
 def test_the_forms_write_what_they_wrote(dialect, statement, want):
-    assert _answer(statement, dialect) == want
+    assert as_any_process_writes(_answer(statement, dialect)) == want
 
 
 @pytest.mark.parametrize(

@@ -168,11 +168,11 @@ def test_duckdb_answers_null_for_a_null_argument():
 
 
 def test_a_trino_error_ends_its_message_before_the_query_id():
-    from provisa.core.pg_error import from_engine
+    from provisa.core.pg_error import END, MARK, from_engine
 
     raised = Exception(
-        'TrinoUserError(type=USER_ERROR, name=GENERIC_USER_ERROR, message="postgresql-error '
-        '42601: invalid option "user"", query_id=20261121_160523_00007_4ebgz)'
+        'TrinoUserError(type=USER_ERROR, name=GENERIC_USER_ERROR, message="' + MARK + " "
+        '42601: invalid option "user"' + END + '", query_id=20261121_160523_00007_4ebgz)'
     )
     error = from_engine(raised)
     assert (error.sqlstate, str(error)) == ("42601", 'invalid option "user"')

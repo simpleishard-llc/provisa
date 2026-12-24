@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 import sqlglot
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.federation.exact_numeric import (
     NotAttached,
     WideTable,
@@ -49,7 +50,7 @@ def _read(sql: str, remote_of=_REMOTE) -> str:
 
 def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source():
     sql = 'SELECT "t"."amount" FROM "src"."public"."t" AS "t" WHERE "t"."id" = 1'
-    assert _read(sql) == (
+    assert as_any_process_writes(_read(sql)) == (
         'SELECT "t"."amount" FROM (SELECT "id", CASE WHEN "provisa_rounds_1" THEN '
         "ERROR('postgresql-error 22003: column ''amount'' of pg.remote.t holds a value its "
         "registered type numeric(38,6) does not hold: register the column as numeric(p,s), s "

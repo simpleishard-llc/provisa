@@ -38,7 +38,7 @@ import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
 from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
-from provisa.core.pg_error import MARK
+from provisa.core.pg_error import END, MARK
 from provisa.federation.duckdb_pg_scalars import parse_ident
 from provisa.federation.duckdb_pg_xml import _escape, _float_out, xml_out
 from provisa.transpiler.pg_xml import xml_name
@@ -118,7 +118,7 @@ class Reads(Protocol):
 
 
 def _refused(sqlstate: str, message: str) -> Exception:
-    return ValueError(f"{MARK} {sqlstate}: {message}")
+    return ValueError(f"{MARK} {sqlstate}: {message}{END}")
 
 
 # --- a value --------------------------------------------------------------------------------------

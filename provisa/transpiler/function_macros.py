@@ -1753,6 +1753,17 @@ def _named(written: exp.Expr, node: exp.Expr) -> exp.Expr:
     return exp.alias_(written, figured[node.index] if node.index in figured else column_name(node))
 
 
+def name_result(item: exp.Expr) -> None:
+    """The unaliased result column ``item`` named in place as :func:`_named` names a form that is
+    the whole of one."""
+    holder = item.parent
+    figured = holder.meta.get(_PG_NAMES, {}) if holder is not None else {}
+    name = figured[item.index] if item.index in figured else column_name(item)
+    alias = exp.Alias(alias=exp.to_identifier(name, quoted=True))
+    item.replace(alias)
+    alias.set("this", item)
+
+
 def column_name(node: exp.Expr) -> str:
     """The name PostgreSQL gives an unaliased result column of ``node`` (its FigureColname), as
     far as sqlglot's node says how it was written: an operator's is ?column? (``a ~ b``,
