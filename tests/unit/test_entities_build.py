@@ -131,19 +131,21 @@ def _refresh(
     found=(),
     untold=(),
     alias_lists=(),
+    crosswalks=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
-    one), then the resolution of every feeding domain's. A domain holding an alias list feeds it."""
+    one), then the resolution of every feeding domain's. A domain holding an alias list or a
+    cross-reference table feeds it."""
     listed = list(groundings)
     lists = list(alias_lists)
-    feeding = sorted({g.domain_id for g in listed} | {a.domain_id for a in lists})
+    feeding = sorted({x.domain_id for x in (*listed, *lists, *crosswalks)})
     for d in feeding if domains is None else sorted(domains):
         _run(
             con,
             observation_store_statements(
                 entity,
                 exp.table_(f"obs_{d}", quoted=True),
-                observation_select(entity, listed, d, lists),
+                observation_select(entity, listed, d, lists, crosswalks),
             ),
         )
     resolution = Resolution(

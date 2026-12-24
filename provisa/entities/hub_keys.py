@@ -170,15 +170,15 @@ def _records(count: int, *fields: "bytes | np.ndarray") -> bytes:
     return b"PGCOPY\n\xff\r\n\x00" + bytes(8) + rows.tobytes() + b"\xff\xff"
 
 
-def _asked_table() -> Table:
-    """The transaction's own table of what is asked: each identity's place, and the key it is
-    given where the org holds none."""
+def _asked_table(*offered: Column) -> Table:
+    """The transaction's own table of what is asked: each identity's place, and what is
+    ``offered`` for it."""
     return Table(
         f"asked_keys_{uuid.uuid4().hex}",
         MetaData(),
         Column("place", Integer, nullable=False),
         Column("identity", Uuid(as_uuid=False), nullable=False),
-        Column("given", Uuid(as_uuid=False), nullable=False),
+        *offered,
         prefixes=["TEMPORARY"],
         postgresql_on_commit="DROP",
     )
@@ -220,7 +220,8 @@ async def settle(
                 rows = _records(count, entity.encode(), asked_for, given)
                 await conn.copy_binary(table, ["entity", named.name, keyed.name], rows)
                 return offered
-            asked = _asked_table()
+            # The key each identity is given where the org holds none.
+            asked = _asked_table(Column("given", Uuid(as_uuid=False), nullable=False))
             await conn.execute_core(CreateTable(asked))
             places = np.arange(count, dtype=">i4")
             rows = _records(count, places, asked_for, given)
@@ -254,6 +255,34 @@ async def of_names(conn: "Connection", entity: str, names: Collection[str]) -> d
     identities = pa.array([name_identity(entity, n) for n in ordered], pa.large_string())
     keys = await settle(conn, HUB, entity, identities, pa.nulls(len(ordered), pa.large_string()))
     return dict(zip(ordered, keys.to_pylist(), strict=True))
+
+
+async def of_rows(conn: "Connection", entity: str, locators: Collection[str]) -> dict[str, str]:
+    """The key held for each of ``locators``, linked source rows of ``entity``: one the org holds
+    no key for is not among them, and none is given one here. Each is asked for by the table's
+    primary key, so an answer does not read the entity's every row."""
+    import numpy as np
+    import pyarrow as pa
+
+    ordered = sorted(set(locators))
+    if not ordered:
+        return {}
+    octets = np.frombuffer(_octets(pa.array(ordered, pa.large_string())), "V16")
+    held = entity_row_keys.c
+    with _untold(entity):
+        async with conn.transaction():
+            asked = _asked_table()
+            await conn.execute_core(CreateTable(asked))
+            rows = _records(len(ordered), np.arange(len(ordered), dtype=">i4"), octets)
+            await conn.copy_binary(asked, ["place", "identity"], rows)
+            key = (
+                select(cast(held.row_key, Text))
+                .where(held.entity == entity, held.locator == asked.c.identity)
+                .scalar_subquery()
+            )
+            answered = (await conn.execute_core(select(asked.c.place, key))).all()
+            await conn.execute_core(DropTable(asked))
+    return {ordered[place]: key for place, key in answered if key is not None}
 
 
 async def remove_former(conn: "Connection") -> None:
