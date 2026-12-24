@@ -31,8 +31,12 @@ import psycopg
 import pyarrow.flight as flight
 import pytest
 
+from provisa._encoders import json as encoders
 from provisa.api.engine_error_names import client_text
 from provisa.compiler.rls import RLSContext, RuleMap, read_rule
+from provisa.compiler.sql_types import ColumnRef
+from provisa.executor import json_encoders as je
+from provisa.executor.drivers.postgresql import _prepare_raw_reader
 from provisa.executor.pool import SourcePool
 from provisa.pgwire.server import _sqlstate_of
 from tests.embedded_pg import PASSWORD, ROLE
@@ -545,3 +549,30 @@ async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
     sql = f"SELECT id FROM public.people WHERE CAST(note AS {type_}) IS NOT NULL"
     _, text, _ = await _same_for_both(long, clients[protocol], sql, "hidden", kept)
     assert words in text
+
+
+@pytest.mark.parametrize(
+    ("oid", "value", "words"),
+    [
+        (23, "q50", "not an integer"),
+        (701, "q50", "not a float"),
+        (1700, "q50", "not a numeric"),
+        (1700, "1Eq50", "not a numeric"),
+        (790, "q50", "invalid input syntax for type money"),
+        (790, "98765432109876543210", "value is out of range for type money"),
+        (1186, "q50 days", "not an interval"),
+        (1186, "q50", "not an interval"),
+    ],
+)
+def test_the_encoders_own_refusal_of_a_cell_holds_no_value(database, oid, value, words):
+    """The reader of PostgreSQL's cells raises in Provisa's own words, which are told as they are:
+    they name what the cell is not, never what it holds."""
+    _prepare_raw_reader()
+    with psycopg.connect(database) as conn:
+        result = conn.execute("SELECT %s::text AS v", (value,)).pgresult
+    cells = encoders.PgBatches([result], None, [oid])
+    column = ColumnRef(alias=None, column="v", field_name="v", nested_in=None)
+    with pytest.raises(encoders.EncodeError) as refused:
+        encoders.graphql.encode_field(cells, je.plan_tuples([column]), None)
+    assert str(refused.value) == words
+    assert value not in repr(refused.value)

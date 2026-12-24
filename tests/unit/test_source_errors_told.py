@@ -23,6 +23,7 @@ import pyarrow as pa
 import pytest
 import sqlglot
 
+from provisa._encoders import json as encoders
 from provisa.core import pg_error
 from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
@@ -152,6 +153,7 @@ def test_each_databases_error_is_told_without_the_value(raised, names):
             "line 1:8: Cannot cast timestamp(1) with time zone to json",
         ),
         ValueError("Provisa's own refusal of 'a value'"),
+        encoders.EncodeError("a nested row holds what is no number where its statement read one"),
         TimeoutError("the request's time is up"),
     ],
 )
