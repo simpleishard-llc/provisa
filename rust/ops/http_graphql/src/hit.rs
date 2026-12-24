@@ -177,7 +177,7 @@ impl Adapter {
 }
 
 impl Adapter {
-    /// The answer to a SQL request, as Python kept it encoded. Python's when the store does not
+    /// The answer to a SQL or a Cypher request, as Python kept it encoded. Python's when the store does not
     /// hold its entry and this form of it now, or it says something of itself.
     pub(crate) async fn encoded<C: Client>(
         &self,
@@ -196,21 +196,16 @@ impl Adapter {
         lent.give_back();
         let (meta, data) = (meta.ok_or(Short::Python)?, data.ok_or(Short::Python)?);
         let kept = json::kept(&meta).ok_or(Short::Python)?;
-        let Encoding { rows: count, parts: [rows, columns, types] } = json::encoded(&data).ok_or(Short::Python)?;
+        let (last, before) = held.around.split_last().ok_or(Short::Python)?;
+        let Encoding { rows: count, parts } = json::encoded(&data, before.len()).ok_or(Short::Python)?;
         let (read, writing) = (begun.elapsed(), Instant::now());
         let age = age(&kept);
         sending.frame.cache_age = Some(age);
-        for part in [
-            &b"{\"data\":{\"sql\":"[..],
-            rows,
-            b"},\"columns\":",
-            columns,
-            b",\"column_types\":",
-            types,
-            b"}",
-        ] {
+        for (before, part) in before.iter().zip(parts) {
+            sending.text.extend_from_slice(before);
             sending.text.extend_from_slice(part);
         }
+        sending.text.extend_from_slice(last);
         let written = writing.elapsed();
         // The statement's record is the request's, as a run statement's is (sql.rs).
         let owed = Pending {

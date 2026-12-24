@@ -81,7 +81,7 @@ from provisa.api.rest.cypher_exec import (
     _build_label_map,
     _resolve_role_id,
 )
-from provisa.api.rest.cypher_plan import record_unserved_hop
+from provisa.api.rest.cypher_plan import CypherTranslation, record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.gql.mistakes import UnservedHopRefused
 from provisa.graph_analytics import node_numbers
@@ -680,9 +680,12 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     statement's wildcards -- a node no label names, a hop no type names, a walk of no type --
     reach only those domains and the system domains (REQ-2376); what it names is governed by the
     role alone. A request sending none is narrowed by nothing."""
+    from provisa.api import http_cypher
+    from provisa.api.app import state
     from provisa.api.rest import cypher_session
     from provisa.security.selected_domains import wildcards_within
 
+    observed = await http_cypher.observe(request)  # REQ-2404
     if query_id:
         return cypher_error(
             410,
@@ -694,6 +697,8 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     with wildcards_within(None if domains is None else frozenset(domains)):
         async with cypher_session.statement(request, body.query) as held:
             response = await _answer(body, request, x_provisa_stats)
+    if observed is not None:
+        await observed.keep(request, state, body, response)
     return cypher_session.answered(response, held)
 
 
@@ -935,6 +940,10 @@ class PlannedRead:
     #: REQ-778: the role's registered columns' types (CompilationContext.column_types), by which a
     #: number JSON cannot carry is told from a text inside a returned node.
     column_types: Mapping[tuple[int, str], str] = field(kw_only=True)
+    role_id: str = field(kw_only=True)
+    translation: CypherTranslation = field(kw_only=True)
+    #: REQ-2404: whether the translation is one every request like it is given.
+    shared: bool = field(kw_only=True)
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -986,7 +995,7 @@ async def planned_read(  # REQ-345, REQ-2222
 
     temp = temp_tables.current()
     involved = ephemeral_read.involved(temp)
-    from provisa.api.rest.cypher_plan import CypherTranslation, GraphModel, TranslationRequest
+    from provisa.api.rest.cypher_plan import GraphModel, TranslationRequest
 
     # The role as this request reads it, taken once: one removed later is read nowhere else.
     view = GraphModel(state, role_id, ctx, sent, surface)
@@ -1020,6 +1029,8 @@ async def planned_read(  # REQ-345, REQ-2222
         params=body.params,
         sent=sent,
     )
+
+    shared = not involved  # one found kept is, and translate() says of the one it makes
 
     # REQ-2404: the translation and whether it is one to keep, or what answers in its place: a
     # refusal, or the independent CALL blocks to run.
@@ -1107,6 +1118,8 @@ async def planned_read(  # REQ-345, REQ-2222
         if _refusal is not None:
             return _refusal, False
 
+        nonlocal shared
+        shared = put.kept and not composed
         made = CypherTranslation(
             semantic=put.tree,
             ordered_params=put.ordered_params,
@@ -1115,7 +1128,7 @@ async def planned_read(  # REQ-345, REQ-2222
             left_out=tuple(left_out),  # REQ-2426
             node_ids=put.columns,
         )
-        return made, put.kept and not composed
+        return made, shared
 
     translation = (
         (await translate(body.query, body.params))[0] if involved else await kept.planned(translate)
@@ -1185,6 +1198,9 @@ async def planned_read(  # REQ-345, REQ-2222
         translation.left_out,
         translation.node_ids,
         column_types=ctx.column_types,
+        role_id=role_id,
+        translation=translation,
+        shared=shared and not involved,
     )
 
 
@@ -1203,6 +1219,8 @@ async def _answered_read(
 ) -> Response:
     """Stage 5 of a read: the planned statement run and its rows answered; ``for_write``, with the
     values themselves (:class:`RowsAnswer`)."""
+    from provisa.api import http_cypher
+
     plan, drawn = planned.plan, planned.drawn
 
     stats_enabled = (x_provisa_stats or "").lower() == "true"
@@ -1239,6 +1257,9 @@ async def _answered_read(
             "cypher_http", body.query, sorted(body.params.items()), internal, drawn, exact
         )
         kept = await encoded.served(state, entry, encoded_field)
+    observed = http_cypher.observed_request()  # REQ-2404
+    if observed is not None and not internal and not for_write:
+        observed.read(planned, _executed, encoded_field)
     if kept is None:
         raised_before = raised()
         answered = await _answered_rows(_executed, planned, internal, state)

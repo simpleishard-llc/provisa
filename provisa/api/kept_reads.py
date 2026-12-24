@@ -179,14 +179,20 @@ OF_THE_RUN = frozenset(
 
 
 def check_answer(
-    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+    plan: Any,
+    *,
+    cached: bool,
+    probed: bool = False,
+    hit_planned: bool = False,
+    sessions: bool = False,
 ) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
     against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
     fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
     cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
-    plan which session variables decide it (``session_read``)."""
+    plan which session variables decide it (``session_read``). ``sessions``: the front binds each
+    caller's own value of a session variable the statement reads, or refuses it by name."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -197,6 +203,8 @@ def check_answer(
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
         if name == "cache_hit" and cached and hit_planned:
+            continue
+        if name == "reads_session" and sessions:
             continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
