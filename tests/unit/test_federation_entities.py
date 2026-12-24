@@ -679,6 +679,7 @@ class TestKeyValues:
         "integer": "1",
         "bigint": 2**70,
         "numeric(10,2)": "1.50",
+        "numeric(41,0)": 1,
         "date": "0044-03-15 BC",
         "timestamp": "2026-01-02 03:04:05.5+02",
         "varchar(20)": "'; --",
@@ -713,6 +714,14 @@ class TestKeyValues:
         found = read.answer({"data": {"e0": rows}})["data"]["_entities"]
         assert [row["label"] for row in found] == ["a", "a", "b"]
 
+    def test_long_numbers_that_differ_are_two_keys(self):
+        one, two = 10**40 + 1, 10**40 + 2
+        read = self._asked(GraphQLInt, "numeric(41,0)", one, two, "-0.0", 0)
+        assert read.variables == {"e0_id": [one, two, 0]}
+        rows = [{"id": two, "label": "b"}, {"id": 0, "label": "z"}]
+        found = read.answer({"data": {"e0": rows}})["data"]["_entities"]
+        assert [row and row["label"] for row in found] == [None, "b", "z", "z"]
+
     def test_a_boolean_key_is_asked_once_for_each_value(self):
         read = self._asked(GraphQLBoolean, "boolean", *([True, False] * 50))
         assert read.variables == {"e0_0_id": True, "e0_1_id": False}
@@ -732,10 +741,16 @@ class TestKeyValues:
             (GraphQLString, "uuid", 7),
             *((GraphQLInt, "integer", v) for v in ("abc", True, [1], {"a": 1}, "")),
             *((GraphQLInt, "bigint", v) for v in ("abc", "1.5")),
-            *((GraphQLInt, "numeric(10,2)", v) for v in ("abc", True, "NaN")),
-            *((GraphQLString, "date", v) for v in ("nonsense", 5, True, "2026-02-30", [1])),
+            *(
+                (GraphQLInt, "numeric(10,2)", v)
+                for v in ("abc", True, "NaN", "1_0", "1e999999999", float("inf"))
+            ),
+            *(
+                (GraphQLString, "date", v)
+                for v in ("nonsense", 5, True, "2026-02-30", "0000-01-01", [1])
+            ),
             *((GraphQLString, "timestamp", v) for v in ("nonsense", 5, "2026-01-02T25:00:00")),
-            *((GraphQLString, "varchar(20)", v) for v in (5, True, {"a": 1}, "a\x00")),
+            *((GraphQLString, "varchar(20)", v) for v in (5, True, {"a": 1}, "a\x00", "\ud800")),
         ],
     )
     def test_a_value_that_is_none_of_its_type_is_the_clients_error(self, scalar, key_type, value):

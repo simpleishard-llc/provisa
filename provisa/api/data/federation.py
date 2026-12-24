@@ -43,13 +43,14 @@ answered (:func:`answerable`).
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 import uuid
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from graphql import (
@@ -861,7 +862,7 @@ def _require_key_values(
                 400,
                 "data.entity_key_invalid",
                 f"Representation {position} of {entity.type_name}: {value!r} is no value of "
-                f"{key}, a {kind}",
+                f"{key} ({kind})",
                 position=str(position),
             )
 
@@ -875,9 +876,12 @@ _TEXTS = frozenset({"text", "varchar", "character varying", "char", "character",
 #: A day of any year, with a clock and an offset where they are given; and PostgreSQL's two ends
 #: of time.
 _DAY = re.compile(
-    r"(\d{4,})-(\d\d)-(\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)"
-    r"(?:Z|[+-]\d\d(?::?\d\d)?)?)?(?: BC)?|-?infinity"
+    r"(\d{4,5})-(\d\d)-(\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)"
+    r"(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)?)?(?: BC)?|-?infinity"
 )
+#: A whole number, and any number, written as text.
+_WHOLE_TEXT = re.compile(r"[+-]?[0-9]{1,1000}")
+_NUMBER_TEXT = re.compile(r"[+-]?[0-9]{1,1000}(?:\.[0-9]{0,1000})?(?:[eE][+-]?[0-9]{1,3})?")
 
 
 def _kind(data_type: str) -> str | None:
@@ -897,23 +901,25 @@ def _is_value(kind: str | None, value: Any) -> bool:
     if kind == "boolean":
         return isinstance(value, bool)
     if kind in _NUMBERS and isinstance(value, (int, float)):
-        return not isinstance(value, bool)
-    if not isinstance(value, str) or "\x00" in value:
+        return not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, str) or not _is_text(value):
         return False
-    if kind == "text":
-        return True
     if kind in _DAYS:
         return _is_day(value)
-    try:
-        if kind == "uuid":
+    if kind == "uuid":
+        try:
             uuid.UUID(value)
-        elif kind in _WHOLE:
-            int(value)
-        else:
-            return Decimal(value).is_finite()
-    except (ValueError, InvalidOperation):
-        return False
+        except ValueError:
+            return False
+    elif kind in _NUMBERS:
+        written = _WHOLE_TEXT if kind in _WHOLE else _NUMBER_TEXT
+        return written.fullmatch(value) is not None
     return True
+
+
+def _is_text(value: str) -> bool:
+    """Whether a source can hold ``value`` as text: no NUL, and no half of a character."""
+    return "\x00" not in value and not any("\ud800" <= c <= "\udfff" for c in value)
 
 
 def _is_day(value: str) -> bool:
@@ -923,6 +929,8 @@ def _is_day(value: str) -> bool:
     year, month, day, clock = found.groups()
     if year is None:
         return True
+    if int(year) == 0:
+        return False  # 1 BC is the year before 1
     try:
         # The calendar repeats every 400 years, and holds more of them than Python's.
         date(2000 + int(year) % 400, int(month), int(day))
@@ -939,8 +947,15 @@ def _same_text(kind: str | None, value: Any) -> str:
     if kind == "uuid":
         return str(uuid.UUID(str(value)))
     if kind in _NUMBERS:
-        number = Decimal(str(value))
-        return format(number.normalize(), "f") if number.is_finite() else str(number)
+        # Every digit is kept: ``normalize`` would round a long number to another one's key.
+        sign, digits, exponent = Decimal(str(value)).as_tuple()
+        figures = "".join(map(str, digits)).lstrip("0")
+        whole = figures.rstrip("0")
+        if not isinstance(exponent, int):  # a row's NaN, which is no key asked
+            return str(value)
+        if not whole:
+            return "0"
+        return f"{'-' * sign}{whole}e{exponent + len(figures) - len(whole)}"
     return str(value)
 
 
