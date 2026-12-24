@@ -85,3 +85,15 @@ async def test_a_spec_loaded_again_is_parsed_again(parses):
     columns = await schema_query._introspect_available_columns("api", "openapi", "listNew")
     assert [c.name for c in columns] == ["id"]
     assert parses.calls == [first, second]
+
+
+async def test_a_table_under_another_schema_name_is_listed_from_the_spec(parses):
+    """A configuration registers an operation under a schema name of its own, in snake case. The
+    check of its columns' types (REQ-2320) asked the engine, which holds no such table, on a
+    runtime of its own after every model build (UI e2e run 51580639898). The state here has no
+    engine: asking one fails."""
+    _load(parses.state, _spec("findPetsByStatus"))
+    columns = await schema_query._introspect_available_columns(
+        "api", "default", "find_pets_by_status"
+    )
+    assert [(c.name, c.data_type) for c in columns] == [("id", "integer")]
