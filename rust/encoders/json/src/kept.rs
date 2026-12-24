@@ -71,6 +71,8 @@ pub struct KeptRows {
     pub rows: Option<u64>,
     /// The to-one paths that matched several rows, whose answer says so.
     pub truncated: Vec<String>,
+    /// How many rows of each relationship were written, by its root key (`surfaces::Written`).
+    pub joined: Vec<(String, u64)>,
 }
 
 impl KeptField {
@@ -189,7 +191,7 @@ impl KeptWriter {
             State::Rows(writer) => {
                 let (mut tail, written) = writer.finish()?;
                 out.append(&mut tail);
-                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated })
+                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::One(writer, held) => {
                 let (mut tail, written) = writer.finish()?;
@@ -199,7 +201,7 @@ impl KeptWriter {
                     1 => out.extend_from_slice(&held[1..held.len() - 1]),
                     n => return Err(Unwritten::Refused(format!("a primary key named {n} rows; a key names at most one"))),
                 }
-                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated })
+                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::Aggregate(held) => {
                 let Shape::Aggregate(alias) = &self.field.shape else { unreachable!("an aggregate's state") };
