@@ -870,7 +870,7 @@ def split_delivery(  # REQ-137, REQ-1194, REQ-1224
     request; the operator's applies to a buffered read alone. A write answers a count, which no
     threshold is measured against."""
     if deliver is None:
-        return None, auto_delivery_for_buffered(role) if buffered else None
+        return None, auto_delivery_for_buffered(role) if buffered and not is_write else None
     if not deliver.over_threshold:
         return deliver, None
     return None, None if is_write else deliver

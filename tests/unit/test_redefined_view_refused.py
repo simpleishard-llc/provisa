@@ -30,6 +30,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.core.schema_org import mv_build_state
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
+from tests.hot_rows import ProcessMarks
 from tests.unit.test_stored_view_readers import (  # noqa: F401 -- the fixture
     STORED,
     _Model,
@@ -229,6 +230,7 @@ async def recorded(org, model, monkeypatch):
         return None
 
     monkeypatch.setattr("provisa.mv.view_indexes.plan_view_indexes", no_indexes)
+    monkeypatch.setattr("provisa.cache.hot_tables.shared_marks", ProcessMarks)
     monkeypatch.setattr(org.state, "tenant_db", model, raising=False)
     monkeypatch.setattr(org.state, "model_db", model, raising=False)
     # The engine the model registers its views on, run on the test's DuckDB.

@@ -1175,4 +1175,4 @@ async def test_a_write_by_a_role_removed_as_it_ran_still_finishes():
 
     with patch.object(_pipeline, "_after_write", _role_gone):
         calls = await asyncio.to_thread(run_after_write, 7, "orders", "pg")
-    assert calls["invalidated"] == [7] and calls["stale"] == ["orders"]
+    assert calls["invalidated"] == calls["hot"] == [7] and calls["stale"] == ["orders"]
