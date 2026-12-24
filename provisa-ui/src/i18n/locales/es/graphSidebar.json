@@ -19,6 +19,7 @@
     "sessionDownload": "Descargar la sesión como script de Cypher",
     "sessionLabelTip": "{{nodes}} nodos en la sesión, {{tagged}} nodos del modelo etiquetados",
     "sessionTypeTip": "{{count}} relaciones en la sesión",
+    "noStatement": "No hay nada que ejecutar para {{name}}: los dominios seleccionados no contienen nada que se pueda leer sin argumentos.",
     "loading": "Cargando…",
     "noLabelsFound": "No se encontraron etiquetas",
     "noRelTypesFound": "No se encontraron tipos de relaciones",
