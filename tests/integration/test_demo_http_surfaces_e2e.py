@@ -266,13 +266,25 @@ def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(inst
     page = (Path(__file__).resolve().parents[2] / "docs" / "cypher.md").read_text(encoding="utf-8")
     section = page.split("\n### Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
     statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
-    project, stream, read_back, drop = (_cypher_ok(instance, s)["rows"] for s in statements)
+    try:
+        project, stream, read_back, write, kept, drop = (
+            _cypher_ok(instance, s)["rows"] for s in statements
+        )
+    finally:
+        cleared = httpx.delete(
+            f"{instance.url}/data/cypher/session", headers=_ADMIN, timeout=_TIMEOUT
+        )
+    assert cleared.status_code == 200, cleared.text
     assert project == [{"graphName": "companions", "nodeCount": 7, "relationshipCount": 6}]
     assert all(type(r["nodeId"]) is int for r in stream)
     assert len({r["nodeId"] for r in stream}) == 7
     answered = [f"| {r['name']} | {r['score']:.3f} |" for r in read_back]
     assert "\n".join(["| name | score |", "| --- | --- |", *answered]) in section
     assert len(answered) == 3
+    assert write == [{"nodePropertiesWritten": 7}]
+    assert [(r["name"], r["score"]) for r in kept] == [
+        (r["name"], pytest.approx(r["score"])) for r in read_back
+    ]
     assert drop == [{"graphName": "companions"}]
 
 
