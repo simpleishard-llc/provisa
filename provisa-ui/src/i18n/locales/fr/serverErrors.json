@@ -1182,6 +1182,10 @@
       "sign_in_required": "Connectez-vous pour garder des favoris",
       "target_invalid": "Un favori de requête garde un langage et son texte ; un favori de vue, de métrique ou de rapport nomme ce qu'il garde",
       "target_not_found": "Aucun objet ({{kind}}) de ce nom que vous puissiez lire"
+    },
+    "model": {
+      "metric_not_compiled": "Non enregistré : ces métriques ne se compilent pas. {{reasons}}",
+      "metric_unread": "Non enregistré : une métrique hors de vos autorisations utilise ce que cet enregistrement modifie."
     }
   }
 }

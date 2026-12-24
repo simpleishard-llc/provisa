@@ -23,6 +23,12 @@ import pytest
 
 from provisa.api import app_rebuild, column_drift
 from provisa.api.column_drift import Drift
+from provisa.compiler.metric_expand import (
+    compile_metrics,
+    expand_metric_query,
+    metric_semantic_statement,
+)
+from provisa.compiler.prepared import metric_tables_from_state
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.models import Metric
 from provisa.core.listed_types import Listed, differs
@@ -280,6 +286,46 @@ async def test_a_metric_over_it_is_refused_by_name_and_another_is_read(
         said = await _refusal(drifted, f"SELECT value FROM metrics.{name}")
         assert (said["metric"], said["table"], said["column"]) == (name, "people", "name")
     assert await drifted.sql("analyst", "SELECT value FROM metrics.people_count") == [(2,)]
+
+
+#: ``people`` as a steward names it over: the table ``staff``, its column ``name`` ``full_name``.
+_RENAMED = {
+    **_table(
+        "people",
+        _column("id", "integer"),
+        _column("name", "varchar", alias="full_name", drifted_to="integer"),
+    ),
+    "id": 4,
+    "alias": "staff",
+}
+
+
+@pytest.mark.parametrize(
+    "read", ["people.name", "staff.name", "people.full_name", "staff.full_name", "staff.NAME"]
+)
+def test_a_metric_over_it_is_refused_under_an_alias_too(read) -> None:
+    metrics = {
+        "names": Metric(name="names", expression=f"COUNT(DISTINCT {read})"),
+        "staff_count": Metric(name="staff_count", expression="COUNT(staff.id)"),
+    }
+    tables = metric_tables_from_state(SimpleNamespace(tables=[_RENAMED]))
+    with pytest.raises(JsonColumnDrift) as refused:
+        expand_metric_query(metric_semantic_statement("names", []), metrics, tables, [])
+    assert refused.value.params == {
+        "metric": "names",
+        "table": "people",
+        "column": "name",
+        "recorded_type": "varchar",
+        "current_type": "integer",
+    }
+    assert expand_metric_query(metric_semantic_statement("staff_count", []), metrics, tables, [])
+
+
+def test_a_metric_over_it_does_not_fail_the_build() -> None:
+    """A metric that does not compile fails the build (REQ-2438); one over a drifted column
+    compiles, and is refused where it is read."""
+    metrics = {"names": Metric(name="names", expression="COUNT(DISTINCT staff.name)")}
+    compile_metrics(metrics, [_RENAMED], [])
 
 
 _METRICS = [
