@@ -313,7 +313,7 @@ def test_a_workers_services_token_is_matched_until_it_is_withdrawn(monkeypatch):
 
     # Fixed: a generated token can itself spell a credential word (``...61pw``), and a statement
     # that names one has its numbers hidden whatever is registered (REQ-2087).
-    made = "1-UP41cskUPcx0dfjfKBBZV0LKDxD0qwzOgKkYT61pw"
+    made = "q7RkZx3mVbT_9hLdYcN2sJfGa-WuEo5iXvBn8HrKzMt"
     monkeypatch.setattr(services, "secrets", SimpleNamespace(token_urlsafe=lambda _size: made))
     token = services.issue(services.ServiceGrant(org_id="acme", source_id="code"))
     _hidden(token)
