@@ -100,7 +100,8 @@ pub fn fixed(out: &mut Vec<u8>, d: &[u8], e10: i32) {
 /// (JSON.stringify) lays them out: fixed notation for a decimal exponent in [-6, 21), else
 /// `d[.ddd]e±x`; `0`, and `-0` for a negative zero, which reads back as itself. NaN and the
 /// infinities, which no JSON number spells, are the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
-/// (REQ-2396: never null, which no client could tell from NULL). pgwire keeps float8out's text.
+/// (REQ-1908, REQ-2171: never null, which no client could tell from NULL). pgwire keeps
+/// float8out's text.
 pub fn write_f64(out: &mut Vec<u8>, f: f64) {
     if special(out, f) {
         return;
@@ -123,7 +124,7 @@ pub fn write_f32(out: &mut Vec<u8>, f: f32) {
 /// A finite float as `json_response._float` spells it, which is what `/data/sql` and the other data
 /// routes answer with (REQ-1867): the same digits in Python's layout, fixed with a fraction for a
 /// decimal exponent in [-5, 16) (`5.0`), else `d[.ddd]e±x`. None for NaN and the infinities, which
-/// that response writes as null.
+/// have no number: that response writes the text of each (`text::float_special`, REQ-1908, REQ-2171).
 pub fn response_float(f: f64, real: bool) -> Option<Vec<u8>> {
     if !f.is_finite() {
         return None;

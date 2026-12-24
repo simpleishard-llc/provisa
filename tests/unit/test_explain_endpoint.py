@@ -207,7 +207,9 @@ class TestEachLanguage:
         from provisa.api.rest.cypher_router import PlannedRead
 
         planned_read = AsyncMock(
-            return_value=PlannedRead(_plan(), {}, [], False, None, None, frozenset())
+            return_value=PlannedRead(
+                _plan(), {}, [], False, None, None, frozenset(), column_types={}
+            )
         )
         monkeypatch.setattr("provisa.api.rest.cypher_router.planned_read", planned_read)
         response = await _explain(door, "cypher", "MATCH (o) RETURN o", arguments={"a": 1})
@@ -304,7 +306,9 @@ class TestEachLanguage:
         from provisa.api.rest.cypher_router import PlannedRead
 
         planned_read = AsyncMock(
-            return_value=PlannedRead(_plan(), {}, [], False, None, None, frozenset())
+            return_value=PlannedRead(
+                _plan(), {}, [], False, None, None, frozenset(), column_types={}
+            )
         )
         monkeypatch.setattr("provisa.api.rest.cypher_router.planned_read", planned_read)
         arguments = {"cypher": "MATCH (o) RETURN o", "params": {"a": 1}}
@@ -505,7 +509,9 @@ class TestLeftOut:
     async def test_cypher(self, door, monkeypatch):
         from provisa.api.rest.cypher_router import PlannedRead
 
-        planned = PlannedRead(_plan(), {}, [], False, None, None, frozenset(), (_LEFT,))
+        planned = PlannedRead(
+            _plan(), {}, [], False, None, None, frozenset(), (_LEFT,), column_types={}
+        )
         monkeypatch.setattr(
             "provisa.api.rest.cypher_router.planned_read", AsyncMock(return_value=planned)
         )
