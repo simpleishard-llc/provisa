@@ -41,6 +41,7 @@ from sqlglot.errors import ParseError
 
 from provisa.compiler.context import ModelNotServable
 from provisa.core.json_refusal import JsonColumnDrift
+from provisa.transpiler.pg_literals import text_span
 
 if TYPE_CHECKING:
     from provisa.core.models import Metric, ViewMetricsSpec
@@ -193,7 +194,7 @@ def expression_references(  # REQ-1317
     for col in _parse_expression(metric_name, expression).find_all(exp.Column):
         for node, column in ((col.args.get("table"), None), (col.this, col.name)):
             if isinstance(node, exp.Identifier):
-                found.append((node.meta["start"], node.meta["end"] + 1, col.table, column))
+                found.append((*text_span(node), col.table, column))
     return sorted(found, key=lambda ref: ref[0])
 
 
