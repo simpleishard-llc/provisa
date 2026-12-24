@@ -212,12 +212,13 @@ def _up_to_unseen(
     up from all of ``missed`` together: a bit for each says whose holder an object is."""
     objects = gc.get_objects()
     referrers: dict[int, list[int]] = {id(o): [] for o in objects if id(o) not in reached}
-    starts = dict.fromkeys(map(id, missed), 0)
+    wanted = set(map(id, missed))
+    starts: dict[int, int] = {}
     held = None
     for place, holder in _looked(objects, gone):
         if id(holder) in reached:
             continue
-        if id(holder) in starts:
+        if id(holder) in wanted:
             starts[id(holder)] = place
         for held in gc.get_referents(holder):
             if (known := referrers.get(id(held))) is not None:
@@ -322,8 +323,7 @@ def _grown(marked: set[int], of_type: str | None, gone: threading.Event) -> dict
 
 def _counted() -> dict[str, Any]:
     """How many objects of each type there are now, every type: two counts taken apart say what
-    grew between them, with no walk to the holders, which a long process takes minutes over
-    (:func:`_grown`). Only the most numerous left out a type that grew, and read one that entered
+    grew between them, with no walk to the holders (:func:`_grown`). Only the most numerous left out a type that grew, and read one that entered
     them as grown by all it holds (run 50792426391)."""
     gc.collect()
     by_type = collections.Counter(map(_named_type, gc.get_objects()))
