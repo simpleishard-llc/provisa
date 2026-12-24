@@ -650,12 +650,12 @@ def test_a_view_read_by_a_recursive_query_keeps_what_its_body_reads(beside):
     """Its rows are first found while the query's own are not, and no less is kept of them."""
     columns = {1: ("id", "title"), 2: ("key", "note"), 3: ("a", "b", "c")}
     found = output_lineage(
-        "WITH RECURSIVE w AS (SELECT id, a FROM s.inner UNION ALL "
+        "WITH RECURSIVE w AS (SELECT id, a FROM s.narrow UNION ALL "
         "SELECT id + 1, a FROM w WHERE id < 2) SELECT id, a FROM w",
         {"s.dept": 1, "s.other": 2, "s.wider": 3},
         lambda table_id: {c: c for c in columns[table_id]},
         lambda _table_id, column: column.name.lower(),
-        {"s.inner": f"SELECT key AS id, note AS a FROM s.other UNION ALL {beside}"},
+        {"s.narrow": f"SELECT key AS id, note AS a FROM s.other UNION ALL {beside}"},
         {},
         {},
     )
