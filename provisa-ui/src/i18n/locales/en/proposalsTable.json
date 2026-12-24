@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold and whose values passed their check against the data start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
     "colScore": "Score",
+    "colCheck": "Check",
     "colKeyMatch": "Key match",
     "colConfidence": "Confidence",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "Note",
     "colNotAgain": "Never suggest",
     "notAgainAria": "Never suggest {{name}} again",
+    "check": {
+      "passed": "Passed",
+      "failed": "Failed",
+      "not_checked": "Not checked"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantic",

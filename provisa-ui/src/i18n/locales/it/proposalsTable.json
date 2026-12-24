@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "Seleziona la prima casella di una riga per accettarla quando applichi, oppure «Non suggerire mai» perché non venga mai più suggerita. Le righe con punteggio almeno pari alla soglia e i cui valori hanno superato la verifica sui dati partono selezionate per l'accettazione, a meno che il punteggio venga solo da una corrispondenza di chiavi o che siano probabilmente una coincidenza. Una riga senza caselle selezionate resta indecisa.",
     "colScore": "Punteggio",
+    "colCheck": "Verifica",
     "colKeyMatch": "Corrispondenza di chiavi",
     "colConfidence": "Attendibilità",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "Nota",
     "colNotAgain": "Non suggerire mai",
     "notAgainAria": "Non suggerire mai più {{name}}",
+    "check": {
+      "passed": "Superata",
+      "failed": "Non superata",
+      "not_checked": "Non verificata"
+    },
     "kind": {
       "foreign_keys": "Vincolo",
       "semantics": "Semantica",

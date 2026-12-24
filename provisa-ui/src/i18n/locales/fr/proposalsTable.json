@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "Cochez la première case d’une ligne pour l’accepter lorsque vous appliquez, ou « Ne jamais suggérer » pour qu’elle ne soit plus jamais suggérée. Les lignes dont le score atteint au moins le seuil et dont les valeurs ont réussi la vérification sur les données sont cochées pour acceptation au départ, sauf si seule une correspondance de clés les note ou si elles relèvent probablement d’une coïncidence. Une ligne sans case cochée reste indécise.",
     "colScore": "Score",
+    "colCheck": "Vérification",
     "colKeyMatch": "Correspondance de clés",
     "colConfidence": "Confiance",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "Remarque",
     "colNotAgain": "Ne jamais suggérer",
     "notAgainAria": "Ne plus jamais suggérer {{name}}",
+    "check": {
+      "passed": "Réussie",
+      "failed": "Échouée",
+      "not_checked": "Non vérifiée"
+    },
     "kind": {
       "foreign_keys": "Contrainte",
       "semantics": "Sémantique",

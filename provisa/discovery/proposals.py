@@ -291,8 +291,9 @@ def _leg(r: Recorded, registered: Registered) -> tuple[Hop, float, Kind, Measure
         return None
     if r.left_out != "existing":
         return _hop(p), p.rank, r.kind, p.measure
-    hop = registered.get(p.pair)
-    if hop is None:
+    hops = [registered.get(frozenset({e[:2], e[2:]})) for e in p.column_pairs]
+    hop = hops[0]
+    if hop is None or None in hops:
         return None
     # A registered pair is not measured again (REQ-413, amended 2026-11-16).
     return _hop(p) if r.kind == "foreign_keys" else hop, _REGISTERED, r.kind, None

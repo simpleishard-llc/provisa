@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral y cuyos valores superaron la comprobación con los datos empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
     "colScore": "Puntuación",
+    "colCheck": "Comprobación",
     "colKeyMatch": "Coincidencia de claves",
     "colConfidence": "Confianza",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "Nota",
     "colNotAgain": "No sugerir nunca",
     "notAgainAria": "No volver a sugerir {{name}} nunca",
+    "check": {
+      "passed": "Superada",
+      "failed": "No superada",
+      "not_checked": "No comprobada"
+    },
     "kind": {
       "foreign_keys": "Restricción",
       "semantics": "Semántica",

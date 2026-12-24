@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "行の最初のボックスをチェックすると適用時に承認され、「今後提案しない」をチェックすると二度と提案されません。スコアがしきい値以上で、値がデータとの照合に合格した行は最初から承認にチェックされていますが、キー一致だけでスコアが付いた行や偶然の一致と思われる行は除きます。どちらのボックスもチェックしていない行は未決定のままです。",
     "colScore": "スコア",
+    "colCheck": "照合",
     "colKeyMatch": "キー一致",
     "colConfidence": "信頼度",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "備考",
     "colNotAgain": "今後提案しない",
     "notAgainAria": "{{name}} を今後提案しない",
+    "check": {
+      "passed": "合格",
+      "failed": "不合格",
+      "not_checked": "未照合"
+    },
     "kind": {
       "foreign_keys": "制約",
       "semantics": "セマンティック",

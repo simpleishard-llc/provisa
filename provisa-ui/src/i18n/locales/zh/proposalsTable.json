@@ -2,6 +2,7 @@
   "proposalsTable": {
     "intro": "勾选一行的第一个框即在应用时接受该行，勾选“不再建议”则以后不会再建议该行。评分不低于阈值且其值通过数据检查的行默认勾选为接受，但仅凭键匹配得分或可能只是巧合的行除外。两个框都未勾选的行保持待定。",
     "colScore": "评分",
+    "colCheck": "检查",
     "colKeyMatch": "键匹配",
     "colConfidence": "置信度",
     "colJev": "Jev",
@@ -11,6 +12,11 @@
     "colNote": "备注",
     "colNotAgain": "不再建议",
     "notAgainAria": "不再建议 {{name}}",
+    "check": {
+      "passed": "通过",
+      "failed": "未通过",
+      "not_checked": "未检查"
+    },
     "kind": {
       "foreign_keys": "约束",
       "semantics": "语义",
