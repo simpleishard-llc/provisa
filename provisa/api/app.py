@@ -84,6 +84,7 @@ from provisa.api.app_loaders import (
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
+    compile_model_metrics,
     lower_view_sql,
     _register_user_views_in_state,
     register_view_definitions,
@@ -4133,7 +4134,8 @@ async def _rebuild_schemas_impl(
         withdrawn_relationships = await _fetch_relationships(_pg, withdrawn=True)
         # REQ-204, REQ-247: read from this build's own rows, before the tables it generates join
         # them. A withdrawn table's too: its steward's preview reads it (REQ-1921).
-        _hooked_tables = hooked_tables([*tables, *withdrawn_tables])
+        _registered_tables = [*tables, *withdrawn_tables]
+        _hooked_tables = hooked_tables(_registered_tables)
         _assert_domain_table_unique(tables)
         relationships = await _fetch_relationships(_pg)
 
@@ -4651,6 +4653,14 @@ async def _rebuild_schemas_impl(
     from provisa.compiler.names_table import NamesClashRefused
     from provisa.core.repositories import model_names as _model_names
 
+    # REQ-2438: before the contexts, which refuse a metric of one table by itself: every metric
+    # that does not compile is named, one composed of it included.
+    compile_model_metrics(
+        state,
+        {m.name: m for m in _metric_models},
+        _registered_tables,
+        [*relationships, *withdrawn_relationships],
+    )
     try:
         _checked = _build_and_register_schemas(
             roles=roles,

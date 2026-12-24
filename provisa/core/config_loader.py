@@ -2367,6 +2367,11 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
     _refuse_placed_outside_one_domain(config)
+    # REQ-2438: a metric the configuration declares or breaks refuses it. Where its remote
+    # sources' tables register after it, the build that follows them compiles the metrics.
+    from provisa.api.admin._metric_compile import MetricCheck
+
+    compiled = None if defer_unregistered else await MetricCheck.begin(conn)
 
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
@@ -2473,6 +2478,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
+    if compiled is not None:
+        await compiled.require(conn, saved={m.name for m in config.metrics})
     return failed_feeds
 
 

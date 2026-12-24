@@ -8579,6 +8579,8 @@
   "ja/serverErrors.json::serverErrors.microsoft_365.directory_refused_granted": "Microsoft would not list the organization's mailboxes ({{status}} {{reason}}), though the client's token carries what the listing needs ({{carries}}).",
   "ja/serverErrors.json::serverErrors.microsoft_365.mailboxes_invalid": "The choice of mailboxes cannot be read: {{error}}",
   "ja/serverErrors.json::serverErrors.microsoft_365.throttled": "Microsoft is limiting requests for now. Try again in {{retry_after}} seconds.",
+  "ja/serverErrors.json::serverErrors.model.metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
+  "ja/serverErrors.json::serverErrors.model.metric_unread": "Not saved: a metric outside your grants uses what this save changes.",
   "ja/serverErrors.json::serverErrors.mv.change_cursor_backwards": "{{function}}'s cursor went backwards: it returned {{returned}}, before the stored {{stored}}",
   "ja/serverErrors.json::serverErrors.mv.change_key_missing": "{{function}} returned a row without its key column {{column}}",
   "ja/serverErrors.json::serverErrors.mv.change_key_repeated": "{{function}} returned the key {{key}} twice in one result",

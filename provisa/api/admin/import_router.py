@@ -601,6 +601,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         return ImportApplyResponse(
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
+    from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.compiler.rls_validate import RowRuleRefused
     from provisa.core.config_loader import first_registered, registered_identities
     from provisa.core.domain_policy import (
@@ -629,6 +630,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
         RowRuleRefused,
+        MetricNotCompiled,  # REQ-2438
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__

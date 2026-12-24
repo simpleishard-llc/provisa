@@ -251,15 +251,11 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
 
 
 def metric_tables_from_state(state: object) -> Mapping[str, Any]:
-    """The table registry a metric expands against (expand_metric_query): each registered
-    table's name -> its id and column names."""
-    return {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t.get("columns", [])],
-        }
-        for t in getattr(state, "tables", [])
-    }
+    """The table registry a metric expands against (expand_metric_query): every name a metric may
+    give a registered table -> its id and column names."""
+    from provisa.compiler.metric_dimensions import metric_table_entries, tables_by_name
+
+    return metric_table_entries(tables_by_name(getattr(state, "tables", [])))
 
 
 def clear() -> None:
@@ -277,8 +273,10 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     if not metric_registry:
         return parsed_input, None
 
-    from provisa.compiler.metric_expand import expand_metric_query
+    from provisa.compiler.metric_expand import expand_metric_query, reads_metric
 
+    if not reads_metric(parsed_input):
+        return parsed_input, None
     metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
