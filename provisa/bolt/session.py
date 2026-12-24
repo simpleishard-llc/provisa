@@ -2439,7 +2439,7 @@ async def _execute_write_cypher(
 
     async def _write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
         # The one governed write statement every graph front door makes (REQ-2074).
-        result = await governed_statement(statement, bound, role_id, app_state)
+        result = await governed_statement(statement, bound, role_id, app_state, label_map)
         return result.column_names, [list(row) for row in result.rows], result.rowcount
 
     try:

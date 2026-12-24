@@ -35,6 +35,8 @@ The ids live in the control plane and the nodes in their own sources, so `node_n
 - Compared with another node's id, the labels and keys are compared.
 - Used any other way (`ORDER BY`, `<`, arithmetic), the nodes it can be are read as the calling role and registered, and their ids are joined to the statement. On a large label this reads every key, so filter the nodes first.
 
+The `WHERE` of a `SET` or `DELETE` on a model table follows the same rules, except in the last case. There the nodes the condition holds for are read as the calling role, and the write names them by key.
+
 In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `elementId(n)` or the node itself. Any other integer is refused by name, because a table's key can be the id of a different node.
 
 `gds.util.asNode` reads the nodes through the Cypher pipeline as the calling role. An id that names no node, or a node the role may not read, answers null, and `gds.util.asNodes` leaves it out of its list. The argument is a value the statement holds: a column a procedure yielded, a number or a parameter. A model table's column is refused.

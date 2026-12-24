@@ -1131,7 +1131,7 @@ class TranslatorExprContext:
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
-            return _col(own_id_column(nm), info[0]), self.resolve_graph_element(var)
+            return node_key(info[0], nm), self.resolve_graph_element(var)
         if var in t._domain_nodes or var in t._union_columns:
             # A node of a union of labels' rows: its identity, null where an OPTIONAL MATCH found
             # none, and its JSON, the union's node column.

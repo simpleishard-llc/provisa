@@ -766,6 +766,42 @@ class _Putting:
             query.where(c, copy=False)
         return [i for i in await self._paged(query, _visible_ctes(select)) if i is not None]
 
+    async def matched(self, table: exp.Table, identity: exp.Expr, condition: exp.Expr) -> list[str]:
+        """The identities of the nodes of ``table``, a label's table as a write names it, that
+        ``condition`` is true of, read as the role."""
+        from provisa.compiler.sql_rewrite import make_semantic_sql
+
+        def of_node(tree: exp.Expr) -> exp.Expr:
+            """``tree`` with each column, bare in a write, of the relation the read names."""
+            held = tree.copy()
+            for column in held.find_all(exp.Column):
+                column.set("table", exp.to_identifier("_written"))
+            return held
+
+        query = (
+            exp.select(exp.alias_(of_node(identity), "identity", quoted=True))
+            .from_(exp.alias_(table.copy(), "_written", table=True))
+            .where(of_node(condition))
+        )
+        names = [str(n) for n in range(1, len(self.given) + 1)]
+        placed = await put(
+            make_semantic_sql(query, self.state.contexts[self.role]),
+            self.state,
+            self.role,
+            self.label_map,
+            names,
+            dict(zip(names, self.given, strict=True)),
+        )
+        reading = _Putting(
+            placed.tree,
+            self.state,
+            self.role,
+            self.label_map,
+            [self.given[int(n) - 1] for n in placed.ordered_params],
+            True,
+        )
+        return await reading._paged(placed.tree, [])
+
     async def _paged(self, query: exp.Select, ctes: list[exp.CTE]) -> list[str]:
         """Every identity ``query`` answers, however few rows the role is answered at a time."""
         from provisa.compiler.stage2 import resolve_row_cap
@@ -1035,6 +1071,31 @@ async def put(
     if not putting.kept:
         order = [order[n - 1] for n in renumbered(tree)]
     return Put(tree, tuple(order), frozenset(held | ids), putting.kept)
+
+
+async def put_in_write(
+    statement: Any, bound: Sequence[Any], state: Any, role: str, label_map: Any
+) -> list[Any]:
+    """``statement``, a translated UPDATE or DELETE of one label's rows (``cypher.write_translator``),
+    with every ``id(n)`` of its WHERE in place; the values it binds then, by position.
+
+    Compared with values the statement gives, it is a test of the row's key, as in a read, and
+    nothing is read. For any other use (``<``, arithmetic, against a column), the nodes the
+    condition is true of are read as the role, and the write is of those by their keys."""
+    putting = _Putting(statement, state, role, label_map, list(bound), True)
+    condition = statement.args["where"].this.copy()
+    asked: set[int] = set()
+    while (number := _next(statement, asked)) is not None:
+        if not await putting.compare(number):
+            asked.add(id(number))
+    if used(statement):
+        identity = next(n for n in condition.find_all(exp.Anonymous) if _is_number(n))
+        key = identity.expressions[0].copy()
+        found = await putting.matched(statement.this, key, condition)
+        kept = [c.copy() for c in _conjuncts(condition) if not used(c)]
+        only = putting.is_one_of(key, found) or exp.false()
+        statement.set("where", exp.Where(this=exp.and_(*kept, only)))
+    return [bound[n - 1] for n in renumbered(statement)]
 
 
 def _next(tree: exp.Expr, asked: Collection[int]) -> exp.Anonymous | None:

@@ -242,9 +242,12 @@ async def _execute_multi_call(
     assemble_rows: Any,
     to_serializable: Any,
     view: ModelView,
+    temp: Any,
 ) -> Response:
     """Execute independent (non-correlated) CALL subqueries and CROSS JOIN results. ``view``: the
-    model as the request took it, under whose statement a refusal is recorded."""
+    model as the request took it, under whose statement a refusal is recorded. ``temp``: the
+    graph session ``label_map`` holds the objects of (REQ-2176)."""
+    from provisa.ephemeral import seam
     from provisa.gql.assembler import NumberTexts, take_overrun
 
     all_rows: list[list[dict]] = []
@@ -295,6 +298,8 @@ async def _execute_multi_call(
         return cypher_error(
             500, "cypher.serialization_failed", f"Serialization failed: {exc}", error=str(exc)
         )
+    # REQ-394: a node it returns and an id(n) of it are one number.
+    serializable_rows = await seam.identified(serializable_rows, state, temp, label_map)
     serializable_rows = await node_numbers.numbered(serializable_rows, node_id_columns, state)
     return JSONResponse(
         content={"columns": columns, "rows": serializable_rows, "type": "cypher"},
@@ -1133,6 +1138,7 @@ async def planned_read(  # REQ-345, REQ-2222
             assemble_rows,
             to_serializable,
             view,
+            temp,
         )
 
     graph_vars = translation.graph_vars

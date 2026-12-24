@@ -385,3 +385,206 @@ async def test_the_nodes_of_ids_are_put_as_governance_reads_them(monkeypatch, as
     assert "asnode" not in governed.lower()
     if "[n IN" in asked or asked.startswith("gds.util.asNodes"):
         assert "ORDER BY" in governed and "LIMIT 100" in governed
+
+
+class TestInAWritesWhere:
+    """REQ-394: the WHERE of a DELETE or SET of a model node takes id(n) as a read's does."""
+
+    @pytest.fixture
+    def write(self, ask, state, cypher, reads, monkeypatch):  # noqa: F811
+        """A write as the analyst, through ``governed_statement``, its statement run on DuckDB
+        in the pipeline's place; how many rows it wrote."""
+        from types import SimpleNamespace
+
+        from provisa.api.rest.graph_write import governed_statement
+        from provisa.compiler import sql_rewrite
+        from provisa.cypher.write_translator import (
+            WriteTranslator,
+            parse_cypher_write,
+            written,
+        )
+        from provisa.pgwire import _pipeline
+        from provisa.transpiler.transpile import transpile_to_duckdb
+
+        cypher.wrote = []
+
+        async def plan(statement, role, **_):
+            assert role == "analyst"
+            return statement
+
+        async def run_plan(statement, _state):
+            sql = statement.tree.sql(dialect="postgres")
+            cypher.wrote.append(sql)
+            cur = reads.execute(transpile_to_duckdb(sql, generated=False), list(statement.params))
+            return SimpleNamespace(column_names=[], rows=[], rowcount=cur.fetchone()[0])
+
+        monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", plan)
+        monkeypatch.setattr(_pipeline, "_execute_plan", run_plan)
+        monkeypatch.setattr(sql_rewrite, "make_semantic_sql", lambda tree, _ctx: tree)
+        graph = cypher.graphs["analyst"]
+
+        async def run(query: str, **params) -> int:
+            counts = []
+
+            async def one(statement, bound):
+                done = await governed_statement(statement, bound, "analyst", state, graph)
+                counts.append(done.rowcount)
+                return [], [], done.rowcount
+
+            await written(
+                parse_cypher_write(query), WriteTranslator(graph), params, cypher.execute, one
+            )
+            return sum(counts)
+
+        return run
+
+    @staticmethod
+    def _names(reads, table: str = "pets") -> list:  # noqa: F811
+        return [r[0] for r in reads.execute(f"SELECT name FROM pg.public.{table}").fetchall()]
+
+    @pytest.mark.parametrize(
+        ("label", "table", "identity", "left"),
+        [
+            ("Pet", "pets", "Pet|3", {"rex", "fido", "kit"}),
+            ("Code", "codes", "Code|a|b", {"y", "z"}),
+            ("Code", "codes", "Code|e:foo", {"x", "z"}),
+            ("Stay", "stays", "Stay|1|2", {5, 7}),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "test",
+        ["id(n) = $p", "$p = id(n)", "id(n) IN [$p, 9999]", "elementId(n) = toString($p)"],
+    )
+    async def test_a_delete_is_of_the_one_node(
+        self,
+        write,
+        state,  # noqa: F811
+        cypher,  # noqa: F811
+        reads,  # noqa: F811
+        label,
+        table,
+        identity,
+        left,
+        test,
+    ):
+        wanted = await _id(state, identity)
+        assert await write(f"MATCH (n:{label}) WHERE {test} DELETE n", p=wanted) == 1
+        assert set(self._names(reads, table)) == left
+        assert len(cypher.wrote) == 1
+
+    async def test_a_set_binds_its_own_values_beside_it(self, write, state, cypher, reads):  # noqa: F811
+        tom = await _id(state, "Pet|3")
+        query = "MATCH (n:Pet {species: $s}) WHERE id(n) = $p AND n.vet_id = $v SET n.name = $x"
+        assert await write(query, s="cat", p=tom, v=11, x="tim") == 1
+        assert set(self._names(reads)) == {"rex", "fido", "tim", "kit"}
+        assert cypher.internal == []  # found by its key: no table is read for it
+        assert await write("MATCH (n:Pet) WHERE id(n) = $p SET n.vet_id = $p", p=tom) == 1
+        assert reads.execute("SELECT vet_id FROM pg.public.pets WHERE id = 3").fetchone() == (tom,)
+
+    async def test_a_number_that_is_no_node_of_the_label_writes_nothing(self, write, state, reads):  # noqa: F811
+        vet, code = await _id(state, "Vet|10"), await _id(state, "Code|7")
+        for number in (1, 3, 9999, -3, vet, code, None):
+            assert await write("MATCH (n:Pet) WHERE id(n) = $p DELETE n", p=number) == 0
+        for number in (7, -7):
+            assert await write("MATCH (n:Code) WHERE id(n) = $p DELETE n", p=number) == 0
+        assert len(self._names(reads)) == 4
+        assert await write("MATCH (n:Pet) WHERE id(n) IN $p DELETE n", p=[]) == 0
+
+    async def test_with_not_and_or(self, write, state, reads):  # noqa: F811
+        rex = await _id(state, "Pet|1")
+        assert await write("MATCH (n:Pet) WHERE id(n) = $p OR n.name = 'kit' DELETE n", p=rex) == 2
+        assert set(self._names(reads)) == {"fido", "tom"}
+        fido = await _id(state, "Pet|2")
+        assert await write("MATCH (n:Pet) WHERE NOT id(n) = $p DELETE n", p=fido) == 1
+        assert self._names(reads) == ["fido"]
+        assert await write("MATCH (n:Pet) WHERE id(n) <> $p DELETE n", p=fido) == 0
+
+    @pytest.mark.parametrize(
+        ("test", "kept"),
+        [
+            ("id(n) < $p", lambda i, p: i >= p),
+            ("id(n) >= $p AND n.species = 'cat'", None),
+            ("id(n) % 2 = 0", lambda i, p: i % 2 != 0),
+            ("NOT id(n) > $p", lambda i, p: i > p),
+            ("id(n) = n.vet_id + 0", lambda i, p: True),
+            ("id(n) + 0 = $p OR id(n) = $p", lambda i, p: i != p),
+        ],
+    )
+    @pytest.mark.parametrize("cap", [None, 1])
+    async def test_any_other_use_is_of_the_nodes_it_is_true_of(
+        self,
+        write,
+        ask,
+        state,  # noqa: F811
+        cypher,  # noqa: F811
+        reads,  # noqa: F811
+        test,
+        kept,
+        cap,
+    ):
+        rows = await ask("MATCH (n:Pet) RETURN id(n) AS i, n.name AS name, n.species AS s")
+        middle = sorted(r["i"] for r in rows)[2]
+        if cap is not None:
+            state.roles["analyst"]["max_rows"] = cap  # a capped role's write is never cut
+        left = {
+            r["name"]
+            for r in rows
+            if (kept(r["i"], middle) if kept else not (r["i"] >= middle and r["s"] == "cat"))
+        }
+        wrote = await write(f"MATCH (n:Pet) WHERE {test} DELETE n", p=middle)
+        assert (wrote, set(self._names(reads))) == (4 - len(left), left)
+        assert len(cypher.wrote) == 1
+
+    async def test_any_other_use_over_a_compound_key(self, write, ask, reads):  # noqa: F811
+        rows = await ask("MATCH (n:Stay) RETURN id(n) AS i, n.name AS name")
+        first = min(rows, key=lambda r: r["i"])
+        most = first["i"] + 1
+        assert await write("MATCH (n:Stay) WHERE id(n) < $p DELETE n", p=most) == 1
+        assert set(self._names(reads, "stays")) == {5, 6, 7} - {first["name"]}
+
+    async def test_the_id_of_anything_else_is_refused(self, write):
+        from provisa.cypher.write_translator import CypherWriteParseError
+
+        for asked in ("id(n.vet_id) = 1", "id(m) = 1"):
+            with pytest.raises(CypherWriteParseError):
+                await write(f"MATCH (n:Pet) WHERE {asked} DELETE n")
+
+
+async def test_distinct_nodes_of_a_compound_key_are_each_counted(ask):
+    (row,) = await ask("MATCH (n:Stay) RETURN count(DISTINCT n) AS c, count(n) AS every")
+    assert row == {"c": 3, "every": 3}
+
+
+async def test_independent_call_blocks_answer_a_node_by_its_number(ask, cypher, state, monkeypatch):  # noqa: F811
+    import json
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from provisa.api.rest import cypher_router
+    from provisa.gql.assembler import NumberTexts, assemble_rows, to_serializable
+    from provisa.gql.translator_types import GraphVarKind
+    from provisa.graph_analytics.node_numbers import MARK
+
+    rex = await _id(state, "Pet|1")
+    node = {"id": "Pet|1", "label": "Pet", "tableLabel": "Pet", "properties": {"name": "rex"}}
+    rows = [{"n": json.dumps(node), "i": f"{MARK}Pet|1"}]
+
+    async def block(*_args):
+        return rows, {"n": GraphVarKind.NODE}, NumberTexts(), frozenset({"i"})
+
+    monkeypatch.setattr(cypher_router, "_call_block", block)
+    answer = await cypher_router._execute_multi_call(
+        [SimpleNamespace(body=None)],
+        cypher.graphs["analyst"],
+        cast(Any, SimpleNamespace(params={})),
+        cast(Any, state),
+        "analyst",
+        SimpleNamespace(context=SimpleNamespace(number_columns=frozenset())),
+        assemble_rows,
+        to_serializable,
+        cast(Any, SimpleNamespace()),
+        None,
+    )
+    assert answer.status_code == 200, answer.body
+    (row,) = json.loads(bytes(answer.body))["rows"]
+    assert (row["n"]["id"], row["i"]) == (rex, rex)
