@@ -54,31 +54,23 @@ def build_auth_provider(
 
 def _attach_directory(provider: AuthProvider, block: dict) -> None:  # REQ-2440
     """Have ``provider`` ask the directory ``auth.directory`` names for each token's subject."""
-    from provisa.auth.directory_lookup import CACHE_SECONDS, DirectoryLdapSettings, lookup_for
+    from provisa.auth.directory_lookup import DirectoryLdapSettings, lookup_for
     from provisa.security.role_probe import IDP_SIGNED
 
     if provider.provider_name not in IDP_SIGNED:
-        raise ValueError(
-            "auth.directory is asked after an identity provider's token is validated: it applies "
-            f"to provider oidc, oauth, keycloak or firebase, not {provider.provider_name!r}"
-        )
-    unknown = set(block) - {"ldap", "cache_seconds"}
+        # REQ-2440 asks after an identity provider's token is validated. The block waits for such a
+        # provider to be chosen, as the blocks of the providers not chosen do.
+        return
+    unknown = set(block) - {"ldap"}
     if unknown or not block.get("ldap"):
         raise ValueError(
-            "auth.directory takes an ldap block and cache_seconds"
-            + (f", not {', '.join(sorted(unknown))}" if unknown else ": ldap is missing")
-        )
-    seconds = block.get("cache_seconds", CACHE_SECONDS)
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds >= 0:
-        raise ValueError(
-            f"auth.directory.cache_seconds must be a number of seconds, got {seconds!r}"
+            "auth.directory takes an ldap block"
+            + (f", not {', '.join(sorted(unknown))}" if unknown else ", which is missing")
         )
     ldap = dict(block["ldap"])
     if "bind_password" in ldap:
         ldap["bind_password"] = resolve_secrets(ldap["bind_password"], credential=True)
-    provider.directory = lookup_for(
-        _settings(DirectoryLdapSettings, ldap, "directory.ldap"), float(seconds)
-    )
+    provider.directory = lookup_for(_settings(DirectoryLdapSettings, ldap, "directory.ldap"))
 
 
 def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:

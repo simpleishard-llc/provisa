@@ -16,7 +16,6 @@ that holds the rest::
     auth:
       provider: oidc
       directory:
-        cache_seconds: 5
         ldap:
           server_url: ldaps://directory.example.com:636
           bind_dn: cn=provisa,ou=services,dc=example,dc=com
@@ -35,7 +34,8 @@ apart: ``role_mapping`` reads them (provisa/auth/role_mapping.py), and a group n
 (provisa/entitlements/lists.py). A group no rule maps gives no role, whatever its name.
 
 A directory that cannot be asked raises ``DirectoryUnreachable``, and each transport refuses the
-request by name: what the person holds is unknown, so no default role stands in for it.
+request by name: what the person holds is unknown, so no default role stands in for it. It says so
+in words fit for the caller; which server failed and how is in the log.
 """
 
 # Requirements: REQ-2440
@@ -50,15 +50,14 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from provisa.auth.ldap_directory import LdapDirectory, LdapSearchSettings
-from provisa.auth.models import AuthIdentity, DirectoryUnreachable
+from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
 
 log = logging.getLogger(__name__)
 
 #: The claim the groups join: the one the LDAP sign-in gives its own.
 GROUPS_CLAIM = "groups"
 
-#: How long an answer holds unless ``cache_seconds`` says otherwise: an access change holds within
-#: 5 seconds (REQ-2404).
+#: How long an answer holds: an access change holds within 5 seconds (REQ-2404).
 CACHE_SECONDS = 5.0
 
 #: The most subjects one lookup remembers; the one asked about longest ago gives up its place.
@@ -90,9 +89,8 @@ class _Answer:
 class DirectoryLookup:
     """One configured directory, and what it last said of each subject."""
 
-    def __init__(self, directory: LdapDirectory, cache_seconds: float) -> None:
+    def __init__(self, directory: LdapDirectory) -> None:
         self._directory = directory
-        self._cache_seconds = cache_seconds
         # Requests run on their own threads and loops (REQ-1882).
         self._lock = threading.Lock()
         self._answers: dict[str, _Answer] = {}
@@ -102,13 +100,12 @@ class DirectoryLookup:
         ``ask_again``: ask the directory whatever it last said."""
         answer = None if ask_again else self._kept(identity.user_id)
         if answer is None:
-            ends = time.monotonic() + self._cache_seconds
+            ends = time.monotonic() + CACHE_SECONDS
             try:
                 groups = await asyncio.to_thread(self._directory.groups_of, identity.user_id)
             except DirectoryUnreachable as down:
-                # The transports tell the client only that the directory was not asked.
                 log.warning("directory lookup after token validation failed: %s", down)
-                raise
+                raise DirectoryUnreachable(DIRECTORY_NOT_ASKED) from down
             answer = _Answer(tuple(groups), ends)
             self._keep(identity.user_id, answer)
         proven = identity.proven_until
@@ -148,7 +145,7 @@ def _joined(claims: dict, groups: tuple[str, ...]) -> dict:
 
 
 @lru_cache(maxsize=4)
-def lookup_for(settings: DirectoryLdapSettings, cache_seconds: float) -> DirectoryLookup:
+def lookup_for(settings: DirectoryLdapSettings) -> DirectoryLookup:
     """The process's one lookup for these settings: a transport builds its provider for each call,
     and what the directory said must outlive it. A replaced configuration's falls out."""
-    return DirectoryLookup(LdapDirectory(settings), cache_seconds)
+    return DirectoryLookup(LdapDirectory(settings))

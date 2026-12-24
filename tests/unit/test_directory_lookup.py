@@ -223,7 +223,7 @@ async def test_the_subjects_remembered_are_bounded(ldap, idp, monkeypatch):
 
 
 async def test_an_answer_asked_for_earlier_does_not_replace_a_later_one(ldap, clock):
-    lookup = directory_lookup.DirectoryLookup(SimpleNamespace(groups_of=None), 5.0)  # type: ignore[arg-type]
+    lookup = directory_lookup.DirectoryLookup(SimpleNamespace(groups_of=None))  # type: ignore[arg-type]
     lookup._keep("alice", directory_lookup._Answer((), 1010.0))
     lookup._keep("alice", directory_lookup._Answer(("fraud-analysts",), 1009.0))
     held = lookup._kept("alice")
@@ -243,8 +243,9 @@ def _breaks(ldap: _Ldap, how: str) -> None:
 @pytest.mark.parametrize("how", ["down", "users", "groups"])
 async def test_a_directory_that_cannot_answer_refuses_the_sign_in(ldap, idp, how):
     _breaks(ldap, how)
-    with pytest.raises(DirectoryUnreachable):
+    with pytest.raises(DirectoryUnreachable) as refused:
         await _signs_in(idp, {"sub": "alice"})
+    assert str(refused.value) == DIRECTORY_NOT_ASKED  # which server, and how, is for the log
 
 
 async def test_a_failure_is_not_remembered(ldap, idp):
@@ -481,11 +482,8 @@ def test_no_directory_configured_asks_none():
 @pytest.mark.parametrize(
     ("directory", "named"),
     [
-        ({"cache_seconds": -1}, "cache_seconds"),
-        ({"cache_seconds": "5"}, "cache_seconds"),
-        ({"cache_seconds": True}, "cache_seconds"),
-        ({"ldap": None}, "ldap is missing"),
-        ({"cache_second": 5}, "cache_second"),
+        ({"ldap": None}, "ldap block, which is missing"),
+        ({"scim": {}}, "not scim"),
         ({"ldap": {"server_url": "ldap://directory.test"}}, "auth.directory.ldap"),
     ],
 )
@@ -502,11 +500,12 @@ def test_a_directory_without_group_settings_is_refused():
         build_auth_provider(config)
 
 
-def test_a_directory_beside_a_provider_that_validates_no_issuers_token_is_refused():
+def test_a_provider_that_validates_no_issuers_token_asks_no_directory():
+    """The block outlives a change of provider made in the settings: it must not keep the
+    deployment, its break-glass account included, from being signed in to."""
     config = _config("ldap")
     config["ldap"] = {**config["directory"]["ldap"], "user_id_attribute": "uid"}
-    with pytest.raises(ValueError, match="auth.directory.*'ldap'"):
-        build_auth_provider(config)
+    assert build_auth_provider(config).directory is None
 
 
 def test_the_bind_password_is_read_from_its_secret_and_never_shown(monkeypatch):

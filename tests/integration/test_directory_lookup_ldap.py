@@ -61,7 +61,6 @@ def _auth_config(**ldap) -> dict:
             "client_id": "provisa",
         },
         "directory": {
-            "cache_seconds": 30,
             "ldap": {
                 "server_url": _server_url(),
                 "bind_dn": _ADMIN_DN,
@@ -165,9 +164,9 @@ async def test_the_directory_is_asked_again_only_once_the_cache_time_has_passed(
     assert admin.modify(_FRAUD, {"member": [(MODIFY_ADD, [_ERIN])]}), admin.result
     assert admin.modify(_FRAUD, {"member": [(MODIFY_DELETE, [_ALICE])]}), admin.result
     try:
-        clock[0] += 29
+        clock[0] += 4.9
         assert (await _asks(idp, "alice")).json()["role"] == "analyst"
-        clock[0] += 1
+        clock[0] += 0.1
         assert (await _asks(idp, "alice")).json()["role"] == "visitor"
     finally:
         assert admin.modify(_FRAUD, {"member": [(MODIFY_ADD, [_ALICE])]}), admin.result
