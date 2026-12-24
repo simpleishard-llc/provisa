@@ -533,10 +533,10 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
             sorted(table_of.values()),
         )
     )
-    builds = await _log_builds(
-        _state_db(template_org), [i for i, t in table_of.items() if t in copied]
-    )
-    await _carry_records(org_id, builds)
+    logs = [i for i, t in table_of.items() if t in copied]
+    if not logs:
+        return
+    await _carry_records(org_id, await _log_builds(_state_db(template_org), logs))
 
 
 def built_view_tables(config: Any) -> dict[str, str]:
@@ -688,6 +688,8 @@ async def _recorded(state_db: Any, mv_ids: list[str]) -> list[dict]:
 
 async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
     """The template's records of those of ``mv_ids`` it holds as built."""
+    if not mv_ids:
+        return []
     return [b for b in await _recorded(_state_db(template_org), mv_ids) if b["status"] == "fresh"]
 
 
