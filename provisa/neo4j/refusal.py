@@ -34,4 +34,5 @@ def _told(error: Any) -> str:  # noqa: ANN401 -- one of the answer's errors, as 
     if not isinstance(code, str) or _CODE.fullmatch(code) is None:
         return "the source refused the statement"
     message = error.get("message") if code == _OF_THE_STATEMENT else None
-    return f"{code}: {message}" if message else code
+    # Its first line: those after it repeat the statement, the role's rules written into it.
+    return f"{code}: {message.splitlines()[0]}" if message else code

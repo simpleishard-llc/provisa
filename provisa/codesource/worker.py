@@ -267,6 +267,7 @@ class CodeFailed(Exception):
         super().__init__(f"source {source_id!r}, export {export!r}: {message}")
         self.source_id = source_id
         self.export = export
+        self.said = message
         self.stack = stack
 
 

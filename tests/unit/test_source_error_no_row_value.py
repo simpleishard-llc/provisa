@@ -463,8 +463,9 @@ async def test_a_forwarded_read_that_fails_names_no_row(shop, kept):
     assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
 
 
-#: Enough rows that DuckDB meets the last one's error after it has handed the first batch over.
-_AHEAD = 400_000
+#: Enough rows that DuckDB, whose threads run ahead of the reader, meets the last one's error after
+#: it has handed the first batch over.
+_AHEAD = 2_000_000
 
 
 @pytest.fixture
@@ -540,6 +541,7 @@ async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
     async def long(hidden: str, preset: str | None = None) -> Any:
         return await shop(hidden, preset, _AHEAD)
 
+    # A role with no rule on rows: DuckDB meets the condition on the last rows whatever its plan.
     sql = f"SELECT id FROM public.people WHERE CAST(note AS {type_}) IS NOT NULL"
-    _, text, _ = await _same_for_both(long, clients[protocol], sql, "ruled", kept)
+    _, text, _ = await _same_for_both(long, clients[protocol], sql, "hidden", kept)
     assert words in text

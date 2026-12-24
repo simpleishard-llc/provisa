@@ -761,7 +761,10 @@ def test_a_statement_evaluated_over_rows_held_here_is_refused_with_no_value():
             "Neo.ClientError.Statement.ArgumentError",
         ),
         (
-            {"code": "Neo.ClientError.Statement.SyntaxError", "message": "Invalid input 'RETRN'"},
+            {
+                "code": "Neo.ClientError.Statement.SyntaxError",
+                "message": "Invalid input 'RETRN'\n\"MATCH (n) WHERE n.region <> 'hidden' RETRN n\"",
+            },
             "Neo.ClientError.Statement.SyntaxError: Invalid input 'RETRN'",
         ),
         ({"code": "hidden", "message": "hidden"}, "the source refused the statement"),
@@ -786,3 +789,53 @@ async def test_a_neo4j_sources_error_is_told_by_its_code(monkeypatch, error, sai
     with pytest.raises(ValueError) as read:
         neo4j_tabular(answer)
     assert str(read.value) == f"neo4j query failed: {said}"
+
+
+@pytest.mark.parametrize(
+    ("message", "stack", "cls", "words"),
+    [
+        (
+            "Conversion Error: Could not convert string 'hidden' to INT32",
+            "",
+            duckdb.ConversionException,
+            "INT32",
+        ),
+        ("the feed is closed", "at people", None, "export 'people': the feed is closed"),
+    ],
+)
+def test_a_statement_a_code_sources_image_applies_is_told_as_one_applied_here(
+    monkeypatch, message, stack, cls, words
+):
+    from provisa.codesource.direct import _Read
+    from provisa.codesource.worker import CodeFailed
+
+    def batches(*_args: object, **_kwargs: object):
+        raise CodeFailed("shop", "people", message, stack)
+        yield
+
+    export = types.SimpleNamespace(name="people", takes=[])
+    prepared = types.SimpleNamespace(worker=lambda: types.SimpleNamespace(batches=batches))
+    read = _Read({"table_name": "people"}, export, [], [], pa.table({"n": [1]}), {})
+    monkeypatch.setattr(read, "_schema", lambda _prepared: pa.schema([("note", pa.string())]))
+    with pytest.raises(cls or CodeFailed) as raised:
+        with source_errors():
+            read.answer_in_image(
+                prepared, sqlglot.parse_one("SELECT CAST(note AS INT) FROM people")
+            )
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
+    assert words in str(raised.value)
+
+
+async def test_a_landing_that_fails_tells_no_value_of_the_rows_landed():
+    from provisa.api_source.engine_cache import CacheLocation, land_api_cache
+
+    class Engine:
+        async def land_source_table(self, **_kwargs: object) -> None:
+            raise duckdb.ConversionException(
+                "Conversion Error: Could not convert string 'hidden' to INT32"
+            )
+
+    held = CacheLocation(catalog="store", schema="cache", backend="postgresql")
+    with pytest.raises(duckdb.ConversionException) as raised:
+        await land_api_cache(Engine(), held, "people", [], [])
+    assert "hidden" not in "".join(traceback.format_exception(raised.value))
