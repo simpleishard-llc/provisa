@@ -676,7 +676,7 @@ def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
         rows(
             server,
             "CALL gds.graph.project.cypher('ranked', "
-            "'MATCH (n) WHERE n:People OR n:Scratch RETURN id(n) AS id', "
+            "'MATCH (n:People) RETURN id(n) AS id UNION MATCH (n:Scratch) RETURN id(n) AS id', "
             "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
         )
         (row,) = rows(server, "CALL gds.pageRank.write('ranked', {writeProperty: 'score'})")
