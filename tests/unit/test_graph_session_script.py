@@ -31,6 +31,7 @@ from provisa.api.rest import cypher_session
 from provisa.cypher.parser import CypherParseError, split_cypher_statements, writes_in
 from provisa.cypher.script import inlined, literal, literals, script
 from provisa.core.schema_org import graph_session_statements
+from provisa.ephemeral import store
 from provisa.gql.spatial import Point
 from provisa.gql.temporal import Duration
 from tests.unit import test_cypher_page_session as page
@@ -118,6 +119,25 @@ async def test_a_write_of_governed_rows_alone_is_not_in_it(ada):
     await _run(state, h, "MATCH (p:Pets) WHERE p.id = 3 DELETE p")
     assert h.sent and h.sent[-1].startswith("DELETE")
     assert await _script(state) == f"{_GIZMO};\n"
+
+
+async def test_a_create_that_found_nothing_to_create_from_is_in_it(ada):
+    # A runner who reads more than its author did has something to create from.
+    state, h = ada
+    found_none = "MATCH (p:Pets) WHERE p.id = 99 CREATE (:Shortlist {name: p.name})"
+    await _run(state, h, _GIZMO)
+    await _run(state, h, found_none)
+    await _run(state, h, "MERGE (:Gizmo {id: 1})")
+    assert await _script(state) == f"{_GIZMO};\n{found_none};\nMERGE (:Gizmo {{id: 1}});\n"
+
+
+async def test_a_delete_or_set_that_reached_nothing_is_not_in_it(ada):
+    # A runner who reads more than its author did would delete or change the model's rows.
+    state, h = ada
+    await _run(state, h, _GIZMO)
+    await _run(state, h, "MATCH (p:Pets) WHERE p.id = 99 DELETE p")
+    await _run(state, h, "MATCH (p:Pets) WHERE p.id = 99 SET p.name = 'x'")
+    assert await _script(state) == f"{_GIZMO};\n" and h.sent == []
 
 
 async def test_a_session_index_is_in_it(ada):
@@ -215,6 +235,9 @@ _VALUES = {
     "large": 1e16,
     "tiny": -2.5e-07,
     "infinite": math.inf,
+    "nan": math.nan,
+    "keywords": "please set it",
+    "syntax": "\"} ) CREATE (x) RETURN ']",
     "true": True,
     "strings": ["a", "$b"],
     "numbers": [1, 2, 3],
@@ -234,6 +257,12 @@ _FORMS = {
     "rows": ["UNWIND $rows AS row CREATE (:N {v: row.v})"],
     "set_map": ["CREATE (:N)", "MATCH (n:N) SET n += $map"],
 }
+
+
+def _kept_as(h: Session):
+    """The types the session holds its properties as, and the zones of its date times."""
+    tables = {name: sorted(t.columns) for name, t in h.session.tables.items()}
+    return tables, store.graph(h.session).zones
 
 
 #: The harness's DuckDB binds no duration or point inside a parameter's map or list: the statement
@@ -258,8 +287,60 @@ async def test_a_parameters_value_is_carried_as_it_was_given(ada, monkeypatch, d
     await _replayed(other, again, text, "bo")
     read = "MATCH (n:N) RETURN n.v AS v"
     held = await _run(state, h, read)
+    kept = _kept_as(h)
     assert len(held) == 1 and held[0]["v"] is not None
-    assert await _run(other, again, read, user="bo") == held
+    replayed = await _run(other, again, read, user="bo")
+    if form == "set_map" and name in ("region", "datetime"):
+        # The harness's DuckDB binds a date time inside a map as its instant, in UTC; the replay
+        # keeps the zone it was given in.
+        assert replayed == held
+        return
+    # Each value with its type and its zone: 7 is not 7.0.
+    assert repr(replayed) == repr(held)
+    assert _kept_as(again) == kept
+
+
+_BATCHES = {
+    "null": [{"v": 1}, {"v": None}],
+    "missing": [{"v": "a", "w": 1}, {"v": "b"}],
+    "numbers": [{"v": 1}, {"v": -2.5}],
+    "mixed": [{"v": 1}, {"v": "a"}],
+    "strings": [{"v": "1"}, {"v": "true"}],
+    "lists": [{"v": [1, -2]}, {"v": [3]}],
+}
+
+
+@pytest.mark.parametrize("name", _BATCHES)
+async def test_a_batch_of_rows_is_carried_as_it_was_given(ada, monkeypatch, dbs, name):
+    state, h = ada
+    rows = _BATCHES[name]
+    keys = sorted({k for row in rows for k in row})
+    made = ", ".join(f"{k}: row.{k}" for k in keys)
+    await _run(state, h, f"UNWIND $rows AS row CREATE (:N {{{made}}})", rows=rows)
+    text = await _script(state)
+    again = Session(monkeypatch, _ALL_PETS)
+    other = _state(dbs, again)
+    await _replayed(other, again, text, "bo")
+    read = f"MATCH (n:N) RETURN {', '.join(f'n.{k} AS {k}_' for k in keys)}"
+    held = sorted(map(repr, await _run(state, h, read)))
+    kept = _kept_as(h)
+    assert sorted(map(repr, await _run(other, again, read, user="bo"))) == held
+    assert _kept_as(again) == kept
+
+
+@pytest.mark.parametrize("key", ["order", "set", "a b"])
+async def test_a_maps_key_is_carried_as_it_was_given(ada, monkeypatch, dbs, key):
+    state, h = ada
+    await _run(state, h, "CREATE (:N)")
+    await _run(state, h, "MATCH (n:N) SET n += $map", map={key: 1})
+    text = await _script(state)
+    again = Session(monkeypatch, _ALL_PETS)
+    other = _state(dbs, again)
+    await _replayed(other, again, text, "bo")
+    kept = _kept_as(h)
+    assert any(key in dict(columns) for columns in kept[0].values())
+    await _run(other, again, "MATCH (n:N) RETURN count(n) AS n", user="bo")
+    assert _kept_as(again) == kept
 
 
 async def test_rows_written_as_literals_hold_the_values_they_hold(ada):
@@ -275,6 +356,12 @@ async def test_rows_written_as_literals_hold_the_values_they_hold(ada):
         {"n": -1, "x": 1.0, "d": dt.date(2026, 1, 2)},
         {"n": -2, "x": -2.5, "d": None},
     ]
+
+
+async def test_a_write_keyword_inside_a_string_or_a_comment_is_no_write():
+    from provisa.cypher.parser import parse_cypher
+
+    parse_cypher("MATCH (p:Pets) WHERE p.name = 'set it, then DELETE' RETURN p.name // CREATE")
 
 
 async def test_a_map_literal_sets_its_values_whole(ada):
@@ -319,6 +406,11 @@ async def test_a_nested_value_is_written_whole():
     assert literal({"a b": [1, None, {"c": "d"}], "n": math.nan}) == (
         "{`a b`: [1, null, {c: 'd'}], n: toFloat('NaN')}"
     )
+
+
+async def test_a_value_with_no_literal_is_refused_by_name():
+    with pytest.raises(CypherParseError, match="bytes has no Cypher literal"):
+        literal(b"x")
 
 
 # --- over HTTP and Bolt -------------------------------------------------------------------------

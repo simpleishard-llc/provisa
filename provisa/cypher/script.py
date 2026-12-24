@@ -22,7 +22,13 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any
 
-from provisa.cypher.parser import _MASTER_RE, _normalize_legacy_params, split_cypher_statements
+from provisa.cypher.parser import (
+    _MASTER_RE,
+    CypherParseError,
+    _normalize_legacy_params,
+    parse_cypher_statement,
+    split_cypher_statements,
+)
 
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 _ESCAPES = {"\\": "\\\\", "'": "\\'", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b"}
@@ -39,6 +45,7 @@ def _string(value: str) -> str:
 def _float(value: float) -> str:
     if not math.isfinite(value):
         name = "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+        # REQ-913: client-statement a Cypher literal in the script a person saves (Cypher, not SQL)
         return f"toFloat('{name}')"
     text = repr(value)
     # 1e+16 is written 1.0e+16: a number with no dot may be read as an integer.
@@ -55,7 +62,6 @@ def _map(entries: Iterable[tuple[str, str]]) -> str:
 
 def literal(value: Any) -> str:
     """The Cypher literal of ``value``, a client's parameter value."""
-    from provisa.gql.assembler import to_serializable
     from provisa.gql.spatial import Point
     from provisa.gql.temporal import DURATION, value_kind, value_zone
 
@@ -74,10 +80,12 @@ def literal(value: Any) -> str:
     if isinstance(value, Mapping):
         return _map((str(k), literal(v)) for k, v in value.items())
     if isinstance(value, Point):
+        # REQ-913: client-statement a Cypher literal in the script a person saves (Cypher, not SQL)
         return f"point({_map((k, literal(v)) for k, v in value.as_map().items())})"
     kind = value_kind(value)
     if kind == DURATION:
         parts = {"months": value.months, "days": value.days, "microseconds": value.micros}
+        # REQ-913: client-statement a Cypher literal in the script a person saves (Cypher, not SQL)
         return f"duration({_map((k, str(v)) for k, v in parts.items())})"
     if kind is not None:
         text = value.isoformat()
@@ -85,13 +93,16 @@ def literal(value: Any) -> str:
         if zone is not None and zone[0] not in "+-":
             text += f"[{zone}]"  # a region, beside the offset it had then
         return f"{kind}('{text}')"
-    # A value Cypher has no literal for (bytes) is held, and answered, in its JSON form.
-    return literal(to_serializable(value))
+    raise CypherParseError(
+        f"A parameter that is {type(value).__name__} has no Cypher literal: the graph session's "
+        f"script cannot hold the statement"
+    )
 
 
 def _parameters(statement: str) -> Iterable[tuple[int, int, str]]:
     """Each parameter ``statement`` names, ``$name`` or the legacy ``{name}``: where it starts and
     ends, and its name. One inside a string or a comment is no parameter."""
+    # REQ-913: client-statement the client's Cypher statement, read by its tokens (Cypher, not SQL)
     tokens = [m for m in _MASTER_RE.finditer(statement) if m.lastgroup not in ("STRING", "COMMENT")]
     for i, m in enumerate(tokens):
         if m.lastgroup == "PARAM":
@@ -101,6 +112,16 @@ def _parameters(statement: str) -> Iterable[tuple[int, int, str]]:
             legacy = _normalize_legacy_params(statement[start:end])
             if legacy.startswith("$"):
                 yield start, end, legacy[1:]
+
+
+def creates(statement: str) -> bool:
+    """Whether ``statement`` (one that was run) holds a CREATE or a MERGE: over other rows than
+    those it was run over, it may make what it did not make then."""
+    from provisa.gql.ir import CreateClause, MergeClause
+
+    return any(
+        isinstance(w, (CreateClause, MergeClause)) for w in parse_cypher_statement(statement).writes
+    )
 
 
 def literals(statement: str, params: Mapping[str, Any]) -> dict[str, str]:
@@ -125,6 +146,7 @@ def script(statements: Iterable[tuple[str, Mapping[str, str]]]) -> str:
     for statement, values in statements:
         [text] = split_cypher_statements(inlined(statement, values))
         # A comment ending the statement would take the semicolon after it as its own.
+        # REQ-913: client-statement the client's Cypher statement, read by its tokens (Cypher, not SQL)
         last = [m.lastgroup for m in _MASTER_RE.finditer(text)][-1]
         out += text + ("\n;\n" if last == "COMMENT" else ";\n")
     return out

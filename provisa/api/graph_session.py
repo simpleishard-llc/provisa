@@ -117,19 +117,32 @@ async def write(
     run_write: Any,
 ) -> Any:
     """``statement`` done by the ephemeral layer (``ephemeral.seam.write``, whose answer this
-    gives back) in the principal's graph session bound now, which keeps it when it wrote to the
-    session (REQ-2446). One the layer refuses is not kept, nor one that wrote governed rows alone:
-    it built nothing of the session."""
-    from provisa.cypher.script import literals
+    gives back) in the principal's graph session bound now, which keeps it for its script
+    (REQ-2446) when it wrote to the session, or when it creates and found nothing to create from:
+    whoever replays it may. One the layer refuses is not kept, nor one that wrote governed rows
+    alone, nor a SET, REMOVE or DELETE that reached nothing: replayed, either would write the
+    model's rows."""
+    from provisa.cypher.script import creates, literals
     from provisa.ephemeral import seam
+    from provisa.cypher.parser import has_write_clause
+    from provisa.ephemeral.indexes import Indexed
+
+    governed = False
+
+    async def governed_write(text: str, values: dict[str, Any]) -> None:
+        nonlocal governed
+        governed = True
+        await run_write(text, values)
 
     before = store.written(session)
-    made = await seam.write(statement, params, model, session, state, run_read, run_write)
+    made = await seam.write(statement, params, model, session, state, run_read, governed_write)
     if made is None:
         return None
     # Rows changed in place leave the shapes as they were: its generation is advanced all the same.
     changed = any(seam.counters(made).values())
     built = store.written(session) != before
+    if not built and not governed and not isinstance(made, Indexed) and has_write_clause(statement):
+        built = creates(statement)
     if changed or built:
         held = _bound.get()
         assert held is not None, "an ephemeral write is made in the principal's graph session"
