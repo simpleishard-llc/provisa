@@ -525,4 +525,8 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
             tuple(compile_query(parse_query(schema, text, ctx=ctx), ctx, values, row_ids=row_ids)),
         )
 
-    return _copies(shape.planned(lambda: compile_text(gql_query, given), compile_text).compiled)
+    from provisa.audit.graphql import unoffered_writes_recorded
+
+    with unoffered_writes_recorded(gql_query, role_id, ctx, state):  # REQ-1386
+        planned = shape.planned(lambda: compile_text(gql_query, given), compile_text)
+    return _copies(planned.compiled)

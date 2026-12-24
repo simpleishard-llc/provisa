@@ -379,7 +379,7 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
-    # REQ-2320: each natively nested column whose type at its source is no longer the one it was
+    # REQ-2320: each column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
     # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and
@@ -552,13 +552,11 @@ class OrgRuntime:
     def replica_routes(self, value: ReplicaRoutes) -> None:
         self.model.replica_routes = value
 
-    @contextmanager
-    def reading(self, model: GovernedModel) -> Iterator[None]:
+    def reading(self, model: GovernedModel) -> "_Reading":
         """Read ``model`` for this work, whichever is in force: a request's, from taking its role's
         surface to its end (``governed_model.governed_on``), and the build of a role's surface
         when first read, from the model it was registered with."""
-        with _model_bound(self, model, builds=self.builds_here and self.model is model):
-            yield
+        return _Reading(self, model)
 
     @contextmanager
     def building(self) -> Iterator[None]:
@@ -1128,10 +1126,26 @@ async def count_source_moves(state: Any, db: "Database", *known: str) -> dict[st
     return versions
 
 
-@contextmanager
-def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[None]:
-    with _opened(_Bound(runtime, model, builds)):
-        yield
+class _Reading:
+    """:meth:`OrgRuntime.reading`, entered once. A class, not a generator: every read binds its
+    model through it (REQ-2396)."""
+
+    __slots__ = ("_runtime", "_model", "_bound", "_token")
+
+    def __init__(self, runtime: OrgRuntime, model: GovernedModel) -> None:
+        self._runtime = runtime
+        self._model = model
+
+    def __enter__(self) -> None:
+        runtime, model = self._runtime, self._model
+        here = runtime._bound_here()
+        builds = here is not None and here.builds and here.model is model
+        self._bound = _Bound(runtime, model, builds)
+        self._token = _models.set(self._bound)
+
+    def __exit__(self, *exc: object) -> None:
+        self._bound.open = False
+        _models.reset(self._token)
 
 
 @contextmanager

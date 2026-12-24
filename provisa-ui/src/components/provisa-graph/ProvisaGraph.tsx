@@ -59,7 +59,7 @@ import {
   type Neighbourhood,
 } from "./marks";
 import { GRAPH_NODE_CAPS, graphNodeCount, type CappedGraph } from "./cap";
-import { graphElements, typesDrawn, type Detail, type GraphSpec } from "./model";
+import { graphElements, standingsDrawn, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
 import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
@@ -903,6 +903,7 @@ function GraphCanvas({
   /** A group's card is always its name: a view's card is for nodes and lines. */
   const isGroup = (id: string) => groupIds.includes(id);
   const drawnTypes = useMemo(() => typesDrawn(graph), [graph]);
+  const drawnStandings = useMemo(() => standingsDrawn(graph), [graph]);
   const own = tip && hoverCard && !isGroup(tip.h.id) ? hoverCard(tip.h) : undefined;
   const body = !tip ? null : own !== undefined ? (
     own
@@ -993,7 +994,7 @@ function GraphCanvas({
               commands={commands}
               testId={testId}
             />
-            <GraphLegend types={drawnTypes} typeName={typeName} />
+            <GraphLegend types={drawnTypes} standings={drawnStandings} typeName={typeName} />
           </>
         )}
         {tip && body && (

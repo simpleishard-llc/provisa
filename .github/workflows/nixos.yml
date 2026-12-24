@@ -565,6 +565,7 @@ jobs:
       - uses: ./.github/actions/zaychik-image
         with:
           phase: prime
+          push-token: ${{ secrets.GHCR }}
 
   # The pgwire connector bundles each lane's guest stages (REQ-294) are asked of Maven Central once
   # per pin, here, and cached by their pins (.github/actions/pgwire-bundles). Each lane restores

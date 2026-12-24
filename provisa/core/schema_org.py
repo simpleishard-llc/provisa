@@ -331,6 +331,10 @@ registered_tables = Table(
     # REQ-2281 (amended 2026-12-19): the org's roles an entity view was granted at its last sync;
     # a sync grants every column only to a role not in it. NULL for every other table.
     Column("granted_roles", JSON(none_as_null=True)),
+    # REQ-1443 (amended 2026-12-23): what Provisa generated the view as, written by its generator
+    # (core.derived_tags.GENERATED_KINDS) and never by a save; NULL for every other table, a
+    # person's view of a like name among them.
+    Column("generated_kind", Text),
     # REQ-2130: the glossary term this table's rows are instances of; one per table (schema.sql).
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
@@ -469,6 +473,10 @@ table_columns = Table(
     Column("element_type", Text),
     Column("native_type", Text),
     Column("native_platform", Text),  # whose spelling native_type is
+    # REQ-2320: the source's own type, as last recorded (data_type is the model's, which a steward
+    # may set to another), and the engine that listed it; NULL: the source itself.
+    Column("listed_type", Text),
+    Column("listed_by", Text),
     # REQ-2171: the subtype the column was registered as (inet, money, ...); data_type is its base.
     Column("subtype", Text),
     Column("fake", Text),  # REQ-1494: the column's kind of fake, as declared

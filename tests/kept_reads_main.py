@@ -29,8 +29,9 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_graphql, otel_setup
+from provisa.api import build_after_answer, column_drift, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.pgwire import served_plan
 
 # Why a read was not kept, in the server's log.
 for _front in ("http_graphql", "http_sql"):
@@ -42,6 +43,20 @@ for _front in ("http_graphql", "http_sql"):
 _usleep = ctypes.PyDLL(None).usleep
 
 
+#: The pgwire requests given a kept plan (pgwire/served_plan.py), since the start.
+_pgwire: collections.Counter[str] = collections.Counter()
+_plan_served = served_plan.served
+
+
+def _counted_served(*args: Any) -> Any:
+    plan = _plan_served(*args)
+    _pgwire["served"] += plan is not None
+    return plan
+
+
+served_plan.served = _counted_served
+
+
 async def _state(_request: Request) -> JSONResponse:
     serving = http_graphql._serving
     assert serving is not None
@@ -49,6 +64,7 @@ async def _state(_request: Request) -> JSONResponse:
         {
             "pid": os.getpid(),
             "served": http_graphql.served(),
+            "pgwire_served": _pgwire["served"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
@@ -73,6 +89,60 @@ model_epochs.moved = _recorded_move
 async def _epoch_moves(_request: Request) -> JSONResponse:
     """When each of the latest moves of the epochs was, and where it came from, oldest first."""
     return JSONResponse(list(_moves))
+
+
+#: The checks of the columns' types against their sources (REQ-2320): how many were asked for since
+#: this worker's start, and how many of them have ended.
+_checks: collections.Counter[str] = collections.Counter()
+_check = column_drift._check_logged
+
+
+def _counted_check(state: Any) -> Any:
+    _checks["asked"] += 1  # when it is asked for: one still queued has not ended
+
+    async def _run() -> None:
+        try:
+            await _check(state)
+        finally:
+            _checks["ended"] += 1
+
+    return _run()
+
+
+column_drift._check_logged = _counted_check
+
+
+async def _settled(_request: Request) -> JSONResponse:
+    """Whether this worker is done with what its start leaves behind: its sources have been asked
+    the types of their columns, and the model is built as stored. The types first recorded are a
+    change of the model (REQ-2320), and no read is kept while the build they cause runs. Loaded
+    here where it is not yet: a server told to look for changes every ten minutes would else serve
+    another model than the worker beside it."""
+    from provisa.api import model_reload
+    from provisa.api.app import rebuild_in_progress, state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core.request_context import current_org
+
+    current_org.set(resolve_default_org_id(state.config))
+    checking = not _checks["asked"] or _checks["asked"] != _checks["ended"]
+    if not checking:
+        await model_reload.catch_up_within(state._active_runtime(), 30)
+    model = (await model_reload.health())["model"]
+    waits_on = {
+        "checks": checking or _checks["asked"] != _checks["ended"],
+        "model": model["loaded"] != model["stored"],
+        "build": rebuild_in_progress(),
+        "passes": build_after_answer.pending() > 0,
+    }
+    return JSONResponse(
+        {
+            "pid": os.getpid(),
+            "settled": not any(waits_on.values()),
+            "waits_on": waits_on,
+            "checks": _checks,
+            "model": model,
+        }
+    )
 
 
 async def _hold(request: Request) -> JSONResponse:
@@ -204,6 +274,7 @@ async def _egress(_request: Request) -> JSONResponse:
 _OWN = Router(
     [
         Route("/test/state", _state),
+        Route("/test/settled", _settled),
         Route("/test/hold", _hold),
         Route("/test/moves", _epoch_moves),
         Route("/test/watcher", _watcher, methods=["PUT"]),

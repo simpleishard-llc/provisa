@@ -17,7 +17,7 @@ import type { Page } from "@playwright/test";
 // shelter's "show pets and employees assigned to them, including their names".
 
 /** Asks the NL page a question and has it answer `target` with `query`, then presses that
- * branch's "Open in" button. Only the model's answer is stubbed (CI runs no model): the question
+ * tab's "Open in" button. Only the model's answer is stubbed (CI runs no model): the question
  * is submitted, the answer streamed and the hand-off made by the NL page itself. */
 async function openFromNl(page: Page, target: "grpc" | "openapi", query: string): Promise<void> {
   const jobId = `handoff-${target}`;
@@ -43,6 +43,11 @@ async function openFromNl(page: Page, target: "grpc" | "openapi", query: string)
     .getByTestId("nl-question-input")
     .fill("show pets and employees assigned to them, including their names");
   await page.getByTestId("nl-submit-button").click();
+  // Each language is a tab (REQ-2427); this one is ready though another may be the one open.
+  await expect(page.getByTestId(`nl-tab-state-${target}`)).toHaveAttribute("data-state", "ready");
+  await page.getByTestId(`nl-tab-${target}`).click();
+  // The query is on screen in the open tab, not only in the page: its line is within the card.
+  await expect(page.getByTestId(`nl-branch-panel-${target}`)).toBeInViewport();
   await page.getByTestId(`nl-open-button-${target}`).click();
 }
 
