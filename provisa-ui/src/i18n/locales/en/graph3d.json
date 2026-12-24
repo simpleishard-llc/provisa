@@ -160,6 +160,13 @@
     "lateral": "Associations",
     "lateralHelp": "Show the lines that link terms without ranking them: related, synonym, preferred term, translation and antonym.",
     "grounding_grounded": "Grounded",
-    "grounding_grounded_pending": "Grounded, via a draft"
+    "grounding_grounded_pending": "Grounded, via a draft",
+    "section_source": "Sources",
+    "section_reference": "Refers to this entity",
+    "section_referenceMany": "Refers to an entity",
+    "section_other": "Other",
+    "refersTo": "REFERS TO",
+    "sourceTable": "Source",
+    "sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}"
   }
 }

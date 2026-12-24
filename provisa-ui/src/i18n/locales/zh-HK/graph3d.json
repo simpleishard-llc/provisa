@@ -160,6 +160,13 @@
     "lateral": "關聯",
     "lateralHelp": "顯示不分層級連接術語的線條：相關、同義詞、首選術語、翻譯和反義詞。",
     "grounding_grounded": "已錨定",
-    "grounding_grounded_pending": "已錨定，經由草稿"
+    "grounding_grounded_pending": "已錨定，經由草稿",
+    "section_source": "來源",
+    "section_reference": "參照此實體",
+    "section_referenceMany": "參照實體",
+    "section_other": "其他",
+    "refersTo": "參照",
+    "sourceTable": "來源",
+    "sourcesUnread": "無法區分為實體提供資料的資料表與參照該實體的資料表：{{error}}"
   }
 }

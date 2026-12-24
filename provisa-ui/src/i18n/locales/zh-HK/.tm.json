@@ -12982,5 +12982,15 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/graph3d.json::graph3d.section_source": "Sources",
+  "zh-HK/graph3d.json::graph3d.section_reference": "Refers to this entity",
+  "zh-HK/graph3d.json::graph3d.section_referenceMany": "Refers to an entity",
+  "zh-HK/graph3d.json::graph3d.section_other": "Other",
+  "zh-HK/graph3d.json::graph3d.refersTo": "REFERS TO",
+  "zh-HK/graph3d.json::graph3d.sourceTable": "Source",
+  "zh-HK/graph3d.json::graph3d.sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}",
+  "zh-HK/provisaGraph.json::provisaGraph.standing.source": "Source of the entity",
+  "zh-HK/provisaGraph.json::provisaGraph.standing.reference": "Refers to the entity",
+  "zh-HK/groundingRoles.json::groundingRoles.role.locator": "Identity relationship"
 }

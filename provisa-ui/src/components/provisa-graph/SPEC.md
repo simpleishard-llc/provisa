@@ -84,6 +84,12 @@ weight 700.
 - A term's status: draft italic, deprecated at 55% opacity, retired at 35%.
 - A withdrawn table (`withdrawn`, REQ-1921) keeps its box with its border dashed; its lines are
   dashed too.
+- What a node is to an entity (`standing`, REQ-2459, amended 2026-12-24). A `source`, whose rows
+  feed the entity, is solid: filled with its type's colour at 30% inside a 1.5px border of it, its
+  band kept. A `reference`, which only refers to the entity, is an outline: a 1px border in its
+  type's colour, no fill, no band, no under-glow, its lines dashed. Fill, border weight and band
+  tell the two apart without color. The view decides which is which, from the entity's confirmed
+  sources.
 
 ## Edges
 
@@ -92,7 +98,7 @@ weight 700.
 - Arrowheads only where direction means something: `arrow: "target" | "source" | "both"`
   (ontology relationships, lineage, an ERD's cardinality). The default is none.
 - `dashed`: pending or indirect (a line to a collapsed group, a line to a fold node, a line of a
-  withdrawn relationship).
+  withdrawn relationship, a line of a table that only refers to an entity).
 - One colour: every edge of every view, an ERD's included (its cardinality arrows kept), is the
   edge token; only hover, selection and a search match light it in the accent.
 - Lines whose direction carries meaning (the lane diagram's term links, lineage, ontology
@@ -178,7 +184,8 @@ neighbour never touches the box.
   explorer's lane diagram keeps its toolbar Reset view: it folds every table back as well as
   fitting (`fitClear`), where the stack's fit fits the whole image (`fitWhole`).
 - One legend, top-right (clear of the application's floating buttons at the bottom-right): the
-  types drawn, each a band swatch, icon and name.
+  types drawn, each a band swatch, icon and name; then, where nodes have a `standing`, a source's
+  solid box and a reference's outline with a dashed line.
 - Top-left: what the view lays over the canvas (the ERD's tables new since a save), then the hint.
 - One hover state: the node hovered and what it brings forward lit (accent), the rest faded to
   20%. What a node brings forward is its own lines and their ends, unless the view says more
@@ -232,7 +239,9 @@ above for the title), and at least its title's width (`groupMinWidth`, under Gro
   meets. Names are placed from the track nearest the lane outward, each track top to bottom. Other
   lines keep the generic edge label. Crossings that no placement removes are accepted. The same
   graph is always drawn the same way. Each lane's box bounds its own nodes (and the term lane's
-  lines beside it and their names), its title above them, the boxes `LANE_GAP` apart.
+  lines beside it and their names), its title above them, the boxes `LANE_GAP` apart. A lane may be
+  in sections (`LanesOptions.sections`, REQ-2459): its nodes are sorted within their section, the
+  sections in the order given, each titled over its first node.
 - `flow` (REQ-2239, amended 2026-11-27: lineage works like the 2D ontology graph): ELK layered,
   left to right, the read order of lineage (`flow.ts`). A group's nodes are one column in the
   order the view gives (a relation's fields); every group is laid out, and what no line reaches (a
