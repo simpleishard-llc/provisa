@@ -17,7 +17,7 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Chip, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
@@ -130,6 +130,7 @@ export function GraphExplorer({
   within = null,
   entityMap = null,
   onPick,
+  actionsOf,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -206,6 +207,8 @@ export function GraphExplorer({
   entityMap?: readonly EntityLink[] | null;
   /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
   onPick?: (node: GraphNode) => void;
+  /** What the view offers of the picked node in its detail (GraphDetail). */
+  actionsOf?: (node: GraphNode) => ReactNode;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -1043,6 +1046,7 @@ export function GraphExplorer({
               setRotate(false);
               move("focus", id);
             }}
+            actionsOf={actionsOf}
             testId={testId}
           />
         </SidePanel>

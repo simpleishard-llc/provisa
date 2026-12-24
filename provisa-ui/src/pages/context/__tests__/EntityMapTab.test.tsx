@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-12-03, ENTITY MAP AND INSTANCE GRAPH): from the map to one hub row's own
+// REQ-2450: a record found from the map, above it or in the detail of the entity picked on it, opens
+// its record view. REQ-2281 (amended 2026-12-03, ENTITY MAP AND INSTANCE GRAPH): from the map to one hub row's own
 // graph: an entity chosen, one of its rows found by the server's search, its neighbours one hop out
 // drawn, a neighbour expanded and collapsed, a line's edges listed with their attributes, and the
 // row's entity shown on the map.
@@ -39,6 +40,9 @@ vi.mock("../../../api/entityInstances", async (importOriginal) => ({
   ...api,
 }));
 
+const recordApi = vi.hoisted(() => ({ fetchEntityRecord: vi.fn() }));
+vi.mock("../../../api/entityRecord", () => recordApi);
+
 vi.mock(
   "../../../components/graph3d/OntologyGraph",
   () => import("../../../test-utils/entityMapStub"),
@@ -52,16 +56,18 @@ interface Drawn {
   onEdgeClick: (id: string) => void;
   onDoubleClick: (id: string) => void;
   onMore: (id: string, data: (key: string) => unknown) => void;
+  testId: string;
 }
 const canvas = vi.hoisted(() => ({ props: null as unknown }));
 vi.mock("../../../components/provisa-graph/ProvisaGraph", () => ({
   ProvisaGraph: (props: Drawn) => {
-    canvas.props = props;
-    return <div data-testid="entity-instances-graph" />;
+    // The record view's lineage is drawn by the same component: RecordView.test's.
+    if (props.testId === "entity-instances-graph") canvas.props = props;
+    return <div data-testid={props.testId} />;
   },
 }));
 const drawn = () => canvas.props as Drawn;
-const nodes = () => drawn().graph.nodes.map((n) => n.name);
+const nodes = () => (canvas.props === null ? [] : drawn().graph.nodes.map((n) => n.name));
 const lines = () => drawn().graph.edges.map((e) => `${e.source} ${e.label ?? "..."} ${e.target}`);
 
 import { EntityMapTab } from "../EntityMapTab";
@@ -85,6 +91,16 @@ const BOB: HubRow = { entity: "customer", key: "k1", name: "Bob" };
 const ACME: HubRow = { entity: "company", key: "c1", name: "Acme" };
 const PARENT: HubRow = { entity: "company", key: "c2", name: "Acme Group" };
 
+/** The record view of a row, none of whose parts but its related records are asked about here. */
+const recordOf = async (entity: string, key: string) => ({
+  entity,
+  hub_key: key,
+  display_name: key === "c1" ? "Acme" : "Bob",
+  details: { norm_name: null, first_seen: null, last_seen: null, retired: false, excluded: false },
+  golden: { values: [], name_withheld: false, views: [], hidden_count: 0, domains: [] },
+  sources: [],
+});
+
 /** Who works at Acme, and whose child it is. */
 async function neighbours(_g: HubGraph, row: HubRow, { edge, way }: Branch, skip: number) {
   const none = { neighbours: [], more: false };
@@ -99,6 +115,12 @@ async function neighbours(_g: HubGraph, row: HubRow, { edge, way }: Branch, skip
   };
 }
 
+/** The records the search finds, of the one entity they are of: the map's detail searches company. */
+const finds = (rows: HubRow[], more = false) =>
+  api.findHubRows.mockImplementation(async (entity: string) =>
+    entity === rows[0].entity ? { rows, more } : { rows: [], more: false },
+  );
+
 const at = (query: string) =>
   render(<EntityMapTab />, { initialEntries: [`/context/entities?tab=map${query}`] });
 
@@ -108,7 +130,8 @@ beforeEach(() => {
   navDomains.reset();
   canvas.props = null;
   api.fetchHubGraph.mockResolvedValue(GRAPH);
-  api.findHubRows.mockResolvedValue({ rows: [BOB], more: false });
+  recordApi.fetchEntityRecord.mockImplementation(recordOf);
+  finds([BOB]);
   api.fetchHubRow.mockResolvedValue({ hub_key: "k1", display_name: "Bob", norm_name: null });
   api.fetchNeighbours.mockImplementation(neighbours);
   api.fetchEdges.mockResolvedValue({
@@ -124,7 +147,7 @@ beforeEach(() => {
 });
 
 describe("finding a record", () => {
-  it("finds a record of the entity chosen and shows its graph in the map's place", async () => {
+  it("finds a record of the entity chosen and opens its record view in the map's place", async () => {
     at("");
     expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("every entity");
     await userEvent.click(await screen.findByTestId("entity-instance-entity"));
@@ -133,6 +156,7 @@ describe("finding a record", () => {
     await userEvent.type(record, "bo");
     await waitFor(() => expect(api.findHubRows).toHaveBeenLastCalledWith("customer", "bo"));
     await userEvent.click(await screen.findByRole("option", { name: "Bob", hidden: true }));
+    expect(await screen.findByTestId("entity-record")).toBeInTheDocument();
     expect(await screen.findByTestId("entity-instances")).toBeInTheDocument();
     expect(screen.queryByTestId("entity-map-stub")).toBeNull();
     await waitFor(() => expect(nodes()).toEqual(["Bob", "Acme"]));
@@ -150,8 +174,19 @@ describe("finding a record", () => {
     await waitFor(() => expect(api.findHubRows).toHaveBeenCalledWith("company", ""));
   });
 
+  it("offers the search in the detail of the entity picked on the map, and opens the record", async () => {
+    finds([ACME]);
+    at("");
+    const detail = screen.getByTestId("entity-map-stub-detail");
+    await userEvent.click(await within(detail).findByTestId("entity-map-record"));
+    await userEvent.click(await screen.findByRole("option", { name: "Acme", hidden: true }));
+    expect(await screen.findByTestId("entity-record")).toBeInTheDocument();
+    expect(recordApi.fetchEntityRecord).toHaveBeenLastCalledWith("company", "c1");
+    expect(screen.queryByTestId("entity-map-stub")).toBeNull();
+  });
+
   it("tells two records of one name apart by their keys, and says when more match", async () => {
-    api.findHubRows.mockResolvedValue({ rows: [BOB, { ...BOB, key: "k7" }], more: true });
+    finds([BOB, { ...BOB, key: "k7" }], true);
     at("&of=customer");
     expect(
       await screen.findByText("More records match: type more of the name."),
@@ -179,9 +214,9 @@ describe("finding a record", () => {
   });
 
   it("says so when the address names no record the reader may read", async () => {
-    api.fetchHubRow.mockResolvedValue(null);
+    recordApi.fetchEntityRecord.mockRejectedValue(new Error("no such record"));
     at("&of=customer&row=k9");
-    expect(await screen.findByTestId("entity-instance-gone")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-record-problem")).toHaveTextContent("no such record");
     expect(screen.queryByTestId("entity-instances")).toBeNull();
   });
 
@@ -227,13 +262,21 @@ describe("a record's graph", () => {
 
   it("shows the record picked, expands it from its panel, and shows its entity on the map", async () => {
     await opened();
-    // It opens on the record searched for: its values, one it does not hold left out.
+    // It opens on the record searched for, whose own fields are the record view's Details.
+    expect(screen.queryByTestId("entity-instance-details-toggle")).toBeNull();
+    act(() => drawn().onNodeClick("company|c1"));
+    const panel = await screen.findByTestId("entity-instance-row");
+    // A related record opens its own record view, here in the map's place.
+    expect(within(panel).getByRole("link", { name: "Acme" })).toHaveAttribute(
+      "href",
+      "/context/entities?tab=map&of=company&row=c1",
+    );
+    // Its hub row's fields are read once asked for, one it does not hold left out.
+    expect(api.fetchHubRow).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("entity-instance-details-toggle"));
     const facts = await screen.findByTestId("entity-instance-row-facts");
     expect(facts).toHaveTextContent("display_name");
     expect(facts).not.toHaveTextContent("norm_name");
-    act(() => drawn().onNodeClick("company|c1"));
-    const panel = await screen.findByTestId("entity-instance-row");
-    expect(within(panel).getByText("Acme")).toBeInTheDocument();
     await userEvent.click(within(panel).getByTestId("entity-instance-toggle"));
     await waitFor(() => expect(nodes()).toContain("Acme Group"));
     await userEvent.click(screen.getByTestId("entity-instance-on-map"));

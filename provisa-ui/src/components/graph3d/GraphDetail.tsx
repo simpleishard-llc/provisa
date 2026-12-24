@@ -11,7 +11,7 @@
 // REQ-2174: the graph's side panel -- the picked node, what it is and its connections, and how many
 // of each kind are drawn.
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Anchor, Button, Group, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -34,6 +34,7 @@ export function GraphDetail({
   flat,
   toggleExpanded,
   onFocus,
+  actionsOf,
   testId,
 }: {
   graph: GraphData;
@@ -47,6 +48,9 @@ export function GraphDetail({
   flat: boolean;
   toggleExpanded: (id: string) => void;
   onFocus: (id: string) => void;
+  /** What the view offers of the picked node, under what it is (the Entities map's search for
+   * a record of an entity, REQ-2450). */
+  actionsOf?: (node: GraphNode) => ReactNode;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -89,6 +93,7 @@ export function GraphDetail({
           )}
           {/* REQ-2174: what the node is, each name a link to its page. */}
           <NodeFacts node={node} data={data} testId={`${testId}-facts`} />
+          {actionsOf?.(node)}
           {node.unlinkedTables && (
             <Text size="xs" c="orange" data-testid={`${testId}-unlinked-tables`}>
               {t("graph3d.unlinkedTables", { tables: node.unlinkedTables.join(", ") })}

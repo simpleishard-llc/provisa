@@ -1129,6 +1129,7 @@
       "was_resumed": "The embedding of {{column}} was resumed"
     },
     "entity": {
+      "record_not_found": "There is no {{name}} record {{key}}, or you may not read it.",
       "library_table_source": "Table {{table}} is a library table, so column {{column}} cannot be an entity source: it holds no records of the term.",
       "library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first.",
       "bad_crosswalks": "A cross-reference adapter names its table, its golden-id, source-system and source-key columns, and at least one mapping.",

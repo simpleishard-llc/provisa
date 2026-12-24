@@ -18,7 +18,7 @@
 // Ontology page's graph opens whole. Its data is read from the ontology schema as the
 // user (ontologyData.ts) once the graph is in view; three.js loads then too.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Loader } from "@mantine/core";
 import { Network } from "lucide-react";
@@ -383,9 +383,12 @@ function useEntityRelationships() {
 export function EntityMap({
   focus,
   onEntity,
+  recordsOf,
 }: {
   focus: string | null;
   onEntity: (name: string) => void;
+  /** The search for a record of the entity picked, drawn in its detail (REQ-2450). */
+  recordsOf: (name: string) => ReactNode;
 }) {
   // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
   const within = useViewDomains();
@@ -427,6 +430,7 @@ export function EntityMap({
         onPick={(n) => {
           if (n.type === "term" && n.entity) onEntity(n.label);
         }}
+        actionsOf={(n) => (n.type === "term" && n.entity ? recordsOf(n.label) : null)}
         testId="entity-map"
       />
     </div>

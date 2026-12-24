@@ -297,6 +297,16 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/reference-library/terms/7/defined",
       (route) => route.fulfill({ json: DEFINED }),
     );
+    // REQ-2450: the Records tab, the first, counts what went into the entity's records.
+    await page.route(
+      (url) => url.pathname === "/admin/entities/party/records",
+      (route) =>
+        route.fulfill({ json: { built: true, records: 1204, source_rows: 3310, review: 2 } }),
+    );
+    await page.route(
+      (url) => url.pathname === "/admin/entity-graph/rows",
+      (route) => route.fulfill({ json: { rows: [], more: false } }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
@@ -306,6 +316,7 @@ for (const width of [1280, 1900]) {
     // sections defining the entity (REQ-2281, amended 2026-12-16) and its scan; matching holds the
     // cross-reference tables (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE).
     const TABS: [string, number, string][] = [
+      ["records", 0, "entity-records-counts"],
       ["overview", 2, "entity-defined-party-doc-3-s-12"],
       ["sources", 3, "entity-attribute-tier"],
       ["matching", 4, "entity-crosswalks-section"],
