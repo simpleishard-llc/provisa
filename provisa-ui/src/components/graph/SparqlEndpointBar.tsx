@@ -107,11 +107,7 @@ export function SparqlEndpointBar({
         <code className="graph-endpoint-url" data-testid="sparql-endpoint-url">
           {endpoint}
         </code>
-        <CopySymbolButton
-          text={endpoint}
-          className="graph-endpoint-copy"
-          title={t("sparqlEndpoint.copyEndpoint")}
-        />
+        <CopySymbolButton text={endpoint} title={t("sparqlEndpoint.copyEndpoint")} />
       </div>
       <Collapsibles id="sparql.endpoint">
         <CollapsibleItem

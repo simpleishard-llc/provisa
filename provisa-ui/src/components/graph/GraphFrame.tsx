@@ -14,7 +14,7 @@
    ref reads/writes during render are intentional throughout this module. */
 
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
-import { ActionIcon, Menu, useComputedColorScheme } from "@mantine/core";
+import { ActionIcon, Input, Menu, useComputedColorScheme } from "@mantine/core";
 import { Select } from "../Select";
 import { useTranslation } from "react-i18next";
 import type { Relationship } from "../../types/admin";
@@ -51,6 +51,7 @@ import type { CanvasHighlight } from "./canvas/canvas-types";
 import { GraphStatsPanel } from "./GraphStatsModal";
 import { Inspector } from "./Inspector";
 import { TableView, JsonCopyButton } from "./TableView";
+import { HOVER_BAR_HOST } from "../HoverBar";
 import { settingKey, useLocalStorage, type GraphLanguage } from "./graph-persistence";
 import { useOverlayNavigation } from "./frame/use-overlay-navigation";
 import { useFrameDerivedData } from "./frame/use-frame-derived-data";
@@ -72,6 +73,7 @@ import {
   ExpandQueryIcon,
   PushPinIcon,
 } from "./GraphIcons";
+import { useRequiredFields } from "../form/useRequiredFields";
 import { StopButton } from "../StopButton";
 import { Tip } from "../Tip";
 import { ResultRedirectNotice } from "../ResultRedirectNotice";
@@ -131,6 +133,8 @@ interface GraphFrameProps {
   onSelectedLabelChange?: (label: string | null) => void;
   onAddFavorite?: (query: string) => void;
   isFavorited?: (query: string) => boolean;
+  /** Whether the star can act: false until the favorites are read, and while one is saved. */
+  favoriteReady?: boolean;
   onPin?: (id: string) => void;
   /** Show the frame's ``index``th statement's result, of a query holding several. */
   onStatement?: (id: string, index: number) => void;
@@ -185,6 +189,7 @@ export function GraphFrame({
   onSelectedLabelChange,
   onAddFavorite,
   isFavorited,
+  favoriteReady = false,
   onPin,
   onStatement,
   onEffectiveDataChange,
@@ -238,6 +243,18 @@ export function GraphFrame({
   // document.hasFocus() is false and view.focus() has no effect) don't immediately
   // re-collapse the editor before the test can observe it.
   const justOpenedRef = useRef(false);
+  const openQueryEditor = () => {
+    justOpenedRef.current = true;
+    setQueryFocused(true);
+    pendingFocusRef.current = true;
+  };
+  // REQ-1968: an emptied query never disables the star; its press marks the query and refuses.
+  const required = useRequiredFields({ query: editQuery });
+  const starQuery = (star: (query: string) => void, isModal: boolean) => {
+    if (required.validate()) star(editQuery.trim());
+    else if (isModal || queryFocused) editorViewRef.current?.focus();
+    else openQueryEditor();
+  };
   /* eslint-disable react-hooks/set-state-in-effect -- sync the editable query buffer to the frame.query prop when the frame is re-run or replaced externally */
   useEffect(() => {
     setEditQuery(frame.query);
@@ -421,68 +438,65 @@ export function GraphFrame({
   const renderHeader = (isModal: boolean) => (
     <div className="gf-header">
       <div className="gf-query-editor-wrap">
-        {!queryFocused && !isModal && (
-          <Tip text={editQuery}>
-            <div
-              className="gf-header-query-collapsed"
-              onClick={() => {
-                justOpenedRef.current = true;
-                setQueryFocused(true);
-                pendingFocusRef.current = true;
-              }}
-            >
-              {editQuery.replace(/\s*\n\s*/g, " ")}
-            </div>
-          </Tip>
-        )}
-        {(queryFocused || isModal) && (
-          <CodeMirror
-            className="gf-header-query-input"
-            value={editQuery}
-            theme={cmTheme}
-            minHeight="2.8em"
-            extensions={[
-              ...(language === "sparql"
-                ? [sparqlLanguage]
-                : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
-              EditorView.lineWrapping,
-              Prec.highest(
-                keymap.of([
-                  {
-                    key: "Enter",
-                    run: () => {
-                      handleRerun(frame.id, editQuery.trim());
-                      return true;
-                    },
-                  },
-                ]),
-              ),
-            ]}
-            onChange={(val) => setEditQuery(val)}
-            onCreateEditor={(view) => {
-              editorViewRef.current = view;
-              if (pendingFocusRef.current) {
-                pendingFocusRef.current = false;
-                view.focus();
-              }
-            }}
-            onUpdate={(vu) => {
-              if (vu.docChanged) vu.view.requestMeasure();
-              if (vu.focusChanged) {
-                if (vu.view.hasFocus) {
-                  justOpenedRef.current = false;
-                } else if (!justOpenedRef.current) {
-                  setQueryFocused(false);
-                }
-              }
-            }}
-            basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
-          />
-        )}
-        <FrameQueryActions
-          query={editQuery}
-          onDelete={isModal ? undefined : () => onClose(frame.id)}
-        />
+        <Input.Wrapper {...required.field("query")}>
+          <div className={`gf-query-box ${HOVER_BAR_HOST}`}>
+            {!queryFocused && !isModal && (
+              <Tip text={editQuery}>
+                <div className="gf-header-query-collapsed" onClick={openQueryEditor}>
+                  {editQuery.replace(/\s*\n\s*/g, " ")}
+                </div>
+              </Tip>
+            )}
+            {(queryFocused || isModal) && (
+              <CodeMirror
+                className="gf-header-query-input"
+                value={editQuery}
+                theme={cmTheme}
+                minHeight="var(--hover-bar-line)"
+                extensions={[
+                  ...(language === "sparql"
+                    ? [sparqlLanguage]
+                    : [..._gfCypherLangExts, _gfCypherLinter({ showErrors: false })]),
+                  EditorView.lineWrapping,
+                  Prec.highest(
+                    keymap.of([
+                      {
+                        key: "Enter",
+                        run: () => {
+                          handleRerun(frame.id, editQuery.trim());
+                          return true;
+                        },
+                      },
+                    ]),
+                  ),
+                ]}
+                onChange={(val) => setEditQuery(val)}
+                onCreateEditor={(view) => {
+                  editorViewRef.current = view;
+                  if (pendingFocusRef.current) {
+                    pendingFocusRef.current = false;
+                    view.focus();
+                  }
+                }}
+                onUpdate={(vu) => {
+                  if (vu.docChanged) vu.view.requestMeasure();
+                  if (vu.focusChanged) {
+                    if (vu.view.hasFocus) {
+                      justOpenedRef.current = false;
+                    } else if (!justOpenedRef.current) {
+                      setQueryFocused(false);
+                    }
+                  }
+                }}
+                basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false }}
+              />
+            )}
+            <FrameQueryActions
+              query={editQuery}
+              onDelete={isModal ? undefined : () => onClose(frame.id)}
+            />
+          </div>
+        </Input.Wrapper>
       </div>
       <div className="gf-header-right">
         <div className="gf-header-top">
@@ -607,7 +621,8 @@ export function GraphFrame({
                     : t("graphFrame.addToFavorites")
                 }
                 aria-current={isFavorited?.(editQuery.trim()) ? "true" : undefined}
-                onClick={() => onAddFavorite(editQuery.trim())}
+                disabled={!favoriteReady}
+                onClick={() => starQuery(onAddFavorite, isModal)}
                 data-testid="graph-frame-favorite-btn"
               >
                 <span aria-hidden="true">★</span>
@@ -911,7 +926,7 @@ export function GraphFrame({
           (() => {
             const jsonStr = JSON.stringify(frame.rows, null, 2);
             return (
-              <div className="gf-json-wrap">
+              <div className={`gf-json-wrap ${HOVER_BAR_HOST}`}>
                 <CodeMirror
                   className="gf-json-view"
                   value={jsonStr}
@@ -937,7 +952,7 @@ export function GraphFrame({
           (() => {
             const jsonStr = JSON.stringify(frameCode(frame), null, 2);
             return (
-              <div className="gf-json-wrap">
+              <div className={`gf-json-wrap ${HOVER_BAR_HOST}`}>
                 <CodeMirror
                   className="gf-json-view"
                   value={jsonStr}

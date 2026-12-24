@@ -51,7 +51,10 @@ DECLARED: list[Setting] = [
         "str",
         "live",
         env="OTEL_EXPORTER_OTLP_ENDPOINT",
-        nullable=True,  # unset: spans are produced and dropped
+        # REQ-2442: unset, traces are written to the process's own Parquet trace store and metrics
+        # and logs are not exported; set, all three are exported, and the traces are written to
+        # that store too only where the engine reads them from it (otel_setup._apply_native_lane).
+        nullable=True,
         guard="confirm",  # traces can carry query text; this decides where they go
     ),
     _otel(

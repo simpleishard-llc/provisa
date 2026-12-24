@@ -97,6 +97,10 @@
     "accessTab": "Zugriff",
     "filterPlaceholder": "Mitglieder filtern",
     "inviteButton": "Einladung",
-    "closeInvite": "Einladungsformular schließen"
+    "closeInvite": "Einladungsformular schließen",
+    "gitId": {
+      "label": "Benutzername beim Git-Host",
+      "hint": "Der Benutzername bei GitHub oder GitLab, wo Reviews für die eigenen Domänen angefordert werden."
+    }
   }
 }

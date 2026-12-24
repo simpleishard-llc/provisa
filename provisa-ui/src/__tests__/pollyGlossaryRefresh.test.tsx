@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 
@@ -66,9 +66,9 @@ const summary = (
   id: number,
   name: string,
   domains: string[],
-  status: GlossaryTermSummary["status"],
+  status: ListedGlossaryTerm["status"],
   definition: string | null,
-): GlossaryTermSummary => ({
+): ListedGlossaryTerm => ({
   id,
   name,
   definition,
@@ -79,6 +79,8 @@ const summary = (
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status,
   status_reason: null,
@@ -90,7 +92,7 @@ const summary = (
   agent_visible: true,
   domains,
 });
-const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
+const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   ...term,
   refs: [],
   command_refs: [],

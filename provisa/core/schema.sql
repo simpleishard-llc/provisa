@@ -3295,6 +3295,18 @@ CREATE TABLE IF NOT EXISTS graph_sessions (
     used_at    TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
+-- the session ends (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS graph_projections (
+    user_id     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    described   JSONB NOT NULL,
+    graph       BYTEA NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL,
+    modified_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, name)
+);
+
 -- Replica state (REQ-1912, REQ-826): one row per replica of a source table, shared by every
 -- worker and instance. ``promoted`` is the automatic-promotion decision (a Hot-N table past its
 -- threshold); the replica build's own state is added to this same row. Keyed by the table's
@@ -4020,23 +4032,27 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- REQ-2425: pins, each person's favorites. A pin is a query (its language and text) or a reference
--- to a view, metric or report (object_id: a view's or report's registered table id, a metric's
--- name). object_id is no foreign key: a target withdrawn or deleted leaves its pin, shown as
--- unavailable. A pin grants nothing; it is read, renamed and removed only by its own user_id.
--- Kind and target are checked by repositories/pin.py, not here: the kinds grow with REQ-2425's
--- later pieces, and a table created before them keeps its constraints. Mirrors schema_org.pins.
-CREATE TABLE IF NOT EXISTS pins (
+-- REQ-2425: favorites, each person's own. A favorite is a query (its language and text) or a
+-- reference to a view, metric or report (object_id: a view's or report's registered table id, a
+-- metric's name). object_id is no foreign key: a target withdrawn or deleted leaves its favorite,
+-- shown as unavailable. A favorite grants nothing; it is read, renamed and removed only by its own
+-- user_id. Kind and target are checked by repositories/favorite.py, not here: the kinds grow with
+-- REQ-2425's later pieces, and a table created before them keeps its constraints. copied_from is
+-- the id a browser kept the favorite under before the server did; unique per person, it copies one
+-- once however many tabs send it (nulls do not collide). Mirrors schema_org.favorites.
+CREATE TABLE IF NOT EXISTS favorites (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
-    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/pin.py)
+    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/favorite.py)
     label       TEXT NOT NULL,
     language    TEXT,                   -- a query's
     text        TEXT,                   -- a query's
     object_id   TEXT,                   -- a view's, metric's or report's
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    copied_from TEXT,                   -- a browser's id for it
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, copied_from)
 );
-CREATE INDEX IF NOT EXISTS pins_user ON pins (user_id);
+CREATE INDEX IF NOT EXISTS favorites_user ON favorites (user_id);
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
 -- entities within one transaction without violating the constraint on the intermediate state.

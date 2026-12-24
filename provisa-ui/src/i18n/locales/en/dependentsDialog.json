@@ -23,7 +23,7 @@
       "remote_registration": "Remote registrations",
       "domain": "Domains",
       "glossary_term": "Ontology terms",
-      "membership": "Members pinned to it",
+      "membership": "Members bound to it",
       "invitation": "Invitations still open",
       "environment": "Environments branched from it"
     }

@@ -166,7 +166,7 @@ class TestInsertMutation:
             result = await execute_direct(
                 mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
             )
-            # INSERT ... RETURNING returns the inserted row
+            # One row comes back for the row inserted
             assert len(result.rows) == 1
 
             # Verify row exists in the DB
@@ -212,12 +212,13 @@ class TestInsertMutation:
             result = await execute_direct(
                 mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
             )
-            # UPDATE ... RETURNING returns updated rows
-            assert len(result.rows) >= 1
-            amount_idx = result.column_names.index("amount")
-            for row in result.rows:
-                # Amount should be updated to 111.11
-                assert float(row[amount_idx]) == pytest.approx(111.11, abs=0.01)
+            # One row comes back for each row updated, holding no column of it
+            async with tenant_db.acquire() as conn:
+                held = await conn.fetch("SELECT amount FROM orders WHERE region = $1", _TEST_REGION)
+            assert len(held) >= 1
+            assert [tuple(row) for row in result.rows] == [(1,)] * len(held)
+            for row in held:
+                assert float(row["amount"]) == pytest.approx(111.11, abs=0.01)
         finally:
             await _cleanup(tenant_db)
 
@@ -253,7 +254,7 @@ class TestInsertMutation:
         result = await execute_direct(
             mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
         )
-        # DELETE ... RETURNING * returns deleted rows
+        # One row comes back for each row deleted
         assert len(result.rows) >= 1
 
         # Verify rows are gone
@@ -300,7 +301,7 @@ class TestInsertMutation:
             result = await execute_direct(
                 mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
             )
-            # RETURNING clause returns the upserted row
+            # One row comes back for the row upserted
             assert len(result.rows) >= 1
         finally:
             await _cleanup(tenant_db)

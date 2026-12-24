@@ -4,7 +4,6 @@
     "searchPlaceholder": "用語を検索…",
     "empty": "用語がありません。",
     "deprecated": "非推奨",
-    "selectTerm": "用語を選択してください。",
     "newTerm": "用語",
     "newTermTitle": "新しい概念",
     "newTermHint": "概念は、まだ列やテーブルを指していないビジネス上の考えです。関係で他の用語と結び付けてください。",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "エージェントが {{count}} 件のテーブルへの経路を失います。",
     "impactNone": "どの用語の紐付けも変わらず、エージェントは同じテーブルに到達します。",
     "impactLoading": "変更内容を確認しています…",
-    "noTermHint": "開いている用語を閉じる",
     "stewardshipOnHealth": "スチュワードシップの概要はコンテキストの健全性にあります",
     "stewardshipTitle": "スチュワードシップの概要",
     "agentVisibleTitle": "エージェントに見える用語",
@@ -298,6 +296,12 @@
     "rejectedEdges": "却下済み",
     "restoreEdge": "復元",
     "definedTitle": "定義箇所",
-    "measuredByLabel": "測定するメトリクス"
+    "measuredByLabel": "測定するメトリクス",
+    "colTerm": "用語",
+    "colGroundedTo": "紐付け先",
+    "backToTerm": "{{name}} に戻る",
+    "noMatch": "検索とフィルターに一致する用語はありません。",
+    "emptyReadOnly": "glossary_rw ケーパビリティを持つ人が用語を追加できます。",
+    "detailPanel": "用語の詳細"
   }
 }

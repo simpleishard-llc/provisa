@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Endpoint de telemetría",
-        "help": "Adónde se envían las trazas y las métricas."
+        "help": "Adónde se envían las trazas, las métricas y los registros. Si no se define, las trazas se conservan en archivos Parquet en este servidor, y las métricas y los registros no se envían."
       },
       "protocol": {
         "label": "Protocolo de telemetría",

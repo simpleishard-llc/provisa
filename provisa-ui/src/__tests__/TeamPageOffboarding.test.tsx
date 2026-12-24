@@ -57,6 +57,8 @@ vi.mock("../api/admin", () => ({
   fetchMemberAttributes: () =>
     Promise.resolve([{ name: "region", value: "eu", source: "org", overridden: false }]),
   setMemberAttribute: vi.fn(),
+  fetchGitId: () => Promise.resolve("bob-gh"),
+  setGitId: vi.fn(),
   deleteMemberAttribute: vi.fn(),
   OrgError: class OrgError extends Error {},
 }));
@@ -164,6 +166,13 @@ describe("TeamPage offboarding", () => {
     expect(bob).toHaveTextContent("Bob");
     expect(bob).toHaveTextContent(t("teamPage.no"));
     expect(screen.getByTestId("team-member-uid-me")).toHaveTextContent(t("teamPage.yes"));
+  });
+
+  it("shows a member's git host username in their panel (REQ-1551)", async () => {
+    mockMembers = [member({ user_id: "uid-bob" })];
+    renderTeamPage();
+    await openMember("uid-bob");
+    await waitFor(() => expect(screen.getByTestId("git-id-input")).toHaveValue("bob-gh"));
   });
 
   it("promotes a member to org_admin", async () => {

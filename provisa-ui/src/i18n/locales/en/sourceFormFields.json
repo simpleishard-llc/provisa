@@ -79,7 +79,7 @@
     "accessKey": "Access Key",
     "sasToken": "SAS Token",
     "exasolTrustStoreDefault": "None (validate against truststore)",
-    "exasolTlsFingerprintPin": "TLS Fingerprint Pin",
+    "exasolTlsFingerprintPin": "TLS Fingerprint",
     "tlsFingerprint": "TLS Fingerprint (SHA-256)",
     "sqlserverCertTrust": "Certificate Trust",
     "sqlserverTrustStoreDefault": "None (validate against truststore)",

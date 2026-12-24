@@ -59,7 +59,7 @@ def test_workflow_reads_pin():
 
 def test_cache_key_built_from_pin_url_and_sha256():
     steps = _container_steps()
-    caches = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache@")]
+    caches = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/restore@")]
     assert len(caches) == 1
     key = caches[0]["with"]["key"]
     assert "steps.rootfs.outputs.url" in key
@@ -71,6 +71,9 @@ def test_cache_key_built_from_pin_url_and_sha256():
     assert names.index(caches[0]["name"]) < names.index(
         "Build container-tier installer (WSL2, Inno Setup)"
     )
+    # and what the build fetched is saved under the same path and key
+    (save,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/save@")]
+    assert (save["with"]["path"], save["with"]["key"]) == (caches[0]["with"]["path"], key)
 
 
 def test_script_verifies_checksum_on_every_use_without_fallback():

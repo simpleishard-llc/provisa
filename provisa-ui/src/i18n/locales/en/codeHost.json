@@ -34,8 +34,8 @@
     "notAnswering": "The remote host does not answer: {{error}}",
     "health_healthy": "Healthy",
     "health_unhealthy": "Unhealthy",
-    "otherCode": "The remote host runs other code ({{reported}}) than this source is pinned to ({{pinned}}). Its reads are refused until you review the code and re-pin.",
-    "repin": "Re-pin to the host's code",
+    "otherCode": "The remote host runs other code ({{reported}}) than this source is set to ({{pinned}}). Its reads are refused until you review the code and set it again.",
+    "repin": "Set to the host's code",
     "refresh": "Check again",
     "toDev": "Back to dev"
   }

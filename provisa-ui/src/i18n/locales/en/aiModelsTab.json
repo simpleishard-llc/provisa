@@ -62,8 +62,8 @@
     "limitsResetKnown": "Use published limits",
     "limitsResetDefault": "Use default limits",
     "limitsIncomplete": "Enter both limits for {{model}} as whole numbers above zero.",
-    "role_library_pdf_structure": "Read unstructured PDFs",
-    "libraryPdfStructureLabel": "Read the structure of unstructured PDFs with this model",
-    "libraryPdfStructureHint": "For a PDF with no bookmarks, no heading numbers and no clear headings, the model decides where its table of contents, index and headings are, and the rules read it by that. Off, or with no model set, the rules read it alone. Each file is sent once."
+    "role_library_pdf_structure": "Read unstructured PDFs and plain text",
+    "libraryPdfStructureLabel": "Read the structure of unstructured PDFs and plain text with this model",
+    "libraryPdfStructureHint": "For a PDF or plain-text document with no bookmarks, no heading numbers and no clear headings, the model decides where its table of contents, index and headings are, and the rules read it by that. Off, or with no model set, the rules read it alone. Each file is sent once."
   }
 }

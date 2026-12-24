@@ -107,9 +107,11 @@ from provisa.gql.translator_helpers import (
     via_column,
 )
 from provisa.compiler.sql_types import LeftOut
+from provisa.core.builtin_commands import json_outputs
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
+    AS_NODE,
     CALL_MARKER,
     CUT_COLUMN,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
@@ -1089,6 +1091,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._all_rels_rel_vars: set[str] = set()
         # node variables whose value is JSON_OBJECT({id,label,tableLabel,properties:{...}})
         self._all_rels_node_vars: set[str] = set()
+        # What this statement names its unions of every relationship by: a statement read inside
+        # another takes a name of its own (_embedded_rels_name), as SQL reads a qualifier of the
+        # nearest relation of that name (REQ-347).
+        self._all_rels_name = "_all_rels"
         # alias of the all-rels union subquery (when built)
         self._all_rels_alias: str | None = None
         # A union column -> the subquery, or the WITH, that gives it: a statement may read several
@@ -1809,7 +1815,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         element_lists = {
             (i.alias or i.name).lower()
             for i in (self._ast.return_clause.items if self._ast.return_clause else [])
-            if self._is_element_list(i.expression)
+            if self._is_element_list(i.expression) or self._collects_json_keys(i.expression)
         }
         for projection in select.expressions:
             name = projection.alias_or_name
@@ -1827,6 +1833,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
+
+    def _collects_json_keys(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a collect() of a key held as its JSON (REQ-2448): of a map a command
+        answered, or a property of no one type of the node an id is."""
+        return (
+            isinstance(expr, FunctionCall)
+            and expr.name.lower() == "collect"
+            and len(expr.args) == 1
+            and isinstance(expr.args[0], Property)
+            and self._temporal_context().is_json_value(expr.args[0])
+        )
 
     def _is_element_list(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a list of graph elements as their JSON values: collect(x) of a
@@ -1908,7 +1925,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
         if isinstance(expr, Variable):
             return self._element_vars.get(expr.name)
-        if self._endpoint_of(expr) is not None:
+        if self._endpoint_of(expr) is not None or self._is_as_node(expr):
             return "node"
         if isinstance(expr, Index):
             return self._element_list_kind(expr.obj)
@@ -1943,6 +1960,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         ):
             return None
         return expr.args[0].name, expr.name.lower() == "startnode"
+
+    @staticmethod
+    def _is_as_node(expr: CypherExpr) -> bool:
+        """Whether ``expr`` is ``gds.util.asNode(id)`` (REQ-2448): a node, as its JSON object."""
+        return isinstance(expr, FunctionCall) and expr.name.lower() == AS_NODE.lower()
 
     def _endpoint_types(self, expr: CypherExpr) -> list[str]:
         """The node type of the end startNode(r) or endNode(r) reads, where r joins two
@@ -2188,6 +2210,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             table = exp.Table(this=marker, alias=table_alias)
         for var in variables:
             self._var_table[var] = (alias, None)
+        # A column a shipped command answers a map in: a key of it is read from its JSON.
+        maps = json_outputs(call.name)
+        self._json_value_vars |= {var for col, var in call.yields if col in maps}
         self._unwind_aliases.add(alias)
         condition = self._build_where(call.where)
         if condition is None:
@@ -2562,7 +2587,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in = (
                     self._var_table[bare][0]
                     if bare in self._cte_sources
-                    else self._all_rels_var_alias.get(bare, self._all_rels_alias or "_all_rels")
+                    else self._all_rels_var_alias.get(
+                        bare, self._all_rels_alias or self._all_rels_name
+                    )
                 )
                 key = alias or bare
                 exprs.append(exp.alias_(exp.column(bare, table=held_in), key, quoted=True))
@@ -2728,6 +2755,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 if self._endpoint_of(expr) is not None:
                     # What a property read of it takes its type from.
                     element_types[key] = self._endpoint_types(expr)
+                elif self._is_as_node(expr):
+                    element_types[key] = list(self._lm.nodes)
             if bare is not None and bare in self._union_columns:
                 union_columns[key] = self._union_columns[bare]
             if bare is not None and (bare in self._carried_paths or bare in self._path_vars):

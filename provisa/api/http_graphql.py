@@ -1292,9 +1292,14 @@ class _DriverRead:
         finally:
             kept_reads.now(stream.close())
 
-    def no_connection(self, wait_s: float) -> BaseException:
+    def no_connection(self, wait_s: float) -> BaseException | None:
         """What the source's pool tells a borrower that waited ``wait_s`` for a connection: a
-        run no thread took in as long is answered so (REQ-2404), as Python's own path is."""
+        run no thread took in as long is answered so (REQ-2404), as Python's own path is. None
+        when the request's deadline ended the wait: the answer is the request's timeout."""
+        from provisa.core import sync_pool
+
+        if sync_pool.cut_by_deadline(wait_s, self.driver._ACQUIRE_TIMEOUT):
+            return None
         return self.driver.no_connection(wait_s)
 
 

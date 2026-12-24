@@ -27,7 +27,7 @@ from provisa.compiler.cte_utils import (
     folded,
     folded_identifier,
     relation_named,
-    relations_of,
+    relations_starred,
 )
 from provisa.compiler.naming import table_id_of
 from provisa.transpiler.node_names import pg_call_name
@@ -173,13 +173,21 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
         else:
             star = projection.this if isinstance(projection, exp.Column) else projection
             one = relation_named(projection) if isinstance(projection, exp.Column) else None
-            stood_for = [one] if isinstance(projection, exp.Column) else relations_of(query)
+            stood_for = [one] if isinstance(projection, exp.Column) else relations_starred(query)
             whole = whole and not any(star.args.values())  # ``* EXCLUDE`` and the like
             for relation in stood_for:
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
-                named += given.named
+                named += [n for n in given.named if not _left_out(star, n)]
                 whole, other = whole and given.whole, other | given.other
     return Columns(tuple(named), whole, other)
+
+
+def _left_out(star: exp.Expr, names: frozenset[str]) -> bool:
+    """Whether ``star`` leaves out the column of ``names``: ``* EXCLUDE (c)``, or its name alone,
+    ``* RENAME (c AS d)``, compared without letter case, as DuckDB reads them."""
+    said = [*(star.args.get("except_") or []), *(star.args.get("rename") or [])]
+    left = {folded((s.this if isinstance(s, exp.Alias) else s).name) for s in said}
+    return any(folded(n) in left for n in names)
 
 
 def _value_columns(values: exp.Values) -> Columns:

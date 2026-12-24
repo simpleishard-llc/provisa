@@ -97,6 +97,10 @@
     "accessTab": "Access",
     "filterPlaceholder": "Filter members",
     "inviteButton": "Invite",
-    "closeInvite": "Close the invite form"
+    "closeInvite": "Close the invite form",
+    "gitId": {
+      "label": "Git host username",
+      "hint": "Their username on GitHub or GitLab, where reviews for their domains are requested."
+    }
   }
 }

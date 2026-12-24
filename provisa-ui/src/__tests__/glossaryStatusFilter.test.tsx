@@ -9,13 +9,13 @@
 // permission from the copyright holder.
 
 // REQ-1387, REQ-2144: a term's status (set by people) and its grounding (computed) are shown as
-// separate chips and filtered apart, client-side: both are already in every GlossaryTermSummary
+// separate chips and filtered apart, client-side: both are already in every ListedGlossaryTerm
 // the list fetch returns.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermSummary } from "../api/glossary";
+import type { ListedGlossaryTerm } from "../api/glossary";
 
 // jsdom draws no canvas: the term page's ontology snippet is tested on its own (TermDag.test.tsx).
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -27,7 +27,8 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   // REQ-1592: the author/expert picker's roster.
   listAttributablePeople: vi.fn(async () => []),
   listGlossaryTerms: vi.fn(),
-  fetchGlossaryTerm: vi.fn(),
+  // The detail is not under test here: a term opened stays being read.
+  fetchGlossaryTerm: vi.fn(() => new Promise(() => {})),
   // A term with no findings: the findings list names none.
   fetchGlossaryFindings: vi.fn(async () => []),
 }));
@@ -54,7 +55,7 @@ import { storageKey as scopedKey } from "../lib/browserStorage";
 
 const mockList = vi.mocked(listGlossaryTerms);
 
-const APPROVED: GlossaryTermSummary = {
+const APPROVED: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -65,6 +66,8 @@ const APPROVED: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -77,7 +80,7 @@ const APPROVED: GlossaryTermSummary = {
   domains: [],
 };
 // A draft a steward has not approved, reaching data only through terms not yet approved.
-const DRAFT: GlossaryTermSummary = {
+const DRAFT: ListedGlossaryTerm = {
   ...APPROVED,
   grounding: "grounded_pending",
   agent_visible: false,
@@ -94,7 +97,7 @@ const DRAFT: GlossaryTermSummary = {
   retire_on: null,
 };
 // Retired: out of service, so it reaches no data.
-const RETIRED: GlossaryTermSummary = {
+const RETIRED: ListedGlossaryTerm = {
   ...APPROVED,
   grounding: "not_grounded",
   agent_visible: false,
@@ -125,9 +128,28 @@ describe("glossary status and grounding filters", () => {
     expect(screen.getByTestId("glossary-grounding-filter")).toHaveValue("");
   });
 
-  it("marks status and grounding as separate chips", async () => {
+  it("says status and grounding in columns of their own", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
+    // REQ-2277 (amended 2026-12-23): with no term open each is a column, said of every term.
+    expect(screen.getByTestId("glossary-status-1")).toHaveTextContent("Approved");
+    expect(screen.getByTestId("glossary-status-2")).toHaveTextContent("Draft");
+    expect(screen.getByTestId("glossary-grounded-to-2")).toHaveTextContent(
+      "Grounded · via a draft",
+    );
+    expect(screen.getByTestId("glossary-grounded-to-3")).toHaveTextContent("Not grounded");
+    expect(screen.queryByTestId("glossary-grounding-2")).toBeNull();
+  });
+
+  // Beside an open term the list is its names and icons.
+  const openTerm = async (id: number) => {
+    fireEvent.click(await screen.findByTestId(`glossary-item-${id}`));
+    await screen.findByTestId("glossary-detail");
+  };
+
+  it("marks status and grounding as separate chips beside an open term", async () => {
+    render(<GlossaryTab />);
+    await openTerm(1);
     // An approved term is the ordinary case: the list marks only its grounding.
     expect(screen.queryByTestId("glossary-status-1")).toBeNull();
     // A Property (bound to a column) is always grounded: no ground symbol on its row.
@@ -148,11 +170,23 @@ describe("glossary status and grounding filters", () => {
   });
 
   it("shows the ground symbol on Concepts only", async () => {
-    const CLASS: GlossaryTermSummary = { ...APPROVED, id: 4, name: "Customer", ref_count: 0, table_count: 1 };
-    const CONCEPT: GlossaryTermSummary = { ...APPROVED, id: 5, name: "Loyalty", ref_count: 0, table_count: 0 };
+    const CLASS: ListedGlossaryTerm = {
+      ...APPROVED,
+      id: 4,
+      name: "Customer",
+      ref_count: 0,
+      table_count: 1,
+    };
+    const CONCEPT: ListedGlossaryTerm = {
+      ...APPROVED,
+      id: 5,
+      name: "Loyalty",
+      ref_count: 0,
+      table_count: 0,
+    };
     mockList.mockResolvedValue([APPROVED, CLASS, CONCEPT, DRAFT, RETIRED]);
     render(<GlossaryTab />);
-    await screen.findByTestId("glossary-item-5");
+    await openTerm(5);
     expect(screen.getByTestId("glossary-role-1")).toHaveAttribute("data-role", "property");
     expect(screen.getByTestId("glossary-role-4")).toHaveAttribute("data-role", "class");
     expect(screen.queryByTestId("glossary-grounding-1")).toBeNull();
@@ -210,7 +244,9 @@ describe("glossary status and grounding filters", () => {
   it("explains the status filter in a tooltip", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    const filter = screen.getByTestId("glossary-status-filter").closest(".mantine-MultiSelect-root");
+    const filter = screen
+      .getByTestId("glossary-status-filter")
+      .closest(".mantine-MultiSelect-root");
     fireEvent.mouseEnter(filter!.parentElement!);
     expect(await screen.findByText("Show only these statuses")).toBeInTheDocument();
   });

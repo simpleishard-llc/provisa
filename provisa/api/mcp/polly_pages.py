@@ -539,8 +539,8 @@ TECHNICAL_TAGS = (
 # 4 and 5).
 EVERY_PAGE = (
     "On every page, query parameters open the dialogs the shell draws: account=open (the user's "
-    "own profile: name, tokens, account), pins=open (My pins: the user's own pins by kind, "
-    "each opened, renamed or removed) and telemetry=trace:<id> or telemetry=span:<id> (a "
+    "own profile: name, tokens, account), favorites=open (Favorites: the user's own by "
+    "kind, each opened, renamed or removed) and telemetry=trace:<id> or telemetry=span:<id> (a "
     "trace's or a span's details, as a results grid opens them from an id)."
 )
 

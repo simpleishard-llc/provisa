@@ -15,7 +15,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 // jsdom draws no canvas: the term page's ontology snippet is tested on its own (TermDag.test.tsx).
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -71,7 +71,7 @@ import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 const mockList = vi.mocked(listGlossaryTerms);
 const mockFetchTerm = vi.mocked(fetchGlossaryTerm);
 
-const REVENUE: GlossaryTermSummary = {
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -82,6 +82,8 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -93,8 +95,8 @@ const REVENUE: GlossaryTermSummary = {
   agent_visible: true,
   domains: [],
 };
-const CHURN: GlossaryTermSummary = { ...REVENUE, id: 2, name: "Churn", ref_count: 0 };
-const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
+const CHURN: ListedGlossaryTerm = { ...REVENUE, id: 2, name: "Churn", ref_count: 0 };
+const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   command_refs: [],
   ...term,
   refs: [],
