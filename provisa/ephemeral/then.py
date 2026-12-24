@@ -19,7 +19,7 @@ each variable the rest names is bound to: a node by its graph identity, a sessio
 by its id, any other value as it is. The rest then runs as one statement over those rows::
 
     UNWIND $__bound AS __b
-    MATCH (n:L) WHERE provisa.nodeIdentity(n) ENDS WITH __b.n__e  -- a session node, by its id
+    MATCH (n:L) WHERE provisa.nodeKey(n) = __b.n      -- a session node, by its id
     MATCH (m) WHERE provisa.nodeIdentity(m) = __b.m   -- a model node, by its identity
     MATCH ()-[r:T]->() WHERE r.__rel_id = __b.r  -- a session relationship, by its id
     [WITH n, r, __b.x AS x]                    -- a value, as it was
@@ -43,7 +43,7 @@ from typing import Any
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
 from provisa.gql.label_map import SESSION_REL_ID
-from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY
+from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY, NODE_KEY
 
 #: A variable's binding after a write: ("n", graph identity, labels) for a node, ("r", rel id,
 #: type) for a session relationship, ("m", None, what) for a model relationship (which the rest
@@ -428,16 +428,16 @@ def rest_read(
             ids = [b[1] for b in held if b is not None]
             ephemeral = [i for i in ids if i in graph.node_keys]
             firsts = {graph.node_keys[i][0] for i in ephemeral}
-            # A session node's identity is ``Label|key``, whichever of its own labels that is.
-            tail = f"{ROW}.{_quoted(var + '__e')}"
             if len(ephemeral) == len(ids) and len(firsts) == 1:
                 [label] = firsts
                 matches.append(
-                    f"MATCH ({name}:{_quoted(label or UNLABELED)}) "
-                    f"WHERE {IDENTITY}({name}) ENDS WITH {tail}"
+                    f"MATCH ({name}:{_quoted(label or UNLABELED)}) WHERE {NODE_KEY}({name}) = {field}"
                 )
-                fields_of[var] = [var + "__e"]
+                fields_of[var] = [var]
             else:
+                # Read with no label, a node's id is ``Label|key`` -- a session node's label
+                # whichever of its own its row is read by.
+                tail = f"{ROW}.{_quoted(var + '__e')}"
                 if not ephemeral:
                     where = f"{IDENTITY}({name}) = {field}"
                 elif len(ephemeral) == len(ids):
@@ -459,8 +459,8 @@ def rest_read(
                 out[var] = b[1]
             elif b[0] == "r":
                 out[var] = b[1]
-            elif names == [var + "__e"]:
-                out[var + "__e"] = f"|{b[1]}"
+            elif len(names) == 1:
+                out[var] = b[1]
             else:
                 ephemeral = b[1] in graph.node_keys
                 out[var] = "" if ephemeral else b[1]

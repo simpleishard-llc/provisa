@@ -85,8 +85,12 @@ NODE_NUMBER = "__provisa_node_number"
 #: a node again by (``ephemeral.then``). No function of Cypher's.
 NODE_IDENTITY = "provisa.nodeIdentity"
 
+#: The key column of a node read by one label, which those statements join a session's own node by:
+#: its id in the session. No function of Cypher's.
+NODE_KEY = "provisa.nodeKey"
+
 #: The functions that name a node by its id, lowercased.
-NODE_ID_FUNCTIONS = frozenset({"id", "elementid", NODE_IDENTITY.lower()})
+NODE_ID_FUNCTIONS = frozenset({"id", "elementid", NODE_IDENTITY.lower(), NODE_KEY.lower()})
 
 
 class CypherTranslateError(Exception):

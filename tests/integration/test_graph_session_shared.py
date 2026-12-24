@@ -25,6 +25,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import warnings
 
 import pytest
 import sqlalchemy as sa
@@ -348,25 +349,29 @@ def test_a_node_is_found_by_its_id_over_http_and_bolt(server, label, name):
 
 def _read_of_events(engine, run) -> tuple[int, float]:
     """The rows PostgreSQL read of ``events`` while ``run`` ran, by a scan or by its key, and the
-    seconds it took. The server counts them as a connection goes idle, so they are awaited."""
+    seconds it took. The server adds a connection's counts some time after it goes idle, so they
+    are read once they stay as they are."""
     counted = sa.text(
         "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_user_tables "
         "WHERE schemaname = 'public' AND relname = 'events'"
     )
 
-    def now() -> int:
-        with engine.connect() as conn:
-            return conn.execute(counted).scalar_one()
+    def settled(unlike: int | None = None) -> int:
+        held, since = None, time.monotonic()
+        deadline = since + 180
+        while held is None or held == unlike or time.monotonic() - since < 12:
+            assert time.monotonic() < deadline, "PostgreSQL counted no read of events"
+            with engine.connect() as conn:
+                now = conn.execute(counted).scalar_one()
+            if now != held:
+                held, since = now, time.monotonic()
+            time.sleep(0.5)
+        return held
 
-    before, started = now(), time.monotonic()
+    before, started = settled(), time.monotonic()
     run()
     took = time.monotonic() - started
-    deadline = time.monotonic() + 90
-    while now() == before:
-        assert time.monotonic() < deadline, "PostgreSQL counted no read of events"
-        time.sleep(1)
-    time.sleep(2)  # the counts of the other worker's connections
-    return now() - before, took
+    return settled(unlike=before) - before, took
 
 
 def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(server):
@@ -400,8 +405,10 @@ def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(serve
             assert _rows(server, read) == [{"name": f"e{_EVENTS}"}]
 
         by_id, id_s = _read_of_events(engine, by_number)
-        print(
-            f"events read by key: {by_key} rows, {key_s:.3f}s; by id(n): {by_id} rows, {id_s:.3f}s"
+        warnings.warn(  # the measurement, in the summary of a run that passes
+            f"{_EVENTS} events: by key {by_key} rows read, {key_s:.3f}s; "
+            f"by id(n) {by_id} rows read, {id_s:.3f}s",
+            stacklevel=1,
         )
         assert by_id <= by_key
         assert registered() == 1
@@ -409,3 +416,47 @@ def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(serve
         assert registered() == 1
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_sessions_own_node_is_found_and_written_by_its_id(server, rows):
+    """REQ-394: id(n) of a node the graph session made is the id the node carries, its number in
+    the session negated, and finds it for a read and for a write."""
+    try:
+        (made,) = rows(server, "CREATE (s:Scratch {n: 7}) RETURN id(s) AS id, s.n AS n")
+        node_id = made["id"]
+        assert type(node_id) is int and node_id < 0 and made["n"] == 7
+        for found in (f"id(s) = {node_id}", f"id(s) IN [{node_id}]", f"id(s) IN [{node_id}, 1]"):
+            read = f"MATCH (s:Scratch) WHERE {found} RETURN id(s) AS id, s.n AS n"
+            assert rows(server, read) == [made], found
+            assert rows(server, read.replace("(s:Scratch)", "(s)")) == [made], found
+        (node,) = _rows(server, "MATCH (s:Scratch) RETURN s")
+        assert node["s"]["id"] == node_id
+        write = (
+            f"MATCH (s:Scratch) WHERE id(s) = {node_id} SET s.n = 8 RETURN id(s) AS id, s.n AS n"
+        )
+        assert rows(server, write) == [{"id": node_id, "n": 8}]
+        other = f"MATCH (s:Scratch) WHERE id(s) = {node_id - 100} SET s.n = 9 RETURN s.n AS n"
+        assert rows(server, other) == []
+        assert rows(server, "MATCH (s:Scratch) RETURN s.n AS n") == [{"n": 8}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+def test_an_id_given_as_a_parameter_finds_the_node_over_http_and_bolt(server):
+    """REQ-394: WHERE id(n) = $p and IN $ps, for a session's own node and a model's."""
+    try:
+        status, made = _cypher(server, "CREATE (:Scratch {n: 7})")
+        assert status == 200, made
+        for label in ("Scratch", "Seats"):
+            held = _rows(server, f"MATCH (n:{label}) RETURN id(n) AS id ORDER BY id(n)")
+            first = held[0]["id"]
+            for found, params in (("= $p", {"p": first}), ("IN $p", {"p": [first]})):
+                read = f"MATCH (n:{label}) WHERE id(n) {found} RETURN id(n) AS id"
+                status, answer = _call(
+                    server, "POST", "/data/cypher", {"query": read, "params": params}
+                )
+                assert (status, answer["rows"]) == (200, [{"id": first}]), answer
+                assert _bolt_rows(server, read, **params) == [{"id": first}]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})

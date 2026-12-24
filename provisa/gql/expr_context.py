@@ -49,6 +49,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql.translator_types import (
     AS_NODE,
     NODE_IDENTITY,
+    NODE_KEY,
     NODE_NUMBER,
     NODE_COLUMN,
     UNION_NODE,
@@ -1171,6 +1172,11 @@ class TranslatorExprContext:
                 f"{name}({var}): {var} is a {'path' if var in t._path_vars else 'relationship'}; "
                 "id() takes a node"
             )
+        if name == NODE_KEY.lower():
+            alias, nm = (var, None) if var is None else t._var_table.get(var, (var, None))
+            if alias is None or nm is None:
+                raise CypherTranslateError(f"{NODE_KEY}() takes a node matched by one label")
+            return _col(nm.id_column, alias)
         identity = graph_identity(t, var) if var is not None else None
         if identity is None:
             # A node held as its JSON: an item of a list, startNode(r), gds.util.asNode(..).
