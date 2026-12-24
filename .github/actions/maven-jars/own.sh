@@ -5,10 +5,12 @@
 # Any other ref saves only when one of the files is not main's, so branches do not fill the 10 GB
 # store with copies of the entry main keeps.
 # Shared by the maven-jars and python-runtime-wheels actions. Needs GH_TOKEN.
+# A tag saves none: no other ref can read its entry.
 set -euo pipefail
 save=true
 case "$GITHUB_REF" in
 refs/heads/main | refs/heads/release/*) ;;
+refs/tags/*) save=false ;;
 *)
   save=false
   for file in "$@"; do

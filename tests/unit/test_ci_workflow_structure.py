@@ -402,7 +402,9 @@ def test_the_duckdb_ext_wheels_action_builds_only_on_a_priming_miss():
     assert build["if"] == f"inputs.phase == 'prime' && {miss}"
     assert "scripts/ci/mirror_duckdb_extensions.py" in build["run"]
     assert "scripts/ci/build_duckdb_ext_wheels.sh" in build["run"]
-    assert steps["Cache the duckdb-ext wheels"]["if"] == f"inputs.phase == 'prime' && {miss}"
+    assert steps["Cache the duckdb-ext wheels"]["if"] == (
+        f"github.ref_type != 'tag' && inputs.phase == 'prime' && {miss}"
+    )
     download = steps["Download the run's duckdb-ext wheels"]
     assert download["if"] == f"inputs.phase == 'restore' && {miss}"
     upload = steps["Upload the run's duckdb-ext wheels"]
@@ -2736,7 +2738,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 22
+    assert len(level_zero) == 23
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -3499,10 +3501,11 @@ def test_main_keeps_the_trino_plugins_every_branch_restores():
     assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
     # The jars are the same on every platform, and the key names none: one job keeps the entry.
     assert [p for job in doc["jobs"].values() for p in _plugin_phases(job)] == ["keep"]
-    for name in ("Build the provisa-functions plugin", "Cache the provisa-functions plugin"):
-        assert steps[name]["if"] == (
-            "inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'"
-        )
+    miss = "inputs.phase != 'restore' && steps.provisa-functions.outputs.cache-hit != 'true'"
+    assert steps["Build the provisa-functions plugin"]["if"] == miss
+    assert steps["Cache the provisa-functions plugin"]["if"] == (
+        f"github.ref_type != 'tag' && {miss}"
+    )
     # For the cache alone: the run's artifact is only a priming job's.
     assert steps["Upload the run's Trino plugins"]["if"] == "inputs.phase == 'prime'"
 

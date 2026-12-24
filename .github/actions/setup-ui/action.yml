@@ -28,6 +28,7 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-node@v4
+      if: github.ref_type != 'tag'
       with:
         node-version-file: .nvmrc
         cache: npm
@@ -35,6 +36,31 @@ runs:
           provisa-ui/package-lock.json
           provisa-ui/graph-render/package-lock.json
           workers/*/package-lock.json
+
+    # A run on a tag saves no cache, since no other ref can read its entry, and setup-node cannot
+    # restore npm's without saving: there it only installs Node, and the entry main's runs of the
+    # step above saved is restored by the key and path setup-node gives it.
+    - uses: actions/setup-node@v4
+      if: github.ref_type == 'tag'
+      with:
+        node-version-file: .nvmrc
+
+    - name: Where npm keeps its cache
+      id: npm
+      if: github.ref_type == 'tag'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$(npm config get cache)"
+        arch="$(node -p process.arch)"
+        printf 'dir=%s\narch=%s\n' "$dir" "$arch" >> "$GITHUB_OUTPUT"
+
+    - name: Restore npm's cache
+      if: github.ref_type == 'tag'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.npm.outputs.dir }}
+        key: node-cache-${{ runner.os }}-${{ steps.npm.outputs.arch }}-npm-${{ hashFiles('provisa-ui/package-lock.json', 'provisa-ui/graph-render/package-lock.json', 'workers/*/package-lock.json') }}
 
     - name: Install UI deps
       if: inputs.install == 'true'

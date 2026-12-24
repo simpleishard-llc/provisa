@@ -220,6 +220,7 @@ Cypher достигает того же управляемого конвейе�
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Удаляет спроецированный граф |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Оценивает каждый узел по связям, которые к нему ведут |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Находит слабо связные компоненты: группы узлов, между которыми нет связей |
+| `gds.util.asNode` | Возвращает узел, который обозначает `nodeId` |
 
 У каждого алгоритма три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.wcc` те же три режима. Процедура GDS, которой нет в таблице, отклоняется по имени.
 
@@ -228,8 +229,8 @@ Cypher достигает того же управляемого конвейе�
 ```cypher
 CALL gds.graph.project.cypher(
   'companions',
-  'MATCH (p:PetStore:Pets) RETURN p.id AS id',
-  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN a.id AS source, b.id AS target'
+  'MATCH (p:PetStore:Pets) RETURN id(p) AS id',
+  'MATCH (a:PetStore:Pets)-[:BONDED_PAIR|LITTERMATE|SHARES_ENCLOSURE]->(b:PetStore:Pets) RETURN id(a) AS source, id(b) AS target'
 )
 YIELD graphName, nodeCount, relationshipCount
 ```
@@ -240,19 +241,18 @@ YIELD graphName, nodeCount, relationshipCount
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
 ```
 
-`nodeId` — это `id`, который вернул ваш запрос узлов, в виде текста. Для графа, созданного через `gds.graph.project`, это метка и ключ, например `PetStore:Pets|1`. Сопоставьте по нему, чтобы прочитать самих питомцев:
+`nodeId` — целое число: тот же id, который клиенты Neo4j получают для узла. В обоих запросах его обозначает `id(p)`. Оценки считаются по формуле Neo4j, поэтому их сумма не приводится к 1. Передайте `nodeId` в `gds.util.asNode`, чтобы прочитать самих питомцев:
 
 ```cypher
 CALL gds.pageRank.stream('companions') YIELD nodeId, score
-MATCH (p:PetStore:Pets) WHERE toString(p.id) = nodeId
-RETURN p.name AS name, score ORDER BY score DESC LIMIT 3
+RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 ```
 
 | name | score |
 | --- | --- |
-| Rabbit 1 | 0.233 |
-| Lion 3 | 0.193 |
-| Dog 1 | 0.188 |
+| Rabbit 1 | 0.478 |
+| Lion 3 | 0.395 |
+| Dog 1 | 0.386 |
 
 Удалите граф, когда закончите:
 

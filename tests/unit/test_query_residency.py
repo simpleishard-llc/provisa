@@ -145,6 +145,8 @@ class _Runner:
         self.fail = fail
         self.hold = hold  # never finishes a build: the request's deadline passes first
         self.built: list[replica_state.ReplicaKey] = []
+        #: The columns the model of the node that builds gives a replica.
+        self.columns: dict[replica_state.ReplicaKey, list[list[str]]] = {}
         self.kicks = 0
 
     def kick(self, org_id) -> None:
@@ -175,6 +177,7 @@ class _Runner:
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    built_columns=self.columns.get(key),
                     kept_for_good=False,
                 )
                 self.built.append(key)
@@ -204,6 +207,7 @@ def _state(sources, tables, backend, plane):
         model_db=(_one_db := _Db(plane)),
         tenant_db=_one_db,
         replica_routes=ReplicaRoutes(floored=_floored(sources, tables)),
+        model_stamp=1,
     )
 
 
@@ -255,12 +259,16 @@ async def _built(
     at: datetime | None = None,
     store: str = STORE,
     source_token: str | None = None,
+    model_stamp: int | None = None,
 ) -> None:
-    """Record ``table``'s replica as built at ``at`` (now by default) in ``store``, from a source
-    whose probe answered ``source_token`` before the build read it."""
+    """Record ``table``'s replica as built at ``at`` (now by default) in ``store``, with the
+    columns ``table`` declares, asked for under ``model_stamp``, from a source whose probe answered
+    ``source_token`` before the build read it."""
     when = at if at is not None else datetime.now(UTC)
     async with plane.acquire() as conn:
-        await replica_state.request_build(conn, _key(table), "model", now=when)
+        await replica_state.request_build(
+            conn, _key(table), "model", now=when, model_stamp=model_stamp
+        )
         await replica_state.claim(
             conn, _key(table), holder="test:1", retry=RetryPolicy(60, 3600), now=when
         )
@@ -274,6 +282,7 @@ async def _built(
             next_refresh_at=None,
             source_token=source_token,
             now=when,
+            built_columns=[[c.name, c.data_type] for c in table.columns],
             kept_for_good=False,
         )
 
@@ -323,15 +332,19 @@ async def test_a_table_with_a_parameter_column_is_never_built_whole(wiring, plan
     """A table with a parameter column is a function of its arguments: there is no whole to
     copy. A statement that reaches it asks for no build — the runner would call the endpoint
     with no arguments — while its plain sibling is built as ever."""
+    id_column = SimpleNamespace(
+        name="id", data_type="bigint", native_type=None, native_filter_type=None, embedding=False
+    )
     by_id = _table(
         "api",
         "get_pet_by_id",
         columns=[
-            SimpleNamespace(name="id", native_filter_type=None),
+            id_column,
             SimpleNamespace(name="pet_id", native_filter_type="path_param"),
         ],
     )
-    pets = _table("api", "list_pets", columns=[SimpleNamespace(name="id", native_filter_type=None)])
+    pets = _table("api", "list_pets", columns=[id_column])
+    wiring.columns[_key(pets)] = [["id", "bigint"]]
     state = _state([_source("api", cache_ttl=60)], [by_id, pets], _Backend(), plane)
     built = await _ensure(state, ["api"])
     assert built == [("api", "list_pets")] and wiring.built == [_key(pets)]

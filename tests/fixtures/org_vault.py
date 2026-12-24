@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: e3d3f469-2bd3-4b0c-8e06-523bc4fe40b6
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """A stand-in for an organisation's vault in the store's own ``bound``: what a test's ``decrypted``
 returns for each vault, none of it held to a host (REQ-2457)."""
 

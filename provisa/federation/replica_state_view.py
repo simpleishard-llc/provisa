@@ -41,6 +41,7 @@ import logging
 import math
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -55,6 +56,7 @@ from provisa.federation import replica_state
 from provisa.federation.replica_state import (
     BUILDING,
     FAILED,
+    IDLE,
     REQUESTED,
     ReplicaKey,
     ReplicaRecord,
@@ -97,6 +99,17 @@ READ_S = TICK_S * EVERY_TICKS
 _Old = tuple[float, bool, str]
 
 
+@dataclass(frozen=True)
+class _Declared:
+    """What this process's model declares of a table served from a replica."""
+
+    table: Any  #: the registered table it was taken from, one object for each registry generation
+    platform: str | None
+    stamp: int | None  #: the stamp of the model
+    #: The columns a build would land now; None while one has no resolved type.
+    columns: list[tuple[str, str]] | None
+
+
 def _at(value: Any) -> float | None:
     return None if value is None else value.timestamp()
 
@@ -109,6 +122,9 @@ class ReplicaStateView:
         self._tables: dict[_Scope, Any] = {}
         self._locks: dict[_Scoped, CrossLoopLock] = {}
         self._awaited: dict[_Scoped, str] = {}
+        #: What the model of each org environment declares of each replica read here. Kept when
+        #: the environment's table is dropped: a read under way there still judges by it.
+        self._declared: dict[tuple[_Scope, ReplicaKey], _Declared] = {}
         #: Org environments whose re-read failed: when to try again (``time.monotonic()``), how
         #: long it waited last, and the cause last said.
         self._down: dict[_Scope, tuple[float, float, str]] = {}
@@ -160,8 +176,9 @@ class ReplicaStateView:
 
         Whether the copy fits the model is judged here, at the read, as the read judged it before
         the facts answered it: the ``fits`` published with the record was true when it was read,
-        and convergence may have found since that the copy cannot answer the model
-        (:meth:`await_definition`). A copy that does not fit is Python's to decide."""
+        and convergence, or a read, may have found since that the copy cannot answer the model
+        (:meth:`await_definition`, :meth:`model_declares`). A copy that does not fit is Python's to
+        decide."""
         verdict, record = self._table(org_id).judge(
             key, rule, protected=protected, store=store, now=now
         )
@@ -209,9 +226,10 @@ class ReplicaStateView:
             if_seq=if_seq,
         )
         if fits and not self.serves(org_id, key, record):
-            # Convergence may have found so since it was judged above, and forgotten the
-            # entry before this one took its place (:meth:`await_definition`): the adapter, which
-            # reads ``fits`` alone, is never left one that says otherwise.
+            # Convergence or a read may have found so since it was judged above, and forgotten
+            # the entry before this one took its place (:meth:`await_definition`,
+            # :meth:`model_declares`): the adapter, which reads ``fits`` alone, is never left
+            # one that says otherwise.
             table.forget(key)
 
     def grant_old_on(
@@ -273,12 +291,49 @@ class ReplicaStateView:
                 table.forget(key)
             model_epochs.moved()  # REQ-2404: a kept read is of the model the replica answered
 
+    def model_declares(
+        self,
+        org_id: str | None,
+        key: ReplicaKey,
+        table: Any,
+        *,
+        platform: str | None,
+        stamp: int | None,
+    ) -> None:
+        """The model a read of ``key`` runs under, at ``stamp``, registers ``table`` for it, on an
+        engine of the dialect ``platform``. Every read says so before it judges the replica, so a
+        worker that only answers queries, where no convergence runs, judges the copy by its own
+        model too. An entry whose copy does not fit any more is dropped at once: the adapter reads
+        what the entry says, and asks Python when there is none."""
+        scope = (org_id, current_env.get())
+        held = self._declared.get((scope, key))
+        if (
+            held is not None
+            and held.table is table
+            and held.platform == platform
+            and held.stamp == stamp
+        ):
+            return
+        from provisa.federation.residency import declared_columns
+
+        declared = _Declared(table, platform, stamp, declared_columns(table, platform))
+        with self._guard:
+            self._declared[(scope, key)] = declared
+        facts = self._table(org_id)
+        entry = facts.known(key)
+        if entry is not None and not self.serves(org_id, key, entry[0]):
+            facts.forget(key)
+
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
-        loaded: it is not waiting for a definition, or the record is of that definition."""
+        loaded: it is not waiting for a definition, or the record is of that definition; and it
+        has the columns the model declares (:func:`_answers`)."""
         with self._guard:
             wanted = self._awaited.get((org_id, key))
-        return wanted is None or (record is not None and record.definition_hash == wanted)
+            declared = self._declared.get(((org_id, current_env.get()), key))
+        if wanted is not None and (record is None or record.definition_hash != wanted):
+            return False
+        return record is None or declared is None or _answers(record, declared)
 
     def forget(self, org_id: str | None) -> None:
         """Drop every entry held for ``org_id`` (REQ-826), in each of its environments: the
@@ -432,6 +487,30 @@ class ReplicaStateView:
                     read_at=asked_at,
                     if_seq=held[2],
                 )
+
+
+def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
+    """Whether the copy ``record`` describes can answer what the model ``declared`` is of asks of
+    it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
+    no resolved type is not judged, as convergence does not judge it, and one that declares no
+    column asks nothing of its copy.
+
+    A copy built for a newer model than this process has loaded is not judged by the older one: a
+    build could make no other, so to refuse it would ask for builds until this process loads that
+    model (the guard convergence retires a replica under). Only of a record with no build asked
+    for, running or failed: the stamp is written when a build is asked for, and until it completes
+    the columns are still those of the copy before, which any model may find wanting."""
+    from provisa.federation.replica_converge import still_answers
+
+    if record.completed_at is None or not declared.columns:
+        return True
+    if (
+        record.build_state == IDLE
+        and record.model_stamp is not None
+        and (declared.stamp is None or declared.stamp < record.model_stamp)
+    ):
+        return True
+    return still_answers(record.built_columns, declared.columns)
 
 
 def _still_old(

@@ -400,12 +400,12 @@ jobs:
           path: ~/.cache/provisa-test-jars
 
   # The Maven repository tests/integration/test_jdbc_driver_e2e.py builds and verifies the JDBC
-  # driver from (its read-only tail, ~/.m2/repository) is filled here, once per change to the
-  # driver's pom, and every core lane restores it. The lanes once restored setup-java's
-  # `cache: maven` entry, which the unit job `mvn test jdbc-driver` saves: it holds no
-  # package- or verify-phase plugin (maven-jar, maven-shade, failsafe's JUnit provider), and a
-  # lane never saves over an exact hit, so every run asked Maven Central for them beside the other
-  # lanes and was refused with HTTP 429 (release 520 run 51126072038, maven-jar-plugin 3.5.0).
+  # driver from (its read-only tail, ~/.m2/repository) is filled here, from main's cache entry or
+  # Maven Central, and every core lane takes it as this run's artifact
+  # (.github/actions/jdbc-driver-maven). Not setup-java's `cache: maven` entry, which the unit job
+  # `mvn test jdbc-driver` saves: it holds no package- or verify-phase plugin (maven-jar,
+  # maven-shade, failsafe's JUnit provider), so every lane asked Maven Central for them beside the
+  # others and was refused with HTTP 429 (release 520 run 51126072038, maven-jar-plugin 3.5.0).
   jdbc-driver-maven:
     name: JDBC driver Maven repository
     needs: plan
@@ -420,26 +420,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Restore the JDBC driver's Maven repository
-        id: restore
-        uses: actions/cache/restore@v4
+      - uses: ./.github/actions/jdbc-driver-maven
         with:
-          path: ~/.m2/repository
-          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
-      # `verify` as the test runs it: the unit tests (stubs, seconds) resolve surefire's JUnit
-      # provider, and one IT that skips itself without a server (no -Dprovisa.unheldRole)
-      # resolves failsafe's. A filter that matches no test resolves neither.
-      - name: Resolve what the JDBC driver's verify needs
-        if: steps.restore.outputs.cache-hit != 'true'
-        run: >-
-          mvn -B -f jdbc-driver/pom.xml verify
-          -Dit.test=FlightTransportIT#aRoleTheUserDoesNotHoldIsRefusedWithoutSayingWhetherItExists
-      - name: Cache the JDBC driver's Maven repository
-        if: steps.restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.m2/repository
-          key: jdbc-driver-verify-m2-${{ hashFiles('jdbc-driver/pom.xml') }}
+          phase: prime
 
   suite:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}

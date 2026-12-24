@@ -48,12 +48,15 @@ def _g(operation, columns=(), rows=None, check=None, presets=()):
     }
 
 
+_SOURCE = 9  # what a MERGE reads
+
+
 def _gov(*grants, rls: str | None = None, can_write: bool = True) -> GovernanceContext:
     gov = GovernanceContext()
     gov.role_id = "customer"
     gov.can_write = can_write
-    gov.table_map = {"public.orders": _ORDERS, "orders": _ORDERS}
-    gov.all_columns = {_ORDERS: list(_COLUMNS)}
+    gov.table_map = {"public.orders": _ORDERS, "orders": _ORDERS, "s": _SOURCE}
+    gov.all_columns = {_ORDERS: list(_COLUMNS), _SOURCE: list(_COLUMNS)}
     gov.write_grants = {_ORDERS: {g["operation"]: g for g in grants}}
     gov.rls_rules = {_ORDERS: rls} if rls else {}
     gov.write_ops = {_ORDERS: frozenset({"insert", "update", "delete"})}

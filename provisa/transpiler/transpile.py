@@ -28,6 +28,7 @@ from provisa.compiler.cte_utils import (
     names_a_cte_in_scope,
     relation_named,
     relations_of,
+    shown_to,
 )
 from provisa.core.pg_error import MARK, raising
 from provisa.transpiler import (
@@ -802,7 +803,11 @@ def rewrite_prometheus_labels_for_trino(
         if column.table:
             return labelled.get(id(relation_named(column)), set())
         select = column.find_ancestor(exp.Select)
-        found = [] if select is None else [id(t) for t in relations_of(select) if id(t) in labelled]
+        found = (
+            []
+            if select is None
+            else [id(t) for t in relations_of(select) if id(t) in labelled and shown_to(t, column)]
+        )
         return labelled[found[0]] if len(found) == 1 else set()
 
     for column in list(tree.find_all(exp.Column)):

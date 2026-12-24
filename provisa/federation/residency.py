@@ -19,7 +19,7 @@ from __future__ import annotations
 
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from provisa.core.change_signal import resolve_effective
 
@@ -47,6 +47,37 @@ class LandingArgs:  # REQ-932
 EMBEDDING_INDEX_PLATFORMS = frozenset({"duckdb", "postgres"})
 
 
+def data_columns(table: Table) -> list[Any]:
+    """The columns of ``table`` its replica holds. Native-filter columns (REST/GraphQL query/path
+    params) are synthetic query-arg inputs, never part of the landed replica: they carry no
+    data_type."""
+    return [c for c in table.columns if getattr(c, "native_filter_type", None) is None]
+
+
+def landed_type(column: Any, platform: str | None) -> str:
+    """The IR type a data column whose type is resolved lands with on ``platform``.
+    REQ-2171/REQ-2337: landing is total -- every column lands, a subtyped one in its own form
+    or, where its reader has none, as its text (``ir_types.landing_form``)."""
+    from provisa.core.ir_types import landing_type
+
+    if column.embedding:
+        # REQ-424: an embedding column lands as a vector where the engine indexes its replica.
+        # Elsewhere it lands as it did before REQ-1965 (text, the lowering casting it to the
+        # engine's array): never as JSON, which REQ-1965 is for the rest.
+        return "vector" if platform in EMBEDDING_INDEX_PLATFORMS else "text"
+    return landing_type(column.data_type, platform, getattr(column, "native_type", None))
+
+
+def declared_columns(table: Table, platform: str | None) -> list[tuple[str, str]] | None:
+    """The columns a build of ``table``'s replica would land and record now, as
+    :func:`resolve_landing_args` gives them; None while a column's type is not resolved, when no
+    build of it can be made."""
+    columns = data_columns(table)
+    if any(c.data_type is None for c in columns):
+        return None
+    return [(c.name, landed_type(c, platform)) for c in columns]
+
+
 def resolve_landing_args(
     source: Source, table: Table, *, platform: str | None = None
 ) -> LandingArgs:
@@ -61,8 +92,6 @@ def resolve_landing_args(
     ``varbinary``/``row(...)`` that the generic aliases don't cover). A column with no resolved type
     is an error (introspection fills it at startup). REQ-2171: a type that fits no IR type lands
     as text."""
-    from provisa.core.ir_types import landing_type
-
     live = table.live
     sig = resolve_effective(
         table.change_signal,
@@ -70,9 +99,7 @@ def resolve_landing_args(
         live.strategy if live is not None else None,
     )
     watermark = table.watermark_column or (live.watermark_column if live is not None else None)
-    # Native-filter columns (REST/GraphQL query/path params) are synthetic query-arg inputs, never
-    # part of the landed replica — exclude them from the landing shape (they carry no data_type).
-    data_cols = [c for c in table.columns if getattr(c, "native_filter_type", None) is None]
+    data_cols = data_columns(table)
     pk_columns = [c.name for c in data_cols if c.is_primary_key]
     # REQ-1908: an epoch-stored temporal column is translated only on live reads (the compiler's
     # physical rewrite). Landing would copy the stored numbers into a temporal-typed replica column
@@ -85,8 +112,6 @@ def resolve_landing_args(
             "epoch-stored temporals (epoch_unit), which are supported on live reads only — this "
             "engine would land the table"
         )
-    # REQ-2171/REQ-2337: landing is total -- every column lands, a subtyped one in its own form
-    # or, where its reader has none, as its text (``ir_types.landing_form``).
     columns: list[tuple[str, str]] = []
     for c in data_cols:
         if c.data_type is None:
@@ -94,17 +119,7 @@ def resolve_landing_args(
                 f"cannot land {table.schema_name}.{table.table_name}: column {c.name!r} has no "
                 f"resolved data_type (startup introspection must fill it before materialization)"
             )
-        # REQ-424: an embedding column lands as a vector where the engine indexes its replica.
-        if c.embedding and platform in EMBEDDING_INDEX_PLATFORMS:
-            columns.append((c.name, "vector"))
-        elif c.embedding:
-            # REQ-424: elsewhere an embedding lands as it did before REQ-1965 (text, the lowering
-            # casting it to the engine's array): never as JSON, which REQ-1965 is for the rest
-            columns.append((c.name, "text"))
-        else:
-            columns.append(
-                (c.name, landing_type(c.data_type, platform, getattr(c, "native_type", None)))
-            )
+        columns.append((c.name, landed_type(c, platform)))
     # REQ-982: resolve the effective probe_type (validated against the source's capability class;
     # ttl forces none; unset under a probing cadence defaults per class).
     from provisa.events.probes import resolve_probe_type

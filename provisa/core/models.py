@@ -4269,7 +4269,8 @@ class OtelConfig(BaseModel):  # REQ-545
     """OpenTelemetry tracing configuration.
 
     endpoint: OTLP collector address (e.g. http://otel-collector:4317).
-    Empty string means spans are generated but silently dropped.
+    Empty string means nothing is exported: traces are written to the process's own Parquet
+    trace store (REQ-2442).
     Overridden at runtime by OTEL_EXPORTER_OTLP_ENDPOINT env var.
 
     protocol: which OTLP transport that endpoint speaks — "grpc" (default) or "http/protobuf".

@@ -115,7 +115,7 @@ describe("the sparkle is drawn only on AI assistance", () => {
   it("the SQL editor's Prettify draws the broom", () => {
     const panel = files.find((f) => f.file === "pages/sql/SqlEditorPanel.tsx")!.source;
     expect(panel).toMatch(
-      /label=\{t\("sqlEditorPanel\.prettify"\)\}\s*icon=\{<BrushCleaning size=\{CONTROL_ICON\} \/>\}/,
+      /label=\{t\("sqlEditorPanel\.prettify"\)\}\s*icon=\{<BrushCleaning size=\{HOVER_BAR_ICON\} \/>\}/,
     );
   });
 });

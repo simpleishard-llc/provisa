@@ -69,7 +69,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.ir_types import (
     calendar_text,
     infinite_date,
@@ -366,12 +366,6 @@ def stream_rows(
                 batch = []
         if batch:
             yield batch
-
-
-def _wait_s(default: float) -> float:
-    """The pool wait: its own bound, or less when the request has less budget left."""
-    budget = request_deadline.remaining()
-    return default if budget is None else min(default, budget)
 
 
 # A trailing ``LIMIT n [OFFSET m]`` — the last clause of the outermost query, so it bounds the whole
@@ -1157,20 +1151,25 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         return self._pool
 
     def _lend(self) -> _Held:
-        """A pooled connection, waiting at most the request's remaining budget for one. Called
-        inside the request's shield (REQ-1905): the deadline does not interrupt it before its
-        caller owns the connection's return (see BlockingPool.connection)."""
+        """A pooled connection, waiting at most the request's remaining budget for one: a wait
+        its deadline ended is the request's timeout, one the pool's own limit ended psycopg's
+        ``PoolTimeout`` (``sync_pool.Wait``). Called inside the request's shield (REQ-1905): the
+        deadline does not interrupt it before its caller owns the connection's return (see
+        BlockingPool.connection)."""
         pool, lender = self._require_pool(), self._lender
         assert lender is not None  # _use set both
-        timeout = _wait_s(self._ACQUIRE_TIMEOUT)
-        held = lender.lend(timeout)
-        if held is not None:
-            return held
+        wait = sync_pool.waits(self._ACQUIRE_TIMEOUT)
         try:
-            return self._hold(pool, lender, pool.getconn(timeout=timeout))
-        except BaseException:
-            lender.returned()
-            raise
+            held = lender.lend(wait.s)
+            if held is not None:
+                return held
+            try:
+                return self._hold(pool, lender, pool.getconn(timeout=wait.s))
+            except BaseException:
+                lender.returned()
+                raise
+        except PoolTimeout as none_returned:
+            raise wait.ended(none_returned)
 
     def _hold(
         self,

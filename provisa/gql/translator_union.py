@@ -223,6 +223,7 @@ class _UnionMixin:  # mixin for _Translator
 
         _lm: CypherLabelMap
         _all_rels_ends: dict[str, list[str]]
+        _all_rels_name: str
         _all_rels_mappings: list[RelationshipMapping]
         _union_columns: dict[str, list[str]]
         _union_arms: dict[str, list[NodeMapping]]
@@ -249,7 +250,7 @@ class _UnionMixin:  # mixin for _Translator
         src_type: str | None = None,
         tgt_type: str | None = None,
         rel_type: str | None = None,
-        alias: str = "_all_rels",
+        alias: str | None = None,
         undirected: bool = False,
         src_props_of: str | None = None,
         tgt_props_of: str | None = None,
@@ -266,8 +267,8 @@ class _UnionMixin:  # mixin for _Translator
         Pass None or "__all__" to leave that side unconstrained. src_type / tgt_type constrain it
         to the rels whose source / target is that node type (an endpoint labeled with a table).
 
-        ``alias`` names the subquery: a statement reading several such hops reads each under its
-        own (translator_every_rel). ``undirected``: each relationship read from either end, a
+        ``alias`` names the subquery, the statement's own name for its one read where not given: a
+        statement reading several such hops reads each under its own (translator_every_rel). ``undirected``: each relationship read from either end, a
         self-loop once. ``src_props_of`` / ``tgt_props_of``: the variable whose referenced
         properties an end carries, where its column is not named by it (an end the statement
         already holds). ``loop``: only each relationship from a row to itself (a self-loop),
@@ -280,7 +281,8 @@ class _UnionMixin:  # mixin for _Translator
         src_col = src_var or "__src"
         rel_col = rel_var or "__rel"
         tgt_col = tgt_var or "__tgt"
-        if alias == "_all_rels":
+        if alias is None:
+            alias = self._all_rels_name
             self._all_rels_alias = alias
             self._all_rels_src_col = src_col
             self._all_rels_rel_col = rel_col

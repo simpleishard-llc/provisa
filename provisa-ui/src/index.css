@@ -50,45 +50,19 @@ body {
 .mcp-md th { background: rgba(125, 125, 125, 0.12); font-weight: 600; }
 .mcp-md a { color: var(--mantine-color-blue-6, #228be6); }
 
-/* MCP chat: hover copy button on each bubble (REQ-1092) */
-.mcp-bubble { position: relative; }
 .mcp-user-text { white-space: pre-wrap; }
-.mcp-copy {
-  position: absolute;
-  top: 2px;
-  inset-inline-end: 2px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  line-height: 0;
-  cursor: pointer;
-  border: 1px solid var(--border, #ced4da);
-  border-radius: 6px;
-  background: var(--surface, #ffffff);
-  color: var(--text-muted, #868e96);
-}
-.mcp-bubble:hover .mcp-copy,
-.mcp-copy:focus-visible { opacity: 1; }
-.mcp-copy:hover { color: var(--text, #111); }
 
-/* MCP chat: hover copy/clear tools over the input draft (REQ-1092) */
-.mcp-input-tools {
-  position: absolute;
-  bottom: 14px;
-  inset-inline-end: 52px;
-  display: flex;
-  gap: 4px;
-  z-index: 5;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
+/* MCP chat: a message's hover bar stands in the bubble's corner, partly over its padding, so it
+   covers less of the text (REQ-1092) */
+.mcp-chat-wrap .mcp-message-bar {
+  inset-block-start: -0.4em;
+  inset-inline-end: -0.7em;
 }
-.mcp-chat-wrap:hover .mcp-input-tools,
-.mcp-input-tools:focus-within { opacity: 1; pointer-events: auto; }
-.mcp-input-tools .mcp-copy { position: static; opacity: 1; }
+/* MCP chat: the draft's hover bar stands beside the send button, not at the chat's top (REQ-1092) */
+.mcp-chat-wrap > .mcp-input-tools {
+  inset-block: auto 14px;
+  inset-inline-end: 52px;
+}
 
 /* MCP chat in the dark theme: chatscope's stylesheet paints its panel, bubbles and input in fixed
    light colours, so each surface takes the theme's tokens here. Light keeps chatscope's own. */
@@ -118,9 +92,6 @@ body {
 :root[data-mantine-color-scheme="dark"] .mcp-chat-wrap .cs-message--outgoing .cs-message__content {
   background-color: var(--primary-strong);
   color: #fff;
-}
-:root[data-mantine-color-scheme="dark"] .mcp-chat-wrap .cs-message--outgoing .mcp-copy {
-  color: rgb(255 255 255 / 0.8);
 }
 :root[data-mantine-color-scheme="dark"] .mcp-chat-wrap .cs-message-input {
   background-color: var(--surface);
