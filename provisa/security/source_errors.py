@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 66d1502a-4296-455a-ac36-8cc2739c330c
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -242,6 +243,9 @@ _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     )
 )
 
+#: How much of a message is read for what failed, from its start and from its end.
+_READ_OF_A_MESSAGE = 1500
+
 #: The start of a database's message that says which error it is and holds no value: DuckDB's kind,
 #: Oracle's number.
 _OPENING = re.compile(r"(?:[A-Z][A-Za-z]*(?: [A-Za-z]+){0,3} Error|ORA-\d{5}): ")
@@ -372,13 +376,16 @@ def told_stream(result: Any, statement: BoundStatement | None) -> Any:
 def told(exc: Exception, statement: BoundStatement | None = None) -> Exception:
     """``exc`` as what a source or an engine raised running ``statement``: itself when it is not a
     database's, or no value of a row can be in it; else the error that stands for it."""
-    if isinstance(exc, _Told):
+    if isinstance(exc, _Told) or _own_values(statement):
         return exc
-    if not _of_a_database(exc):
+    said = _told_alone(exc, statement) if _of_a_database(exc) else exc
+    if said is exc:
         _tell_what_led_to(exc, statement)
-        return exc
-    if _own_values(statement):
-        return exc
+    return said
+
+
+def _told_alone(exc: Exception, statement: BoundStatement | None) -> Exception:
+    """:func:`told` of a database's own ``exc``, whatever it was raised from."""
     given = getattr(exc, "message", None)
     text = given if isinstance(given, str) and _is_federation(exc) else str(exc)
     marked = from_engine(exc)
@@ -394,6 +401,9 @@ def told(exc: Exception, statement: BoundStatement | None = None) -> Exception:
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
         return _told_postgres(exc, fields, text, statement)
     sqlstate = driver_sqlstate(exc)
+    if len(text) > 2 * _READ_OF_A_MESSAGE:
+        # A value can be of any size, and a database's words are around it.
+        text = text[:_READ_OF_A_MESSAGE] + text[-_READ_OF_A_MESSAGE:]
     if not _caused_by_value(exc, sqlstate, text):
         return exc
     failed = _failed(text, sqlstate)
@@ -406,10 +416,23 @@ def told(exc: Exception, statement: BoundStatement | None = None) -> Exception:
 def _tell_what_led_to(exc: Exception, statement: BoundStatement | None) -> None:
     """Put in place of a database's error that ``exc``, one of Provisa's own, was raised from (a
     load's ``RowsMayRemain``) the one it is told as."""
-    for link in ("__cause__", "__context__"):
-        led = getattr(exc, link)
-        if isinstance(led, Exception):
-            setattr(exc, link, told(led, statement))
+    seen: list[BaseException] = []  # an error can be its own cause, through others
+    left: list[BaseException] = [exc]
+    while left:
+        at = left.pop()
+        if any(at is earlier for earlier in seen):
+            continue
+        seen.append(at)
+        hides = at.__suppress_context__
+        for link in ("__cause__", "__context__"):
+            led = getattr(at, link)
+            if led is None:
+                continue
+            if isinstance(led, Exception) and _of_a_database(led):
+                led = _told_alone(led, statement)
+                setattr(at, link, led)
+            left.append(led)
+        at.__suppress_context__ = hides
 
 
 #: The fields of PostgreSQL's ErrorResponse read here, as the wire and psycopg's Diagnostic name

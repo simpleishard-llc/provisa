@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: e8eabc5d-15e5-4673-b8dd-98d108479e73
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -258,6 +259,21 @@ def test_an_error_of_provisas_own_keeps_no_databases_error_as_its_cause():
                 raise RuntimeError("the load failed") from failure
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
     assert isinstance(raised.value.__cause__, _Integrity)
+
+
+def test_an_error_that_is_its_own_cause_is_told_once():
+    own = RuntimeError("Provisa's own")
+    led = _Integrity(1062, "Duplicate entry 'hidden' for key 'uq'")
+    own.__cause__, led.__cause__ = led, own
+    assert told(own) is own
+    assert "hidden" not in str(own.__cause__)
+
+
+def test_a_value_of_any_size_is_read_past():
+    raised = duckdb.ConversionException(
+        f"Conversion Error: Could not convert string '{'cast hidden ' * 100_000}' to INT32"
+    )
+    assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
 
 
 def test_a_streams_batches_are_told_and_end_as_they_do():
