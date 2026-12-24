@@ -33,15 +33,19 @@ from provisa.api.admin import agents_admin, schema_mutation
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagAssignmentInput
 from provisa.api.errors import ApiError
+from provisa.core.builtin_commands import shipped_kinds
 from provisa.core.models import Agent, TagAssignment
 from provisa.core.repositories import agent as agent_repo
 from provisa.core.repositories import integrity
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.integrity import ObjectRef
 from provisa.core.schema_org import agents, domains, roles, tag_assignments, tags, tracked_webhooks
+from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
+from tests.unit.test_apply_writes_org_naming import db, runtime  # noqa: F401
 
 SCHEMA = "org_default"
+SHIPPED = sorted(shipped_kinds())[0]
 ROLES = {
     "sales_steward": {"capabilities": ["agent_rw"], "domain_access": ["sales"]},
     "finance_steward": {"capabilities": ["agent_rw"], "domain_access": ["finance"]},
@@ -49,6 +53,12 @@ ROLES = {
     "seller": {
         "capabilities": ["command_execution", "query_development"],
         "domain_access": ["sales"],
+    },
+    # Inherits from seller, and so holds the grants made to it.
+    "junior": {
+        "capabilities": ["command_execution", "query_development"],
+        "domain_access": ["sales"],
+        "parents": ["seller"],
     },
     "table_editor": {"capabilities": ["table_registration"], "domain_access": ["*"]},
     "outsider": {"capabilities": ["command_execution"], "domain_access": ["*"]},
@@ -102,6 +112,12 @@ async def org(plane, monkeypatch):  # noqa: F811
         raising=False,
     )
     monkeypatch.setattr(appmod.state, "tracked_webhooks", {}, raising=False)
+    monkeypatch.setattr(
+        appmod.state,
+        "role_chains",
+        {k: [k, *v.get("parents", [])] for k, v in ROLES.items()},
+        raising=False,
+    )
     async with plane.acquire() as conn:
         for role_id in ROLES:
             await conn.execute_core(insert(roles).values(id=role_id, description=role_id))
@@ -113,8 +129,8 @@ async def _save(role_id: str, name: str = "sales_desk", **changed: Any) -> dict:
     return await agents_admin.save_definition(_request(role_id), name, body)
 
 
-async def _held(db, name: str = "sales_desk") -> dict | None:
-    async with db.acquire() as conn:
+async def _held(store, name: str = "sales_desk") -> dict | None:
+    async with store.acquire() as conn:
         return await agent_repo.get(conn, name)
 
 
@@ -173,12 +189,9 @@ async def test_naming_what_does_not_exist_is_refused_by_name(org, changed, kind)
 
 
 async def test_a_command_provisa_ships_may_be_featured(org):
-    from provisa.core.builtin_commands import shipped_kinds
-
-    shipped = sorted(shipped_kinds())[0]
-    await _save("sales_steward", commands=[shipped])
+    await _save("sales_steward", commands=[SHIPPED])
     held = await _held(org)
-    assert held is not None and held["commands"] == [shipped]
+    assert held is not None and held["commands"] == [SHIPPED]
 
 
 # --- the right to define one ----------------------------------------------------------------------
@@ -253,6 +266,24 @@ async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
     assert offer["chatPage"] is True
     assert not {"instructions", "skills", "roles"} & offer.keys()
     assert (await agents_admin.list_agents(_request("seller")))["agents"] == [offer]
+
+
+async def test_a_role_that_inherits_from_a_granted_one_is_offered_it(org):
+    await _save("sales_steward")
+    [offer] = (await agents_admin.list_agents(_request("junior")))["agents"]
+    assert offer["name"] == "sales_desk"
+
+
+async def test_a_command_provisa_ships_is_offered_to_a_role_assigned_it(org, monkeypatch):
+    """The commands Provisa ships are served beside the registered ones (load_tracked_commands)."""
+    from provisa.core import builtin_commands
+
+    shipped = next(c for c in builtin_commands.declared() if c["name"] == SHIPPED)
+    served = {**shipped, "kind": shipped["kind"], "visible_to": ["seller"], "domain_id": "sales"}
+    monkeypatch.setitem(appmod.state.tracked_functions, SHIPPED, served)
+    await _save("sales_steward", commands=[SHIPPED])
+    offer = await agents_admin.get_agent(_request("seller"), "sales_desk")
+    assert offer["commands"] == [SHIPPED]
 
 
 # --- what it names is kept ------------------------------------------------------------------------
@@ -335,6 +366,7 @@ async def test_its_steward_tags_it_and_only_its_readers_read_the_tag(org, monkey
     for role_id, seen in (
         ("sales_steward", ["sales_desk"]),
         ("seller", ["sales_desk"]),
+        ("junior", ["sales_desk"]),
         ("outsider", []),
         ("finance_steward", []),
     ):
@@ -403,6 +435,37 @@ async def test_an_environments_tree_carries_it_and_a_deploy_reads_it_back(org):
             _decompose(tree, ids, await _roles_after(conn, SCHEMA, tree))
 
 
+async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
+    control_plane, monkeypatch
+):
+    """A deploy of the source's tree gives the target the agent and its tag as they were; a deploy
+    of the tree it held before, which is what an undo loads, takes them away again."""
+    from provisa.core.config_loader import apply_config, parse_config_dict
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from tests.unit.test_column_rules_in_config import _store
+
+    raw = _config()
+    raw["agents"][0]["commands"] = [SHIPPED]
+    async with _store(control_plane, monkeypatch) as conn:
+        await apply_config(parse_config_dict({**raw, "agents": [], "tag_assignments": []}), conn)
+        before = await project(conn, SCHEMA)
+        await apply_config(parse_config_dict(raw), conn)
+        held = await agent_repo.get(conn, "sales_desk")
+        promoted = await project(conn, SCHEMA)
+    target = control_plane.org()
+    for tree, agent, tagged in (
+        (before, None, []),
+        (promoted, held, ["agent:sales_desk"]),
+        (before, None, []),
+    ):
+        await deploy_tree(target, "default", None, tree, ref="test")
+        async with target.acquire() as conn:
+            assert await agent_repo.get(conn, "sales_desk") == agent
+            keys = await conn.execute_core(select(tag_assignments.c.object_key))
+            assert [k for (k,) in keys.fetchall()] == tagged
+
+
 def test_merging_one_needs_the_domains_and_commands_it_names():
     from provisa.core.env_merge import requirements
 
@@ -430,22 +493,62 @@ async def test_a_configuration_that_changes_one_asks_agent_rw_in_its_domain(org)
         await agents_admin.require_agents_importable(conn, _request("table_editor"), config)
 
 
-async def test_an_import_shows_its_text_before_it_is_saved(control_plane, monkeypatch, tmp_path):
-    from provisa.api.admin import import_router
-    from tests.unit import test_apply_writes_org_naming as naming_tests
+def _acts_as(serving, monkeypatch, role_id: str) -> None:
+    """The configuration's caller acts as ``role_id``."""
+    serving.roles = {
+        k: {"id": k, **v, "own_domain_access": v["domain_access"]} for k, v in ROLES.items()
+    }
+    monkeypatch.setattr(apply_tests, "_request", lambda body=b"", user="ada": _uploading(body))
 
-    db = control_plane.org()
-    steps = naming_tests.runtime.__wrapped__(db, monkeypatch)  # pyright: ignore
-    next(steps)
-    try:
+    def _uploading(body: bytes) -> Any:
+        async def _body() -> bytes:
+            return body
 
-        async def _nothing(*_a: Any, **_kw: Any) -> None:
-            return None
+        return types.SimpleNamespace(body=_body, state=_request(role_id).state)
 
-        monkeypatch.setattr(import_router, "require_agents_importable", _nothing)
-        answer = await naming_tests._dry_run(yaml.dump(_config()), monkeypatch, tmp_path)
-    finally:
-        next(steps, None)
+
+@pytest.mark.parametrize("door", [apply_tests._put, apply_tests._import], ids=["put", "import"])
+async def test_applying_one_without_the_right_is_refused_and_saves_nothing(
+    runtime,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    door,
+):
+    _acts_as(runtime, monkeypatch, "finance_steward")
+    with pytest.raises(ApiError) as refused:
+        await door(yaml.dump(_config()), monkeypatch, tmp_path)
+    assert refused.value.status_code == 403
+    assert not (tmp_path / "provisa.yaml").exists()
+    async with db.acquire() as conn:
+        assert await agent_repo.list_all(conn) == []
+    _acts_as(runtime, monkeypatch, "steward")
+    await door(yaml.dump(_config()), monkeypatch, tmp_path)
+    async with db.acquire() as conn:
+        assert [a["name"] for a in await agent_repo.list_all(conn)] == ["sales_desk"]
+
+
+async def test_an_upload_whose_agent_is_not_one_is_answered_and_writes_nothing(
+    runtime,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    _acts_as(runtime, monkeypatch, "steward")
+    raw = _config()
+    raw["agents"][0]["roles"] = []
+    with pytest.raises(RuntimeError, match="roles"):
+        await apply_tests._put(yaml.dump(raw), monkeypatch, tmp_path)
+    assert not (tmp_path / "provisa.yaml").exists()
+
+
+async def test_an_import_shows_its_text_before_it_is_saved(
+    runtime,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    _acts_as(runtime, monkeypatch, "sales_steward")
+    answer = await apply_tests._dry_run(yaml.dump(_config()), monkeypatch, tmp_path)
     [shown] = answer.dry_run.agents
     assert shown.model_dump() == {
         "name": "sales_desk",

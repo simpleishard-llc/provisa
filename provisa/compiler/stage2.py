@@ -282,7 +282,8 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
     rows in; NULL when the object is not there); one of ``read_any_domains`` when it names any (a
     source's allowed domains); and ``read_term_domains`` as a glossary term is read (a term's, a
     library document's). A row rule's tag is read with access_config; a role's with
-    user_management, or by the role itself; a metric's or an agent's by a role it is granted to. A meta-role
+    user_management, or by the role itself; a metric's by a role it is granted to; an agent's (REQ-2465)
+    by a role it is granted to or one that inherits from it, or with agent_rw in its domain. A meta-role
     reads no role's or metric's tag but by those rights: its members are not in its role."""
     from provisa.security.rights import Capability, has_capability, is_meta_role_id
 
@@ -316,14 +317,23 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
                 expression=_in_list(exp.column("object_id"), [exp.Literal.string(own[0])]),
             )
         terms.append(exp.paren(not_role))
-    # REQ-2465: an agent is read as a metric is, by a role it is granted to.
-    for granted_kind in ("metric", "agent"):
-        other_kind: exp.Expr = exp.NEQ(  # pyright: ignore[reportPrivateImportUsage]
-            this=kind.copy(), expression=exp.Literal.string(granted_kind)
+    not_metric: exp.Expr = exp.NEQ(  # pyright: ignore[reportPrivateImportUsage]
+        this=kind.copy(), expression=exp.Literal.string("metric")
+    )
+    for r in own:
+        not_metric = exp.Or(this=not_metric, expression=_holds("read_roles", r))
+    terms.append(exp.paren(not_metric))
+    defines_agents = has_capability(role, Capability.AGENT_RW)  # REQ-2465
+    if not (defines_agents and readable_in is None):
+        not_agent: exp.Expr = exp.NEQ(  # pyright: ignore[reportPrivateImportUsage]
+            this=kind.copy(), expression=exp.Literal.string("agent")
         )
-        for r in own:
-            other_kind = exp.Or(this=other_kind, expression=_holds("read_roles", r))
-        terms.append(exp.paren(other_kind))
+        for r in role["acting_chain"]:
+            not_agent = exp.Or(this=not_agent, expression=_holds("read_roles", r))
+        if defines_agents and readable_in:
+            within = [exp.Literal.string(d) for d in sorted(readable_in)]
+            not_agent = exp.Or(this=not_agent, expression=_in_list(exp.column("domain_id"), within))
+        terms.append(exp.paren(not_agent))
     return exp.and_(*terms, copy=False)
 
 

@@ -96,22 +96,25 @@ def _answer(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
 def _reach(request: Request) -> Reach:
     """What the caller may use, by the rules every other surface asks (REQ-870, REQ-1591)."""
     from provisa.api.app import state
-    from provisa.security.meta_role import acting_roles
+    from provisa.security.meta_role import acting_roles, reader_chain
     from provisa.security.mutation_authz import command_reachable
 
-    roles = acting_roles(state, acting_role_of_request(request))
+    role = acting_role_of_request(request)
+    roles = acting_roles(state, role)
     domains = allowed_domains_request(request)
     commands = {**state.tracked_functions, **state.tracked_webhooks}
 
     def _command(name: str) -> bool:
         # A command the running model does not serve is offered to nobody.
         return name in commands and any(
-            command_reachable(commands[name], {"id": r, **state.roles[r]})
-            for r in roles
-            if r in state.roles
+            command_reachable(commands[name], {"id": r, **state.roles[r]}) for r in roles
         )
 
-    return Reach(roles, lambda domain_id: domains is None or domain_id in domains, _command)
+    return Reach(
+        tuple(reader_chain(state, role)),
+        lambda domain_id: domains is None or domain_id in domains,
+        _command,
+    )
 
 
 @router.get("/agents")

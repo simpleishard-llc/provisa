@@ -171,7 +171,7 @@ async def _all(db, view: str, where: str = "TRUE") -> list[dict]:
 
 
 def _role(role_id: str, *capabilities: str) -> dict:
-    return {"id": role_id, "capabilities": list(capabilities)}
+    return {"id": role_id, "capabilities": list(capabilities), "acting_chain": [role_id]}
 
 
 async def _read(db, view: str, role: dict, readable_in: frozenset[str] | None) -> list[dict]:

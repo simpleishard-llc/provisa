@@ -28,7 +28,8 @@ from typing import Any
 class Reach:
     """What the person asking may use, by the rules that hold everywhere else."""
 
-    #: The roles they act as.
+    #: The roles whose grants they hold: each role they act as and the roles it inherits from
+    #: (security.meta_role.reader_chain), since a grant is a union up the chain (REQ-1677).
     roles: tuple[str, ...]
     domain: Callable[[str], bool]
     command: Callable[[str], bool]

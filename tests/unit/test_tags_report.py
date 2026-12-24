@@ -367,7 +367,7 @@ async def _read(db, role: dict, readable_in: frozenset[str] | None) -> set[str]:
 
 
 def _role(role_id: str, *capabilities: str) -> dict:
-    return {"id": role_id, "capabilities": list(capabilities)}
+    return {"id": role_id, "capabilities": list(capabilities), "acting_chain": [role_id]}
 
 
 def _sales_scoped(policy: str) -> set[str]:
@@ -413,7 +413,23 @@ async def test_a_metric_tag_is_read_by_a_role_the_metric_is_granted_to(report):
     db = report[0]
     read = await _read(db, _role("teller"), None)
     assert {k for k in read if k.startswith("metric:")} == {"metric:m_sales"}
-    assert {k for k in read if k.startswith("agent:")} == {"agent:a_sales"}  # REQ-2465
+
+
+@pytest.mark.asyncio
+async def test_an_agents_tag_is_read_by_a_grant_or_the_right_to_define_it(report):  # REQ-2465
+    db = report[0]
+    heir = {**_role("apprentice"), "acting_chain": ["apprentice", "teller"]}
+    both = {"agent:a_sales", "agent:a_analyst"}
+    for role, readable_in, expected in (
+        (_role("teller"), None, {"agent:a_sales"}),
+        (heir, None, {"agent:a_sales"}),
+        (_role("auditor"), None, set()),
+        (_role("steward", "agent_rw"), None, both),
+        (_role("steward", "agent_rw"), frozenset({"sales"}), both),
+        (_role("steward", "agent_rw"), frozenset({"hr"}), set()),
+    ):
+        read = await _read(db, role, readable_in)
+        assert {k for k in read if k.startswith("agent:")} == expected, (role, readable_in)
 
 
 @pytest.mark.asyncio

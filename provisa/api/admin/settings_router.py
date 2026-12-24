@@ -237,7 +237,10 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
-    await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
+    try:
+        await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
+    except ValueError as e:  # a configuration that does not parse: nothing is written
+        return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
     if not path.exists() or path.read_bytes() != body:
         if path.exists():
