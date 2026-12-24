@@ -78,9 +78,16 @@ test.describe("golden records adopted on the Ontology page", () => {
     await adopted.click();
     await expect(page.getByTestId("table-identity-query-links")).toBeVisible({ timeout: 60_000 });
     for (const surface of SURFACES)
-      await expect(page.getByTestId(`table-identity-query-${surface}`)).toBeVisible({
+      await expect(page.getByTestId(`table-identity-query-${surface}`)).toBeAttached({
         timeout: 30_000,
       });
+    // The links the row has no room for are in the (...) menu at its end.
+    const more = page.getByTestId("table-identity-query-more");
+    if (await more.isVisible()) await more.click();
+    for (const surface of SURFACES)
+      await expect(
+        page.getByTestId(`table-identity-query-${surface}`).filter({ visible: true }),
+      ).toBeVisible();
     expect(loads, "the page was loaded once").toBe(1);
   });
 });
