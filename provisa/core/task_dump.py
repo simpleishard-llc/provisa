@@ -24,12 +24,12 @@ alone.
 from __future__ import annotations
 
 import asyncio
-import faulthandler
 import logging
 import os
 import sys
 import threading
 import time
+from types import FrameType
 
 log = logging.getLogger(__name__)
 
@@ -67,10 +67,33 @@ def dump_tasks() -> str:
     return "\n".join(lines)
 
 
+def dump_threads() -> str:
+    """Every thread's Python stack, innermost frame first.
+
+    Not ``faulthandler.dump_traceback``: it stops at 100 threads, newest first, so a server with more
+    connections than that loses its oldest threads, the main thread among them.
+    """
+    current = threading.get_ident()
+    names = {t.ident: t.name for t in threading.enumerate()}
+    lines: list[str] = []
+    for ident, top in sys._current_frames().items():
+        label = "Current thread" if ident == current else "Thread"
+        # A thread started outside ``threading`` has a stack and no name.
+        name = f" [{names[ident]}]" if ident in names else ""
+        lines.append(f"{label} 0x{ident:016x}{name} (most recent call first):")
+        frame: FrameType | None = top
+        while frame is not None:
+            code = frame.f_code
+            lines.append(f'  File "{code.co_filename}", line {frame.f_lineno} in {code.co_name}')
+            frame = frame.f_back
+        lines.append("")
+    return "\n".join(lines)
+
+
 def dump_once() -> None:
     """One dump: the tasks to the server log, every thread's stack to stderr."""
     log.warning("task dump:\n%s", dump_tasks())
-    faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+    print(dump_threads(), file=sys.stderr, flush=True)
 
 
 def start_from_env() -> threading.Thread | None:

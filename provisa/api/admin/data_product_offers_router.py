@@ -44,7 +44,9 @@ from provisa.api.admin import access_requests
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     is_public_visitor,
+    person_or_none,
     require_capability_request,
+    require_person,
     require_right_in_domains_request,
 )
 from provisa.api.errors import ApiError
@@ -102,7 +104,8 @@ def _state() -> Any:
 
 
 def _caller(request: Request) -> str | None:
-    """The signed-in caller's user id; None in dev/no-auth mode, where every gate is open."""
+    """The caller's user id; None in dev/no-auth mode, where every gate is open -- so never None
+    for the org's public visitor. Whose something is: ``require_person``, ``person_or_none``."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
     return None if user_id == _ANONYMOUS else str(user_id)
 
@@ -246,7 +249,7 @@ async def _offer_view(
     built = {t["id"]: t for t in state.tables}
     contracts = await offers.contracts(conn, offer_row["id"])
     names = await offers.table_names(conn, contracts)
-    caller = _caller(request)
+    caller = person_or_none(request)
     extension = (
         None
         if caller is None
@@ -388,12 +391,9 @@ def _bid_view(row: dict) -> dict:
 
 
 def _requester(request: Request) -> str:
-    caller = _caller(request)
-    if caller is None:
-        raise ApiError(
-            401, "data_product.bid.sign_in_required", "a bid is made by a signed-in requester"
-        )
-    return caller
+    return require_person(
+        request, "data_product.bid.sign_in_required", "a bid is made by a signed-in requester"
+    )
 
 
 async def _hook_target(state: Any) -> offer_hooks.HookTarget | None:

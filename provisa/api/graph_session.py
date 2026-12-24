@@ -55,6 +55,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api import graph_session_cache as cache
+from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
 from provisa.core.schema_org import graph_session_statements as statements
@@ -444,6 +445,8 @@ async def session_for(
     if outer is not None:
         yield outer
         return
+    if writes:
+        refuse_shared_visitor(user_id)  # what it made, every other visitor would read
     fingerprint = rights(state, claims)
     if not writes:
         unlocked = await _unlocked(state, user_id, fingerprint)
@@ -553,7 +556,9 @@ async def _rows_of(state: Any, session: TempSession, name: str) -> list[dict[str
 async def contents(state: Any, session: TempSession) -> dict[str, Any]:
     """The session's labels, each with how many of its ephemeral nodes carry it and how many
     model nodes it tags; its relationship types, each with how many relationships it has; and
-    whether it holds nothing."""
+    whether it holds nothing, a gds projection (REQ-2448) included."""
+    from provisa.graph_analytics import catalog
+
     g = store.graph(session)
     labelled = await _rows_of(state, session, store.NODE_LABELS)
     tagged = Counter(r["label"] for r in labelled if r[store.NODE_ID] not in g.node_keys)
@@ -565,7 +570,7 @@ async def contents(state: Any, session: TempSession) -> dict[str, Any]:
             {"label": x, "nodes": nodes[x], "tagged_model_nodes": tagged[x]} for x in labels
         ],
         "types": [{"type": t, "relationships": rels[t]} for t in sorted(g.types | set(rels))],
-        "empty": g.empty and not session.tables,
+        "empty": g.empty and not session.tables and not await catalog.names(state),
     }
 
 
@@ -594,6 +599,7 @@ async def clear(state: Any, user_id: str) -> None:
     dropped and its row deleted, and a later statement begins a new one. Called within one of
     the principal's statements (a Cypher procedure call), it empties the bound session, which
     that statement's exclusive lock writes back."""
+    refuse_shared_visitor(user_id)
     held = _bound.get()
     if held is not None and held.user_id == user_id:
         assert held.exclusive, "a graph session is cleared under its exclusive lock"

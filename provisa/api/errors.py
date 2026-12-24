@@ -36,6 +36,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from provisa.auth.models import is_public_visitor_id
+
 
 class ApiError(HTTPException):
     """HTTPException with a stable i18n code and interpolation params."""
@@ -51,6 +53,14 @@ class ApiError(HTTPException):
         super().__init__(status_code=status_code, detail=message, headers=headers)
         self.code = code
         self.params = params
+
+
+def refuse_shared_visitor(user_id: str | None) -> None:  # REQ-1058
+    """Refuse, with 401, to keep something as ``user_id``'s when that is an organization's public
+    visitor: one identity shared by everyone who presents no credential. For code below a request,
+    which holds a user id alone; a handler asks ``capabilities.require_person``."""
+    if user_id is not None and is_public_visitor_id(user_id):
+        raise ApiError(401, "auth.authentication_required", "Authentication required")
 
 
 class SourceBeingRebuilt(ApiError):

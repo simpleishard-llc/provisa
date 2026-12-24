@@ -86,6 +86,7 @@ from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
     lower_view_sql,
     _register_user_views_in_state,
+    register_view_definitions,
 )
 from provisa.api.app_schema_build import (
     _assert_domain_table_unique,
@@ -4034,6 +4035,9 @@ async def _rebuild_schemas_impl(
         from provisa.entities.views import sync as _sync_entity_views
 
         await _sync_entity_views(cast("Connection", _names_conn))
+        # REQ-1914: each registered view's definition row, with its registration and so before the
+        # stamp read: a first build writes only its build row, never the model.
+        await register_view_definitions(cast("Connection", _names_conn), state)
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
