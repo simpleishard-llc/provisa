@@ -144,6 +144,9 @@ api! {
     destroy_result: fn(*mut DuckResult);
     column_count: fn(*mut DuckResult) -> u64;
     column_type: fn(*mut DuckResult, u64) -> i32;
+    column_logical_type: fn(*mut DuckResult, u64) -> P;
+    decimal_internal_type: fn(P) -> i32;
+    destroy_logical_type: fn(*mut P);
     fetch_chunk: fn(DuckResult) -> P;
     destroy_data_chunk: fn(*mut P);
     data_chunk_get_size: fn(P) -> u64;
@@ -206,10 +209,11 @@ unsafe fn cell(out: &mut String, kind: i32, data: *const u8, row: usize) -> Resu
     use std::fmt::Write;
     let _ = match kind {
         1 => write!(out, "{}", *data.add(row)),
+        3 => write!(out, "{}", *(data as *const i16).add(row)),
         4 => write!(out, "{}", *(data as *const i32).add(row)),
         5 | 12 | 31 => write!(out, "{}", *(data as *const i64).add(row)),
         11 => write!(out, "{:016x}", *(data as *const u64).add(row)),
-        16 | 19 => write!(out, "{}", *(data as *const i128).add(row)),
+        16 => write!(out, "{}", *(data as *const i128).add(row)),
         17 => {
             let at = data.add(16 * row);
             let length = *(at as *const u32) as usize;
@@ -222,7 +226,7 @@ unsafe fn cell(out: &mut String, kind: i32, data: *const u8, row: usize) -> Resu
     Ok(())
 }
 
-unsafe fn read(api: &Api, prepared: P, value: Option<i64>, mut out: Option<&mut String>) -> Result<u64, String> {
+unsafe fn read(api: &Api, prepared: P, value: Option<i64>, mut out: Option<&mut Vec<String>>) -> Result<u64, String> {
     if let Some(value) = value { (api.bind_int64)(prepared, 1, value); }
     let mut result = DuckResult { held: [0; 3], pointers: [std::ptr::null_mut(); 3] };
     if (api.execute_prepared)(prepared, &mut result) != 0 {
@@ -231,6 +235,7 @@ unsafe fn read(api: &Api, prepared: P, value: Option<i64>, mut out: Option<&mut 
         return Err(why);
     }
     let columns = (api.column_count)(&mut result);
+    if let Some(out) = out.as_deref_mut() { out.resize(columns as usize, String::new()); }
     let (mut rows, mut failed) = (0, None);
     loop {
         let mut chunk = (api.fetch_chunk)(result);
@@ -240,14 +245,18 @@ unsafe fn read(api: &Api, prepared: P, value: Option<i64>, mut out: Option<&mut 
             let vector = (api.data_chunk_get_vector)(chunk, column);
             let (data, valid) = ((api.vector_get_data)(vector) as *const u8, (api.vector_get_validity)(vector));
             std::hint::black_box((data, valid));
-            let Some(out) = out.as_deref_mut() else { continue };
-            let kind = (api.column_type)(&mut result, column);
+            let Some(out) = out.as_deref_mut().map(|all| &mut all[column as usize]) else { continue };
+            let mut kind = (api.column_type)(&mut result, column);
+            if kind == 19 {
+                let mut decimal = (api.column_logical_type)(&mut result, column);
+                kind = (api.decimal_internal_type)(decimal);
+                (api.destroy_logical_type)(&mut decimal);
+            }
             for row in 0..size as usize {
                 out.push('|');
                 if !valid.is_null() && *valid.add(row / 64) >> (row % 64) & 1 == 0 { out.push('~'); }
                 else if let Err(why) = cell(out, kind, data, row) { failed = Some(why); }
             }
-            out.push('\n');
         }
         rows += size;
         (api.destroy_data_chunk)(&mut chunk);
@@ -279,12 +288,13 @@ unsafe fn said(why: String, out: *mut c_char, room: usize) -> i64 {
 pub unsafe extern "C" fn driver_answer(sql: *const c_char, binds: bool, value: i64, out: *mut c_char, room: usize) -> i64 {
     let held = HELD.lock().unwrap();
     let Some(held) = held.as_ref() else { return said("not loaded".into(), out, room) };
-    let mut written = String::new();
+    let mut columns = Vec::new();
     let answer = prepared(&held.api, held.free[0] as P, CStr::from_ptr(sql)).and_then(|mut statement| {
-        let rows = read(&held.api, statement, binds.then_some(value), Some(&mut written));
+        let rows = read(&held.api, statement, binds.then_some(value), Some(&mut columns));
         (held.api.destroy_prepare)(&mut statement);
         rows
     });
+    let written: String = columns.iter().map(|column| format!("{column}\n")).collect();
     match answer {
         Ok(_) if written.len() >= room => said("the answer is longer than the room given".into(), out, room),
         Ok(rows) => { said(written, out, room); rows as i64 }
@@ -445,6 +455,8 @@ class Driver:
 _ran: collections.deque[tuple[str, list[Any] | None]] = collections.deque(maxlen=8)
 _count = [0]
 _runtime: list[Any] = []
+#: Why the reads the adapter did not keep are Python's, the latest last.
+_refused: collections.deque[str] = collections.deque(maxlen=3)
 
 
 def _application() -> Any:
@@ -454,10 +466,18 @@ def _application() -> Any:
     from starlette.responses import JSONResponse
     from starlette.routing import Route, Router
 
+    from provisa.api import kept_reads
     from provisa.core import engine_memory
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
     connect, prepared = engine_memory.connect, DuckDBFederationRuntime._prepared
+    refusal = kept_reads.Pythons.__init__
+
+    def told(self: Any, *why: Any) -> None:
+        _refused.append(" ".join(map(str, why)))
+        refusal(self, *why)
+
+    kept_reads.Pythons.__init__ = told  # type: ignore[method-assign]
 
     def allowing(*args: Any, extra: Any = None, **how: Any) -> Any:
         return connect(*args, extra={**(extra or {}), "allow_unsigned_extensions": True}, **how)
@@ -481,7 +501,7 @@ def _application() -> Any:
                 "pid": os.getpid(),
                 "engine": _count[0],
                 "adapter": http_graphql.served(),
-                "last": list(_ran)[-1:],
+                "refused": list(_refused),
                 "threads": {t.native_id: t.name for t in threading.enumerate()},
             }
         )
@@ -518,7 +538,7 @@ def _cells(table: Any) -> str:
     def said(value: Any, kind: pa.DataType) -> str:
         if value is None:
             return "~"
-        if pa.types.is_boolean(kind):
+        if isinstance(value, bool):  # DuckDB's lossless Arrow says one as arrow.bool8
             return str(int(value))
         if pa.types.is_floating(kind):
             return f"{struct.unpack('<Q', struct.pack('<d', value))[0]:016x}"
@@ -578,16 +598,18 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
     local = threading.local()
 
     def kept() -> Any:
-        """A thread's own cursor, set up once; the plain statement."""
+        """A thread's own cursor, set up once, and no description read."""
         cur = getattr(local, "cur", None)
         if cur is None:
             cur = local.cur = con.cursor()
             cur.execute(LOSSLESS_ARROW)
-        return cur.execute(sql, values).to_arrow_table()
+        return cur.sql(sql, params=values).to_arrow_table()
 
     answer = product()
     rows, cells = rust.answer(sql, value)
-    assert rows == answer.num_rows and cells == _cells(answer), "the two drivers' answers differ"
+    same = _cells(answer)
+    if rows != answer.num_rows or cells != same:
+        raise RuntimeError(f"the two drivers' answers differ: {sql}\n{cells[:900]}\n{same[:900]}")
 
     def python(call: Callable[[], Any], threads: int, s: float) -> list[float]:
         start = threading.Barrier(threads)
@@ -608,7 +630,7 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
         "product, with rows": lambda n, s: python(lambda: product(True), n, s),
         "product, Arrow": lambda n, s: python(product, n, s),
         "description read once": lambda n, s: python(described_once, n, s),
-        "kept cursor, execute": lambda n, s: python(kept, n, s),
+        "kept cursor, no description": lambda n, s: python(kept, n, s),
         "rust, prepared each time": lambda n, s: rust.run(sql, value, n, False, s),
         "rust, prepared once": lambda n, s: rust.run(sql, value, n, True, s),
     }
@@ -841,35 +863,54 @@ def answer(boot: Any, request: tuple[str, dict, dict]) -> dict[str, Any]:
     return body
 
 
-def checked(boot: Any, server: str, shape: str, protocol: str, rows: int, python: bool) -> Any:
-    """Ask until what should answer the read does, and hold its rows and values to it: the
-    answer's data."""
+def quiet(boot: Any) -> None:
+    """Wait for the server to have nothing left of an earlier cell: the adapter's records are
+    written after it has answered, by Python."""
+    spent = process_cpu(boot.worker_pids()[0])
+    deadline = time.monotonic() + 120
+    while True:
+        before = spent()
+        time.sleep(0.5)
+        if spent() - before < 0.03:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the server is never idle: {boot.log_text()[-2000:]}")
+
+
+def checked(
+    boot: Any, server: str, shape: str, protocol: str, rows: int, python: bool
+) -> tuple[Any, str]:
+    """Ask until the adapter answers the read, when it may, and hold the answer's rows to what was
+    asked: the answer's data, and what answered it. A read the adapter still leaves to Python after
+    20 seconds is Python's, and why is said."""
     request = asked(shape, protocol, rows, python)
-    by = "engine" if server == "duckdb" else ("neither" if python else "adapter")
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 20
     while True:
         before = seen(boot)
         bodies = [answer(boot, request) for _ in range(5)]
         after = seen(boot)
         did = {k: after[k] - before[k] for k in ("engine", "adapter")}
-        if by == "neither" and did == {"engine": 0, "adapter": 0}:
+        # The PostgreSQL engine and a direct read run nothing through the DuckDB runtime.
+        if did == {"engine": 5 if server == "duckdb" else 0, "adapter": 0}:
+            by = "python"
+            if python or server == "duckdb" or time.monotonic() > deadline:
+                break
+        elif did == {"engine": 0, "adapter": 5} and not python:
+            by = "adapter"
             break
-        if by == "adapter" and did == {"engine": 0, "adapter": 5}:
-            break
-        if by == "engine" and did["adapter"] == 0 and did["engine"] == 5:
-            break
-        if time.monotonic() > deadline:
-            log = "\n".join(boot.log_text().splitlines()[-20:])
-            raise RuntimeError(f"{server} {request}: {did}, not by {by}: {after}\n{log}")
+        elif time.monotonic() > deadline:
+            raise RuntimeError(f"{server} {request}: {did}: {after}")
         time.sleep(0.5)
+    if by == "python" and not python and server != "duckdb":
+        print(f"{server} {shape}/{protocol}/{rows}: left to Python: {after['refused']}", flush=True)
     data = bodies[-1]["data"]
-    held = next(iter(data.values()))
+    held = data if isinstance(data, list) else next(iter(data.values()))
     held = 1 if isinstance(held, dict) else len(held)
     if held != (1 if shape == "aggregate" else rows):
         raise RuntimeError(f"{server} {request}: {held} rows")
     if "warnings" in bodies[-1].get("extensions", {}):
         raise RuntimeError(f"{server} {request}: {bodies[-1]['extensions']}")
-    return data
+    return data, by
 
 
 def phases(boot: Any, request: tuple[str, dict, dict]) -> dict[str, float] | None:
@@ -997,13 +1038,18 @@ class Load:
             raise RuntimeError(f"{request} at {clients}: {row}")
         row["load"] = os.getloadavg()[0]
         if threads:
-            python = {int(t) for t in seen(boot)["threads"]}
+            python = {int(t): n for t, n in seen(boot)["threads"].items()}
             before, after = threads
             parts: dict[str, float] = collections.Counter()
             for tid, (name, cpu) in after.items():
-                kind = "Python's" if tid in python else f"native: {name}"
+                named = re.sub(r"[-_]?\d+$", "", python[tid]) if tid in python else ""
+                kind = named or f"native: {name}"
                 parts[kind] += cpu - before.get(tid, (name, 0.0))[1]
             row["thread_ms"] = {k: v * 1000 / row["requests"] for k, v in parts.items() if v > 0}
+            # A thread that ended in the window (a request thread whose answer was sent in chunks,
+            # with others waiting: RequestThreadPool) is only in the process's own total.
+            whole = row["cpu_ms_per_request"]["server"]
+            row["thread_ms"]["ended"] = whole - sum(row["thread_ms"].values())
         return row
 
 
@@ -1032,19 +1078,23 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
             data = {}
             for server, python in ways if number % 2 == 0 else ways[::-1]:
                 boot = boots[server]
-                data[server, python] = checked(boot, server, shape, protocol, rows, python)
+                data[server, python], by = checked(boot, server, shape, protocol, rows, python)
+                if by == "python" and not python:
+                    continue  # the baggage cell measures it
                 request = asked(shape, protocol, rows, python)
                 cell = {
                     "round": number,
                     "server": server,
-                    "by": "python" if python else "adapter",
+                    "by": by,
                     "shape": shape,
                     "protocol": protocol,
                     "rows": rows,
                 }
                 if number == 0:
+                    quiet(boot)
                     cell["phases"] = phases(boot, request)
                 for clients in CLIENTS:
+                    quiet(boot)
                     row = load.step(boot, request, clients, args.window)
                     keep = ("connections", "rps", "p50_ms", "p99_ms", "requests", "load")
                     held = {k: row[k] for k in keep}
@@ -1065,59 +1115,102 @@ def py_spy() -> str:
     return found
 
 
+#: What py-spy records: the threads on a CPU, the one holding the GIL, every thread.
+KINDS = {"cpu": [], "gil": ["--gil"], "time": ["--idle"]}
+RATE, SECONDS = 200, 6
+
+
 def profile(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> None:
-    """Raw stacks kept in the output directory, one file a cell; sorted into steps by ``steps``."""
+    """Each cell's stacks, one file a kind in the output directory, and their samples by step
+    (``steps``), with the requests a second answered while they were taken: a step's samples over
+    the ticks, over that rate, is its time in a request."""
     pid = boot.worker_pids()[0]
     for shape, protocol, rows in cells(args.only):
         checked(boot, "duckdb", shape, protocol, rows, True)
         request = asked(shape, protocol, rows, True)
         for clients in CLIENTS:
-            for kind, flags in (("cpu", ["--native"]), ("gil", ["--gil"])):
+            for kind, flags in KINDS.items():
                 out = args.out / f"{shape}-{protocol}-{rows}-{clients}-{kind}.raw"
-                seconds = max(4, round(args.window * 2))
                 command = ["sudo", "-n", py_spy(), "record", "--pid", str(pid), *flags]
-                command += ["--rate", "250", "--duration", str(seconds), "--nonblocking"]
-                command += ["--threads", "--format", "raw", "--output", str(out)]
+                command += ["--rate", str(RATE), "--duration", str(SECONDS), "--threads"]
+                command += ["--format", "raw", "--output", str(out)]
                 spy: list[subprocess.Popen] = []
 
                 def begin() -> None:
                     time.sleep(1.0)
                     spy.append(
-                        subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                        subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                     )
 
-                threading.Thread(target=begin).start()
-                load.step(boot, request, clients, seconds + 5)
-                _, why = spy[0].communicate(timeout=60)
+                starts = threading.Thread(target=begin)
+                starts.start()
+                row = load.step(boot, request, clients, SECONDS + 2.5)
+                starts.join()
+                said = spy[0].communicate(timeout=60)[0].decode()
                 if spy[0].returncode != 0:
-                    raise RuntimeError(f"py-spy: {why.decode()[-2000:]}")
+                    raise RuntimeError(f"py-spy: {said[-2000:]}")
                 cell = {"shape": shape, "protocol": protocol, "rows": rows, "connections": clients}
-                say("profile", {**cell, "kind": kind, **steps(out.read_text())}, results)
+                taken = {"kind": kind, "rps": row["rps"], "ticks": RATE * SECONDS}
+                say("profile", {**cell, **taken, **steps(out.read_text())}, results)
 
 
-#: Each step and what names it in a sample's innermost frames. The first match from the innermost
-#: frame out is the sample's step.
-STEPS: list[tuple[str, str]] = []
+#: Each step of a request on its own thread, and what names it: a pattern of the frames, tried from
+#: the innermost out (``function (file)``). The first frame that names a step is the sample's.
+STEPS: list[tuple[str, str]] = [
+    ("rows to Python", r"\((provisa/executor/drivers/duckdb_arrow|provisa/core/ir_arrow)\.py"),
+    ("encoding", r"\(provisa/(executor/json_encoders|api/json_response|cache/parts)\.py"),
+    ("encoding", r"StreamedDocument|_StreamedField\.rows\.<locals>\.push|_json_answer"),
+    ("records", r"\(provisa/(audit|observability|api/otel|otel_compat|core/trace)|audit"),
+    ("records", r"\((opentelemetry|provisa/core/(egress|source_indexes|request_facts))"),
+    ("offered to the adapter", r"\(provisa/api/(http_graphql|http_sql|http_cypher|kept_reads)\.py"),
+    ("DuckDB: bind", r"^(sql|_connection_sql|DuckDBPyRelation\.description) \(duckdb/"),
+    ("DuckDB: run", r"^DuckDBPyRelation\.(to_arrow_\w+|_submit) \(duckdb/"),
+    ("DuckDB: run", r"_OpenStream\.batches|answered_batches"),
+    ("freshness", r"\(provisa/(federation/(query_residency|materialize_broker|store_\w+))"),
+    ("freshness", r"_copy_store_table|landed_direct|land_direct|_have_resident|AskedAtHead"),
+    ("statement written", r"\(provisa/transpiler/|_prepared|_stored_reads|_store_reads"),
+    ("statement written", r"_source_type_catalogs"),
+    ("connection and cursor", r"_CatalogGate|file_locks|_cursor|_OpenStream|_stream_ended"),
+    ("connection and cursor", r"runtime_support|cancel_on_deadline|request_deadline"),
+    # What these two call straight into C: the settings a new cursor is given (LOSSLESS_ARROW).
+    ("cursor's settings (SET)", r"DuckDBFederationRuntime\.(run|run_sync)\b"),
+    ("routing", r"_route_|route_governed|_routed|\(provisa/transpiler/router"),
+    ("rights and kept plan", r"_govern|govern_|\(provisa/(compiler|security|auth|cache)/"),
+    ("rights and kept plan", r"RateLimit|_OrgRouting|HighSecurity|_prepare_|_compile"),
+    ("the rest of the pipeline", r"\(provisa/(pgwire|federation|executor|api/data)/"),
+    ("receive and answer", r"\((fastapi|starlette|uvicorn|anyio|pydantic|asyncio|provisa)/"),
+]
+#: A sample with one of these anywhere is the step's, whatever is under it.
+WHOLE: list[tuple[str, str]] = [
+    ("CREATE SCHEMA IF NOT EXISTS", r"_on_instance"),
+    ("cursor closed", r"_close_cursor|close_cursor|_OpenStream\.end\b"),
+]
 
 
 def steps(raw: str) -> dict[str, Any]:
+    """The samples on request threads by step; the other threads' by the thread's name."""
     said: collections.Counter[str] = collections.Counter()
+    threads: collections.Counter[str] = collections.Counter()
     other: collections.Counter[str] = collections.Counter()
     for line in raw.splitlines():
         stack, _, count = line.rpartition(" ")
         frames = stack.split(";")
-        for frame in reversed(frames):
-            step = next((name for name, named in STEPS if re.search(named, frame)), None)
+        thread = re.sub(r"thread \(\d+\): |[-_]?\d+$", "", frames[0])
+        threads[thread] += int(count)
+        # Waiting for its next request, a request thread is in none.
+        if thread != "provisa-request" or not any("_serve (" in f for f in frames):
+            continue
+        step = next((n for n, named in WHOLE if re.search(named, stack)), None)
+        for frame in reversed(frames[1:]):
             if step is not None:
-                said[step] += int(count)
                 break
-        else:
-            said["other"] += int(count)
+            step = next((name for name, named in STEPS if re.search(named, frame)), None)
+        said[step or "other"] += int(count)
+        if step is None:
             other[" < ".join(frames[-3:][::-1])[:200]] += int(count)
-    total = sum(said.values())
     return {
-        "samples": total,
-        "share": {k: round(v / total, 4) for k, v in said.most_common()} if total else {},
+        "samples": dict(said.most_common()),
+        "threads": dict(threads.most_common()),
         "other": other.most_common(5),
     }
 
