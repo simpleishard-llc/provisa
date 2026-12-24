@@ -826,6 +826,7 @@ query RelationshipsQuery {
     sameEntity
     relationKind
     relationKindConfirmed
+    needsReview
     viaTableId
     viaTableName
     viaSourceColumn
@@ -898,6 +899,7 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     sameEntity
     relationKind
     relationKindConfirmed
+    needsReview
     viaTableId
     viaTableName
     viaSourceColumn

@@ -50,6 +50,7 @@
     "relationKindHint": "Identidade: a coluna de origem nomeia a mesma coisa que a coluna de destino. Pesquisa: a linha de destino é um valor da linha de origem, como o rótulo de um código. Hierárquica: a linha do lado um é o pai da linha do lado muitos. Relacionada: duas coisas diferentes. Escolher uma a confirma.",
     "cardinalityOneToOne": "um-para-um",
     "resolverNote": "Parte do resolver de código {{resolver}}. Sua visão de correspondências e suas três relações são alteradas e retiradas juntas.",
+    "withdrawnNote": "Retirada: uma tabela que ela une foi retirada, portanto nenhum papel a lê até que essa tabela seja restabelecida.",
     "changeResolver": "Alterar resolver de código",
     "retireResolver": "Retirar resolver de código",
     "retireResolverTitle": "Retirar o resolver de código {{resolver}}?",

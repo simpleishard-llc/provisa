@@ -196,6 +196,45 @@ def test_a_small_request_is_handed_over_once_each_way(front, relays):
     assert [m["type"] for m in f.sent] == ["http.response.start", "http.response.body"]
 
 
+@pytest.mark.parametrize("org", ["acme", None])
+def test_a_complete_response_is_written_in_the_org_that_answered_it(front, org):
+    """REQ-1349: what is outside the middleware ends the request's span as the last message is
+    sent, and the span is the org's it ends in. Nothing of the org is left on the accepting loop."""
+    from provisa.core.request_context import current_org, reset_current_org, set_current_org
+
+    async def answered(scope, receive, send):
+        token = None if org is None else set_current_org(org)
+        try:
+            await _echo(scope, receive, send)
+        finally:
+            if token is not None:
+                reset_current_org(token)
+
+    f = front(body=[b"x"])
+    bound: list[str | None] = []
+    sent = f.send
+
+    async def send(message: dict) -> None:
+        bound.append(current_org.get())
+        await sent(message)
+
+    f.send = send
+
+    async def after() -> str | None:
+        await RequestThreadMiddleware(answered, pool=RequestThreadPool())(
+            f.scope(), f.receive, f.send
+        )
+        return current_org.get()
+
+    outside = current_org.set(None)
+    try:
+        left = asyncio.run_coroutine_threadsafe(after(), f.loop).result(10)
+    finally:
+        current_org.reset(outside)
+    assert bound == [org, org]
+    assert left is None
+
+
 def test_a_streamed_response_is_relayed_chunk_by_chunk_with_flow_control(front, relays):
     order: list[str] = []
 

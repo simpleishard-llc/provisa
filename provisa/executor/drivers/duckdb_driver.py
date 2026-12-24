@@ -207,7 +207,10 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
     async def execute(self, statement: BoundStatement) -> QueryResult:
         args = statement.args(self.bind_style)
         with self._gate.read():
-            writes = self._writes(statement.text)
+            # DuckDB types a query led by a CTE that writes as a SELECT: the tree says it writes.
+            writes = self._writes(statement.text) or (
+                statement.lowered is not None and _is_file(self._database) and statement.writes
+            )
             if not writes:
                 return self._read(args)
         return self._write(args)

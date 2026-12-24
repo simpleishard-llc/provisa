@@ -53,8 +53,37 @@ from provisa.core.schema_org import materialized_views as _definitions
 from provisa.core.schema_org import mv_build_state as _mvt
 
 if TYPE_CHECKING:
-    from provisa.core.database import Database
+    from provisa.core.database import Connection, Database
     from provisa.mv.models import MVDefinition
+
+
+def _definition(mv: "MVDefinition") -> dict[str, Any]:
+    """``mv``'s definition row."""
+    return {
+        "id": mv.id,
+        # A join-pattern view's tables as it was bound to them (source/schema.table), so the
+        # record — and an export of it — names exactly the tables it reads (REQ-939).
+        "source_tables": [i.label for i in mv.inputs] if mv.inputs else mv.source_tables,
+        "target_catalog": mv.target_catalog,
+        "target_schema": mv.target_schema,
+        "target_table": mv.target_table,
+        "refresh_interval": mv.refresh_interval,
+        "enabled": mv.enabled,
+        "custom_sql": mv.sql,
+    }
+
+
+async def defined(conn: "Connection") -> set[str]:
+    """The ids of the views whose definition row the model holds."""
+    return {r.id for r in (await conn.execute_core(select(_definitions.c.id))).fetchall()}
+
+
+async def register_definitions(conn: "Connection", mvs: list["MVDefinition"]) -> None:
+    """Write the definition row of each of ``mvs`` the model holds none of, on ``conn``: a part
+    of the view's registration, so its first build writes only its build row (REQ-1914)."""
+    for mv in mvs:
+        # No column updated: a row already there, or written by another worker, is kept.
+        await conn.upsert(_definitions, _definition(mv), index_elements=["id"], update_columns=[])
 
 
 async def ensure_mv_row(model: "Database", state: "Database", mv: "MVDefinition") -> None:
@@ -69,24 +98,13 @@ async def ensure_mv_row(model: "Database", state: "Database", mv: "MVDefinition"
     Dialect-agnostic (the control plane is PostgreSQL in production, SQLite in tests): a plain
     INSERT whose duplicate-key IntegrityError — the row already exists, or a concurrent fleet
     instance seeded it first — is the success case and is passed over."""
-    definition = insert(_definitions).values(
-        id=mv.id,
-        # A join-pattern view's tables as it was bound to them (source/schema.table), so the
-        # record — and an export of it — names exactly the tables it reads (REQ-939).
-        source_tables=[i.label for i in mv.inputs] if mv.inputs else mv.source_tables,
-        target_catalog=mv.target_catalog,
-        target_schema=mv.target_schema,
-        target_table=mv.target_table,
-        refresh_interval=mv.refresh_interval,
-        enabled=mv.enabled,
-        custom_sql=mv.sql,
-    )
     from provisa.core import model_change
 
     # The definition is the model's: its seeding is a model change, whoever runs the first build
-    # (a mutation's scope is joined; a withdrawn view's preview or the scheduler opens its own).
+    # (a mutation's scope is joined; the scheduler opens its own). A registered view's was written
+    # with its registration (:func:`register_definitions`), and nothing is written here.
     async with model_change.scope(f"seed view {mv.id}"):
-        await _insert_if_absent(model, definition)
+        await _insert_if_absent(model, insert(_definitions).values(**_definition(mv)))
     await ensure_build_row(state, mv)
 
 
