@@ -115,7 +115,7 @@ def _launched(
         {"to": ["org_admin", "analyst"], "mask": None},
         {"mask": {"type": "constant", "value": "***"}},
     ]
-    orders["columns"][0]["visible_to"] = ["org_admin", "analyst", "masked"]
+    orders["columns"][0]["visible_to"] = ["org_admin", "analyst", "masked", "reader"]
     distance_masks = [
         {"to": ["org_admin", "analyst"], "mask": None},
         {"mask": {"type": "constant", "value": None}},
@@ -154,7 +154,14 @@ def _launched(
                     "description": "Test role.",
                     "capabilities": ["query_development"],
                     "domain_access": ["*"],
-                }
+                },
+                # Reads, and is shown no statement (REQ-2155): it has no query_development.
+                {
+                    "id": "reader",
+                    "description": "Test role.",
+                    "capabilities": ["write"],
+                    "domain_access": ["*"],
+                },
             ],
             "rls_rules": [
                 {
@@ -204,6 +211,13 @@ def server(postgres):
         "source_table_id": "parcels",
         "target_table_id": "parcels",
     }
+    trip_of_parcel = {
+        **alike,
+        "id": "parcels-trip",
+        "source_table_id": "parcels",
+        "cardinality": "many-to-one",
+        "graphql_alias": "trip",
+    }
     parcels = {
         "source_id": "fares-pg",
         "domain_id": "sales",
@@ -219,7 +233,7 @@ def server(postgres):
         "provisa_kept_reads",
         setup=_TRIPS_TABLE + ";" + _PARCELS_TABLE,
         tables=(parcels,),
-        relationships=[alike, parcels_alike],
+        relationships=[alike, parcels_alike, trip_of_parcel],
     ) as boot:
         yield boot
 
@@ -517,11 +531,106 @@ def test_each_phase_of_a_requests_time_is_returned_on_both_routes(server, name):
     served = _state(server)["served"]
     _timings(server, query, variables, role="masked")
     assert _state(server)["served"] == served + 1
-    # A request that asks for the query stats is Python's, and its stats take their time.
-    stats = {"X-Provisa-Stats": "true"}
-    with_stats = _timings(server, query, variables, role="masked", **stats)
-    assert with_stats["stats_ms"] > 0, with_stats
+    # Query Stats on is no other path: the adapter answers it too, and times its stats.
+    _timings(server, query, variables, role="masked", **_STATS)
+    assert _state(server)["served"] == served + 2
+    pythons = _timings(server, query, variables, role="masked", **_STATS, **_PYTHONS)
+    assert pythons["stats_ms"] > 0, pythons
+    assert _state(server)["served"] == served + 2
+
+
+#: Asks for the query stats (Query Stats on).
+_STATS = {"X-Provisa-Stats": "true"}
+
+
+def _with_stats(boot: WorkerBoot, *asked: Any, **how: Any) -> tuple[Any, dict[str, Any]]:
+    """The answer to a request with Query Stats on, without its stats, and those stats: each time
+    in them checked, and left out as a run's own."""
+    begun = time.perf_counter()
+    answer = _ask(boot, *asked, **how, **_STATS)
+    took_ms = (time.perf_counter() - begun) * 1000
+    assert answer.status == 200, answer
+    document = json.loads(answer.body)
+    assert list(document["extensions"])[-2:] == ["provisa_stats", "timings"], document
+    stats = document["extensions"].pop("provisa_stats")
+    for held in (stats, *stats["sources"]):
+        name = "total_elapsed_ms" if held is stats else "elapsed_ms"
+        assert 0 <= held[name] <= took_ms + 0.1, (stats, took_ms)
+        held[name] = None
+    stats["sources"].sort(key=json.dumps)  # Python names a field's sources in no order
+    if "mermaid" in stats:
+        stats["mermaid"], times = re.subn(r"\d+ms", "0ms", stats["mermaid"])
+        assert times, stats
+    return (answer.headers, document), stats
+
+
+#: Reads whose stats count the rows of a relationship, not the field's own.
+_NESTED = {
+    "a nested list": (
+        "{ trips(order_by: {id: asc}) { id alike(where: {id: {_gt: 1}}) { id zone } } }",
+        None,
+        1,
+    ),
+    "an aggregate beside a list": (
+        "{ s__orders(order_by: {id: asc}) { id } s__ordersAggregate { aggregate { count } } }",
+        None,
+        2,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", [*READS, *_NESTED])
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+@pytest.mark.parametrize("first", [{}, _STATS], ids=["kept without stats", "kept with stats"])
+def test_a_kept_read_is_the_adapters_with_query_stats_on(server, name, role, first):
+    """REQ-2441 (amended 2026-12-22): Query Stats takes no read off the adapter, and its stats
+    are those Python gives of the same read."""
+    query, variables, fields = {**READS, **_NESTED}[name]
+    pythons = _with_stats(server, query, variables, role=role, **_PYTHONS)
+    assert len(pythons[1]["sources"]) == fields, pythons
+    assert all(source["physical_sql"] for source in pythons[1]["sources"]), pythons
+    _kept(server, query, variables, role=role, **first)
+    kept, served = _state(server)["kept"], _state(server)["served"]
+    assert _with_stats(server, query, variables, role=role) == pythons
+    # One read is kept for both: asked for without its stats it has none.
+    plain = _ask(server, query, variables, role=role)
+    assert b"provisa_stats" not in plain.body
+    assert plain == _ask(server, query, variables, role=role, **{"X-Provisa-Stats": "false"})
+    after = _state(server)
+    assert (after["kept"], after["served"]) == (kept, served + 3)
+
+
+def test_the_stats_of_a_bound_read_count_the_rows_it_answered(server):
+    query = "query($id: Int) { s__orders(where: {id: {gte: $id}}, order_by: {id: asc}) { id } }"
+    _kept(server, query, {"id": 1})
+    served = _state(server)["served"]
+    for value, rows in ((1, 2), (2, 1), (7, 0)):
+        _, stats = _with_stats(server, query, {"id": value})
+        assert [source["rows"] for source in stats["sources"]] == [rows]
+        assert f"\\n{rows} rows" in stats["mermaid"]
+    assert _state(server)["served"] == served + 3
+
+
+def test_the_stats_of_a_read_of_a_relationship_count_its_rows(server):
+    """The last of the four parcels has no trip: three rows are the relationship's."""
+    query = "{ parcels(order_by: {id: asc}) { id trip { id zone } } }"
+    pythons = _with_stats(server, query, **_PYTHONS)
+    assert [source["rows"] for source in pythons[1]["sources"]] == [3], pythons
+    _kept(server, query)
+    served = _state(server)["served"]
+    assert _with_stats(server, query) == pythons
     assert _state(server)["served"] == served + 1
+
+
+def test_query_stats_are_refused_a_role_that_may_not_be_shown_statements(server):
+    """REQ-2155: the kept read is the role's, its statement's text is not."""
+    query = "{ s__orders(order_by: {id: asc}) { id } }"
+    pythons = _ask(server, query, role="reader", **_STATS, **_PYTHONS)
+    assert pythons.status == 403, pythons
+    _kept(server, query, role="reader")
+    served = _state(server)["served"]
+    assert _ask(server, query, role="reader", **_STATS) == pythons
+    assert _state(server)["served"] == served
 
 
 def test_a_bound_variables_other_values_are_answered_from_the_same_read(server):

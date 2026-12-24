@@ -60,6 +60,8 @@ pub struct Said {
     pub rows: u64,
     /// What the answer must warn of, each as its `extensions.warnings` holds it.
     pub warnings: Vec<Arc<str>>,
+    /// How many rows of each relationship were written, by its name in the answer.
+    pub joined: Vec<(String, u64)>,
 }
 
 /// Why rows were not written.
@@ -140,8 +142,9 @@ pub enum Part {
     /// More of the statement's text, and how many rows the source has given so far.
     Text(Vec<u8>, u64),
     /// The end of the statement's text. `read`: the rows the source gave; `rows`: those written;
-    /// `warnings`: what the answer must warn of, each as its `extensions.warnings` holds it.
-    Done { text: Vec<u8>, read: u64, rows: u64, warnings: Vec<Arc<str>> },
+    /// `warnings`: what the answer must warn of, each as its `extensions.warnings` holds it;
+    /// `joined`: as `Said::joined`.
+    Done { text: Vec<u8>, read: u64, rows: u64, warnings: Vec<Arc<str>>, joined: Vec<(String, u64)> },
     /// Its time ran out, by the clock or the server stopping.
     Deadline,
     /// Python's encoder refuses the rows, in these words, as it refuses them on Python's own path.
@@ -466,7 +469,7 @@ impl Source {
                         out.send(limits).await.map_err(|why| Stopped::Source(cut_off(why)))?;
                     }
                 }
-                Some(Part::Done { text, read, rows, warnings }) => {
+                Some(Part::Done { text, read, rows, warnings, joined }) => {
                     // Python looks for the row after the last one, and says so when there is one
                     // (REQ-1949).
                     if cut_at.is_some_and(|limit| read >= limit) {
@@ -477,7 +480,7 @@ impl Source {
                         return Err(Stopped::Python);
                     }
                     out.text.extend_from_slice(&text);
-                    return Ok((Said { rows, warnings }, read));
+                    return Ok((Said { rows, warnings, joined }, read));
                 }
                 Some(Part::Deadline) => return Err(Stopped::Source(Failure::Deadline)),
                 Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
