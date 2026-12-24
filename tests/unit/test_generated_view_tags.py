@@ -241,7 +241,7 @@ async def test_a_catalog_publish_carries_them_as_it_does_fact(
     control_plane, generated, monkeypatch
 ):
     """Read through the model a publish and a report are built from, off the store's records."""
-    from provisa.api.admin import config_export, schema_helpers
+    from provisa.api.admin import config_export
     from provisa.api.app import state
     from provisa.api.metadata_export.publishing import _model_for_export
 
@@ -268,11 +268,8 @@ async def test_a_catalog_publish_carries_them_as_it_does_fact(
             ],
         }
 
-    async def pool():
-        return control_plane.org()
-
     monkeypatch.setattr(config_export, "build_live_config", live_config)
-    monkeypatch.setattr(schema_helpers, "_get_pool", pool)
+    monkeypatch.setattr(state, "model_db", control_plane.org(), raising=False)
     monkeypatch.setattr(state, "config", None)
     snapshot = build_snapshot(
         await _model_for_export(),

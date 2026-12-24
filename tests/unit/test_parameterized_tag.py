@@ -135,7 +135,6 @@ async def test_a_retired_parameter_is_no_parameter(control_plane, registered):
 @pytest.mark.asyncio
 async def test_a_catalog_publish_and_the_workbook_carry_it(control_plane, registered, monkeypatch):
     """Off the model the store holds, as a publish and a report read it."""
-    from provisa.api.admin import schema_helpers
     from provisa.api.app import state
     from provisa.api.metadata_export.publishing import _model_for_export
 
@@ -166,13 +165,10 @@ async def test_a_catalog_publish_and_the_workbook_carry_it(control_plane, regist
             ],
         }
 
-    async def pool():
-        return control_plane.org()
-
     from provisa.api.admin import config_export
 
     monkeypatch.setattr(config_export, "build_live_config", live_config)
-    monkeypatch.setattr(schema_helpers, "_get_pool", pool)
+    monkeypatch.setattr(state, "model_db", control_plane.org(), raising=False)
     monkeypatch.setattr(state, "config", None)
     snapshot = build_snapshot(
         await _model_for_export(),

@@ -43,6 +43,7 @@ import {
   pickSchemaAndTable,
   pickTable,
   runSqlOnPage,
+  schemasLoaded,
   submitRegisterAndExpectListed,
   tableOption,
   tablesField,
@@ -215,6 +216,7 @@ test.describe("Kaggle source through the real UI, live Kaggle API (REQ-1780/1781
     const schemaName = sourceId.replace(/-/g, "_");
     await openRegisterForm(page, sourceId);
     // The source's one schema is taken without a field (REQ-2234); were there more, it is picked.
+    await schemasLoaded(page);
     const schemaSelect = page.getByTestId("register-table-schema-select");
     if ((await schemaSelect.count()) > 0) {
       await expect(schemaSelect.locator(`option[value='${schemaName}']`)).toHaveCount(1, {

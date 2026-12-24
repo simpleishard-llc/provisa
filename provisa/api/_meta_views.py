@@ -42,6 +42,7 @@ from provisa.api._pg_catalog_views import (
 from provisa.compiler.sql_literals import sql_literal
 from provisa.compiler.sql_types import TEXT_TYPES
 from provisa.core.derived_tags import PARAMETERIZED, TAGGED_KINDS
+from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
 from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAGS, SYSTEM_TAGS
 from provisa.dq.contract import CHECKERS
 from provisa.security.rights import GOVERNANCE_META_COLUMNS, META_DOMAIN_ID  # noqa: E402,F401
@@ -176,6 +177,10 @@ def _output_columns(ddl: str) -> list[str]:
     return [e.output_name for e in select.expressions]
 
 
+# Provisa's own domains, and the empty id single-domain mode keeps tables under.
+_OWN_DOMAINS_SQL = ", ".join(sql_literal(d, "postgres") for d in ("", *INTERNAL_DOMAIN_IDS))
+
+
 def _tag_instances_sql() -> str:
     """REQ-2208 (THE TAGS REPORT): one row per tag on an object -- assigned, inherited from a
     glossary term, or derived from the object's registered state -- and one per required tag an
@@ -193,6 +198,8 @@ def _tag_instances_sql() -> str:
         """
                 SELECT 'table:' || CAST(id AS TEXT) AS object_key, domain_id
                 FROM registered_tables
+                UNION ALL
+                SELECT 'domain:' || id, id FROM domains
                 UNION ALL
                 SELECT 'relationship:' || r.id, rt.domain_id
                 FROM relationships r
@@ -246,6 +253,11 @@ def _tag_instances_sql() -> str:
                    CAST(NULL AS TEXT) AS read_term_domains, CAST(NULL AS TEXT) AS read_roles
             FROM sources s
             WHERE NOT s.retired
+            UNION ALL
+            SELECT 'domain', FALSE, 'domain:' || dm.id, dm.id, CAST(NULL AS INTEGER), dm.id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
+            FROM domains dm
+            WHERE NOT dm.retired
             UNION ALL
             SELECT 'table', rt.withdrawn, 'table:' || CAST(rt.id AS TEXT), CAST(rt.id AS TEXT), rt.id, rt.domain_id,
                    CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
@@ -351,6 +363,8 @@ def _tag_instances_sql() -> str:
             FROM defs d
             JOIN objects o ON d.applies_to @> jsonb_build_array(o.object_kind)
             WHERE d.required AND NOT o.withdrawn
+              -- Provisa's own domains are not the organization's to tag
+              AND NOT (o.object_kind = 'domain' AND o.object_id IN ({_OWN_DOMAINS_SQL}))
               -- A TAG IS OFFERED BY DOMAIN: required only on objects of the tag's allowed
               -- domains (none: every domain), as assignTag places an object
               -- (domain_guard.tag_target_domains): a source open to every domain is in all of
@@ -1412,7 +1426,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM metrics
         WHERE NOT retired
     """,
-    # REQ-2125: product_id is the tagged data product, when the object is one.
+    # REQ-2125: product_id is the tagged data product, when the object is one. REQ-1375: domain_id is
+    # the tagged domain, when the object is one.
     "tag_assignments": """
         CREATE OR REPLACE VIEW tag_assignments_meta AS
         SELECT id, tag_id, base_tag_id, object_type, source_id, table_id, column_name,
@@ -1423,7 +1438,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
                CAST(table_id AS TEXT) || ':' || column_name AS column_key,
                tenant_id,
                product_id,
-               term_id  -- the glossary term, when the object is one
+               term_id,  -- the glossary term, when the object is one
+               domain_id  -- the domain, when the object is one
         FROM tag_assignments
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
