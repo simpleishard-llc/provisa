@@ -54,6 +54,7 @@ from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
@@ -1138,7 +1139,7 @@ def _field_stats(answered: Any, state: Any) -> _FieldStats:
 
     compiled, plan, ctx = answered.compiled, answered.plan, answered.ctx
     # No name of the model's is one of these: each holds the token of this field alone.
-    token = secrets.token_hex(16)
+    token = uuid4().hex
     elapsed, rows = _StandIn(f"{token}elapsed;"), _StandIn(f"{token}rows;")
     places: dict[str, tuple[_StatsValue, list[str]]] = {
         elapsed: ("elapsed", []),
