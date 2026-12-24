@@ -69,6 +69,10 @@ vi.mock("../../context/AuthContext", () => ({
     role: { id: "admin", capabilities: [] },
     selectedRoles: [],
     actingRoles: "admin",
+    availableRoles: [{ id: "admin" }],
+    selectedRole: { id: "admin" },
+    derivedRoles: [],
+    selectedDerivedRoles: [],
   }),
 }));
 
