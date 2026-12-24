@@ -18,10 +18,15 @@ read. So:
   view's input tables reads (:func:`with_rule_inputs`), each under a name of its own
   (:func:`rule_input`). Those are columns of the stored table only: the view's registered columns
   are its definition's, so no reader, statement or catalog is offered them.
-* A read (:func:`reader_rows`) filters the stored rows with the reader's row rule on each input,
-  read over those kept columns, and masks each output whose lineage (:func:`output_lineage`)
-  includes a column masked for the reader, with that column's mask. A reader with no row rule on
-  an input and no mask on a column an output derives from reads the stored rows as they are.
+* A reader narrowed by a mask, a row rule or a hidden column on anything the view reads
+  (:func:`narrowing`) reads the stored rows only when the view's definition is in the plain form
+  (:func:`plain_outputs`; REQ-2131, amended 2026-12-24): one SELECT over tables and views named
+  directly, joined with ON, each output a column or a call with an alias of its own, each column
+  one table's under any engine's rule of letter case. Any other form is refused by name
+  (:class:`ViewNotPlain`): what is not known to be read rightly is not read.
+* That read (:func:`reader_rows`) filters the stored rows with the reader's row rule on each input,
+  read over those kept columns, and masks each output computed from a column masked for the reader,
+  with that column's mask. A reader nothing narrows reads the stored rows as they are.
 * A code command's rows are computed from the whole of each table it is given, so each of its
   outputs derives from every column of those tables, and its rows carry no input row's values. A
   reader's rule on such a table is held through that table's registered relationship to the view
@@ -39,11 +44,17 @@ read. So:
 
 from __future__ import annotations
 
+import functools
+import itertools
+import re
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlglot import exp
+from sqlglot import Dialect, exp
+from sqlglot.errors import ParseError
+from sqlglot.parsers.postgres import PostgresParser
+from sqlglot.tokens import TokenType
 
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.view_expand import parsed_view, view_of
@@ -57,7 +68,7 @@ if TYPE_CHECKING:
 _RULE_INPUT = "__rule_input_{alias}__{column}"
 RULE_INPUT_PREFIX = "__rule_input_"
 
-#: An output's lineage: the (table id, column name as the definition reads it) it derives from.
+#: Registered columns, each (table id, registered column name).
 Lineage = frozenset[tuple[int, str]]
 
 
@@ -71,6 +82,21 @@ class RowRuleUnheld(PermissionError):
     column of: the history cannot be read under it (REQ-2131, amended 2026-12-13). Raised under
     the approval hook's filter, it is the hook's filter that cannot be applied to the stored rows
     the view is read from (REQ-203)."""
+
+
+class ViewNotPlain(RowRuleUnheld):
+    """A view read from its stored rows alone, read by a role a rule on what it reads narrows,
+    whose definition is not in the plain form those rules can be held on (REQ-2131, amended
+    2026-12-24)."""
+
+    def __init__(self, view: str, over: str, why: str) -> None:
+        super().__init__(
+            f"[V003] This role's rules on {over} cannot filter view {view!r}: it is read from its "
+            f"stored rows, and its definition {why}. Under such rules only a plain definition is "
+            "read: one SELECT over tables and views named directly, joined with ON, each output a "
+            "column or a call with its own alias. Put grouping, ordering or nesting in an ordinary "
+            "view on top of it."
+        )
 
 
 class ViewAwaitsRuleRebuild(ReadRefused):
@@ -115,6 +141,16 @@ def _relations(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportP
     return found + [j.this for j in select.args.get("joins") or []]
 
 
+def _read_as(node: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    """The name a relation or an output is read by: its alias, else its own name, as PostgreSQL
+    folds it (``AS S`` is ``s``)."""
+    from provisa.compiler.cte_utils import folded_identifier  # noqa: PLC0415
+
+    alias = node.args.get("alias")
+    named = alias.this if isinstance(alias, exp.TableAlias) else alias
+    return folded_identifier(named if named is not None else node.this)
+
+
 def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str, int]]:
     """(alias, table id) of each registered table the definition's rows are rows of: a table its
     own FROM or a join reads, when it is a projection (:func:`_projection`). A table read anywhere
@@ -131,7 +167,7 @@ def rule_inputs(definition: str, table_map: Mapping[str, int]) -> list[tuple[str
             continue
         table_id = table_id_of(relation, table_map)
         if table_id is not None:
-            found.append((relation.alias_or_name, table_id))
+            found.append((_read_as(relation), table_id))
     return found
 
 
@@ -205,163 +241,893 @@ def with_rule_inputs(definition: str, kept: Collection[tuple[str, int, str]]) ->
     return select.sql(dialect="postgres", normalize_functions=False)
 
 
-# --- lineage --------------------------------------------------------------------------------------
+# --- the plain form -------------------------------------------------------------------------------
 
 
-class _Scope:
-    """What each name a SELECT reads from stands for: a registered table (its id) or a derived
-    relation (each of its outputs' lineage)."""
-
-    def __init__(self) -> None:
-        self.tables: dict[str, int] = {}
-        self.derived: dict[str, dict[str, Lineage]] = {}
-
-    def names(self) -> list[str]:
-        return [*self.tables, *self.derived]
+def _key(name: str) -> str:
+    """One key for every spelling an engine could take for the same name: letter case aside, and
+    cut where PostgreSQL cuts a name (63 bytes)."""
+    return name.encode()[:63].decode(errors="ignore").casefold()
 
 
-class _Lineage:
+def _output_key(item: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    return _key(item.alias_or_name)
+
+
+def _spellings(gov: "GovernanceContext", table_id: int, column: str) -> set[str]:
+    """The key of each name a definition may read registered ``column`` by."""
+    from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
+
+    published = gov.published_name.get((table_id, column), column)
+    return {_key(column), _key(apply_sql_name(column)), _key(published)}
+
+
+def _hidden(gov: "GovernanceContext", table_id: int, column: str) -> bool:
+    visible = gov.visible_columns.get(table_id)
+    return visible is not None and column not in visible
+
+
+class _Derived(NamedTuple):
+    """What a value is computed from: the columns the definition ``read`` by name, and those of
+    the tables a code command was ``given``, any of which it may have read."""
+
+    read: Lineage
+    given: Lineage
+
+    def __or__(self, other: "_Derived") -> "_Derived":  # type: ignore[override]
+        return _Derived(self.read | other.read, self.given | other.given)
+
+
+_NOTHING = _Derived(frozenset(), frozenset())
+
+
+class _NotPlain(Exception):
+    """Why a definition is not in the plain form."""
+
+
+#: Calls PostgreSQL's grammar writes as any function is, and pg_proc does not list.
+_GRAMMAR_SCALARS = frozenset({"coalesce", "nullif", "greatest", "least"})
+_GRAMMAR_CALLS = _GRAMMAR_SCALARS | {"row", "grouping", "xmlforest", "xmlconcat", "json_array"}
+#: Those it writes in a syntax of their own: the function each is a call of, and what it is given.
+_SPOKEN_CALLS: dict[type, tuple[str, tuple[str, ...]]] = {
+    exp.Trim: ("btrim", ("this", "expression")),
+    exp.StrPosition: ("position", ("this", "substr")),
+    exp.Substring: ("substring", ("this", "start", "length")),
+    exp.Overlay: ("overlay", ("this", "expression", "from_", "for_")),
+}
+_SPOKEN = frozenset(
+    {"CAST", "EXTRACT", "TRIM", "POSITION", "SUBSTRING", "OVERLAY", "NORMALIZE", "XMLTABLE"}
+    | {"XMLELEMENT", "JSON_TABLE", "JSON_OBJECT", "JSON_OBJECTAGG", "JSON_VALUE"}
+)
+
+
+class _WrittenParser(PostgresParser):
+    """PostgreSQL's parser, reading each function call as it is written: its name and what it is
+    given. sqlglot's own reads another dialect's function of a name (``ifnull``), or one quoted
+    (``"Upper"``), as the PostgreSQL function it takes it for, and leaves out what it is given
+    beyond that one's arguments."""
+
+    FUNCTIONS = {}
+    FUNCTION_PARSERS = {
+        name: read for name, read in PostgresParser.FUNCTION_PARSERS.items() if name in _SPOKEN
+    }
+    NO_PAREN_FUNCTION_PARSERS = {
+        name: read
+        for name, read in PostgresParser.NO_PAREN_FUNCTION_PARSERS.items()
+        if name in ("ANY", "CASE", "VARIADIC")
+    }
+
+
+@functools.lru_cache(maxsize=512)
+def _as_written(sql: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``sql``, a view's definition, with each call as it is written (:class:`_WrittenParser`):
+    one tree for every read of it, so never changed."""
+    dialect = Dialect.get_or_raise("postgres")
+    tokens = dialect.tokenize(sql)
+    for name, opened in itertools.pairwise(tokens):
+        if name.token_type == TokenType.IDENTIFIER and opened.token_type == TokenType.L_PAREN:
+            if name.text.upper() in _SPOKEN:
+                raise _NotPlain(f'calls "{name.text}", which is no function of PostgreSQL\'s own')
+    try:
+        (tree, *more) = [t for t in _WrittenParser(dialect=dialect).parse(tokens, sql) if t]
+    except ParseError as why:
+        raise _NotPlain("is written in a form that is not read") from why
+    if more:
+        raise _NotPlain("is not one SELECT")
+    return tree
+
+
+def _said(node: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    return node.sql(dialect="postgres", normalize_functions=False)
+
+
+class _Overload(NamedTuple):
+    parameters: tuple[int, ...]
+    defaults: int
+    variadic: bool
+    returns: int
+    scalar: bool
+
+
+@functools.lru_cache(maxsize=1)
+def _functions() -> dict[str, list[_Overload]]:
+    """pg_catalog's functions by name, as PostgreSQL 17's pg_proc lists them."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+    from provisa.pgcatalog_core.types import PG_CATALOG_OID  # noqa: PLC0415
+
+    found: dict[str, list[_Overload]] = {}
+    for row in PROCS:
+        if row[2] != PG_CATALOG_OID:
+            continue
+        parameters = tuple(int(oid) for oid in row[18].split())
+        scalar = row[8] == "f" and not row[12]
+        overload = _Overload(parameters, row[16], bool(row[6]), row[17], scalar)
+        found.setdefault(row[1], []).append(overload)
+    return found
+
+
+#: The operators and grammar a plain expression is written with, beside columns, literals, casts
+#: and calls. Any node of another class is refused.
+_PLAIN_NODES = (
+    exp.Identifier, exp.Literal, exp.Boolean, exp.Null, exp.Paren, exp.Not, exp.Neg, exp.And,
+    exp.Or, exp.EQ, exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE, exp.Is, exp.NullSafeEQ,
+    exp.NullSafeNEQ, exp.Like, exp.ILike, exp.Between, exp.Add, exp.Sub, exp.Mul, exp.Div,
+    exp.Mod, exp.DPipe, exp.Interval, exp.Var, exp.DataType, exp.DataTypeParam, exp.AtTimeZone,
+)  # fmt: skip
+#: Those of them that are an operator PostgreSQL calls a function for: such an output is a call.
+_OPERATOR_CALLS = (
+    exp.Neg, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.DPipe, exp.AtTimeZone, exp.EQ,
+    exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE, exp.Like, exp.ILike,
+)  # fmt: skip
+
+
+#: The grammar's calls written with no parentheses that read no more than the clock.
+_NOW = (exp.CurrentDate, exp.CurrentTime, exp.CurrentTimestamp, exp.Localtime, exp.Localtimestamp)
+
+
+def _set(node: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The parts ``node`` is written with."""
+    return {k for k, v in node.args.items() if v not in (None, False, "") and v != []}
+
+
+def _only(node: exp.Expr, *parts: str) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Refuse ``node`` written with any part but ``parts``."""
+    names = {"group": "GROUP BY", "order": "ORDER BY", "with_": "WITH", "using": "USING"}
+    for part in sorted(_set(node) - {*parts}):
+        raise _NotPlain(f"has {names.get(part, part.replace('_', ' ').upper())}")
+
+
+def _call_of(call: exp.Expr) -> tuple[str, list[exp.Expr]] | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The function ``call`` names, as PostgreSQL folds it, and what it gives it, in order; None
+    for a node that is no call of a function by name."""
+    if isinstance(call, exp.Anonymous):
+        quoted = isinstance(call.this, exp.Identifier)
+        return (call.name if quoted else call.name.lower()), call.expressions
+    if type(call) not in _SPOKEN_CALLS:
+        return None
+    name, parts = _SPOKEN_CALLS[type(call)]
+    return name, [call.args[part] for part in parts if call.args.get(part) is not None]
+
+
+def _grammars(call: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``call`` is of the grammar's ``names``: one quoted is a function's."""
+    return (
+        isinstance(call, exp.Anonymous)
+        and isinstance(call.this, str)
+        and (call.name.lower() in names)
+    )
+
+
+def _own_type(kind: exp.DataType) -> bool:
+    """Whether a type is PostgreSQL's own: any other's cast is a user's function."""
+    from provisa.pgcatalog_core.types import OIDS_BY_NAME  # noqa: PLC0415
+
+    return isinstance(kind.this, exp.Interval) or _type_name(kind) in OIDS_BY_NAME
+
+
+_TYPE_WORDS = {
+    "int": "int4", "integer": "int4", "bigint": "int8", "smallint": "int2", "decimal": "numeric",
+    "real": "float4", "double precision": "float8", "double": "float8", "boolean": "bool",
+    "char": "bpchar", "string": "text",
+}  # fmt: skip
+
+
+def _type_name(kind: exp.DataType) -> str:
+    """The name of type ``kind`` in PostgreSQL's pg_type, an array by its element's."""
+    written = kind.sql(dialect="postgres").lower()
+    bare = re.sub(r"\(.*?\)|\[.*?\]", "", written).removeprefix("pg_catalog.").strip()
+    return _TYPE_WORDS.get(bare, bare)
+
+
+#: Types PostgreSQL turns into one another by itself where a call takes the other, in the order it
+#: does: each into any after it in its row.
+_FAMILIES = (
+    ("int2", "int4", "int8", "numeric", "float4", "float8"),
+    ("date", "timestamp", "timestamptz"),
+)
+#: Those of its polymorphic parameters that take a value of every type.
+_ANY_TYPES = frozenset(
+    {"any", "anyelement", "anynonarray", "anycompatible", "anycompatiblenonarray"}
+)
+_TEXTS = frozenset({"text", "varchar", "bpchar", "name", "char"})
+
+
+def _takes(parameter: str, given: str) -> bool:
+    """Whether a function's ``parameter`` takes a value of type ``given``."""
+    if parameter == given or parameter in _ANY_TYPES or given == "unknown":
+        return True
+    if parameter in ("anyarray", "anycompatiblearray"):
+        return given.startswith("_")
+    if parameter in _TEXTS and given in _TEXTS:
+        return True
+    return any(
+        given in family and parameter in family and family.index(given) <= family.index(parameter)
+        for family in _FAMILIES
+    )
+
+
+#: Each column's types, by its key and by its relation's and its own (:func:`_of`): what a call's
+#: arguments are judged by; none for a column of a type PostgreSQL has not.
+_Types = Mapping[str, Collection[str]]
+
+
+#: The type of a value whose type is not told: no parameter of one type is known to take it.
+_UNTOLD = "?"
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.BitwiseAnd, exp.BitwiseOr)
+#: The type of each node that is of one, whatever it is given.
+_NODE_TYPES: tuple[tuple[tuple[type, ...], frozenset[str]], ...] = (
+    ((exp.Null,), frozenset({"unknown"})),
+    ((exp.DPipe, exp.JSONExtractScalar), frozenset({"text"})),
+    ((exp.Boolean, exp.Predicate, exp.Connector, exp.Not), frozenset({"bool"})),
+    ((exp.Extract,), frozenset({"numeric"})),
+    ((exp.CurrentDate,), frozenset({"date"})),
+    ((exp.CurrentTimestamp,), frozenset({"timestamptz"})),
+    ((exp.Localtimestamp,), frozenset({"timestamp"})),
+    ((exp.Interval,), frozenset({"interval"})),
+)
+
+
+def _of(relation: str, column: str) -> str:
+    return f"{_key(relation)}\0{_key(column)}"
+
+
+def _types(node: exp.Expr, columns: _Types) -> frozenset[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The types ``node`` may be of: ``unknown`` for a literal PostgreSQL gives the type its place
+    asks for, :data:`_UNTOLD` where it is not told here."""
+    found = _told(node, columns)
+    return frozenset({_UNTOLD} if not found else found)
+
+
+def _told(node: exp.Expr, columns: _Types) -> Collection[str]:  # pyright: ignore[reportPrivateImportUsage]
+    if isinstance(node, exp.Column):
+        named = columns.get(_of(node.table, node.name)) if node.table else None
+        return columns.get(_key(node.name), ()) if named is None else named
+    if isinstance(node, exp.Cast):
+        return {
+            _array_of(_type_name(kind)) if _is_array(kind := node.args["to"]) else _type_name(kind)
+        }
+    if isinstance(node, exp.Literal):
+        return {"unknown" if node.is_string else "int4" if node.is_int else "numeric"}
+    if isinstance(node, (exp.Paren, exp.Neg, exp.Subquery, exp.Window, exp.Filter)):
+        return _types(node.this, columns)
+    if isinstance(node, exp.Select) and node.expressions:
+        return _types(node.expressions[0].unalias(), columns)
+    if isinstance(node, exp.Case):
+        given = [branch.args["true"] for branch in node.args["ifs"]]
+        given += [node.args["default"]] if node.args.get("default") is not None else []
+        return _any_of(given, columns)
+    if isinstance(node, exp.Array):
+        return {_array_of(t) if t != _UNTOLD else t for t in _any_of(node.expressions, columns)}
+    if isinstance(node, _ARITHMETIC):
+        return _computed_type(_types(node.this, columns), _types(node.expression, columns))
+    if _grammars(node, _GRAMMAR_SCALARS):
+        return _any_of(node.expressions, columns)
+    if _call_of(node) is not None:
+        return _returned(node, columns)
+    return next((held for kinds, held in _NODE_TYPES if isinstance(node, kinds)), ())
+
+
+def _returned(call: exp.Expr, columns: _Types) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The types ``call`` gives a value of: of the function its arguments are of exactly the types
+    of, where there is one, as PostgreSQL chooses, and one polymorphic of those it is given."""
+    called = _call_of(call)
+    assert called is not None  # asked only of a call
+    given = [_types(argument, columns) for argument in called[1]]
+    fitting = _fitting(call, columns)
+    exact = [o for o in fitting if all({_oid_name(p)} == t for p, t in zip(o.parameters, given))]
+    found: set[str] = set()
+    for overload in exact or fitting:
+        returned = _oid_name(overload.returns)
+        if not returned.startswith("any"):
+            found.add(returned)
+            continue
+        taken = zip([_oid_name(oid) for oid in overload.parameters], given, strict=False)
+        elements = {t.removeprefix("_") for p, types in taken if p.startswith("any") for t in types}
+        array = returned.endswith("array") and returned not in _ANY_TYPES
+        found |= {_array_of(t) if array and t != _UNTOLD else t for t in elements or {_UNTOLD}}
+    return found
+
+
+def _any_of(nodes: Iterable[exp.Expr], columns: _Types) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
+    """The types a value of one of ``nodes`` may be of."""
+    found = {t for node in nodes for t in _types(node, columns)}
+    return found - {"unknown"} or found
+
+
+def _computed_type(left: frozenset[str], right: frozenset[str]) -> frozenset[str]:
+    """The types an arithmetic operator gives of two values' types."""
+    numbers = frozenset(_FAMILIES[0])
+    if left <= numbers and right <= numbers:
+        return left | right
+    if right == {"interval"} and left <= {"timestamp", "timestamptz", "interval"}:
+        return left
+    return frozenset()
+
+
+def _is_array(kind: exp.DataType) -> bool:
+    return kind.this == exp.DType.ARRAY
+
+
+def _array_of(element: str) -> str:
+    """pg_type's name of the array of ``element``."""
+    return f"_{element}"
+
+
+@functools.lru_cache(maxsize=1024)
+def _oid_name(oid: int) -> str:
+    from provisa.pgcatalog_core.pg17 import TYPES  # noqa: PLC0415
+
+    return TYPES[oid][1]
+
+
+def _fitting(call: exp.Expr, columns: _Types) -> list[_Overload]:  # pyright: ignore[reportPrivateImportUsage]
+    """The functions of pg_catalog ``call`` may be, by its name and the number and types of what it
+    is given: a call none of them takes is of a user's function of that name (REQ-2131, amended
+    2026-12-22)."""
+    called = _call_of(call)
+    assert called is not None  # asked only of a call
+    name, arguments = called
+    given = [_types(argument, columns) for argument in arguments]
+
+    def parameters(overload: _Overload) -> list[str]:
+        named = [_oid_name(oid) for oid in overload.parameters]
+        return named + named[-1:] * (len(given) - len(named)) if overload.variadic else named
+
+    def takes(overload: _Overload) -> bool:
+        needed = len(overload.parameters) - (1 if overload.variadic else overload.defaults)
+        return needed <= len(given) <= len(parameters(overload)) and (
+            overload.variadic
+            or all(
+                any(_takes(parameter, t) for t in types)
+                for parameter, types in zip(parameters(overload), given, strict=False)
+            )
+        )
+
+    found = [o for o in _functions().get(name, []) if takes(o)]
+    # An argument that may be of two types is taken whichever it is of.
+    taken = all(
+        any(o.variadic or _takes(parameters(o)[at], t) for o in found)
+        for at, types in enumerate(given)
+        for t in types
+    )
+    return found if taken else []
+
+
+def _unknown_call(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Collection[str],
+    commands: Mapping[str, dict],
+    columns: _Types,
+) -> str | None:
+    """Why ``tree`` may read any table (REQ-2131, amended 2026-12-22): a call it makes of a
+    function, operator or type that is neither PostgreSQL's own nor registered. A name no relation
+    gives, read of a row (``e.f``, ``(e).f``), is such a call: PostgreSQL reads it as ``f(e)``."""
+    types = _tree_types(tree, commands, columns)
+    pivots = tree.find(exp.Pivot) is not None  # its columns are named by the rows
+
+    def unknown(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        if isinstance(node, exp.Operator):
+            return not str(node.args["operator"]).lower().startswith("pg_catalog.")
+        if isinstance(node, exp.DataType):
+            return not _own_type(node)
+        if isinstance(node, exp.Column):
+            of_row = bool(node.table) and isinstance(node.this, exp.Identifier)
+            return of_row and not pivots and _key(node.name) not in types
+        if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Identifier):
+            return _key(node.expression.name) not in types
+        if (called := _call_of(node)) is None:
+            return False
+        schema = _call_schema(node)
+        if schema not in ("", "pg_catalog"):
+            return True
+        if not schema and (
+            _transform_of(node, transforms) is not None
+            or _command_called(node.parent, commands)
+            or _grammars(node, _GRAMMAR_CALLS)
+        ):
+            return False
+        overloads = _functions().get(called[0], [])
+        return not overloads or (all(o.scalar for o in overloads) and not _fitting(node, types))
+
+    found = next((node for node in tree.walk() if unknown(node)), None)
+    if found is None:
+        return None
+    if isinstance(found, exp.Column):
+        return f"reads {_said(found)}, which is no column of what it reads"
+    return f"calls {_said(found)}, which is no function, operator or type of PostgreSQL's own"
+
+
+def _tree_types(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    commands: Mapping[str, dict],
+    columns: _Types,
+) -> dict[str, set[str]]:
+    """``columns`` with those ``tree`` itself names: the outputs of the code commands it calls, and
+    of its nested queries, each of the type of what it is computed from."""
+    types = {name: set(held) for name, held in columns.items()}
+    for table in tree.find_all(exp.Table):
+        if _command_called(table, commands):
+            for column in commands[table.this.name.lower()].get("output_columns") or []:
+                types.setdefault(_key(column["name"]), set()).update(_declared(column["type"]))
+    for column in tree.find_all(exp.ColumnDef, exp.JSONColumnDef):
+        types.setdefault(_key(column.name), set())
+    for alias in reversed(list(tree.find_all(exp.Alias, exp.TableAlias))):  # innermost first
+        if isinstance(alias, exp.Alias):
+            types.setdefault(_key(alias.alias), set()).update(_types(alias.this, types))
+            continue
+        body = alias.parent.this if isinstance(alias.parent, (exp.CTE, exp.Subquery)) else None
+        outputs = body.expressions if isinstance(body, exp.Select) else []
+        for at, column in enumerate(alias.args.get("columns") or []):
+            told = at < len(outputs) and not outputs[at].is_star
+            computed = _types(outputs[at].unalias(), types) if told else {_UNTOLD}
+            types.setdefault(_key(column.name), set()).update(computed)
+            types[_of(alias.name, column.name)] = {*computed}
+    return types
+
+
+def _command_called(node: exp.Expr | None, commands: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    return (
+        isinstance(node, exp.Table)
+        and not node.db
+        and isinstance(node.this, exp.Anonymous)
+        and node.this.name.lower() in commands
+    )
+
+
+def _call_schema(call: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    """The schema ``call`` is written with, as PostgreSQL folds it."""
+    from provisa.compiler.cte_utils import folded_identifier  # noqa: PLC0415
+
+    above = call.parent
+    if isinstance(above, exp.Table) and above.this is call:
+        return folded_identifier(above.args["db"]) if above.args.get("db") else ""
+    if isinstance(above, exp.Dot) and above.expression is call:
+        named = above.this
+        return folded_identifier(named) if isinstance(named, exp.Identifier) else _said(named)
+    return ""
+
+
+def _scalar(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Refuse an expression of anything but columns, literals, operators, casts and calls of
+    PostgreSQL's own functions of one row that give one value."""
+    from provisa.transpiler.server_functions import (  # noqa: PLC0415
+        refused_in_a_governed_statement,
+    )
+
+    for node in tree.walk():
+        if isinstance(node, _PLAIN_NODES):
+            continue
+        if isinstance(node, exp.Column):
+            if _set(node) - {"this", "table"} or not isinstance(node.this, exp.Identifier):
+                raise _NotPlain(f"reads {_said(node)}")
+            continue
+        if isinstance(node, exp.In) and not _set(node) - {"this", "expressions"}:
+            continue
+        if isinstance(node, (exp.Cast, exp.Extract, *_NOW)) or _grammars(node, _GRAMMAR_SCALARS):
+            continue
+        said = _said(node)
+        called = _call_of(node)
+        if called is None:
+            raise _NotPlain(f"has {said}, which is neither a column nor a call")
+        name, _ = called
+        overloads = _functions().get(name, [])
+        if not (overloads and all(o.scalar for o in overloads)):
+            raise _NotPlain(f"calls {said}, which is no function of one row giving one value")
+        if refused_in_a_governed_statement(name, True) is not None:
+            raise _NotPlain(f"calls {said}, which reads its server")
+
+
+def _conditions(select: exp.Select) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """What chooses the rows of a plain ``select``: its WHERE and each join's ON."""
+    where = select.args.get("where")
+    joins = [join.args["on"] for join in select.args.get("joins") or []]
+    return joins if where is None else [where.this, *joins]
+
+
+def _plain_select(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    transforms: Collection[str],
+    commands: Mapping[str, dict],
+) -> exp.Select:
+    """``tree`` when it is written in the plain form (REQ-2131, amended 2026-12-24): judged by what
+    it may hold, so a clause, a relation or an expression not named here is refused."""
+    if not isinstance(tree, exp.Select):
+        raise _NotPlain("is not one SELECT")
+    _only(tree, "expressions", "from_", "joins", "where")
+    if tree.args.get("from_") is None:
+        raise _NotPlain("reads no table")
+    _only(tree.args["from_"], "this")
+    for join in tree.args.get("joins") or []:
+        _only(join, "this", "on", "side", "kind")
+        if join.args.get("on") is None or join.kind not in ("", "INNER", "OUTER"):
+            raise _NotPlain("joins without ON")
+    relations = _relations(tree)
+    for relation in relations:
+        if not isinstance(relation, exp.Table):
+            raise _NotPlain("reads a nested query or a relation it does not name directly")
+        _only(relation, "this", "db", "catalog", "alias")
+        if (alias := relation.args.get("alias")) is not None:
+            _only(alias, "this")
+        if isinstance(relation.this, exp.Identifier):
+            continue
+        command = _command_of(relation, commands)
+        if command is None:
+            raise _NotPlain(f"reads {_said(relation)}, which names no table")
+        _command_values(relation, command)
+    for condition in _conditions(tree):
+        _scalar(condition)
+    for item in tree.expressions:
+        if _transform_of(item, transforms) is not None:
+            for argument in item.expressions:
+                _scalar(argument)
+        elif isinstance(item, exp.Star):
+            # A code resolver's bridge (codesource.resolver.call_tree): the command's own outputs.
+            _only(item)
+            if len(relations) != 1 or isinstance(relations[0].this, exp.Identifier):
+                raise _NotPlain("reads * in place of the columns it gives")
+        else:
+            value = item.unalias().unnest() if isinstance(item, exp.Alias) else item
+            _scalar(value)
+            called = isinstance(value, _OPERATOR_CALLS) or (
+                isinstance(value, exp.Func) and not isinstance(value, exp.Connector)
+            )
+            if not isinstance(value, exp.Column) and not (called and isinstance(item, exp.Alias)):
+                said = _said(item)
+                raise _NotPlain(f"gives {said}, which is neither a column nor a call with an alias")
+    return tree
+
+
+def _transform_of(item: exp.Expr, transforms: Collection[str]) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The column transform, of ``transforms`` in lower case, the output ``item`` calls."""
+    if not isinstance(item, exp.Anonymous) or not isinstance(item.this, str):
+        return None
+    return item.name.lower() if item.name.lower() in transforms else None
+
+
+def _command_values(call: exp.Table, command: dict) -> None:
+    """Refuse a code command given, beside the tables it is given, a value read from a row."""
+    from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
+
+    tables = len(command_table_arguments(call, command))
+    values = [v for v in call.this.expressions if not (isinstance(v, exp.Literal) and v.is_string)]
+    # A table may be given by its bare name, which reads as a column does.
+    rows = [v for v in values if v.find(exp.Column, exp.Query) is not None]
+    if len(rows) > tables or any(not isinstance(v, exp.Column) for v in rows):
+        raise _NotPlain(f"calls {call.this.name} over a value of a row")
+    for value in values:
+        if value not in rows:
+            _scalar(value)
+
+
+#: A relation of a plain definition: what each of its columns is computed from, by the column's
+#: key; None for a key two of its columns share.
+_Relation = dict[str, "_Derived | None"]
+
+
+class _Plain:
+    """The outputs of a definition in the plain form, with what each is computed from."""
+
     def __init__(
         self,
-        table_map: Mapping[str, int],
-        columns_of: Callable[[int], list[str]],
+        gov: "GovernanceContext",
+        state: Any,
         views: Mapping[str, str],
-        transforms: Mapping[str, dict],
         commands: Mapping[str, dict],
+        as_written: Callable[[str | None], str | None],
     ) -> None:
-        from provisa.mv.view_read import view_names  # noqa: PLC0415
+        from provisa.mv.view_read import _owned_reads, view_names  # noqa: PLC0415
 
-        self.table_map = table_map
-        self.columns_of = columns_of
-        self.views = views
-        # A semantic definition names a view by its domain as well as by its schema.
-        self.view_names = view_names(views, table_map)
-        self.transforms = {name.lower(): command for name, command in transforms.items()}
+        self.gov, self.state, self.views, self.as_written = gov, state, views, as_written
         self.commands = {name.lower(): command for name, command in commands.items()}
+        self.names = view_names(views, gov.table_map)
+        self.owned = _owned_reads(state)
+        self.transforms = _transforms(state)
 
-    def of_query(
-        self, query: exp.Expr, ctes: Mapping[str, dict[str, Lineage]]
-    ) -> dict[str, Lineage]:  # pyright: ignore[reportPrivateImportUsage]
-        if isinstance(query, exp.Subquery):
-            return self.of_query(query.this, ctes)
-        if isinstance(query, exp.SetOperation):
-            left = self.of_query(query.left, ctes)
-            right = list(self.of_query(query.right, ctes).values())
-            return {
-                name: lineage | (right[i] if i < len(right) else frozenset())
-                for i, (name, lineage) in enumerate(left.items())
-            }
-        if not isinstance(query, exp.Select):
-            return {}
-        local = dict(ctes)
-        with_ = query.args.get("with_")
-        for cte in with_.expressions if with_ is not None else []:
-            local[cte.alias_or_name] = self.of_query(cte.this, local)
-        scope = self._scope(query, local)
-        out: dict[str, Lineage] = {}
-        for item in query.expressions:
-            out.update(self._item(item, scope, local))
-        return out
+    def outputs(
+        self, view: str | None, definition: str, keys: Mapping[int, tuple[str, str, str]]
+    ) -> dict[str, _Derived]:
+        written = self.as_written(view)
+        author = None
+        if written is not None:
+            # The model names a definition's tables anew, and a clause written on one is lost.
+            author = _plain_select(_as_written(written), self.transforms, self.commands)
+        select = _plain_select(_as_written(definition), self.transforms, self.commands)
+        reads = _reads(definition, self.gov.table_map, self.views, self.commands, self.owned)
+        types = _column_types(reads.bodies[0].relations, self.gov)
+        for tree in [select] if author is None else [author, select]:
+            if (why := _unknown_call(tree, self.transforms, self.commands, types)) is not None:
+                raise _NotPlain(why)
+        relations: dict[str, _Relation] = {}
+        for relation in _relations(select):
+            alias = _key(relation.alias_or_name)
+            if alias in relations:
+                raise _NotPlain(f"reads two relations by the name {relation.alias_or_name!r}")
+            relations[alias] = self._relation(relation)
+        self._backed_keys(select, relations, keys)
+        items = select.expressions
+        aliased = {
+            _output_key(i): self._computed(i.this, relations)
+            for i in items
+            if isinstance(i, exp.Alias)
+        }
+        chosen = _NOTHING
+        for part in [*items, *_conditions(select)]:
+            for column in part.find_all(exp.Column):
+                derived = self._column(column, relations)
+                if not column.table and aliased.get(_key(column.name), derived) != derived:
+                    # Some engines read an output's alias before a table's column.
+                    raise _NotPlain(f"reads {column.name!r}, a column and an output's alias")
+        for condition in _conditions(select):
+            chosen |= self._computed(condition, relations)
+        found: dict[str, _Derived] = {}
+        for item in items:
+            for key, derived in self._item(item, relations).items():
+                if key in found:
+                    raise _NotPlain(f"gives two outputs named {key!r}")
+                found[key] = derived | chosen
+        return found
 
-    def _of_view(self, view: str) -> dict[str, Lineage]:
-        """The lineage of each output of ``view``, read by the definition: what its own body
-        computes it from, and the column of the view's registered table it is, whose mask and
-        visibility for the reader hold on it as an input's do."""
-        outputs = self.of_query(parsed_view(self.views[view]), {})
+    def _item(self, item: exp.Expr, relations: Mapping[str, _Relation]) -> dict[str, _Derived]:  # pyright: ignore[reportPrivateImportUsage]
+        if (transform := _transform_of(item, self.transforms)) is not None:
+            # REQ-2131: its call stands for its output columns, each computed from all it reads.
+            derived = self._computed(item, relations)
+            return {_key(c["name"]): derived for c in self.transforms[transform]["output_columns"]}
+        if isinstance(item, exp.Star):
+            ((_, relation),) = relations.items()
+            return {key: self._one(key, held) for key, held in relation.items()}
+        return {_output_key(item): self._computed(item, relations)}
+
+    @staticmethod
+    def _one(said: str, held: "_Derived | None") -> _Derived:
+        if held is None:
+            raise _NotPlain(f"reads {said!r}, which is no one column of what it reads")
+        return held
+
+    def _computed(self, node: exp.Expr, relations: Mapping[str, _Relation]) -> _Derived:  # pyright: ignore[reportPrivateImportUsage]
+        found = _NOTHING
+        for column in node.find_all(exp.Column):
+            found |= self._column(column, relations)
+        return found
+
+    def _column(self, column: exp.Column, relations: Mapping[str, _Relation]) -> _Derived:
+        """What ``column`` is computed from: the one column of the relations its name could be,
+        whatever letter case it is written in."""
+        key = _key(column.name)
+        if column.table:
+            held = [relations.get(_key(column.table), {}).get(key)]
+        else:
+            held = [relation[key] for relation in relations.values() if key in relation]
+        return self._one(_said(column), held[0] if len(held) == 1 else None)
+
+    def _backed_keys(
+        self,
+        select: exp.Select,
+        relations: Mapping[str, _Relation],
+        keys: Mapping[int, tuple[str, str, str]],
+    ) -> None:
+        """REQ-2249: a code command's output that is a given table's relationship key, stored
+        under the command's own name for it, is that key column alone."""
+        columns: dict[str, set[tuple[int, str]]] = {}
+        for table_id, (_, input_column, view_column) in keys.items():
+            columns.setdefault(_key(view_column), set()).add((table_id, input_column))
+        calls = {
+            _key(r.alias_or_name): r
+            for r in _relations(select)
+            if isinstance(r, exp.Table) and isinstance(r.this, exp.Anonymous)
+        }
+        for key, backing in columns.items():
+            for alias in calls:
+                for item in select.expressions:
+                    value = item.unalias()
+                    of_call = isinstance(value, exp.Column) and (
+                        _key(value.table) == alias
+                        if value.table
+                        else [a for a, r in relations.items() if key in r] == [alias]
+                    )
+                    named = of_call and _key(value.name) == key == _output_key(item)
+                    if (named or isinstance(item, exp.Star)) and key in relations[alias]:
+                        relations[alias][key] = _Derived(frozenset(), frozenset(backing))
+
+    def _relation(self, relation: exp.Expr) -> _Relation:  # pyright: ignore[reportPrivateImportUsage]
+        from provisa.compiler.naming import table_id_of  # noqa: PLC0415
         from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
-        table_id = view_table_id(view, self.table_map)
+        assert isinstance(relation, exp.Table)  # _plain_select admits no other
+        said = _said(relation)
+        if (command := _command_of(relation, self.commands)) is not None:
+            given = _Derived(frozenset(), self._given(relation, command))
+            keys = [_key(c["name"]) for c in command.get("output_columns") or []]
+            return {key: given if keys.count(key) == 1 else None for key in keys}
+        view = view_of(relation, self.views, self.names)
+        if view is None:
+            table_id = table_id_of(relation, self.gov.table_map)
+            below = None
+        else:
+            table_id = view_table_id(view, self.gov.table_map)
+            below = self._below(view)
         if table_id is None:
-            return outputs
-        return {name: lineage | {(table_id, name)} for name, lineage in outputs.items()}
+            raise _NotPlain(f"reads {said}, which is no registered table")
+        found: _Relation = {}
+        for column, _ in self.gov.all_columns.get(table_id, []):
+            derived = _Derived(frozenset({(table_id, column)}), frozenset())
+            spelled = _spellings(self.gov, table_id, column)
+            if below is not None:
+                held = {below[key] for key in spelled if key in below}
+                if len(held) != 1:
+                    raise _NotPlain(f"reads {said}, which gives no one output {column!r}")
+                derived |= held.pop()
+            for key in spelled:
+                found[key] = derived if found.get(key, derived) == derived else None
+        return found
 
-    def _scope(self, select: exp.Select, ctes: Mapping[str, dict[str, Lineage]]) -> _Scope:
-        from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    def _below(self, view: str) -> dict[str, _Derived] | None:
+        """The outputs of a view the definition reads, which is read as plainly as the definition
+        itself where the reader is narrowed on anything it reads; None where on nothing."""
+        definition = self.views[view]
+        commands = self.commands
+        if view in self.owned or not narrowing(
+            definition,
+            self.gov,
+            self.state,
+            self.views,
+            commands,
+            lambda below: self.as_written(view if below is None else below),
+        ):
+            return None
+        try:
+            return self.outputs(view, definition, {})
+        except _NotPlain as why:
+            raise _NotPlain(f"reads view {view!r}, whose own definition {why}") from why
 
-        scope = _Scope()
-        for relation in _relations(select):
-            alias = relation.alias_or_name
-            if isinstance(relation, exp.Table):
-                if (command := _command_of(relation, self.commands)) is not None:
-                    scope.derived[alias] = self._command(relation, command)
-                elif not relation.db and relation.name in ctes:
-                    scope.derived[alias] = ctes[relation.name]
-                elif (view := view_of(relation, self.views, self.view_names)) is not None:
-                    scope.derived[alias] = self._of_view(view)
-                elif (table_id := table_id_of(relation, self.table_map)) is not None:
-                    scope.tables[alias] = table_id
-            elif isinstance(relation, exp.Subquery):
-                scope.derived[alias] = self.of_query(relation.this, ctes)
-        return scope
-
-    def _command(self, call: exp.Table, command: dict) -> dict[str, Lineage]:
-        """REQ-2249: a code command's rows are computed from the whole of each table it is
-        given, so each of its output columns derives from every column of those tables."""
-        from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    def _given(self, call: exp.Table, command: dict) -> Lineage:
+        """REQ-2249: a code command's rows are computed from the whole of each table it is given,
+        so each of its outputs from every column of those tables, and of what a view given it
+        reads."""
         from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
-        inputs: set[tuple[int, str]] = set()
+        found: set[tuple[int, str]] = set()
         for table in command_table_arguments(call, command):
-            if (view := view_of(table, self.views, self.view_names)) is not None:
-                for lineage in self._of_view(view).values():
-                    inputs |= lineage
-            elif (table_id := table_id_of(table, self.table_map)) is not None:
-                inputs |= {(table_id, column) for column in self.columns_of(table_id)}
-        return {c["name"]: frozenset(inputs) for c in command.get("output_columns") or []}
-
-    def _column(self, column: exp.Column, scope: _Scope) -> Lineage:
-        holders = [column.table] if column.table else scope.names()
-        found: set[tuple[int, str]] = set()
-        for holder in holders:
-            if holder in scope.tables:
-                table_id = scope.tables[holder]
-                if column.table or len(holders) == 1 or column.name in self.columns_of(table_id):
-                    found.add((table_id, column.name))
-            elif holder in scope.derived:
-                found |= scope.derived[holder].get(column.name, frozenset())
+            read = exp.select("*").from_(table).sql(dialect="postgres")
+            reads = _reads(read, self.gov.table_map, self.views, self.commands, self.owned)
+            if reads.unregistered:
+                raise _NotPlain(f"reads {reads.unregistered[0]}, which is no registered table")
+            for table_id in reads.tables:
+                found |= {(table_id, c) for c, _ in self.gov.all_columns.get(table_id, [])}
         return frozenset(found)
 
-    def _expression(
-        self,
-        node: exp.Expr,
-        scope: _Scope,
-        ctes: Mapping[str, dict[str, Lineage]],  # pyright: ignore[reportPrivateImportUsage]
-    ) -> Lineage:
-        found: set[tuple[int, str]] = set()
-        for column in node.find_all(exp.Column):
-            if column.find_ancestor(exp.Select) is node.find_ancestor(exp.Select):
-                found |= self._column(column, scope)
-        for nested in node.find_all(exp.Subquery):
-            for lineage in self.of_query(nested.this, ctes).values():
-                found |= lineage
-        return frozenset(found)
 
-    def _item(
-        self,
-        item: exp.Expr,
-        scope: _Scope,
-        ctes: Mapping[str, dict[str, Lineage]],  # pyright: ignore[reportPrivateImportUsage]
-    ) -> dict[str, Lineage]:
-        if isinstance(item, exp.Anonymous) and item.name.lower() in self.transforms:
-            # REQ-2131: a transform's call stands for its output columns, each computed from all
-            # of its inputs.
-            inputs = self._expression(item, scope, ctes)
-            command = self.transforms[item.name.lower()]
-            return {c["name"]: inputs for c in command["output_columns"]}
-        star = item if isinstance(item, exp.Star) else None
-        if isinstance(item, exp.Column) and isinstance(item.this, exp.Star):
-            star = item
-        if star is not None:
-            holders = [item.table] if isinstance(item, exp.Column) else scope.names()
-            out: dict[str, Lineage] = {}
-            for holder in holders:
-                if holder in scope.tables:
-                    table_id = scope.tables[holder]
-                    out.update({c: frozenset({(table_id, c)}) for c in self.columns_of(table_id)})
-                elif holder in scope.derived:
-                    out.update(scope.derived[holder])
-            return out
-        return {item.alias_or_name: self._expression(item, scope, ctes)}
+def _transforms(state: Any) -> dict[str, dict]:
+    registered = getattr(state, "column_transforms", None) or {}
+    return {name.lower(): command for name, command in registered.items()}
+
+
+def narrowing(
+    definition: str,
+    gov: "GovernanceContext",
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    as_written: Callable[[str | None], str | None],
+) -> str:
+    """What of ``definition``'s reads the role's rules narrow, named for a refusal; empty when
+    they narrow none, and its stored rows are read as they are. A mask, a row rule or a hidden
+    column narrows a table; on an entity's table every source of which the role reads (REQ-2281)
+    its sources' own rules narrow nothing. A relation or a call that cannot be known to read only
+    what is governed may read any table, so any table the role is narrowed on is one it reads."""
+    from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE  # noqa: PLC0415
+    from provisa.entities.governance import read_whole_by  # noqa: PLC0415
+    from provisa.mv.view_read import _owned_reads, narrowed  # noqa: PLC0415
+
+    reads = _reads(definition, gov.table_map, views, commands, _owned_reads(state))
+    whole = read_whole_by(state, gov.role_id)
+
+    def narrows(table_id: int) -> bool:
+        if table_id not in whole:
+            return narrowed(table_id, gov)
+        return any(_hidden(gov, table_id, c) for c, _ in gov.all_columns.get(table_id, [])) or any(
+            t == table_id and r.only_from is None for (t, _), (r, _) in gov.masking_rules.items()
+        )
+
+    found = sorted(_table_name(t, gov) for t in reads.tables if narrows(t))
+    if found:
+        return ", ".join(repr(name) for name in found)
+    lowered = {name.lower(): command for name, command in commands.items()}
+
+    def known(body: _Body) -> bool:
+        types = _column_types(body.relations, gov)
+        try:
+            return all(
+                _unknown_call(_as_written(text), _transforms(state), lowered, types) is None
+                for text in (body.text, as_written(body.view))
+                if text is not None
+            )
+        except _NotPlain:  # not read, so not known to read only what is governed
+            return False
+
+    if not reads.unregistered and all(known(body) for body in reads.bodies):
+        return ""
+    ruled = {t for t, rule in gov.rls_rules.items() if rule != ORG_SCOPED_SIGNALS_RULE}
+    ruled |= {t for t, _ in gov.masking_rules} | {
+        t
+        for t in {*gov.visible_columns, *gov.member_reads}
+        if t not in gov.rls_rules and narrowed(t, gov)
+    }
+    return "tables it may read" if ruled else ""
+
+
+def _column_types(
+    relations: Iterable[tuple[str, int]], gov: "GovernanceContext"
+) -> dict[str, set[str]]:
+    """The types each column of ``relations``, each (its name, its table), is declared."""
+    types: dict[str, set[str]] = {}
+    for relation, table_id in relations:
+        for column, declared in gov.all_columns.get(table_id, []):
+            for key in _spellings(gov, table_id, column):
+                for name in (key, _of(relation, key)):
+                    types.setdefault(name, set()).update(_declared(declared))
+    return types
+
+
+def _declared(declared: str) -> set[str]:
+    """The pg_type name of a column's ``declared`` type; none where PostgreSQL has no such type."""
+    from provisa.pgcatalog_core.types import OIDS_BY_NAME  # noqa: PLC0415
+
+    try:
+        kind = exp.DataType.build(declared, dialect="postgres")
+    except ParseError:
+        return set()
+    name = _type_name(kind)
+    if name not in OIDS_BY_NAME:
+        return set()
+    return {_array_of(name) if _is_array(kind) else name}
+
+
+def plain_outputs(
+    view: str,
+    over: str,
+    definition: str,
+    gov: "GovernanceContext",
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    keys: Mapping[int, tuple[str, str, str]],
+    as_written: Callable[[str | None], str | None],
+) -> dict[str, _Derived]:
+    """Each output of ``definition``, by its name's key, with the registered columns it is computed
+    from: those it reads and those of the conditions that choose the rows. ``definition`` is in the
+    plain form (REQ-2131, amended 2026-12-24); :class:`ViewNotPlain` where it is not, for a role
+    narrowed ``over`` what it reads. ``keys``: :func:`view_keys`."""
+    plain = _Plain(gov, state, views, commands, as_written)
+    try:
+        outputs = plain.outputs(None, definition, keys)
+        joins = parsed_view(definition).args.get("joins") or []
+        reads = tables_read(definition, gov.table_map, views, commands, plain.owned)
+        if any(join.side for join in joins) and reads & gov.rls_rules.keys():
+            # A row the rule removes leaves the other side's row unmatched, not absent.
+            raise _NotPlain("has an outer join, which a row rule cannot filter")
+    except _NotPlain as why:
+        raise ViewNotPlain(view, over, str(why)) from why
+    return outputs
 
 
 def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | None:
@@ -372,20 +1138,23 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
     return commands.get(target.name.lower())
 
 
-def output_lineage(
-    definition: str,
-    table_map: Mapping[str, int],
-    columns_of: Callable[[int], list[str]],
-    views: Mapping[str, str],
-    transforms: Mapping[str, dict],
-    commands: Mapping[str, dict],
-) -> dict[str, Lineage]:
-    """Each output column of ``definition`` with the registered columns it is computed from,
-    through derived tables, common table expressions and the other ``views`` it reads; a column
-    transform's outputs each from all of its inputs (REQ-2131); a code command's each from every
-    column of the tables it is given (REQ-2249)."""
-    lineage = _Lineage(table_map, columns_of, views, transforms, commands)
-    return lineage.of_query(parsed_view(definition), {})
+class _Body(NamedTuple):
+    """The ``text`` of ``view`` (None: the definition itself) and the registered tables it names,
+    each (the name it is read by, its id)."""
+
+    view: str | None
+    text: str
+    relations: list[tuple[str, int]]
+
+
+class _Reads(NamedTuple):
+    """What a definition reads, through the other views it reads: the ``tables`` by id, the
+    ``bodies`` it is written as (its own first), and each relation ``unregistered``: no registered table, view,
+    code command nor function."""
+
+    tables: set[int]
+    bodies: list[_Body]
+    unregistered: list[str]
 
 
 def tables_read(
@@ -399,6 +1168,16 @@ def tables_read(
     it reads (each view's own table among them: its rules hold on its rows) and as the tables a
     code command it calls is given (REQ-2249). A view among ``owned`` is its own table alone: what
     it reads is the system's (REQ-2282). A CTE is none of them, whatever it is named."""
+    return _reads(definition, table_map, views, commands, owned).tables
+
+
+def _reads(
+    definition: str,
+    table_map: Mapping[str, int],
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    owned: Collection[str],
+) -> _Reads:
     from provisa.compiler.cte_utils import physical_tables  # noqa: PLC0415
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
@@ -408,10 +1187,13 @@ def tables_read(
 
     lowered = {name.lower(): command for name, command in commands.items()}
     names = view_names(views, table_map)
-    found: set[int] = set()
-    pending, seen = [definition], set()
+    found = _Reads(set(), [], [])
+    pending: list[tuple[str | None, str]] = [(None, definition)]
+    seen: set[str] = set()
     while pending:
-        tables = physical_tables(parsed_view(pending.pop()))
+        body = _Body(*pending.pop(), [])
+        found.bodies.append(body)
+        tables = physical_tables(parsed_view(body.text))
         while tables:
             table = tables.pop()
             if (command := _command_of(table, lowered)) is not None:
@@ -420,11 +1202,15 @@ def tables_read(
                 if view not in seen:
                     seen.add(view)
                     if view not in owned:
-                        pending.append(views[view])
+                        pending.append((view, views[view]))
                     if (own := view_table_id(view, table_map)) is not None:
-                        found.add(own)
+                        found.tables.add(own)
+                        body.relations.append((table.alias_or_name, own))
             elif (table_id := table_id_of(table, table_map)) is not None:
-                found.add(table_id)
+                found.tables.add(table_id)
+                body.relations.append((table.alias_or_name, table_id))
+            elif isinstance(table.this, exp.Identifier):
+                found.unregistered.append(_said(table))
     return found
 
 
@@ -462,12 +1248,15 @@ def stored_beside(
         held = item.unalias()
         if (
             isinstance(held, exp.Column)
-            and (held.table == rows_of[0] or (not held.table and len(relations) == 1))
+            and (_key(held.table) == _key(rows_of[0]) or (not held.table and len(relations) == 1))
             and registered_name(gov, table_id, held.name) == column
         ):
-            found.append(item.alias_or_name)
-    said = [item.alias_or_name for item in select.expressions]
-    return next((name for name in found if said.count(name) == 1), None)
+            found.append(_read_as(item))
+    said = [
+        item.alias_or_name if isinstance(item, exp.Star) else _output_key(item)
+        for item in select.expressions
+    ]
+    return next((name for name in found if said.count(_key(name)) == 1), None)
 
 
 @dataclass(frozen=True)
@@ -663,13 +1452,16 @@ def reader_rows(
     stored: frozenset[str] | None,
     *,
     history: bool = False,
+    as_written: Callable[[str | None], str | None] = lambda _view: None,
 ) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
     reference in the governed statement, which optimization answers from its stored table): the
     view's own columns, its row rules applied over the kept input columns and each output computed
-    from a column masked for it masked with that column's mask, one computed from a column another
-    view hides from it refused, as one a base table hides is by the V-rules. A reader whose rules
-    narrow none of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
+    from a column masked for it masked with that column's mask. One computed from a column hidden
+    from it is refused; one a code command computed from a table holding such a column is NULL. A
+    reader narrowed by anything the view reads (:func:`narrowing`) reads it only when its
+    definition is in the plain form (:func:`plain_outputs`), and is refused by name otherwise. A
+    reader whose rules narrow none of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
     own, offered to no reader: every read names the view's columns, so a star over the view
     never reaches them, whatever the reader may see (the build that kept them is governed as the
     administrator).
@@ -686,6 +1478,10 @@ def reader_rows(
     to a code command with no relationship to the view, or read by a view whose rows fold its
     inputs together -- is refused naming the table: those rows cannot be filtered by it.
 
+    ``as_written``: the SQL a view's author wrote, by the view's key (None: this view), where it
+    is held beside the definition as the model names it: a clause the latter has lost is refused
+    from it.
+
     ``history``: the stored rows are a bitemporal view's kept history (REQ-2131, amended
     2026-12-13), written with no input column beside the view's own. A row rule on an input is
     read over the view's output that holds its column (:func:`stored_beside`), and refused by
@@ -696,12 +1492,19 @@ def reader_rows(
     each value computed from a hub row's name is masked by that row's source, kept beside it
     (:func:`_named_rows`), and a view folding its rows together is refused naming the hub."""
     from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
-    from provisa.compiler.stage2 import registered_name, view_table_ids  # noqa: PLC0415
     from provisa.entities.governance import held_names, read_whole_by  # noqa: PLC0415
-    from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
+    from provisa.security.masking import MaskingRule, MaskType, mask_expression  # noqa: PLC0415
 
     whole = read_whole_by(state, gov.role_id)
     held = reference.alias_or_name
+    given = command_inputs(definition, gov.table_map, commands)
+    keys = view_keys(view_table_id, given, state.relationships)
+    over = narrowing(definition, gov, state, views, commands, as_written)
+    outputs = (
+        plain_outputs(view, over, definition, gov, state, views, commands, keys, as_written)
+        if over
+        else None
+    )
     # A history keeps no input column beside the view's own (``history``).
     kept = [] if history else kept_inputs(definition, gov.table_map, roles_rules(state))
     kept_set = {(alias, column) for alias, _, column in kept}
@@ -739,8 +1542,6 @@ def reader_rows(
             raise ViewAwaitsRuleRebuild(view)
         filters.append(_reader_filter(rule, alias, table_id, held, gov))
         filtered.add(table_id)
-    given = command_inputs(definition, gov.table_map, commands)
-    keys = view_keys(view_table_id, given, state.relationships)
     for table_id, (name, input_column, view_column) in sorted(keys.items()):
         # REQ-2131 (amended b0823d303a), REQ-2249: a bridge's rows are filtered by the reader's
         # rule on each table its command is given, through that table's relationship to the view.
@@ -788,38 +1589,22 @@ def reader_rows(
                 "its stored rows carry no values of that table's columns"
             )
 
-    def columns_of(table_id: int) -> list[str]:
-        return [name for name, _ in gov.all_columns.get(table_id, [])]
-
-    lineage = output_lineage(
-        definition,
-        gov.table_map,
-        columns_of,
-        views,
-        getattr(state, "column_transforms", None) or {},
-        commands,
-    )
-    for table_id, (_, input_column, view_column) in keys.items():
-        # An output that is a given table's relationship key derives from that key column only.
-        if (table_id, input_column) in lineage.get(view_column, frozenset()):
-            lineage[view_column] = frozenset({(table_id, input_column)})
-    read_views = set(view_table_ids(gov.table_map, views).values())
-
-    def hidden(table_id: int, column: str) -> bool:
-        """Whether a view the definition reads hides ``column`` from the reader. A base table's
-        hidden column is refused by the V-rules, which read the definition down to its tables."""
-        visible = gov.visible_columns.get(table_id)
-        return table_id in read_views and visible is not None and column not in visible
-
     items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for physical, dtype in gov.all_columns.get(view_table_id, []):
         name = apply_sql_name(physical)
         value: exp.Expr = exp.column(name, table=held, quoted=True)  # pyright: ignore[reportPrivateImportUsage]
-        derived_from = lineage.get(name, lineage.get(physical, frozenset()))
-        for table_id, read_as in sorted(derived_from):
-            column = registered_name(gov, table_id, read_as)
-            if hidden(table_id, column):
-                raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+        derived_from = _NOTHING
+        if outputs is not None:
+            found = {outputs[k] for k in _spellings(gov, view_table_id, physical) if k in outputs}
+            if len(found) != 1:
+                raise ViewNotPlain(view, over, f"gives no one output for its column {name!r}")
+            (derived_from,) = found
+        for table_id, column in sorted(derived_from.read | derived_from.given):
+            if _hidden(gov, table_id, column):
+                if (table_id, column) in derived_from.read:
+                    raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+                value = mask_expression(MaskingRule(MaskType.constant, value=None), value, dtype)
+                continue
             members = gov.member_reads.get(table_id)
             if members is not None and column in members.columns:
                 if members.resolved(column) is None:

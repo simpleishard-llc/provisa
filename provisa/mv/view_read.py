@@ -985,19 +985,36 @@ def _stored_views(state: Any) -> dict[str, str]:
     return _built_definitions(state.view_sql_map, state).of(stored)
 
 
+def _as_written(view: str, state: Any) -> str | None:
+    """The SQL of the view keyed ``view`` as its author wrote it, where a build holds it."""
+    built = build_of(view, state)
+    return None if built is None else built.semantic_sql
+
+
 def _narrows_history(
     view: str,
     definitions: Mapping[str, str],
     gov: "GovernanceContext",
+    state: Any,
     commands: Mapping[str, dict],
 ) -> bool:
     """REQ-2131 (amended 2026-12-13): whether a rule on any input of bitemporal ``view``, at any
     depth, narrows the reader. Its history was written before any reader's rules on its inputs
-    applied; a reader nothing narrows reads it as it is kept."""
-    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+    applied; a reader nothing narrows reads it as it is kept. A relation or a call it cannot be
+    known to read narrows any reader a rule narrows anywhere (``transform_view_rules.narrowing``)."""
+    from provisa.mv.transform_view_rules import narrowing, tables_read  # noqa: PLC0415
 
     inputs = tables_read(definitions[view], gov.table_map, definitions, commands)
-    return any(narrowed(table_id, gov) for table_id in inputs)
+    return any(narrowed(table_id, gov) for table_id in inputs) or bool(
+        narrowing(
+            definitions[view],
+            gov,
+            state,
+            definitions,
+            commands,
+            lambda below: _as_written(view if below is None else below, state),
+        )
+    )
 
 
 async def read_stored_view_tree(
@@ -1019,7 +1036,10 @@ async def read_stored_view_tree(
     (optimization answers the reference from its log at that time): its history was written
     before any reader's rules on its inputs applied. A row rule is read over the output column
     that holds its input column, and refused by name where none does (``reader_rows``'s
-    ``history``); a reader nothing narrows reads the history as before."""
+    ``history``); a reader nothing narrows reads the history as before.
+
+    REQ-2131 (amended 2026-12-24): a reader anything narrows reads either only when the view's
+    definition is in the plain form (``transform_view_rules.plain_outputs``)."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1057,7 +1077,7 @@ async def read_stored_view_tree(
         # is read under its own rules.
         if history and (
             _home_copy(view, state) is not None
-            or not _narrows_history(view, definitions, gov, commands)
+            or not _narrows_history(view, definitions, gov, state, commands)
         ):
             continue
         held = None
@@ -1078,6 +1098,9 @@ async def read_stored_view_tree(
             commands,
             held,
             history=history,
+            as_written=lambda below, view=view: _as_written(
+                view if below is None else below, state
+            ),
         )
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))

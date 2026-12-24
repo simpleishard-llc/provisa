@@ -1,0 +1,429 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7d2f0a64-31be-4c59-8e07-b5a9c6d41f28
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2131 (amended 2026-12-24): a view read from its stored rows alone answers a reader a rule
+narrows only when its definition is in the plain form: one SELECT over registered tables and views
+named directly, joined with ON, each output a column or a call with its own alias, each column one
+table's under any engine's rule of letter case. Any other form is refused to that reader by name.
+A reader nothing narrows reads the stored rows as before.
+
+``view_plain_form.json`` holds the definitions the rule is checked on, each with the columns its
+outputs are computed from (``from``: output, then each (table, column)), or ``refused`` where its
+outputs cannot be told, and the views below it that it reads (``views``)."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlglot import exp
+
+from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, read_rule
+from provisa.compiler.stage2 import GovernanceContext
+from provisa.mv.transform_view_rules import ViewNotPlain, reader_rows, rule_input
+from provisa.security.masking import MaskingRule, MaskType
+
+pytestmark = pytest.mark.unit
+
+_CASES = json.loads((Path(__file__).parent / "view_plain_form.json").read_text())
+
+
+def _command(name: str, **outputs: str) -> dict:
+    return {
+        "name": name,
+        "impl_kind": "code_command",
+        "kind": "query",
+        "arguments": [{"name": "t", "arg_kind": "table_ref"}],
+        "output_columns": [{"name": c, "type": kind} for c, kind in outputs.items()],
+    }
+
+
+def _transform(name: str, *outputs: str) -> dict:
+    return {"name": name, "output_columns": [{"name": c, "type": "text"} for c in outputs]}
+
+
+#: The registered tables each group of definitions reads, by id, each column with its type. Table
+#: ``view`` is the view read.
+_MODELS: dict[str, dict] = {
+    "emp": {
+        "view": (2, "fx.v"),
+        "tables": {
+            1: ("fx.emp", "id integer, name varchar, ssn varchar, salary integer, region varchar, tags varchar"),
+            3: ("fx.dept", "id integer, emp_id integer, label varchar"),
+            4: ("fx.w", "id integer, s varchar"),
+        },
+        "masked": "ssn",
+    },
+    "suppliers": {
+        "view": (2, "fx.clean_suppliers"),
+        "tables": {
+            1: ("fx.suppliers", "id integer, raw_address varchar, region varchar"),
+            3: ("fx.local_suppliers", "id integer, raw_address varchar, region varchar"),
+            4: ("fx.offices", "supplier_id integer, region varchar"),
+            20: ("fx.below", "id integer, region varchar"),
+        },
+        "masked": "raw_address",
+    },
+    "orders": {
+        "view": (3, "sales.v"),
+        "tables": {
+            1: ("sales.orders", "id integer, region varchar, note varchar"),
+            2: ("sales.payments", "id integer, amount integer"),
+        },
+        "masked": "note",
+    },
+}  # fmt: skip
+_COMMANDS = {
+    c["name"]: c
+    for c in (
+        _command("pairup", emp_id="integer", score="double"),
+        _command("rank_suppliers", supplier_id="integer", score="double"),
+        _command("rank_orders", id="integer"),
+    )
+}
+_TRANSFORMS = {
+    t["name"]: t
+    for t in (
+        _transform("enrich", "score"),
+        _transform("clean_address", "street", "city", "country"),
+    )
+}
+
+
+def _gov(model: str, outputs: list[str]) -> GovernanceContext:
+    held = _MODELS[model]
+    gov = GovernanceContext()
+    view_id, view = held["view"]
+    gov.table_map = {view: view_id, view.split(".")[1]: view_id}
+    for table_id, (name, columns) in held["tables"].items():
+        gov.table_map |= {name: table_id, name.split(".")[1]: table_id}
+        if model == "orders":
+            gov.table_map[f"pg.{name}"] = table_id
+        gov.all_columns[table_id] = [tuple(c.split(" ")) for c in columns.split(", ")]
+    gov.all_columns[view_id] = [(name, "varchar") for name in outputs]
+    return gov
+
+
+def _state(gov: GovernanceContext, relationships: list[dict] | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        relationships=relationships or [],
+        column_transforms=_TRANSFORMS,
+        entity_held_whole=frozenset(),
+        entity_held_inputs=[],
+        owned_view_reads=set(),
+        roles={},
+        role_build_inputs={
+            # The build keeps the inputs every role's row rule reads, this one's among them.
+            "rls_rules": [
+                {"role_id": "reader", "table_id": table_id, "filter_expr": rule}
+                for table_id, rule in gov.rls_rules.items()
+            ],
+            "tables": [{"id": i, "source_id": "fx", "domain_id": "fx"} for i in range(1, 30)],
+        },
+    )
+
+
+def _read(
+    definition: str,
+    gov: GovernanceContext,
+    *,
+    model: str = "emp",
+    views: dict[str, str] | None = None,
+    relationships: list[dict] | None = None,
+    **given,
+) -> exp.Select:
+    view_id, view = _MODELS[model]["view"]
+    stored = given.pop("stored", frozenset())
+    return reader_rows(
+        view,
+        view_id,
+        exp.to_table(view),
+        definition,
+        gov,
+        _state(gov, relationships),
+        views or {},
+        _COMMANDS,
+        stored,
+        **given,
+    )
+
+
+def _items(read: exp.Select) -> dict[str, str]:
+    return {e.alias_or_name: e.this.sql(dialect="postgres") for e in read.expressions}
+
+
+def _clear(read: exp.Select) -> set[str]:
+    return {e.alias_or_name for e in read.expressions if isinstance(e.this, exp.Column)}
+
+
+def _narrow(gov: GovernanceContext, table_id: int, column: str, by: str) -> GovernanceContext:
+    """``gov`` for a role that reads ``column`` masked, or is not served it."""
+    if by == "masked":
+        rule = MaskingRule(MaskType.constant, value="***")
+        gov.masking_rules[(table_id, column)] = (rule, "varchar")
+    else:
+        held = {name for name, _ in gov.all_columns[table_id]}
+        gov.visible_columns[table_id] = frozenset(held - {column})
+    return gov
+
+
+def _ids(cases: list[dict]) -> list[str]:
+    return [case["sql"] for case in cases]
+
+
+_TRACED = [case for case in _CASES if "from" in case]
+_REFUSED = [case for case in _CASES if case.get("refused")]
+
+
+@pytest.mark.parametrize("by", ["masked", "not served"])
+@pytest.mark.parametrize("case", _TRACED, ids=_ids(_TRACED))
+def test_an_output_is_never_read_in_clear_by_a_role_narrowed_on_what_it_is_computed_from(case, by):
+    model = case["model"]
+    for output, columns in case["from"].items():
+        for table_id, column in columns:
+            gov = _gov(model, list(case["from"]))
+            if (table_id, column) not in {
+                (t, name) for t, held in gov.all_columns.items() for name, _ in held
+            }:
+                gov.all_columns[table_id].append((column, "varchar"))
+            _narrow(gov, table_id, column, by)
+            try:
+                read = _read(
+                    case["sql"],
+                    gov,
+                    model=model,
+                    views=case.get("views"),
+                    relationships=case.get("relationships"),
+                )
+            except PermissionError as refused:
+                assert "[V003]" in str(refused)
+            else:
+                assert output not in _clear(read), (output, table_id, column)
+
+
+@pytest.mark.parametrize("by", ["masked", "not served"])
+@pytest.mark.parametrize("case", _REFUSED, ids=_ids(_REFUSED))
+def test_a_definition_that_may_read_any_table_is_refused_to_a_role_narrowed_on_one(case, by):
+    model = case["model"]
+    gov = _narrow(_gov(model, ["id"]), 1, _MODELS[model]["masked"], by)
+    with pytest.raises(PermissionError, match="V003"):
+        _read(case["sql"], gov, model=model, views=case.get("views"))
+
+
+@pytest.mark.parametrize("case", _CASES, ids=_ids(_CASES))
+def test_a_role_nothing_narrows_reads_every_definitions_rows_as_stored(case):
+    outputs = list(case.get("from") or ["id"])
+    read = _read(
+        case["sql"], _gov(case["model"], outputs), model=case["model"], views=case.get("views")
+    )
+    assert _clear(read) == set(outputs)
+    assert not read.args.get("where")
+
+
+# --- the plain form is read under the reader's rules ---------------------------------------------
+
+_MASKED = "'***'"
+
+
+def _masked(definition: str, *outputs: str, **given) -> dict[str, str]:
+    """The view as a role reading ``emp.ssn`` masked reads it."""
+    return _items(_read(definition, _narrow(_gov("emp", [*outputs]), 1, "ssn", "masked"), **given))
+
+
+@pytest.mark.parametrize(
+    "computed",
+    [
+        "e.ssn",
+        "upper(e.ssn)",
+        "e.ssn || '-' || e.name",
+        "coalesce(e.ssn, e.name)",
+        "e.ssn::text",
+        "CAST(e.ssn AS text)",
+        "substring(e.ssn from 1 for 3)",
+        "trim(both ' ' from e.ssn)",
+        "position('1' in e.ssn)",
+        "split_part(lower(e.ssn), '-', 1)",
+        "E.SSN",
+    ],
+)
+def test_an_output_of_a_plain_view_is_masked_where_it_is_computed_from_a_masked_column(computed):
+    definition = (
+        f"SELECT d.id, {computed} AS x, upper(e.name) AS n "
+        "FROM fx.dept AS d JOIN fx.emp AS e ON e.id = d.emp_id WHERE d.label LIKE 'a%'"
+    )
+    read = _masked(definition, "id", "x", "n")
+    assert read == {"id": '"v"."id"', "x": _MASKED, "n": '"v"."n"'}
+
+
+def test_a_masked_column_that_chooses_the_rows_masks_every_output():
+    assert _masked("SELECT id, name FROM fx.emp WHERE ssn > 'S1'", "id", "name") == {
+        "id": _MASKED,
+        "name": _MASKED,
+    }
+
+
+def test_a_column_transforms_outputs_are_masked_with_what_it_is_given():
+    read = _masked("SELECT id, enrich(ssn || name) FROM fx.emp", "id", "score")
+    assert read == {"id": '"v"."id"', "score": _MASKED}
+
+
+def test_every_output_of_a_code_command_is_masked_where_the_table_it_is_given_holds_a_mask():
+    for definition in (
+        "SELECT * FROM pairup('fx.emp') AS m",
+        "SELECT m.emp_id, m.score FROM pairup('fx.emp') AS m",
+    ):
+        assert _masked(definition, "emp_id", "score") == {"emp_id": _MASKED, "score": _MASKED}
+
+
+def test_an_output_of_a_code_command_is_null_where_the_table_it_is_given_holds_a_hidden_column():
+    gov = _narrow(_gov("emp", ["emp_id", "score"]), 1, "ssn", "not served")
+    read = _items(_read("SELECT m.emp_id, m.score FROM pairup('fx.emp') AS m", gov))
+    assert read == {"emp_id": "CAST(NULL AS VARCHAR)", "score": "CAST(NULL AS VARCHAR)"}
+
+
+def test_a_hidden_column_a_plain_view_reads_is_refused_by_name():
+    gov = _narrow(_gov("emp", ["id", "x"]), 1, "ssn", "not served")
+    with pytest.raises(PermissionError, match=r"\[V003\] Column 'ssn' is not visible"):
+        _read("SELECT id, ssn AS x FROM fx.emp", gov)
+    with pytest.raises(PermissionError, match=r"\[V003\] Column 'ssn' is not visible"):
+        _read("SELECT id, name AS x FROM fx.emp WHERE ssn = 'S1'", gov)
+    assert _clear(_read("SELECT id, name AS x FROM fx.emp", gov)) == {"id", "x"}
+
+
+def test_a_refusal_names_the_view_what_narrows_it_and_the_way_round():
+    with pytest.raises(ViewNotPlain) as refused:
+        _masked("SELECT region, count(*) AS n FROM fx.emp GROUP BY region", "region", "n")
+    said = str(refused.value)
+    assert said.startswith("[V003] This role's rules on 'fx.emp' cannot filter view 'fx.v'")
+    assert "its definition has GROUP BY" in said
+    assert said.endswith("Put grouping, ordering or nesting in an ordinary view on top of it.")
+
+
+# --- a row rule --------------------------------------------------------------------------------
+
+
+def _ruled() -> GovernanceContext:
+    gov = _gov("emp", ["id", "name"])
+    gov.rls_rules = {1: read_rule("region = 'east'")}
+    return gov
+
+
+@pytest.mark.parametrize("alias", ["e", "E", '"E"'])
+def test_a_row_rule_filters_a_plain_views_rows_over_the_input_its_build_keeps(alias):
+    definition = f"SELECT {alias}.id, {alias}.name FROM fx.emp AS {alias}"
+    kept = rule_input("E" if alias == '"E"' else "e", "region")
+    read = _read(definition, _ruled(), stored=frozenset({kept}))
+    assert read.args["where"].this.sql(dialect="postgres") == f'"v"."{kept}" = \'east\''
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT d.id, e.name FROM fx.dept d LEFT JOIN fx.emp e ON e.id = d.emp_id",
+        "SELECT e.id, e.name FROM fx.emp e FULL JOIN fx.dept d ON e.id = d.emp_id",
+        "SELECT id, name FROM fx.emp ORDER BY id LIMIT 1",
+        "SELECT DISTINCT id, name FROM fx.emp",
+    ],
+)
+def test_a_row_rule_no_filter_of_the_stored_rows_can_hold_is_refused(definition):
+    with pytest.raises(ViewNotPlain, match="V003.*'fx.emp'"):
+        _read(definition, _ruled(), stored=frozenset({rule_input("e", "region")}))
+
+
+# --- the views it reads ------------------------------------------------------------------------
+
+
+def test_a_view_a_plain_view_reads_is_read_as_plainly():
+    over = "SELECT w.id, w.s FROM fx.w AS w"
+    plain = {"fx.w": "SELECT id, upper(ssn) AS s FROM fx.emp"}
+    assert _masked(over, "id", "s", views=plain) == {"id": '"v"."id"', "s": _MASKED}
+    folded = {"fx.w": "SELECT max(id) AS id, max(ssn) AS s FROM fx.emp"}
+    with pytest.raises(ViewNotPlain, match="reads view 'fx.w', whose own definition calls max"):
+        _masked(over, "id", "s", views=folded)
+
+
+def test_a_view_below_that_nothing_narrows_may_be_of_any_form():
+    folded = {"fx.w": "SELECT max(id) AS id, max(label) AS s FROM fx.dept"}
+    over = "SELECT w.id, w.s, e.ssn AS x FROM fx.w AS w JOIN fx.emp AS e ON e.id = w.id"
+    read = _masked(over, "id", "s", "x", views=folded)
+    assert read == {"id": '"v"."id"', "s": '"v"."s"', "x": _MASKED}
+
+
+# --- the definition as it is written -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "SELECT id, name FROM fx.emp TABLESAMPLE BERNOULLI (10)",
+        "SELECT id, name FROM fx.emp PIVOT (max(ssn) FOR id IN (1 AS name))",
+        "SELECT id, name FROM fx.emp AS e(id, ssn, name)",
+        'SELECT id, "Upper"(name) AS name FROM fx.emp',
+        "SELECT id, ifnull(name) AS name FROM fx.emp",
+    ],
+)
+def test_a_form_only_the_sql_as_written_holds_is_refused(written):
+    modelled = "SELECT id, name FROM fx.emp AS emp"
+    assert _clear(_read(modelled, _narrow(_gov("emp", ["id", "name"]), 1, "ssn", "masked")))
+    with pytest.raises(ViewNotPlain):
+        _masked(modelled, "id", "name", as_written=lambda view: written if view is None else None)
+
+
+# --- who is narrowed ---------------------------------------------------------------------------
+
+
+def test_a_view_of_any_form_over_tables_no_rule_narrows_is_read_as_stored():
+    """The role is narrowed on emp, which the view does not read, and every call it makes is
+    PostgreSQL's own."""
+    for definition in (
+        "SELECT max(id) AS id, initcap(label) AS x FROM fx.dept GROUP BY label ORDER BY 2 LIMIT 3",
+        "WITH c(i, l) AS (SELECT id, label FROM fx.dept) SELECT i AS id, lower(l) AS x FROM c",
+        "SELECT s.id, round(s.t / 2, 1) AS x FROM (SELECT id, sum(emp_id) AS t FROM fx.dept "
+        "GROUP BY id) s",
+        "SELECT id, to_char(now(), 'YYYY') || CASE WHEN id > 1 THEN label ELSE 'x' END AS x "
+        "FROM fx.dept",
+        "SELECT id, date_trunc('month', now() - interval '1 day') AS x FROM fx.dept",
+    ):
+        assert _masked(definition, "id", "x") == {"id": '"v"."id"', "x": '"v"."x"'}, definition
+
+
+def test_an_unregistered_relation_narrows_a_role_a_rule_narrows_anywhere():
+    unknown = "SELECT id, s FROM elsewhere.t"
+    with pytest.raises(ViewNotPlain, match="V003.*tables it may read"):
+        _masked(unknown, "id", "s")
+    gov = _gov("emp", ["id", "s"])
+    assert _clear(_read(unknown, gov)) == {"id", "s"}
+    # The rule that holds every role to its own org's signals narrows no role in particular.
+    gov.table_map["signals"] = 9
+    gov.rls_rules = {9: ORG_SCOPED_SIGNALS_RULE}
+    assert _clear(_read(unknown, gov)) == {"id", "s"}
+
+
+# --- a name an engine may read in either letter case -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        'SELECT ssn AS a, region AS "A" FROM fx.emp',
+        "SELECT region AS name, upper(name) AS x FROM fx.emp",
+        'SELECT e.id, "E".ssn AS a FROM fx.emp e JOIN fx.dept "E" ON "E".emp_id = e.id',
+        "SELECT id AS a FROM fx.emp e JOIN fx.dept d ON d.emp_id = e.id",
+        f"SELECT ssn AS {'a' * 63}x, region AS {'a' * 63}y FROM fx.emp",
+    ],
+)
+def test_a_name_that_is_one_columns_only_in_one_letter_case_is_refused(definition):
+    with pytest.raises(ViewNotPlain):
+        _masked(definition, "a", "x")
+
+
+def test_a_view_column_its_definition_does_not_give_is_refused():
+    with pytest.raises(ViewNotPlain, match="no one output for its column 'gone'"):
+        _masked("SELECT id FROM fx.emp", "id", "gone")

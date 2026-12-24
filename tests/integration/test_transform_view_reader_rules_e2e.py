@@ -24,7 +24,8 @@ rule, reads the stored rows as they are. No read calls the transform.
 A view calling a code command (REQ-2249) is read under the same rule: ``ranked_suppliers`` joins
 ``suppliers`` to the rows of ``rank_suppliers``, a code @query given the suppliers table, so
 east_reader's rule filters its stored rows and masked_reader sees the command's output masked (it
-is computed from every column of the table it is given); ``ranks``, which reads the command's rows
+is computed from every column of the table it is given), and id with it (joined equal to the
+command's supplier_id, it holds that output's value); ``ranks``, which reads the command's rows
 alone, carries no supplier's values, so east_reader is refused naming the table.
 
 A row rule added for late_reader on id, a column the stored rows do not keep, builds the view
@@ -455,7 +456,8 @@ def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked
     assert [(int(r["id"]), r["score"]) for r in east] == [(i, f"rank {i}") for i in expected]
     masked = _http(server, _MASKED, _RANKED)
     assert masked is not None, server.dump_stderr_debug()[-4000:]
-    assert [int(r["id"]) for r in masked] == list(range(_ROWS))
+    # id is joined equal to the command's supplier_id, computed from every column: masked too.
+    assert [r["id"] for r in masked] == [None] * _ROWS
     assert {r["score"] for r in masked} == {"***"}
 
 

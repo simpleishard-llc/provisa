@@ -427,15 +427,30 @@ def test_a_stored_view_of_two_hub_rows_shows_a_name_where_both_are_read():
         "SELECT p.hub_key AS key FROM entities.party p WHERE p.display_name >= 'A'",
         "SELECT p.hub_key AS key FROM entities.party p JOIN sales.orders o "
         "ON o.buyer = p.norm_name AND o.id <> '3'",
-        "SELECT hub_key AS key FROM entities.party WHERE display_name IS NOT NULL LIMIT 9",
-        "SELECT p.hub_key AS key, (SELECT o.id FROM sales.orders o WHERE o.buyer = "
-        "p.norm_name AND o.id <> '3') AS n FROM entities.party p WHERE p.retired = 'false'",
+        "SELECT hub_key AS key FROM entities.party WHERE display_name IS NOT NULL",
     ],
 )
 def test_a_stored_view_choosing_its_rows_by_name_gives_those_of_names_shown(chosen):
     state = _state()
     assert [r[0] for r in _stored(state, "crm", chosen)] == ["h1"]
     assert [r[0] for r in _stored(state, "none", chosen)] == []
+    assert [r[0] for r in _stored(state, "whole", chosen)] == ["h1", "h2"]
+
+
+@pytest.mark.parametrize(
+    "chosen",
+    [
+        "SELECT hub_key AS key FROM entities.party WHERE display_name IS NOT NULL LIMIT 9",
+        "SELECT p.hub_key AS key, (SELECT o.id FROM sales.orders o WHERE o.buyer = "
+        "p.norm_name AND o.id <> '3') AS n FROM entities.party p WHERE p.retired = 'false'",
+    ],
+)
+def test_a_stored_view_not_plainly_choosing_its_rows_is_refused_where_names_are_withheld(chosen):
+    """REQ-2131 (amended 2026-12-24): a role a withheld name narrows reads a plain definition."""
+    state = _state()
+    for role in ("crm", "none"):
+        with pytest.raises(PermissionError, match="V003.*entities.party"):
+            _stored(state, role, chosen)
     assert [r[0] for r in _stored(state, "whole", chosen)] == ["h1", "h2"]
 
 
