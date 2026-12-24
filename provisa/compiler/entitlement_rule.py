@@ -82,7 +82,7 @@ def _scope(select: exp.Select, scopes: dict[int, dict[str, int]]) -> dict[str, i
 def _join_violations(
     select: exp.Select, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> list[ValidationViolation]:
-    from provisa.compiler.stage2 import read_name
+    from provisa.compiler.stage2 import key_name
 
     out: list[ValidationViolation] = []
     conditions = [join.args.get("on") for join in select.args.get("joins") or []]
@@ -97,7 +97,7 @@ def _join_violations(
             a, b = alias_to_tid.get(left.table), alias_to_tid.get(right.table)
             if a is None or b is None:
                 continue
-            key = (a, b, read_name(gov, a, left.name), read_name(gov, b, right.name))
+            key = (a, b, key_name(gov, a, left.name), key_name(gov, b, right.name))
             if mask.knows_relationship(key) and not mask.has_relationship(*key):
                 out.append(
                     ValidationViolation(

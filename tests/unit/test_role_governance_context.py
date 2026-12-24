@@ -69,6 +69,7 @@ def _meta() -> SimpleNamespace:
         field_name="sales__orders",
         type_name="Sales_Orders",
         source_id="pg",
+        source_type="postgresql",
         catalog_name="postgresql",
         schema_name="public",
         table_name="orders",

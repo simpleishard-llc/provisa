@@ -70,6 +70,7 @@ from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
     approved_join_key,
+    key_name,
     bind_fields,
     flatten_leftmost_join_groups,
     parenthesised_join_message,
@@ -1232,7 +1233,7 @@ def tables_outside_relationships(  # REQ-603
             tree,
             resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
             columns_of=lambda table_id: names_read(gov_ctx, table_id),
-            stored_name=lambda table_id, name: read_name(gov_ctx, table_id, name),
+            stored_name=lambda table_id, name: key_name(gov_ctx, table_id, name),
             registered=along.pairs,
             exempt_table=exempt,
             same_remote_source=same_remote_source,

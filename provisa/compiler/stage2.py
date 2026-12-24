@@ -326,14 +326,12 @@ def read_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-03
     return registered_name(gov_ctx, tid, name) if found is None else found
 
 
-def _column_read(gov_ctx: GovernanceContext, tid: int, col: exp.Column) -> str:  # REQ-039
-    """:func:`read_name` of ``col``, by where it stands: inside an administrator's view body the
-    name is the column it is published as, served to the reader or not."""
-    authored = _names(gov_ctx, tid).reads.get(col.name.lower())
-    own = read_name(gov_ctx, tid, col.name)
-    if authored is None or authored == own or not _in_view_body(col):
-        return own
-    return authored
+def key_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-039, REQ-603
+    """The physical name of the column of ``tid`` a join written ``name`` is judged by: the one
+    published under that name, served to the role or not (a relationship's key need not be, and a
+    surface that joins by it names it so), else :func:`read_name`'s."""
+    found = _names(gov_ctx, tid).reads.get(name.lower())
+    return read_name(gov_ctx, tid, name) if found is None else found
 
 
 # --------------------------------------------------------------------------- #
@@ -2257,7 +2255,7 @@ def _approved_keys(
         if found is None:
             continue
         tbl, tid = found
-        physical = _column_read(gov_ctx, tid, col)
+        physical = key_name(gov_ctx, tid, col.name)
         members = _differing_members(tid, gov_ctx) or []
         if (
             _served(gov_ctx, tid, physical)
@@ -3810,8 +3808,8 @@ def approved_join_key(
             and (
                 tid,
                 other_tid,
-                _column_read(gov_ctx, tid, col),
-                _column_read(gov_ctx, other_tid, other),
+                key_name(gov_ctx, tid, col.name),
+                key_name(gov_ctx, other_tid, other.name),
             )
             in gov_ctx.join_keys
         )
@@ -3836,8 +3834,8 @@ def approved_join_key(
             and (
                 tid,
                 other_tid,
-                _column_read(gov_ctx, tid, col),
-                _column_read(gov_ctx, other_tid, other),
+                key_name(gov_ctx, tid, col.name),
+                key_name(gov_ctx, other_tid, other.name),
             )
             in gov_ctx.join_keys
         )
@@ -3855,8 +3853,8 @@ def approved_join_key(
     return (
         tid,
         other_tid,
-        _column_read(gov_ctx, tid, col),
-        _column_read(gov_ctx, other_tid, other),
+        key_name(gov_ctx, tid, col.name),
+        key_name(gov_ctx, other_tid, other.name),
     ) in gov_ctx.join_keys
 
 

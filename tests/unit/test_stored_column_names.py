@@ -420,20 +420,24 @@ def test_a_row_rule_reads_the_column_stored_under_the_name_it_writes(engine, mod
                 assert _answers(run, person.sql("SELECT p.id FROM s.person p")) == expected
 
 
+@pytest.mark.parametrize("rights", ["second masked", "second hidden"])
 @pytest.mark.parametrize("model", _LEVELS)
-def test_an_approved_join_reads_the_stored_key(engine, model):
-    """The key is masked, so both rows show one value: the join is on the stored ones."""
-    person = _served(model, "second masked")
+def test_an_approved_join_reads_the_stored_key(engine, model, rights):
+    """The key is masked, or not served, and the other column has one value in both rows: the join
+    is on the stored keys, whatever other column is stored under the name the key goes by."""
+    person = _served(model, rights)
     first, second = person.columns[1:]
     person.gov.join_keys = {(_TABLE, _TABLE, second, second)}
-    name = person.published[second]
+    name = _served(model, "full").published[second]
     more = f"INSERT INTO s.person VALUES (2, 'raw-{first}', 'other')"
+    shown = f', a."{name}"' if second in person.masked else ""
     said = (
-        f'SELECT a.id, b.id, a."{name}" FROM s.person a JOIN s.person b ON a."{name}" = b."{name}" '
+        f'SELECT a.id, b.id{shown} FROM s.person a JOIN s.person b ON a."{name}" = b."{name}" '
         "ORDER BY 1"
     )
+    masked = ("MASK",) if shown else ()
     with engine(person.columns[1:], more) as run:
-        assert _answers(run, person.sql(said)) == [(1, 1, "MASK"), (2, 2, "MASK")]
+        assert _answers(run, person.sql(said)) == [(1, 1, *masked), (2, 2, *masked)]
 
 
 def _writing(model, rights):
