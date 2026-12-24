@@ -174,6 +174,18 @@ def _state():
     )
 
 
+def _developer_state():
+    """_state, its analyst holding query_development: who the Explore pages open to (REQ-2469)."""
+    state = _state()
+    state.roles["analyst"] = {
+        "id": "analyst",
+        "description": "Queries sales.",
+        "capabilities": ["chat", "query_development"],
+        "domain_access": ["sales"],
+    }
+    return state
+
+
 async def _async_result(value):
     return value
 
@@ -1300,15 +1312,7 @@ class TestTextBesideAToolCallIsNotShown:
         )
         _install_fake_anthropic(monkeypatch, [resp])
         convo = [{"role": "user", "content": "open the SQL page"}]
-        state = _state()
-        # REQ-2469: the SQL page is opened to who holds query_development.
-        state.roles["analyst"] = {
-            "id": "analyst",
-            "description": "Queries sales.",
-            "capabilities": ["chat", "query_development"],
-            "domain_access": ["sales"],
-        }
-        events = [ev async for ev in chat_mod.run_chat(state, "analyst", convo)]
+        events = [ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo)]
         assert not [e for e in events if e["type"] == "text"]
         paused = next(e for e in events if e["type"] == "awaiting_client_tools")
         assert paused["assistant_content"][0]["text"].startswith("Done --")
