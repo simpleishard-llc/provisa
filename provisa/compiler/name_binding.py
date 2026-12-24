@@ -27,7 +27,12 @@ from dataclasses import dataclass, field, replace
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import folded, folded_identifier, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    folded,
+    folded_identifier,
+    gives_columns,
+    names_a_cte_in_scope,
+)
 from provisa.compiler.relation_columns import UNKNOWN, RegisteredColumns, columns_given
 
 
@@ -240,9 +245,11 @@ class _Walk:
         side = list(given)  # what an ON reads: its own join's two sides, not past a comma
         for join in joins or []:
             read = self._item(join.this, [*before, *given], held, around)
-            side = read if _is_comma(join) else [*side, *read]
-            given.extend(read)
-            self._children(join, _Around(_Scope(side, held), around), but=("this",))
+            both = read if _is_comma(join) else [*side, *read]
+            self._children(join, _Around(_Scope(both, held), around), but=("this",))
+            if gives_columns(join):  # else nothing past its ON reads what it joined
+                side = both
+                given.extend(read)
 
     def _select(self, node: exp.Select, around: _Around | None) -> None:
         held = self._statement(node)

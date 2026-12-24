@@ -49,6 +49,9 @@ def _after(pg, governed: str, tables=None, **run) -> list[tuple]:
     return pg.written(governed, tables or _ORDERS, **run).after["sales.orders"]
 
 
+_SOURCE = 9
+
+
 def _gov(
     *,
     can_write: bool = True,
@@ -60,8 +63,10 @@ def _gov(
     gov.can_write = can_write
     # sales.allowed is registered: a rule reads only registered tables (REQ-1366).
     gov.table_map = {"sales.orders": 1, "public.orders": 1, "orders": 1, "sales.allowed": 2}
+    gov.table_map["s"] = _SOURCE  # what a MERGE reads
     gov.domain_names = frozenset({"sales.orders", "sales.allowed"})
     gov.all_columns = {1: [("id", "integer"), ("region", "varchar")], 2: [("region", "varchar")]}
+    gov.all_columns[_SOURCE] = [("id", "integer"), ("region", "varchar")]
     gov.write_grants = {1: grants_over("writer", writable)}
     gov.rls_rules = rls or {}
     gov.write_ops = {1: frozenset({"insert", "update", "delete"})}  # a writable source
@@ -491,7 +496,7 @@ def _granted_beyond_reads(*, two_steps: bool = False) -> GovernanceContext:
     """A role reading the east orders whose grants admit every row: the read rule alone keeps a
     write off the west order. ``two_steps``: its source cannot run a write led by WITH."""
     gov = _gov(writable=("id", "region", "note"), rls=_EAST)
-    gov.all_columns = {1: [("id", "integer"), ("region", "varchar"), ("note", "varchar")]}
+    gov.all_columns[1] = [("id", "integer"), ("region", "varchar"), ("note", "varchar")]
     for grant in gov.write_grants[1].values():
         grant["rows"] = "TRUE"
         grant["check"] = "TRUE"

@@ -120,6 +120,7 @@ class CorrelatedCallMixin:  # REQ-573
             return None
 
         inner_translator = _Translator(call.body, self._lm, self._params)
+        inner_translator._all_rels_name = self._embedded_rels_name()  # type: ignore[attr-defined]
         # Pre-populate inner _var_table and mark vars as lateral-bound
         inner_translator._var_table.update(outer_bindings)
         inner_translator._lateral_bound = set(outer_bindings)  # type: ignore[attr-defined]

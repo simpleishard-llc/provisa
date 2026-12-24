@@ -4,7 +4,6 @@
     "searchPlaceholder": "Termen zoeken…",
     "empty": "Geen termen.",
     "deprecated": "Verouderd",
-    "selectTerm": "Selecteer een term.",
     "newTerm": "Term",
     "newTermTitle": "Nieuw concept",
     "newTermHint": "Een concept is een zakelijk idee dat nog geen kolom of tabel benoemt. Koppel het met relaties aan andere termen.",
@@ -215,7 +214,6 @@
     "impactTablesLost_other": "Agents verliezen hun pad naar {{count}} tabellen.",
     "impactNone": "De verankering van geen enkele term verandert, en agents bereiken dezelfde tabellen.",
     "impactLoading": "Bepalen wat dit verandert…",
-    "noTermHint": "Open term sluiten",
     "stewardshipOnHealth": "Het stewardship-overzicht staat op Contextstatus",
     "stewardshipTitle": "Stewardship-overzicht",
     "agentVisibleTitle": "Termen die agents kunnen zien",
@@ -298,6 +296,12 @@
     "rejectedEdges": "Afgewezen",
     "restoreEdge": "Herstellen",
     "definedTitle": "Gedefinieerd in",
-    "measuredByLabel": "Gemeten door"
+    "measuredByLabel": "Gemeten door",
+    "colTerm": "Term",
+    "colGroundedTo": "Verankerd in",
+    "backToTerm": "Terug naar {{name}}",
+    "noMatch": "Geen termen komen overeen met de zoekopdracht en de filters.",
+    "emptyReadOnly": "Iemand met de capability glossary_rw kan termen toevoegen.",
+    "detailPanel": "Termdetails"
   }
 }

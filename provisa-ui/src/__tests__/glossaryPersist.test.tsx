@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
@@ -59,7 +59,7 @@ import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 const mockList = vi.mocked(listGlossaryTerms);
 const mockFetch = vi.mocked(fetchGlossaryTerm);
 
-const LIVE: GlossaryTermSummary = {
+const LIVE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -70,6 +70,8 @@ const LIVE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -82,7 +84,7 @@ const LIVE: GlossaryTermSummary = {
   domains: [],
 };
 // A term with a finding: what To review keeps.
-const FLAGGED: GlossaryTermSummary = { ...LIVE, id: 2, name: "Customer", findings: 1 };
+const FLAGGED: ListedGlossaryTerm = { ...LIVE, id: 2, name: "Customer", findings: 1 };
 
 const LIVE_DETAIL: GlossaryTermDetail = {
   command_refs: [],
@@ -150,7 +152,7 @@ describe("the Ontology page remembers how it was left", () => {
     render(<GlossaryTab />);
     expect(search()).toHaveValue("revenue");
     await screen.findByTestId("glossary-item-1");
-    expect(mockList).toHaveBeenCalledWith("revenue", true, null);
+    expect(screen.queryByTestId("glossary-item-2")).not.toBeInTheDocument();
   });
 
   it("restores To review", async () => {
@@ -190,7 +192,8 @@ describe("the Ontology page remembers how it was left", () => {
 
     const linked = render(<GlossaryTab />, { initialEntries: ["/glossary?search=customer"] });
     expect(search()).toHaveValue("customer");
-    await screen.findByTestId("glossary-item-1");
+    await screen.findByTestId("glossary-item-2");
+    expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
     linked.unmount();
 
     render(<GlossaryTab />);

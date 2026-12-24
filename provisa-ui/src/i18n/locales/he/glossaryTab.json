@@ -4,7 +4,6 @@
     "searchPlaceholder": "חיפוש מונחים…",
     "empty": "אין מונחים.",
     "deprecated": "מיושן",
-    "selectTerm": "בחר מונח.",
     "newTerm": "מונח",
     "newTermTitle": "מושג חדש",
     "newTermHint": "מושג הוא רעיון עסקי שעדיין אינו מציין עמודה או טבלה. קשרו אותו למונחים אחרים באמצעות קשרים.",
@@ -216,7 +215,6 @@
     "impactTablesLost_other": "סוכנים מאבדים את הנתיב ל-{{count}} טבלאות.",
     "impactNone": "העיגון של אף מונח אינו משתנה, וסוכנים מגיעים לאותן טבלאות.",
     "impactLoading": "מחשב מה זה משנה…",
-    "noTermHint": "סגירת המונח הפתוח",
     "stewardshipOnHealth": "סיכום ה-stewardship נמצא בתקינות ההקשר",
     "stewardshipTitle": "סיכום stewardship",
     "agentVisibleTitle": "מונחים שסוכנים רואים",
@@ -313,6 +311,12 @@
     "groundingReachTables_two": "מעוגן: מגיע לנתונים ב-{{count}} טבלאות",
     "piiOnTip_two": "PII: פעיל. מסמן {{count}} עמודות. כבה כדי להסיר את הסימון מהמונח.",
     "definedTitle": "מוגדר ב",
-    "measuredByLabel": "נמדד על ידי"
+    "measuredByLabel": "נמדד על ידי",
+    "colTerm": "מונח",
+    "colGroundedTo": "מעוגן ב",
+    "backToTerm": "חזרה אל {{name}}",
+    "noMatch": "אין מונחים שתואמים לחיפוש ולמסננים.",
+    "emptyReadOnly": "מי שמחזיק ביכולת glossary_rw יכול להוסיף מונחים.",
+    "detailPanel": "פרטי המונח"
   }
 }

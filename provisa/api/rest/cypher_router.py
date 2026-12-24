@@ -1131,7 +1131,9 @@ async def planned_read(  # REQ-345, REQ-2222
             why = "a composed command runs while the statement is translated"
             return _not_explainable(why), False
         if composed:
-            semantic = await put_command_rows(semantic, role_id, state)
+            semantic = await put_command_rows(
+                semantic, role_id, state, [params.get(p) for p in ordered_params]
+            )
         _refusal = await recorded_refusal(semantic, surface, view)
         if _refusal is not None:
             return _refusal, False

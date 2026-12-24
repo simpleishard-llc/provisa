@@ -22,7 +22,7 @@ import {
 } from "../list/useDetailParam";
 import { getStored, setStored } from "../../lib/browserStorage";
 import { linkedTermFilters } from "./termListFilters";
-import { listGlossaryTerms, type GlossaryTermSummary } from "../../api/glossary";
+import { listGlossaryTerms, type ListedGlossaryTerm } from "../../api/glossary";
 import { useNavPayload } from "../../hooks/useNavPayload";
 import { useScreenInputsReader } from "../../mcp/screenState";
 import {
@@ -62,29 +62,25 @@ export function writeStored(key: string, value: string): void {
 }
 
 /**
- * REQ-2260, REQ-2277 rule 9: every term the viewer can read, narrowed neither by the search nor by
- * the domains in view: what a term named in the address is found in, to say why the list leaves it
- * out (or, where it is not there, that it is gone); null until read. `read` reads the list (every
- * status) for a search and the domains in view; the unnarrowed list is read with it while the list
- * read is unnarrowed, and once per domains in view otherwise.
+ * REQ-2260, REQ-2277 rule 9: every term the viewer can read, not narrowed by the domains in view:
+ * what a term named in the address is found in, to say why the list leaves it out (or, where it is
+ * not there, that it is gone); null until read. `read` reads the list (every status) for the
+ * domains in view; the unnarrowed list is that list while it is unnarrowed, and is read once per
+ * domains in view otherwise.
  */
 export function useReadableTerms() {
-  const [readable, setReadable] = useState<GlossaryTermSummary[] | null>(null);
+  const [readable, setReadable] = useState<ListedGlossaryTerm[] | null>(null);
   const scope = useRef<string | null>(null);
-  const read = useCallback(
-    async (query: string, domains: string[] | null): Promise<GlossaryTermSummary[]> => {
-      const listed = await listGlossaryTerms(query, true, domains);
-      const at = JSON.stringify(domains);
-      if ((query === "" && domains === null) || scope.current !== at) {
-        const all =
-          query === "" && domains === null ? listed : await listGlossaryTerms("", true, null);
-        scope.current = at;
-        setReadable(all);
-      }
-      return listed;
-    },
-    [],
-  );
+  const read = useCallback(async (domains: string[] | null): Promise<ListedGlossaryTerm[]> => {
+    const listed = await listGlossaryTerms("", true, domains);
+    const at = JSON.stringify(domains);
+    if (domains === null || scope.current !== at) {
+      const all = domains === null ? listed : await listGlossaryTerms("", true, null);
+      scope.current = at;
+      setReadable(all);
+    }
+    return listed;
+  }, []);
   return [readable, read] as const;
 }
 
@@ -95,7 +91,7 @@ export function useReadableTerms() {
 export function useGlossaryPanel(
   canEdit: boolean,
   list: DetailList,
-  terms: readonly GlossaryTermSummary[],
+  terms: readonly ListedGlossaryTerm[],
 ) {
   // REQ-1387, REQ-2241: the selected term is the URL's ?term= (the shared detail parameter), so a
   // relationship link, a shared URL, or Back and Forward all show the term it names.

@@ -32,7 +32,7 @@ from provisa.api.mcp import chat
 from provisa.core import builtin_commands
 from provisa.gql.label_map import CypherLabelMap
 from tests.unit import test_gds_procedures as gds
-from tests.unit.test_gds_procedures import cypher, reads  # noqa: F401
+from tests.unit.test_gds_procedures import cypher, reads, session_of  # noqa: F401
 
 _PLAIN_GRAPH = gds._graph
 
@@ -63,7 +63,7 @@ def _demo_labels(monkeypatch):
 
 
 @pytest.fixture
-def state():
+def state(control_plane):
     functions = {f["name"]: f for f in builtin_commands.declared()}
     for fn in functions.values():
         fn["visible_to"] = ["analyst"]  # as the build widens viewer's grant
@@ -80,25 +80,22 @@ def state():
         contexts={r: SimpleNamespace() for r in roles},
         roles={r: {"id": r, **role} for r in roles},
         federation_engine=gds._Engine(),
-        tenant_db=SimpleNamespace(search_path="org_polly_commands"),
+        model_db=control_plane.org(holds="model"),
+        tenant_db=control_plane.org(holds="state"),
     )
 
 
 @pytest.fixture
-def sessions(monkeypatch):
-    """Each principal's graph session, begun when a statement first asks for it; who asked. None
-    is bound until one does."""
-    began: dict[str, int] = {}
+def sessions(monkeypatch, session_of):  # noqa: F811
+    """Each principal's graph session, bound when a statement asks for it; who asked. None is
+    bound until one does."""
     asked: list[tuple[str, list[str]]] = []
 
     @asynccontextmanager
     async def session_for(_state, user_id, claims, *, writes):
         assert not writes
         asked.append((user_id, claims))
-        first = graph_session._first_generation  # pyright: ignore[reportPrivateUsage]
-        if user_id not in began:
-            began[user_id] = first()
-        with gds._in_session(user_id, began[user_id]) as held:
+        with session_of(user_id) as held:
             yield held
 
     monkeypatch.setattr(graph_session, "session_for", session_for)
@@ -183,7 +180,8 @@ class TestSheRunsOne:
         made = await _project(state)
         assert (made["nodeCount"], made["relationshipCount"]) == (6, 4)
         answer = await _command(state, "gds.pageRank.stream", {"graphName": "pets"})
-        scores = {r["nodeId"]: r["score"] for r in answer["rows"]}
+        known = await gds._known(state)
+        scores = {known[r["nodeId"]]: r["score"] for r in answer["rows"]}
         assert answer["row_count"] == 6
         assert scores["PetStore:Vets|10"] > scores["PetStore:Pets|1"]
         assert sessions == [("ann", ["analyst"])] * 2

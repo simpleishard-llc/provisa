@@ -19,7 +19,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 import type { MutationResult, TagAssignment } from "../types/admin";
 import i18n from "../i18n";
 
@@ -135,7 +135,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   auth.capabilities = ["glossary_read", "glossary_rw"];
   vi.mocked(listGlossaryTerms).mockResolvedValue([
-    { id: 48, name: "neighborhood", status: "draft" } as GlossaryTermSummary,
+    {
+      id: 48,
+      name: "neighborhood",
+      status: "draft",
+      grounded_to: null,
+      relationships: 0,
+    } as ListedGlossaryTerm,
   ]);
 });
 
@@ -216,9 +222,9 @@ describe("a term's panel head, read", () => {
     }
     // No row of labelled buttons left in the body.
     expect(
-      within(screen.getByTestId("panel-delete-lock")).queryByTestId("glossary-edit-btn"),
+      within(screen.getByTestId("glossary-panel-body")).queryByTestId("glossary-edit-btn"),
     ).toBeNull();
-    expect(screen.getByTestId("panel-delete-lock").querySelector("[data-toolbar]")).toBeNull();
+    expect(screen.getByTestId("glossary-panel-body").querySelector("[data-toolbar]")).toBeNull();
   });
 
   it("shows each toggle's state, its name fixed and its tip naming the state", async () => {

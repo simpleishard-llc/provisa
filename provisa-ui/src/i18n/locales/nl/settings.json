@@ -466,7 +466,7 @@
       },
       "endpoint": {
         "label": "Telemetrie-endpoint",
-        "help": "Waarnaar traces en metrics worden verzonden."
+        "help": "Waarnaar traces, metrics en logs worden verzonden. Als dit niet is ingesteld, worden traces in Parquet-bestanden op deze server bewaard en worden metrics en logs niet verzonden."
       },
       "protocol": {
         "label": "Telemetrieprotocol",

@@ -8,22 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 (maintainer 2026-12-20): the Ontology page's term list, the column at the left of the
-// term detail, is resized at its right edge by dragging or with the arrow keys (SplitHandle,
-// useResizableSize), within its least and most widths, and the width is kept per browser.
+// REQ-2277 (maintainer 2026-12-20, amended 2026-12-23): on the Ontology page the edge between the
+// term list and the term's panel is dragged, or moved with the arrow keys, and the width is kept
+// per browser. The panel is the list pages' own (SplitPane); its bounds are SplitPane.test.tsx's.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import { getStored, setStored } from "../lib/browserStorage";
-import {
-  TERM_DETAIL_MIN,
-  TERM_LIST_MAX,
-  TERM_LIST_MIN,
-  TERM_LIST_WIDTH,
-  TERM_LIST_WIDTH_KEY,
-} from "../components/admin/termListWidth";
-import type { GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 // jsdom draws no canvas: the term page's ontology snippet is tested on its own (TermDag.test.tsx).
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -63,114 +55,98 @@ const filter = {
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
-import { listGlossaryTerms } from "../api/glossary";
+import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 
-/** jsdom lays nothing out: give an element the size a browser would report. */
-function size(el: Element, props: Record<string, number>) {
-  for (const [name, value] of Object.entries(props)) {
-    Object.defineProperty(el, name, { configurable: true, value });
-  }
+/** jsdom lays nothing out: the row the list and the panel share is this wide. */
+const ROW = 1400;
+
+async function openPanel() {
+  const view = render(<GlossaryTab />, { initialEntries: ["/context/ontology?term=1"] });
+  await screen.findByTestId("term-read-view");
+  const panel = screen.getByTestId("glossary-panel-panel");
+  // What the panel measures on screen is the width it was given.
+  Object.defineProperty(panel, "offsetWidth", { configurable: true, get: () => width(panel) });
+  return { view, handle: screen.getByTestId("glossary-panel-handle"), panel };
 }
 
-/** The list, its handle and its row, laid out as a browser would in a row `rowWidth` wide. */
-async function openList(rowWidth = 1400) {
-  const view = render(<GlossaryTab />);
-  await screen.findByText("Revenue");
-  const list = screen.getByTestId("glossary-list");
-  size(list.parentElement as HTMLElement, { clientWidth: rowWidth });
-  list.getBoundingClientRect = vi.fn(() => ({ left: 100 }) as DOMRect);
-  // What the list measures on screen is the width it was given.
-  Object.defineProperty(list, "offsetWidth", {
-    configurable: true,
-    get: () => parseFloat(list.style.width),
-  });
-  return { view, list, handle: screen.getByTestId("glossary-list-handle") };
-}
+const width = (panel: HTMLElement) => parseFloat(panel.style.width);
 
-/** Drags the handle so the list's right edge lands at `x`. */
+/** Drags the handle to `x`: the panel's left edge follows it. */
 function dragTo(handle: HTMLElement, x: number) {
-  fireEvent.pointerDown(handle, { clientX: 100 + TERM_LIST_WIDTH });
+  fireEvent.pointerDown(handle, { clientX: 900 });
   fireEvent.pointerMove(window, { clientX: x });
   fireEvent.pointerUp(window);
 }
 
 beforeEach(() => {
   localStorage.clear();
-  vi.mocked(listGlossaryTerms).mockResolvedValue([
-    { id: 1, name: "Revenue", status: "approved" } as GlossaryTermSummary,
-  ]);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(ROW);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    right: ROW,
+    width: ROW,
+  } as DOMRect);
+  const term = {
+    id: 1,
+    name: "Revenue",
+    status: "approved",
+    grounded_to: null,
+    relationships: 0,
+  } as ListedGlossaryTerm;
+  vi.mocked(listGlossaryTerms).mockResolvedValue([term]);
+  vi.mocked(fetchGlossaryTerm).mockResolvedValue({
+    ...term,
+    domains: [],
+    refs: [],
+    command_refs: [],
+    edges_out: [],
+    edges_in: [],
+    edges_rejected: [],
+    uncovered: [],
+    experts: [],
+    tags: [],
+    pending_on: [],
+    grounding_metrics: [],
+    curatable: true,
+    measured_by: [],
+  } as unknown as GlossaryTermDetail);
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
-describe("the Ontology page's term list column", () => {
-  it("starts at its default width, with a handle at its right edge", async () => {
-    const { list, handle } = await openList();
-    expect(list.style.width).toBe(`${TERM_LIST_WIDTH}px`);
+describe("the edge between the Ontology page's term list and its panel", () => {
+  it("is a splitter reached by keyboard", async () => {
+    const { handle } = await openPanel();
     expect(handle).toHaveAttribute("role", "separator");
     expect(handle).toHaveAttribute("aria-orientation", "vertical");
     expect(handle).toHaveAttribute("tabindex", "0");
-    expect(list.nextElementSibling).toBe(handle);
   });
 
-  it("is widened and narrowed by dragging its handle", async () => {
-    const { list, handle } = await openList();
-    dragTo(handle, 100 + 500);
-    expect(list.style.width).toBe("500px");
-    dragTo(handle, 100 + 300);
-    expect(list.style.width).toBe("300px");
+  it("moves with a drag", async () => {
+    const { handle, panel } = await openPanel();
+    dragTo(handle, 800);
+    const wide = width(panel);
+    dragTo(handle, 950);
+    expect(width(panel)).toBeLessThan(wide);
   });
 
-  it("is widened and narrowed with the arrow keys", async () => {
-    const { list, handle } = await openList();
+  it("moves with the arrow keys", async () => {
+    const { handle, panel } = await openPanel();
+    const before = width(panel);
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(width(panel)).toBeGreaterThan(before);
     fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(list.style.width).toBe(`${TERM_LIST_WIDTH + 32}px`);
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(list.style.width).toBe(`${TERM_LIST_WIDTH - 32}px`);
+    expect(width(panel)).toBe(before);
   });
 
-  it("keeps its width over a reload", async () => {
-    const first = await openList();
-    dragTo(first.handle, 100 + 520);
-    expect(getStored(TERM_LIST_WIDTH_KEY)).toBe("520");
+  it("keeps its place over a reload", async () => {
+    const first = await openPanel();
+    dragTo(first.handle, 800);
+    const kept = width(first.panel);
     first.view.unmount();
-    const { list } = await openList();
-    expect(list.style.width).toBe("520px");
-  });
-
-  it("is never narrower than its least width", async () => {
-    const { list, handle } = await openList();
-    dragTo(handle, 100 + 40);
-    expect(list.style.width).toBe(`${TERM_LIST_MIN}px`);
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(list.style.width).toBe(`${TERM_LIST_MIN}px`);
-  });
-
-  it("is never wider than its most width in a wide row", async () => {
-    const { list, handle } = await openList(1900);
-    dragTo(handle, 100 + 1500);
-    expect(list.style.width).toBe(`${TERM_LIST_MAX}px`);
-    fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(list.style.width).toBe(`${TERM_LIST_MAX}px`);
-  });
-
-  it("is dragged no wider than leaves the rest of its row its least width", async () => {
-    const { list, handle } = await openList(1000);
-    dragTo(handle, 100 + 900);
-    expect(list.style.width).toBe(`${1000 - TERM_DETAIL_MIN}px`);
-  });
-
-  it("yields a width kept in a wider window to the rest of its row's least width", async () => {
-    setStored(TERM_LIST_WIDTH_KEY, String(TERM_LIST_MAX));
-    const { list } = await openList(900);
-    expect(list.style.maxWidth).toBe(`calc(100% - ${TERM_DETAIL_MIN}px)`);
-    expect(list.style.minWidth).toBe(`${TERM_LIST_MIN}px`);
-  });
-
-  it("opens at a kept width", async () => {
-    setStored(TERM_LIST_WIDTH_KEY, "460");
-    const { list } = await openList();
-    expect(list.style.width).toBe("460px");
+    const { panel } = await openPanel();
+    expect(width(panel)).toBe(kept);
   });
 });

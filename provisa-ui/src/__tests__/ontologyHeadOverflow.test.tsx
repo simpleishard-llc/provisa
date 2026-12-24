@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "../test-utils/render";
 import i18n from "../i18n";
 import { OntologyPage } from "../pages/context/OntologyPage";
-import type { GlossaryTermSummary } from "../api/glossary";
+import type { ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -43,7 +43,7 @@ vi.mock("../context/AuthContext", () => ({
 
 import { listGlossaryTerms } from "../api/glossary";
 
-const REVENUE: GlossaryTermSummary = {
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -54,6 +54,8 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  grounded_to: null,
+  relationships: 0,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -69,7 +71,7 @@ const REVENUE: GlossaryTermSummary = {
 /** The header's commands, in order. */
 const COMMANDS = [
   "glossary-new-btn",
-  "glossary-stewardship-btn",
+  "glossary-health-link",
   "glossary-ontology-toggle",
   "glossary-imports-btn",
   "glossary-generate-menu",
