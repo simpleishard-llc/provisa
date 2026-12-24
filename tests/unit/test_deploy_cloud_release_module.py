@@ -88,9 +88,13 @@ class _Deployment:
             ("terraform/gcp-saas/front-door/proxy.py", "tagged proxy"),
             ("scripts/demo_stores.py", "tagged stores"),
             ("packaging/linux/demo-stores/demo-stores.env", "tagged env"),
+            ("provisa-ui/splash/binary-streams.js", "tagged splash"),
         ):
             (origin / path).parent.mkdir(parents=True, exist_ok=True)
             (origin / path).write_text(text)
+        (self.tf / "front-door" / "binary-streams.js").symlink_to(
+            "../../../provisa-ui/splash/binary-streams.js"
+        )
         _git(tmp_path, "init", "-q", str(origin))
         _git(origin, "add", ".")
         _git(origin, "commit", "-q", "-m", "tagged")
@@ -169,6 +173,8 @@ def test_a_release_plans_and_applies_the_tags_module_never_the_checkouts(deploym
     src = deployment.stage / "tag-module"
     assert (src / "scripts" / "demo_stores.py").read_text() == "tagged stores"
     assert (src / "packaging/linux/demo-stores/demo-stores.env").read_text() == "tagged env"
+    # A link in the module is followed into the tag as well.
+    assert (deployment.module / "front-door" / "binary-streams.js").read_text() == "tagged splash"
 
 
 def test_the_state_stays_the_one_file_in_the_deployments_directory(deployment):
@@ -189,7 +195,11 @@ def test_the_module_outside_paths_the_archive_takes_are_the_ones_it_reads():
     read = set()
     for path in tf.glob("*.tf"):
         read |= set(re.findall(r"\$\{path\.module\}/\.\./\.\./([^\"]+)\"", path.read_text()))
-    assert read
+    # git archive takes a link as a link: what it points at is read outside the module too.
+    linked = {p.resolve() for p in tf.rglob("*") if p.is_symlink() and ".terraform" not in p.parts}
+    outside = {p for p in linked if not p.is_relative_to(tf) and p.is_relative_to(_REPO)}
+    assert outside
+    read |= {p.relative_to(_REPO).as_posix() for p in outside}
     archived = re.search(r'archive "refs/tags/\$tag" (.*) \\$', _function("release_module"), re.M)
     assert archived is not None
     paths = archived.group(1).split()
