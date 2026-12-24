@@ -27,7 +27,7 @@ import httpx
 import pytest
 import yaml
 
-from provisa.api.demo_template_prepare import demo_reads, open_each, read_stores
+from provisa.api.demo_template_prepare import open_each, read_stores
 
 pytestmark = pytest.mark.unit
 
@@ -170,25 +170,35 @@ def test_a_failed_opens_traceback_is_shown_whatever_the_tier_logs_after_it(tmp_p
     assert "its schema took" not in said and "line 1\n" not in said.replace("line 1, in it", "")
 
 
-# -- the read of an opened demo's stores (REQ-2006, 2026-12-12) ------------------------------------
+# -- the walk of an opened demo's tour (REQ-2006, 2026-12-12) --------------------------------------
 
 _NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
 _VISITOR = {"Authorization": "Bearer tok1", "X-Org-Provisa": "sbx1"}
 
 
-def _reads(answer) -> tuple[str | None, list[httpx.Request]]:
-    """What ``read_stores`` says of affirmation whose every read is answered ``answer(request)``,
-    and the reads it sent."""
+_ROWS = httpx.Response(200, json={"data": {"sql": [{"n": 1}]}})
+
+
+def _reads(answer, demo: str = "affirmation") -> tuple[str | None, list[httpx.Request]]:
+    """What ``read_stores`` says of ``demo`` whose every read is answered ``answer(request)``, and
+    the reads it sent, on a clock its waits alone move."""
     sent: list[httpx.Request] = []
+    now = [0.0]
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/auth/me":
             return httpx.Response(200, json={"assignments": [{"role_id": "sandbox"}]})
+        if request.url.path == "/admin/graphql":
+            roles = [{"id": "sandbox", "capabilities": []}]
+            return httpx.Response(200, json={"data": {"roles": roles}})
         sent.append(request)
         return answer(request)
 
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
     with httpx.Client(base_url="http://tier", transport=httpx.MockTransport(handle)) as client:
-        why = read_stores(client, _NAMED / "affirmation", _VISITOR, 60, sleep=lambda _s: None)
+        why = read_stores(client, _NAMED / demo, _VISITOR, clock=lambda: now[0], sleep=sleep)
     return why, sent
 
 
@@ -206,17 +216,36 @@ def test_a_demo_whose_live_source_is_refused_fails_by_name():
 
 
 def test_a_demo_whose_stores_answer_is_read_as_its_tour_reads_it():
-    why, sent = _reads(lambda _r: httpx.Response(200, json={"data": {"sql": []}}))
+    why, sent = _reads(lambda _r: _ROWS)
     assert why is None
     assert {"/data/sql", "/data/graphql"} <= {r.url.path for r in sent}
     assert all(r.headers["x-org-provisa"] == "sbx1" for r in sent)
 
 
-def test_a_read_waiting_on_a_replica_is_sent_again():
-    answers = iter([httpx.Response(503, json={"code": "data.replica_building"})])
-    why, sent = _reads(lambda _r: next(answers, httpx.Response(200, json={"data": {"sql": []}})))
+@pytest.mark.parametrize("code", ["data.replica_building", "data.view_being_rebuilt"])
+def test_a_read_waiting_on_a_build_fails_the_demo_as_the_deploys_walk_fails_it(code):
+    """REQ-2006, amended 2026-11-30: every dataset a demo reads is built into its template before
+    it is ready, so no read waits on a build. Sent again here, one passed the image's check and
+    failed the deploy's walk (521, 2026-12-24)."""
+    answers = iter([httpx.Response(503, json={"code": code, "params": {"view": "v"}})])
+    why, sent = _reads(lambda _r: next(answers, _ROWS))
+    assert why is not None and code in why
+    assert len([r for r in sent if r.content == sent[0].content and r.url == sent[0].url]) == 1
+
+
+def test_a_view_outside_its_window_is_answered_by_its_refusal_at_whatever_hour():
+    refusal = {"code": "data.view_outside_load_window", "params": {"view": "view_order_margins"}}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json=refusal) if request.method == "POST" else _ROWS
+
+    why, _sent = _reads(answer, "provisioning")
     assert why is None
-    assert sent[0].content == sent[1].content
+
+
+def test_a_read_answered_no_rows_fails_the_demo():
+    why, _sent = _reads(lambda _r: httpx.Response(200, json={"data": {"sql": []}}))
+    assert why is not None and "no rows" in why
 
 
 def test_errors_in_an_answer_of_200_fail_the_demo():
@@ -224,14 +253,30 @@ def test_errors_in_an_answer_of_200_fail_the_demo():
     assert why is not None and "no" in why
 
 
+def _explorers_own(request: httpx.Request) -> bool:
+    return request.url.path.endswith("openapi.json") or b"__schema" in request.content
+
+
 def test_every_demo_running_stores_has_a_read_to_make():
     unread = [
         d.parent.name
         for d in _NAMED.glob("*/docker-compose.run.yml")
         if yaml.safe_load((d.parent / "demo.yaml").read_text()).get("published") is True
-        and not demo_reads(d.parent, "sandbox")
+        and not [
+            r
+            for r in _reads(lambda _r: httpx.Response(500), d.parent.name)[1]
+            if r.url.path.startswith("/data/") and not _explorers_own(r)
+        ]
     ]
     assert unread == []
+
+
+def test_a_demo_that_runs_no_stores_is_walked_too():
+    """The deploy walks every published demo; those with no stores of their own were not read here."""
+    assert not (_NAMED / "worldcup" / "docker-compose.run.yml").exists()
+    why, sent = _reads(lambda _r: httpx.Response(500, text="broken"), "worldcup")
+    assert why is not None and "answered 500" in why
+    assert sent
 
 
 def test_each_regions_demo_is_opened_on_a_node_of_its_visitors_region(tmp_path, monkeypatch):

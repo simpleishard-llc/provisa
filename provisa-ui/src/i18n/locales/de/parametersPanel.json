@@ -14,10 +14,10 @@
     "requiredBySource": "Von der Quelle verlangt",
     "requiredAria": "{{name}} ist erforderlich",
     "description": "Beschreibung",
-    "badge": "parametrisiert",
-    "badgeTitle": "Parametrisiert: ein Lesezugriff kann {{parameters}} angeben",
-    "needsBadge": "braucht Parameter",
+    "badge": "optionale Parameter",
+    "badgeTitle": "Optionale Parameter: ein Lesezugriff kann {{parameters}} angeben",
     "needsBadgeTitle": "Braucht Parameter: ein Lesezugriff muss {{parameters}} angeben",
+    "needsBadgeTitleOptional": "Braucht Parameter: ein Lesezugriff muss {{parameters}} angeben und kann {{optional}} angeben",
     "kind": {
       "path_param": "Pfadparameter",
       "query_param": "Abfrageparameter",

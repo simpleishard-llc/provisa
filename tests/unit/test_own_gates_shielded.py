@@ -334,6 +334,13 @@ def _sandbox_open(monkeypatch, tmp_path) -> Made:
     return _under(demo_sandbox.an_open), lambda: demo_sandbox._opening
 
 
+def _table_refresh(monkeypatch, tmp_path) -> Made:
+    from provisa.core import refresh_gate
+
+    monkeypatch.setattr(refresh_gate, "_under_way", 0)
+    return _under(refresh_gate.refresh), lambda: refresh_gate._under_way
+
+
 def _discovery(monkeypatch, tmp_path) -> Made:
     from provisa.federation.pgwire_replica import ConnectorReplica
 
@@ -486,6 +493,8 @@ _SITES: list[tuple[Callable[..., Made], str, str, Place]] = [
     (_nl_record, *_HOLD_LEFT),
     (_sandbox_open, "demo_sandbox", "_open_begins", RETURN),
     (_sandbox_open, "demo_sandbox", "_open_ends", 1),
+    (_table_refresh, *_HOLD_TAKEN),
+    (_table_refresh, *_HOLD_LEFT),
     (_discovery, *_HOLD_TAKEN),
     (_discovery, *_HOLD_LEFT),
     (_code_worker, "codesource/worker", "Worker._hold", RETURN),
@@ -520,6 +529,7 @@ _DOORS: list[tuple[Callable[..., Made], str, str, Place]] = [
     (_file_read, *_DOOR),
     (_session_read, *_DOOR),
     (_mailbox, *_DOOR),
+    (_table_refresh, *_DOOR),
     (_land, *_DOOR),
     (_entity, "_entity_tables", "_Held.__aenter__", RETURN),
     (_entity, "_entity_tables", "_Held.__aexit__", 1),

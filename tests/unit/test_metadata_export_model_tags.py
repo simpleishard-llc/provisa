@@ -321,3 +321,48 @@ def test_table_asset_carries_the_declared_primary_key_even_when_a_key_column_is_
     orders = next(t for t in snapshot.tables if t.name == "orders")
     assert orders.primary_key == ("tenant_id", "id")
     assert [c.name for c in orders.columns] == ["id", "total"]
+
+
+def test_a_domains_tags_ship_on_the_domain_to_atlas_datahub_and_openlineage():
+    # REQ-1377: the tag is the domain's, so it rides where each of these names a table's domain;
+    # no table is reported to carry it, and an untagged domain publishes as it did.
+    import json
+    from datetime import UTC, datetime
+
+    from provisa.api.metadata_export.openlineage import to_events
+
+    def exported(assignments):
+        snapshot = build_snapshot(
+            _config(tag_assignments=assignments), org_id="acme", dialect="postgres", contexts={}
+        )
+        atlas = next(e for e in to_entities(snapshot) if e.kind == "table")
+        [custom] = [
+            p.aspect["customProperties"]
+            for p in to_proposals(snapshot)
+            if p.aspect_name == "datasetProperties" and "provisaDomain" in str(p.aspect)
+        ]
+        events = to_events(snapshot, event_time=datetime(2026, 1, 1, tzinfo=UTC))
+        facet = events[0].payload["dataset"]["facets"]["provisa_domain"]
+        return (
+            snapshot,
+            json.loads(atlas.attributes["provisaGovernance"])["domain"],
+            custom,
+            facet,
+        )
+
+    snapshot, atlas, datahub, facet = exported(
+        [
+            TagAssignment(tag_id="restricted", object_type="domain", domain_id="sales"),
+            TagAssignment(tag_id="audited", object_type="domain", domain_id="sales"),
+        ]
+    )
+    assert snapshot.model_tags == []
+    assert [(d.id, d.tags) for d in snapshot.domains] == [("sales", ("audited", "restricted"))]
+    assert atlas["tags"] == ["audited", "restricted"]
+    assert datahub["provisaDomainTags"] == "audited, restricted"
+    assert facet["tags"] == ["audited", "restricted"]
+
+    _snapshot, atlas, datahub, facet = exported([])
+    assert "tags" not in atlas
+    assert "provisaDomainTags" not in datahub
+    assert "tags" not in facet

@@ -183,6 +183,55 @@ def test_a_build_starts_the_check_and_waits_for_nothing(monkeypatch) -> None:
     assert spawned == ["column-drift"]
 
 
+async def test_builds_published_while_a_check_runs_are_followed_by_one_more(monkeypatch) -> None:
+    runtime = SimpleNamespace(tables=[])
+    state = SimpleNamespace(_active_runtime=lambda: runtime)
+    began, release = asyncio.Event(), asyncio.Event()
+    checks = []
+
+    async def check(_state) -> None:
+        checks.append(len(checks))
+        began.set()
+        await release.wait()
+
+    monkeypatch.setattr(column_drift, "_check_logged", check)
+    first = asyncio.create_task(column_drift._check_one_at_a_time(state))
+    await asyncio.wait_for(began.wait(), 5)
+    for _build in range(3):
+        await asyncio.wait_for(column_drift._check_one_at_a_time(state), 5)
+    assert checks == [0]
+    release.set()
+    await asyncio.wait_for(first, 5)
+    assert checks == [0, 1]
+    await asyncio.wait_for(column_drift._check_one_at_a_time(state), 5)
+    assert checks == [0, 1, 2]
+
+
+async def test_the_check_starts_once_the_builds_pass_has_warmed_the_roles(monkeypatch) -> None:
+    """Started with the build, it ran beside the save that made it, which was answered in twice
+    its time (UI e2e run 51580639898)."""
+    from provisa.api import app, app_loaders, rebuild_trace
+
+    order = []
+
+    async def warm(*_args, **_kwargs) -> None:
+        order.append("warmed")
+
+    monkeypatch.setattr(app_loaders, "warm_role_surfaces", warm)
+    monkeypatch.setattr(column_drift, "start", lambda _state: order.append("check"))
+    steps = app._after_answer_steps(
+        runtime=SimpleNamespace(role_build_inputs=None, org_id="org-column-check"),
+        env="prod",
+        announce=False,
+        checked={},
+        names=None,
+        build=None,
+    )
+    assert list(steps)[-1] == rebuild_trace.WARM_UP
+    await steps[rebuild_trace.WARM_UP]()
+    assert order == ["warmed", "check"]
+
+
 @pytest.mark.parametrize(
     ("source_id", "source_type"),
     [

@@ -655,7 +655,7 @@ export interface RegisteredTable {
   delta?: DeltaConfig | null; // REQ-874: incremental-reload declaration (absent on older fixtures)
   modelingRole?: "fact" | "dimension" | null; // REQ-1322: star-schema role for the Explore browser
   // REQ-1443: what the table already is, computed by the server (fact, dimension, data_quality,
-  // entity_links, library): never assigned, stored or edited.
+  // entity_links, library, parameterized): never assigned, stored or edited.
   derivedTags: string[];
   modelingHistory?: unknown; // REQ-1322: server-owned modeling audit trail (shape not consumed by UI)
   viewMetrics?: ViewMetricsSpec | null; // REQ-1318: declarative metric-composed view (null = free-hand SQL)

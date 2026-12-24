@@ -14,10 +14,10 @@
     "requiredBySource": "源要求必填",
     "requiredAria": "{{name}} 为必填",
     "description": "描述",
-    "badge": "参数化",
-    "badgeTitle": "参数化：读取时可提供 {{parameters}}",
-    "needsBadge": "需要参数",
+    "badge": "可选参数",
+    "badgeTitle": "可选参数：读取时可提供 {{parameters}}",
     "needsBadgeTitle": "需要参数：读取时必须提供 {{parameters}}",
+    "needsBadgeTitleOptional": "需要参数：读取时必须提供 {{parameters}}，也可提供 {{optional}}",
     "kind": {
       "path_param": "路径参数",
       "query_param": "查询参数",

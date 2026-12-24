@@ -219,6 +219,7 @@ def _model(monkeypatch):
                 types.SimpleNamespace(
                     column_name=c,
                     scope="domain",
+                    native_filter_type=None,
                     # A table no build compiled carries its stored grants.
                     visible_to=_STORED_GRANTS.get((row["id"], c), ["analyst"]),
                     masks=[

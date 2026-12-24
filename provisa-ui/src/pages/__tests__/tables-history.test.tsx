@@ -401,6 +401,66 @@ describe("the views Provisa generates", () => {
   });
 });
 
+// REQ-1443 (amended 2026-12-24): a table a read must give a parameter says so, and is found by it.
+describe("a table that needs parameters", () => {
+  const parameter = (id: number, name: string, required: boolean) =>
+    ({
+      id,
+      columnName: `_nf_${name}`,
+      alias: null,
+      dataType: "text",
+      description: null,
+      visibleTo: [],
+      nativeFilterType: "query_param",
+      nativeFilterRequired: required,
+      requiredBySteward: false,
+    }) as unknown as RegisteredTable["columns"][number];
+  const names = (list: HTMLElement) =>
+    ["pet_by_status", "pet_search", "pets"].filter(
+      (name) => within(list).queryByText(name) !== null,
+    );
+
+  beforeEach(() => {
+    TABLES = [
+      table(30, "pet_by_status", [], {
+        columns: [parameter(1, "limit", false), parameter(2, "status", true)],
+        derivedTags: ["parameterized"],
+      }),
+      table(31, "pet_search", [], { columns: [parameter(3, "name", false)] }),
+      table(32, "pets", []),
+    ];
+  });
+
+  it("carries one badge, the tag's, naming its parameters with the required first", async () => {
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    const badge = await within(list).findByTestId("tables-needs-params-pet_by_status");
+    expect(badge).toHaveTextContent(t("tablesPage.tagName.parameterized"));
+    expect(badge).toHaveAttribute(
+      "title",
+      t("parametersPanel.needsBadgeTitleOptional", { parameters: "status", optional: "limit" }),
+    );
+    expect(within(list).getAllByText(t("tablesPage.tagName.parameterized"))).toHaveLength(1);
+  });
+
+  it("is what the filter lists by the tag, which no generated view is", async () => {
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    expect(names(list)).toHaveLength(3);
+    await userEvent.click(screen.getByTestId("tables-tag-filter"));
+    expect(
+      screen.queryByRole("menuitem", { name: t("tablesPage.tagName.not_generated"), hidden: true }),
+    ).toBeNull();
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: t("tablesPage.tagName.parameterized"),
+        hidden: true,
+      }),
+    );
+    await waitFor(() => expect(names(list)).toEqual(["pet_by_status"]));
+  });
+});
+
 describe("suggestion badge", () => {
   it("shows a table's suggestion count and opens that table's suggestions", async () => {
     suggestionCounts.mockResolvedValue([
@@ -465,7 +525,7 @@ describe("names listed in other domains", () => {
     expect(
       await screen.findByRole("option", { name: "payroll", hidden: true }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "jobs", hidden: true })).toBeNull(); // another domain's
+    expect(screen.queryByRole("menuitem", { name: "jobs", hidden: true })).toBeNull(); // another domain's
   });
 
   it("are not shown in the Views list", async () => {
