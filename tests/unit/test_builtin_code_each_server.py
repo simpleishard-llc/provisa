@@ -120,7 +120,8 @@ class _Server:
                 }
             },
             federation_engine=SimpleNamespace(
-                engine=SimpleNamespace(scan_connectors={self.plane.source_type: self.connector})
+                engine=SimpleNamespace(scan_connectors={self.plane.source_type: self.connector}),
+                drop_source=lambda *_args, **_kwargs: None,  # no engine attached it
             ),
             tables=[table] if tables else [],
             model_db=None,
