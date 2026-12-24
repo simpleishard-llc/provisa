@@ -1883,9 +1883,9 @@ async def _impute_relationships(
 ) -> tuple[list[str], list[list[Any]]]:
     """Impute edges among the Browser's visible nodes (REQ-345).
 
-    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Resolve them
-    to (label, pk) via node_ids, then for every relationship pair whose endpoints are
-    both visible run MATCH (a)-[r]->(b) WHERE a.pk IN [...] AND b.pk IN [...] RETURN r.
+    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Read the label of
+    each from node_ids, then for every relationship pair whose endpoints are both visible
+    run MATCH (a)-[r]->(b) WHERE id(a) IN [...] AND id(b) IN [...] RETURN r.
     Each returned edge carries integer node IDs (re-registered idempotently), so they
     line up with the nodes already on the Browser canvas.
     """
@@ -1913,28 +1913,16 @@ async def _impute_relationships(
 
     async with model_db.acquire() as conn:
         result = await conn.execute_core(
-            select(node_ids.c.id, node_ids.c.label, node_ids.c.composite_id).where(
-                node_ids.c.id.in_(int_ids)
-            )
+            select(node_ids.c.id, node_ids.c.label).where(node_ids.c.id.in_(int_ids))
         )
         pg_rows = [dict(r._mapping) for r in result.fetchall()]
 
-    by_label: dict[str, list[Any]] = {}
+    by_label: dict[str, list[int]] = {}
     for r in pg_rows:
-        if nm_by_label.get(r["label"]) is None:
-            continue
-        pk_str = r["composite_id"].rsplit("|", 1)[-1]
-        val: Any = int(pk_str) if pk_str.lstrip("-").isdigit() else pk_str
-        by_label.setdefault(r["label"], []).append(val)
+        if r["label"] in nm_by_label:
+            by_label.setdefault(r["label"], []).append(r["id"])
 
     visible = set(by_label.keys())
-
-    def _cql_literal(v: Any) -> str:
-        if isinstance(v, bool):
-            return "true" if v else "false"
-        if isinstance(v, (int, float)):
-            return str(v)
-        return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
     edges: list[list[Any]] = []
     seen: set[Any] = set()
@@ -1943,15 +1931,11 @@ async def _impute_relationships(
         tgt_label = label_map.nodes[rel.target_label].label
         if src_label not in visible or tgt_label not in visible:
             continue
-        src_nm = label_map.nodes[rel.source_label]
-        tgt_nm = label_map.nodes[rel.target_label]
-        src_prop = src_nm.property_of(src_nm.id_column)
-        tgt_prop = tgt_nm.property_of(tgt_nm.id_column)
-        src_ids = ", ".join(_cql_literal(i) for i in by_label[src_label])
-        tgt_ids = ", ".join(_cql_literal(i) for i in by_label[tgt_label])
+        src_ids = ", ".join(str(i) for i in by_label[src_label])
+        tgt_ids = ", ".join(str(i) for i in by_label[tgt_label])
         query = (
             f"MATCH (a:{src_label})-[r:{rel.rel_type}]->(b:{tgt_label})"
-            f" WHERE a.{src_prop} IN [{src_ids}] AND b.{tgt_prop} IN [{tgt_ids}] RETURN r"
+            f" WHERE id(a) IN [{src_ids}] AND id(b) IN [{tgt_ids}] RETURN r"
         )
         try:
             _cols, rrows, _ = await _execute_cypher(query, {}, role_id, include_ops=include_ops)

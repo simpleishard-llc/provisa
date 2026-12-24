@@ -238,3 +238,18 @@ def test_only_a_graph_navigate_with_a_query_is_checked():
     assert graph_query(call("/graph", {"view": {"groupBy": "region"}})) is None
     assert graph_query(call("/sql", {"sql": "SELECT 1"})) is None
     assert graph_query({"id": "c", "name": "present_choice", "input": {}}) is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "RETURN id(o) AS id, o.status AS status",
+        "WHERE id(o) = 4 RETURN o",
+        "WHERE id(o) IN [4, 5] RETURN o ORDER BY id(o)",
+        "RETURN gds.util.asNode(id(o)) AS o",
+    ],
+)
+async def test_a_read_of_node_ids_has_no_problem(state, asked):
+    """REQ-394: id(n) is put in place when the statement runs; its check accepts it."""
+    orders = (await _labels(state))["orders"]
+    assert await cypher_read_problem(state, _ROLE, f"MATCH (o:{orders}) {asked}") is None
