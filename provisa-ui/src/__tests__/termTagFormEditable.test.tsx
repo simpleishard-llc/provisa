@@ -81,6 +81,11 @@ vi.mock("../api/referenceLibrary", async (importOriginal) => ({
   fetchLibrary: vi.fn(async () => [{ id: 3, title: "Data Policy", index_status: "ready" }]),
   fetchLibraryDocument: vi.fn(async () => ({ id: 3, passage_list: [] })),
 }));
+// A citation is a link into the Library, drawn for the viewer's rights (EntityLink).
+vi.mock("../context/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../context/AuthContext")>()),
+  useAuth: () => ({ capabilities: [], actingRoles: "analyst" }),
+}));
 // What the page has beside its fields is tested on its own; jsdom draws no canvas.
 vi.mock("../components/graph3d/OntologyGraph", () => ({ OntologySnippet: () => null }));
 vi.mock("../components/admin/GlossaryGroundedTables", () => ({
