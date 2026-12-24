@@ -63,9 +63,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     (``app._rebuild_schemas_impl``): effective names, one name per domain, the domain tree, faked
     columns, commands, the entities' tables and generated relationships (REQ-2281), the names
     table (REQ-194), every metric's compile (REQ-2438), the whole model's context and wire
-    descriptor (a relationship field clash, ``ModelNotServable``) and data-quality contracts. ``config`` is the configuration an apply lays
-    over the store; None judges the store alone (an entity change, REQ-2281). Raises what the
-    build raises; publishes nothing."""
+    descriptor (a relationship field clash, ``ModelNotServable``) and data-quality contracts.
+    ``config`` is the configuration an apply lays over the store; None judges the store alone (an
+    entity change, REQ-2281). Raises what the build raises; publishes nothing."""
     from provisa.api._ontology_classes import read_class_tables
     from provisa.api.admin._metric_compile import stored_naming_rules
     from provisa.api.admin._metric_views import stored_metrics
@@ -205,8 +205,6 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         source_catalogs=source_catalogs,
         source_federation_hints=hints,
         tables=tables,
-        relationships=relationships,
-        metrics=models,
         class_tables={row["id"]: row for row in classes},
         # What only a role's own surface reads is left empty: this build makes none.
         role_build_inputs=role_build_inputs(
@@ -229,7 +227,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             remote_sources=remote_sources,
         ),
     )
-    compile_model_metrics(trial, registered, withdrawn_relationships)  # REQ-2438
+    compile_model_metrics(  # REQ-2438
+        trial, models, registered, [*relationships, *withdrawn_relationships]
+    )
     model_input, context = whole_model_context(trial, tables, metrics)
     build_model_names(context, model_input, clash_policy(state.settings_overrides))
     # The served wire descriptor is the whole model's (app_loaders._build_and_register_schemas):

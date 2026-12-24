@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     relationships,
     roles,
     sources,
+    table_columns,
     tracked_functions,
     tracked_webhooks,
     user_role_assignments,
@@ -87,6 +88,16 @@ async def plane(monkeypatch, control_plane) -> Database:
                     )
                 )
             ).scalar_one()
+            # What its metrics read: each compiles against the model when it is saved (REQ-2438).
+            for column in ("id", "amount") if table_name in ("orders", "invoices") else ():
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=ids[table_name],
+                        column_name=column,
+                        data_type="integer",
+                        visible_to=[],
+                    )
+                )
         for rel_id, source, target in (
             ("in_sales", "orders", "customers"),
             ("in_finance", "invoices", "ledgers"),

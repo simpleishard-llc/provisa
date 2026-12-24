@@ -4649,6 +4649,14 @@ async def _rebuild_schemas_impl(
     from provisa.compiler.names_table import NamesClashRefused
     from provisa.core.repositories import model_names as _model_names
 
+    # REQ-2438: before the contexts, which refuse a metric of one table by itself: every metric
+    # that does not compile is named, one composed of it included.
+    compile_model_metrics(
+        state,
+        {m.name: m for m in _metric_models},
+        _registered_tables,
+        [*relationships, *withdrawn_relationships],
+    )
     try:
         _checked = _build_and_register_schemas(
             roles=roles,
@@ -4704,8 +4712,6 @@ async def _rebuild_schemas_impl(
     from provisa.core.limits import longest_request_timeout
     from provisa.security.meta_role import publish_with_meta_roles
 
-    # Before the views: a build it fails leaves each view's build as the model in force has it.
-    compile_model_metrics(state, _registered_tables, withdrawn_relationships)
     lower_view_sql(state)
     # Before the model is in force: which views' stored rows are of the definitions it gives them.
     from provisa.mv.view_rebuild import settle_recorded
