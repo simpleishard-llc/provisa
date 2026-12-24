@@ -45,6 +45,7 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
+import traceback
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -55,6 +56,7 @@ from sqlalchemy import select as sa_select
 from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.failures import failure_text, holds_driver_text
 from provisa.entities.served import (
     EDGES,
     HUB,
@@ -88,7 +90,9 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.repositories.integrity import ObjectRef
     from provisa.entities.plans import EdgePlan, EntityPlan
-    from provisa.entities.runner import EntityStore, HubKeys
+    import pyarrow as pa
+
+    from provisa.entities.runner import EntityStore, OrgKeys
     from provisa.entities.text.scope import ScanTarget
     from provisa.mv.models import MVDefinition
 
@@ -482,6 +486,9 @@ async def sync(conn: "Connection") -> bool:
     for d in wanted.values():
         if d.view.kind == HUB:
             await record_value_sources(conn, d.view.key, ())
+    from provisa.entities.hub_keys import remove_former
+
+    await remove_former(conn)
     return changed
 
 
@@ -588,12 +595,34 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
 
 
 def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
-    """Each of entities ``names``' scan status: this refresh, failed with ``exc``; the last
-    build's time stands."""
+    """Each of entities ``names``' scan status: this refresh, failed with ``exc``
+    (``failures.failure_text``); the last build's time stands."""
     from provisa.entities.runner import ScanStatus
 
     for name in names:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
+        error = failure_text(f"entity {name!r}", exc)
+        book.statuses[name] = ScanStatus("failed", now, (), error, book.status(name).built_at)
+
+
+def _told(view: ServedTable, exc: Exception) -> Exception:
+    """REQ-2394: ``exc`` as ``view``'s build raises it: as it is, or, where it is or was raised from
+    a driver's error, whose text may hold a row's values, the failure by its kind alone. The
+    machinery logs, traces and records what a build raises. Where it was raised is logged here:
+    the frames, and no value."""
+    from provisa.entities.runner import EdgesRefreshFailed, EntityRefreshFailed
+
+    if not holds_driver_text(exc):
+        return exc
+    if isinstance(exc, EntityRefreshFailed):
+        # Its error is told by its kind already, where it was raised.
+        told: Exception = EntityRefreshFailed(exc.entity_name, exc.error)
+    elif view.kind == EDGES:
+        told = EdgesRefreshFailed(view.key, failure_text("entity graph", exc))
+    else:
+        told = EntityRefreshFailed(view.key, failure_text(f"entity {view.key!r}", exc))
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    log.error("%s failed at:\n%s", told, frames)
+    return told
 
 
 async def build(state: Any, kind: str, key: str) -> None:
@@ -611,8 +640,11 @@ async def build(state: Any, kind: str, key: str) -> None:
     try:
         await _build(state, kind, key, view, book)
     except Exception as exc:
-        book.raised[view.mv_id] = exc
-        raise
+        told = _told(view, exc)
+        book.raised[view.mv_id] = told
+        if told is exc:
+            raise
+        raise told from None
     book.raised.pop(view.mv_id, None)
 
 
@@ -629,13 +661,13 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
-def _hub_keys(state: Any) -> "HubKeys":
-    """REQ-2394: the org's hub keys, kept once in its model store for every region's build."""
+def _org_keys(state: Any) -> "OrgKeys":
+    """REQ-2394: the org's keys, kept once in its model store for every region's build."""
     from provisa.entities import hub_keys
 
-    async def keys(entity: str, offered: dict[str, str | None]) -> dict[str, str]:
+    async def keys(kind: str, entity: str, of: "pa.Array", held: "pa.Array") -> "pa.Array":
         async with state.model_db.acquire() as conn:
-            return await hub_keys.settle(conn, entity, offered)
+            return await hub_keys.settle(conn, kind, entity, of, held)
 
     return keys
 
@@ -687,7 +719,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                         raise
                     # REQ-2281: raised by the entity whose observations failed, never by the
                     # domain the link view is keyed by.
-                    raise EntityRefreshFailed(name, str(exc)) from exc
+                    raise EntityRefreshFailed(name, failure_text(f"entity {name!r}", exc)) from exc
         return
     await _ensure(store, view)
     if kind == VALUES:
@@ -709,7 +741,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             # they are read, where they moved since the views were registered (:func:`sync`).
             await _record_sources(state, key, ())
             await refresh_plan(
-                plan, store, book=book, now=now, signals=signals, keys=_hub_keys(state)
+                plan, store, book=book, now=now, signals=signals, keys=_org_keys(state)
             )
             # And every source its rows name, a retired row's included, that none of those is.
             await _record_sources(state, key, await held_sources(store, key))
@@ -747,7 +779,8 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
                 state, [d for d in plan.signalled if d.domain_id == domain_id]
             )
         except WatermarkReadError as unread:
-            book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
+            error = failure_text("entity graph", unread)
+            book.edges = ScanStatus("failed", now, (), error, book.edges.built_at)
             raise
         # A hierarchical type's cycle fails it with EdgeCycle, answered by name (:func:`_answer`).
         await refresh_edges(plan, store, book=book, now=now, signals=signals, only=domain_id)
@@ -1006,7 +1039,12 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
             _record_failure(book, failing, _now(), exc)
             if isinstance(exc, EntityRefused):
                 raise
-            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
+            told = EntityRefreshFailed(
+                ", ".join(failing), failure_text(f"entities {', '.join(failing)}", exc)
+            )
+            if holds_driver_text(exc):
+                raise told from None  # REQ-2394: a driver's text may hold a row's values
+            raise told from exc
     chosen = [p for p in plans if names is None or p.entity.name in names]
     entities = {p.entity.name for p in chosen}
     domains = {d for p in chosen for d in p.domains}

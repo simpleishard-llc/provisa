@@ -826,6 +826,10 @@ class _SyncedStore:
             return self._run(lambda con: con.execute(sql).fetchall())
         return self._run(lambda con: con.execute(sql, params).fetchall())
 
+    def read_arrow(self, sql: str) -> Any:
+        """The rows of ``sql``, a SELECT of the store alone, as an Arrow table (REQ-990)."""
+        return self._run(lambda con: con.sql(sql).to_arrow_table())
+
     def execute_all(self, sqls: list[str]) -> None:
         """Run ``sqls`` against the store in order under ONE lock hold and in one transaction: a
         reader copies the store before the first or after the last, never between two (rows

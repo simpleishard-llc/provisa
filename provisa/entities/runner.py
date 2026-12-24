@@ -33,8 +33,19 @@ values -- runs from the observations every time: it is the store's alone.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import hashlib
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+import threading
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Sequence,
+)
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -43,11 +54,14 @@ from sqlglot import exp
 from provisa.compiler.naming import entity_stage_name
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
-    HUB_KEY_COLUMNS,
+    GIVEN_COLUMNS,
+    HUB_KEYS,
     LINK_COLUMNS,
     MAX_ROUNDS,
+    ROW_KEYS,
     STEWARDS_ALIAS,
     BuildTargets,
+    KeyKind,
     Resolution,
     alias_side,
     broader_statements,
@@ -74,11 +88,13 @@ from provisa.entities.sql_tree import (
     in_list,
     insert_values,
     lit,
+    num,
     ordered,
     select,
 )
 from provisa.entities.attribute_checks import CheckState
 from provisa.entities.crosswalk_store import CrosswalkTable
+from provisa.entities.failures import failure_text
 from provisa.entities.plans import (
     DeclaredEdges,
     DocumentTexts,
@@ -125,12 +141,14 @@ Signals = Callable[
     Awaitable["str | None"],
 ]
 
-#: REQ-2394: the org's hub keys (``hub_keys.settle`` on its model store): the key of each of an
-#: entity's identities, given with the key the store holds for it, or None where it holds none.
-HubKeys = Callable[[str, "dict[str, str | None]"], Awaitable["dict[str, str]"]]
+#: REQ-2394: the org's keys (``hub_keys.settle`` on its model store): for a kind of key and an
+#: entity, the key of each identity or locator, given with the key the store holds for it (NULL
+#: where it holds none).
+OrgKeys = Callable[[str, str, "pa.Array", "pa.Array"], Awaitable["pa.Array"]]
 
-#: How many hub keys one INSERT writes to a store that takes no Arrow batch.
+#: How many keys one INSERT writes to a store that takes no Arrow batch, and one load otherwise.
 _KEY_BATCH = 1000
+_KEY_LOAD = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -211,14 +229,14 @@ class FuzzyMatchUnavailable(RuntimeError):
         )
 
 
-class RowKeysNotRandom(RuntimeError):
-    """REQ-2394: a refresh on an engine whose own UUID is no v4 UUID of each row's own
-    (``Resolution.not_random``): refused by the entity's name, before a link holds one."""
+class KeysMissing(RuntimeError):
+    """REQ-2394: a refresh whose store lacks the key of ``count`` rows once keys are given
+    (``Resolution.keyless``): refused by the entity's name, before a row a reader is served is
+    written without them."""
 
-    def __init__(self, entity_name: str, found: int) -> None:
+    def __init__(self, entity_name: str, kind: str, count: int) -> None:
         super().__init__(
-            f"entity {entity_name!r} needs random row keys, and the engine made {found} that are "
-            "no version 4 UUID of their own"
+            f"entity {entity_name!r}: its store holds no {kind} key for {count} of its rows"
         )
 
 
@@ -229,6 +247,16 @@ class EntityRefreshFailed(RuntimeError):
     def __init__(self, entity_name: str, error: str) -> None:
         super().__init__(f"refresh of entity {entity_name!r} failed: {error}")
         self.entity_name = entity_name
+        self.error = error
+
+
+class EdgesRefreshFailed(RuntimeError):
+    """REQ-2394: a refresh of domain ``domain_id``'s entity edges that failed with a driver's error,
+    told by its kind (``failures.failure_text``)."""
+
+    def __init__(self, domain_id: str, error: str) -> None:
+        super().__init__(f"refresh of the entity edges of domain {domain_id!r} failed: {error}")
+        self.domain_id = domain_id
         self.error = error
 
 
@@ -264,6 +292,7 @@ class EntityStore(Protocol):
     ) -> None: ...
     async def lays_out_links(self, table: Table) -> bool: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    async def read_table(self, statement: exp.Select) -> pa.Table: ...
     @property
     def takes_arrow(self) -> bool: ...
     async def load(
@@ -396,6 +425,32 @@ class EngineStore(_Addressed):
         )
         return [tuple(r) for r in result.rows]
 
+    async def read_table(self, statement: exp.Select) -> pa.Table:
+        """``statement``'s rows as an Arrow table: a bulk read, with no row of it a Python object
+        where the engine's store takes Arrow, as its reads are Arrow then too."""
+        import pyarrow as pa
+
+        if self.takes_arrow:
+            return await asyncio.to_thread(self._streamed, statement)
+        result = await run_as_system(
+            self._runtime, self._runtime.engine_physical(statement), self._reason
+        )
+        names = [e.alias_or_name for e in statement.selects]
+        columns = list(zip(*result.rows, strict=True)) or [()] * len(names)
+        return pa.table({name: list(column) for name, column in zip(names, columns, strict=True)})
+
+    def _streamed(self, statement: exp.Expr) -> pa.Table:
+        import pyarrow as pa
+
+        physical = self._runtime.engine_physical(statement)
+        schema, batches = stream_as_system(self._runtime, physical, self._reason)
+        try:
+            return pa.Table.from_batches(batches, schema)
+        finally:
+            close = getattr(batches, "close", None)
+            if close is not None:
+                close()
+
     async def write(
         self,
         table: StoreTable,
@@ -512,6 +567,10 @@ class BrokerStore(_Addressed):
             tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(statement))
         ]
 
+    async def read_table(self, statement: exp.Select) -> pa.Table:
+        """``statement``'s rows as an Arrow table, with no row of it a Python object."""
+        return await asyncio.to_thread(self._broker.read_arrow, self._duckdb(statement))
+
     async def write(
         self,
         table: StoreTable,
@@ -583,7 +642,7 @@ class ScanBook:
 
     statuses: dict[str, ScanStatus] = field(default_factory=dict)
     tokens: dict[tuple[str, str], str] = field(default_factory=dict)
-    #: REQ-2394: the entities whose store's hub keys this process has settled with the org's: a
+    #: REQ-2394: the entities whose store's keys this process has settled with the org's: a
     #: store may be a copy of another org's or environment's, whose keys it keeps.
     keyed: set[str] = field(default_factory=set)
     fed: dict[str, set[str]] = field(default_factory=dict)
@@ -672,62 +731,116 @@ async def _replace_outdated_links(store: EntityStore, domains: Iterable[str]) ->
             await store.run(drop(_node(store, table)))
 
 
-async def _give_keys(
-    resolution: Resolution, store: EntityStore, book: ScanBook, keys: HubKeys
-) -> None:
-    """REQ-2394: every identity ``resolution`` found given its hub key in ``store``, from the org's
-    (``keys``). This process's first refresh of the entity settles every key the store holds: one
-    the org has none for is kept as the org's, and one the org has another for is replaced."""
-    name = resolution.entity.name
-    table = hub_keys_table(name)
-    node = _node(store, table)
-    held: dict[str, str] = {}
-    if name not in book.keyed:
-        columns = [col(n) for n, _ in HUB_KEY_COLUMNS]
-        held = {str(i): str(k) for i, k in await store.read(select(columns, node))}
-    offered: dict[str, str | None] = dict(held)
-    offered.update((str(i), None) for (i,) in await store.read(resolution.unkeyed()))
-    if offered:
-        settled = await keys(name, offered)
-        moved = sorted(i for i, key in held.items() if settled[i] != key)
-        for i in range(0, len(moved), _KEY_BATCH):
-            part = in_list(col("identity"), moved[i : i + _KEY_BATCH])
-            await store.run(delete(_node(store, table), part))
-        fresh = [(i, settled[i]) for i in sorted(offered) if held.get(i) != settled[i]]
-        await _write_keys(store, table, fresh)
-    book.keyed.add(name)
+@dataclass(frozen=True)
+class _Asked:
+    """REQ-2394: what a refresh asks the org the keys of ``kind`` of entity ``entity`` of: the
+    number each is stored under (``Resolution.asked``), what the key is the key of, and the key the
+    store holds for it."""
 
+    entity: str
+    kind: KeyKind
+    place: pa.Array
+    of: pa.Array
+    held: pa.Array
 
-async def _write_keys(store: EntityStore, table: StoreTable, rows: list[tuple[str, str]]) -> None:
-    """``rows`` (an identity and its key) added to hub keys table ``table``."""
-    if not rows:
-        return
-    if store.takes_arrow:
-        import pyarrow as pa
-
-        batch = pa.RecordBatch.from_arrays(
-            [pa.array([row[i] for row in rows], pa.string()) for i in range(len(HUB_KEY_COLUMNS))],
-            names=[name for name, _ in HUB_KEY_COLUMNS],
+    async def settled(self, keys: OrgKeys) -> pa.Array:
+        """The key of each, from the org's (``keys``); the org is not asked for none."""
+        return (
+            await keys(self.kind.name, self.entity, self.of, self.held) if len(self.of) else self.of
         )
-        columns = [(name, "text") for name, _ in HUB_KEY_COLUMNS]
-        await store.load(table.schema_name, table.table_name, columns, batch)
-        return
-    for i in range(0, len(rows), _KEY_BATCH):
-        values = [[lit(identity), lit(key)] for identity, key in rows[i : i + _KEY_BATCH]]
-        await store.run(insert_values(_node(store, table), HUB_KEY_COLUMNS, values))
 
 
-async def _resolve(
-    resolution: Resolution,
-    store: EntityStore,
-    gone: Sequence[PlacedRows] = (),
-    *,
-    book: ScanBook,
-    keys: HubKeys,
+async def _asked(
+    resolution: Resolution, store: EntityStore, kind: KeyKind, *, every: bool
+) -> _Asked:
+    """What ``resolution`` needs a key of ``kind`` for and ``store`` holds none for. ``every``, this
+    process's first refresh of the entity, asks of each key the store holds too: one the org has
+    none for is kept as the org's, and one the org has another for is replaced."""
+    await _run(store, resolution.asked(kind, every=every))
+    rows = await store.read_table(resolution.asking(kind))
+    place, of, held = (_whole(rows.column(i), t) for i, t in enumerate(_asked_types()))
+    return _Asked(resolution.entity.name, kind, place, of, held)
+
+
+async def _give_keys(
+    resolution: Resolution, store: EntityStore, asked: _Asked, settled: pa.Array
 ) -> None:
-    """``resolution`` run on ``store``: its links written aside, then put in place in one step
-    with ``gone`` (the links of domains that ground the entity no more, removed)."""
-    statements: list[exp.Expr] | None = resolution.setup()
+    """REQ-2394: the org's keys (``settled``) of what was ``asked`` written to ``store`` where it
+    holds none or another. No statement holds what a key is the key of (``Resolution.asked``)."""
+    import pyarrow as pa
+    from pyarrow.compute import call_function
+
+    moved = call_function("not_equal", [settled, asked.held])
+    fresh = call_function("or_kleene", [asked.held.is_null(), moved])
+    if not fresh.true_count:
+        return
+    given = pa.table({"place": asked.place, "given": settled}).filter(fresh)
+    await _write_given(store, resolution, asked.kind, given)
+    # NULL where the store holds none: only one held and moved is replaced.
+    await _run(store, resolution.given(asked.kind, replaces=bool(moved.true_count)))
+
+
+@asynccontextmanager
+async def _beside[T](work: Coroutine[Any, Any, T]) -> AsyncGenerator[concurrent.futures.Future[T]]:
+    """``work``, a call of the org's model store, run on a thread of its own while the block runs,
+    and ended when the block ends: the store builds on while the org writes a large hub's keys. A
+    thread of its own, as a request's executor runs on the request's thread (REQ-1882)."""
+    done: concurrent.futures.Future[T] = concurrent.futures.Future()
+    context = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            done.set_result(context.run(asyncio.run, work))
+        except BaseException as exc:  # handed to the block's caller by ``done.result()``
+            done.set_exception(exc)
+
+    threading.Thread(target=run, name="entity-keys", daemon=True).start()
+    try:
+        yield done
+    finally:
+        await asyncio.wait([asyncio.wrap_future(done)])
+
+
+def _asked_types() -> tuple[pa.DataType, ...]:
+    import pyarrow as pa
+
+    return pa.int64(), pa.large_string(), pa.large_string()
+
+
+def _whole(column: pa.ChunkedArray, kind: pa.DataType) -> pa.Array:
+    """``column`` as one array of ``kind``."""
+    import pyarrow as pa
+
+    chunks = column.cast(kind).combine_chunks()
+    return pa.concat_arrays(chunks.chunks) if isinstance(chunks, pa.ChunkedArray) else chunks
+
+
+async def _write_given(
+    store: EntityStore, resolution: Resolution, kind: KeyKind, given: pa.Table
+) -> None:
+    """``given`` (a number and its key) written to the stage table the keys are read from."""
+    import pyarrow as pa
+
+    if store.takes_arrow:
+        part = f"{entity_stage_name(resolution.entity.name, f'given_{kind.name}')}__stage"
+        plain = pa.schema([("place", pa.int64()), ("given", pa.string())])
+        columns = [(name, "bigint" if i == 0 else "text") for i, name in enumerate(plain.names)]
+        for start in range(0, given.num_rows, _KEY_LOAD):
+            rows = given.slice(start, _KEY_LOAD).cast(plain).combine_chunks()
+            for batch in rows.to_batches():
+                await store.load(ENTITY_SCHEMA, part, columns, batch)
+        return
+    for start in range(0, given.num_rows, _KEY_BATCH):
+        rows = given.slice(start, _KEY_BATCH).to_pydict()
+        values = [
+            [num(place), lit(key)] for place, key in zip(rows["place"], rows["given"], strict=True)
+        ]
+        await store.run(insert_values(resolution.given_table(kind), GIVEN_COLUMNS, values))
+
+
+async def _converged(resolution: Resolution, store: EntityStore) -> None:
+    """Each stage's rounds run on ``store`` until no label moves, from the first stage set up."""
+    statements: list[exp.Expr] | None = []
     while statements is not None:
         await _run(store, statements)
         for _ in range(MAX_ROUNDS):
@@ -739,12 +852,35 @@ async def _resolve(
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
-    await _run(store, resolution.identified())
-    await _give_keys(resolution, store, book, keys)
-    await _run(store, resolution.aside())
-    [(other,)] = await store.read(resolution.not_random())
-    if int(other):
-        raise RowKeysNotRandom(resolution.entity.name, int(other))
+
+
+async def _resolve(
+    resolution: Resolution,
+    store: EntityStore,
+    gone: Sequence[PlacedRows] = (),
+    *,
+    book: ScanBook,
+    keys: OrgKeys,
+) -> None:
+    """``resolution`` run on ``store``: its links written aside, then put in place in one step
+    with ``gone`` (the links of domains that ground the entity no more, removed)."""
+    name = resolution.entity.name
+    every = name not in book.keyed
+    await _run(store, resolution.setup())
+    # The rows that may be linked stand from the start: the org writes their keys as they resolve.
+    rows = await _asked(resolution, store, ROW_KEYS, every=every)
+    async with _beside(rows.settled(keys)) as row_keys:
+        await _converged(resolution, store)
+        await _run(store, resolution.identified())
+        hubs = await _asked(resolution, store, HUB_KEYS, every=every)
+        await _give_keys(resolution, store, hubs, await hubs.settled(keys))
+        await _run(store, resolution.aside())
+    await _give_keys(resolution, store, rows, row_keys.result())
+    for kind in (HUB_KEYS, ROW_KEYS):
+        [(missing,)] = await store.read(resolution.keyless(kind))
+        if int(missing):
+            raise KeysMissing(name, kind.name, int(missing))
+    book.keyed.add(name)
     await store.publish(resolution.served(), [*resolution.placed(), *gone])
     await _run(store, resolution.cleared())
 
@@ -782,11 +918,11 @@ async def refresh_plan(
     book: ScanBook,
     now: str,
     signals: Signals,
-    keys: HubKeys,
+    keys: OrgKeys,
 ) -> RefreshResult:
     """Refresh ``plan``'s entity: the observations of each domain whose signal moved, then the
     resolution of every feeding domain's observations into links, the hub and its values, each hub
-    row under the key ``keys`` gives it."""
+    row and each linked row under the key ``keys`` gives it."""
     entity = plan.entity
     name = entity.name
     hub = hub_table(name)
@@ -849,7 +985,8 @@ async def refresh_plan(
         await _resolve(resolution, store, gone_links, book=book, keys=keys)
         book.fed[name] = set(feeding)
     except Exception as exc:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
+        error = failure_text(f"entity {name!r}", exc)
+        book.statuses[name] = ScanStatus("failed", now, (), error, book.status(name).built_at)
         raise
     book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
@@ -1015,7 +1152,11 @@ async def refresh_edges(
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
         book.edges = ScanStatus(
-            "failed", now, tuple(sorted(rebuilt)), str(exc), book.edges.built_at
+            "failed",
+            now,
+            tuple(sorted(rebuilt)),
+            failure_text("entity graph", exc),
+            book.edges.built_at,
         )
         raise
     book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)

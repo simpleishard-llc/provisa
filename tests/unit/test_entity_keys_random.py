@@ -17,11 +17,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import itertools
+import re
+import threading
+import traceback
 import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 
 import duckdb
+import pyarrow as pa
 import pytest
 from sqlglot import exp
 
@@ -325,6 +329,7 @@ def test_every_region_gives_a_hub_row_the_orgs_key(con):
     there = _store(elsewhere)
     _refresh(there, keys)
     assert _hub(elsewhere, there) == _hub(con, here)
+    assert _links(elsewhere, there) == _links(con, here)
     elsewhere.close()
 
 
@@ -337,13 +342,15 @@ def test_a_copied_store_keeps_its_keys_and_an_orgs_own_key_wins(con):
     _refresh(_store(con), cloned, edges=True)
     assert _served_keys(con, store) == served
     assert {k for k, _ in _hub(con, store).values()} == set(cloned.held.values())
+    assert {row for _, row in _links(con, store).values()} == set(cloned.rows.values())
     # An org that holds other keys for the same hub rows has its own, and no row under another.
     own = HubKeyring()
-    held = asyncio.run(own("company", {i: None for _, i in cloned.held}))
+    held = own.give("company", {i: None for _, i in cloned.held})
+    own.give("company", {i: None for _, i in cloned.rows}, "row")
     _refresh(_store(con), own, edges=True)
     assert {k for k, _ in _hub(con, store).values()} == set(held.values())
-    rows = {row for _, row in _links(con, store).values()}
-    assert _served_keys(con, store) == set(held.values()) | rows
+    assert _served_keys(con, store) == set(held.values()) | set(own.rows.values())
+    assert _served_keys(con, store) & served == set()
 
 
 def test_a_hub_row_under_a_key_no_identity_holds_is_no_longer_served(con):
@@ -374,39 +381,140 @@ def test_an_embedded_store_is_given_the_keys_too(con, tmp_path):
 
 
 @pytest.mark.parametrize("made", [uuid.uuid1, uuid.uuid4])
-def test_a_store_whose_uuids_are_not_each_rows_own_is_refused_by_name(con, monkeypatch, made):
+def test_a_key_is_random_whatever_uuid_the_engine_makes(con, monkeypatch, made):
     # An engine whose UUID is a version 1 (MySQL's own), and one that makes one a statement.
     monkeypatch.setattr(exp, "Uuid", lambda: exp.Literal.string(str(made())))
-    store, book = _store(con), ScanBook()
-    with pytest.raises(RuntimeError, match="'company' needs random row keys"):
-        _refresh(store, HubKeyring(), book=book)
+    store = _store(con)
+    _refresh(store, HubKeyring(), edges=True)
+    keys = _served_keys(con, store)
+    assert len(keys) == 6 and {uuid.UUID(k).version for k in keys} == {4}
+    assert not [s for s in store._runtime.executed if "uuid" in s.lower()]
+
+
+def _identity(name: str) -> str:
+    return hashlib.md5(f"company|n||{name}".encode()).hexdigest()
+
+
+def test_no_statement_holds_what_a_key_is_the_key_of(con):
+    keys, store = HubKeyring(), _store(con)
+    _refresh(store, keys)
+    # Another process, whose org holds other keys: every key of the store is replaced.
+    again = _store(con)
+    _refresh(again, HubKeyring(), edges=True)
+    told = "\n".join([*store._runtime.executed, *again._runtime.executed])
+    known = [of for _, of in (*keys.held, *keys.rows)]
+    assert len(known) == 6
+    assert [of for of in known if of in told] == []
+
+
+@pytest.mark.parametrize("kind", ["hub", "row"])
+def test_a_key_the_store_lost_fails_the_build_by_name(con, monkeypatch, kind):
+    from provisa.entities import runner
+
+    keys, store = HubKeyring(), _store(con)
+    _refresh(store, keys, edges=True)
+    hub, links = _hub(con, store), _links(con, store)
+    give = runner._give_keys
+
+    async def losing(resolution, store_, asked, settled):
+        await give(resolution, store_, asked, settled)
+        if asked.kind.name == kind:
+            table = {"hub": runner.hub_keys_table, "row": runner.row_keys_table}[kind]("company")
+            con.execute(f"DELETE FROM {store_ref(store, table)}")
+
+    book = ScanBook()
+    monkeypatch.setattr(runner, "_give_keys", losing)
+    with pytest.raises(runner.KeysMissing, match=f"'company'.* no {kind} key for 3 of its rows"):
+        _refresh(store, keys, book=book)
     assert book.status("company").state == "failed"
-    # No link was written under one, and no hub row served.
-    assert _links(con, store) == {}
-    assert not asyncio.run(store.exists(hub_table("company")))
+    # What a reader is served is what it was, and the next refresh is whole.
+    assert (_hub(con, store), _links(con, store)) == (hub, links)
+    monkeypatch.setattr(runner, "_give_keys", give)
+    _refresh(store, keys, book=book)
+    assert (_hub(con, store), _links(con, store)) == (hub, links)
+
+
+def test_a_store_built_anew_gives_every_row_the_key_it_had(con):
+    keys, store = HubKeyring(), _store(con)
+    _refresh(store, keys)
+    before = _links(con, store)
+    con.execute("DROP SCHEMA store CASCADE")
+    _refresh(_store(con), keys)
+    assert _links(con, store) == before
 
 
 # -- the org's hub keys, in its model store --------------------------------------------------------
 
 
-def _settled(control_plane, offered, entity="company") -> dict[str, str]:
+def _of(name: str) -> str:
+    return hashlib.md5(name.encode()).hexdigest()
+
+
+async def _settle(conn, offered, entity="company", kind=hub_keys.HUB) -> dict[str, str]:
+    of = pa.array([_of(name) for name in offered], pa.large_string())
+    held = pa.array(list(offered.values()), pa.large_string())
+    settled = await hub_keys.settle(conn, kind, entity, of, held)
+    return dict(zip(offered, settled.to_pylist(), strict=True))
+
+
+def _settled(control_plane, offered, entity="company", kind=hub_keys.HUB) -> dict[str, str]:
     async def run():
         async with control_plane.org().acquire() as conn:
-            return await hub_keys.settle(conn, entity, offered)
+            return await _settle(conn, offered, entity, kind)
 
     return asyncio.run(run())
 
 
-def test_the_first_asker_gives_an_identity_its_key_and_all_are_answered_it(control_plane):
-    first = _settled(control_plane, {"a": None, "b": None})
+def _org_keys(control_plane):
+    from provisa.entities.views import _org_keys
+
+    return _org_keys(SimpleNamespace(model_db=control_plane.org()))
+
+
+@pytest.mark.parametrize("kind", [hub_keys.HUB, hub_keys.ROW])
+def test_the_first_asker_gives_an_identity_its_key_and_all_are_answered_it(control_plane, kind):
+    first = _settled(control_plane, {"a": None, "b": None}, kind=kind)
     assert {uuid.UUID(k).version for k in first.values()} == {4}
     assert first["a"] != first["b"]
-    again = _settled(control_plane, {"b": None, "c": None, "a": str(uuid.uuid4())})
+    # Among others new to the org, in another order, one offered with another key.
+    asked = {"b": None, "c": None, "a": str(uuid.uuid4()), "e": None}
+    again = _settled(control_plane, asked, kind=kind)
     assert {i: again[i] for i in first} == first
+    assert len(set(again.values())) == 4
+    assert _settled(control_plane, dict.fromkeys(again), kind=kind) == again
     # A key a store holds is kept, and another entity's hub row of the same identity has its own.
     held = str(uuid.uuid4())
-    assert _settled(control_plane, {"d": held}) == {"d": held}
-    assert _settled(control_plane, {"a": None}, entity="person")["a"] != first["a"]
+    assert _settled(control_plane, {"d": held}, kind=kind) == {"d": held}
+    assert _settled(control_plane, {"a": None}, entity="person", kind=kind)["a"] != first["a"]
+    assert _settled(control_plane, {}, kind=kind) == {}
+
+
+def test_a_hub_rows_key_and_a_linked_rows_are_kept_apart(control_plane):
+    hub = _settled(control_plane, {"a": None})
+    assert _settled(control_plane, {"a": None}, kind=hub_keys.ROW) != hub
+
+
+def test_many_askers_at_once_are_answered_one_key_for_each(control_plane):
+    asks = [range(0, 6000), range(2000, 8000), range(4000, 10_000), range(0, 6000)]
+    gate, out, failed = threading.Barrier(len(asks)), {}, []
+
+    def ask(n: int) -> None:
+        try:
+            gate.wait(60)
+            out[n] = _settled(control_plane, {str(i): None for i in asks[n]})
+        except BaseException as exc:  # shown by the assertion below, on the test's own thread
+            failed.append(repr(exc))
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(len(asks))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+    assert failed == []
+    seen: dict[str, str] = {}
+    for answered in out.values():
+        assert {i: seen.setdefault(i, k) for i, k in answered.items()} == answered
+    assert len(seen) == len(set(seen.values())) == 10_000
 
 
 def test_the_scanner_and_the_build_give_a_name_one_key(con, control_plane):
@@ -414,12 +522,7 @@ def test_the_scanner_and_the_build_give_a_name_one_key(con, control_plane):
         async with control_plane.org().acquire() as conn:
             return await hub_keys.of_names(conn, "company", {"acme", "umbrella"})
 
-    before = asyncio.run(scanned())
-
-    async def keys(entity, offered):
-        async with control_plane.org().acquire() as conn:
-            return await hub_keys.settle(conn, entity, offered)
-
+    before, keys = asyncio.run(scanned()), _org_keys(control_plane)
     con.execute("UPDATE src.companies SET code = NULL")
     store = _store(con)
     _refresh(store, keys)
@@ -428,29 +531,114 @@ def test_the_scanner_and_the_build_give_a_name_one_key(con, control_plane):
     _refresh(store, keys)
     assert _hub(con, store)["umbrella"][0] == before["umbrella"]
     assert asyncio.run(scanned()) == before
+    # A store of another region, and one built again from nothing.
+    links = _links(con, store)
+    con.execute("DROP SCHEMA store CASCADE")
+    _refresh(_store(con), keys)
+    assert _links(con, store) == links
 
 
-def test_a_views_refresh_asks_the_orgs_model_store(control_plane):
-    from provisa.entities.views import _hub_keys
-
-    asked = asyncio.run(
-        _hub_keys(SimpleNamespace(model_db=control_plane.org()))("company", {"a": None})
-    )
-    assert _settled(control_plane, {"a": None}) == asked
-
-
-def test_a_clone_is_given_the_hub_keys(control_plane):
+def test_a_clone_is_given_the_keys(control_plane):
     from provisa.core.env_copy import copy_found_texts
 
-    held = _settled(control_plane, {"a": None, "b": None})
+    held = [_settled(control_plane, {"a": None, "b": None}, kind=k) for k in ("hub", "row")]
 
-    async def cloned() -> dict[str, str]:
+    async def cloned() -> list[dict[str, str]]:
+        tables = ("text_entity_sources", "text_entity_names", "entity_hub_keys", "entity_row_keys")
         async with control_plane.org().acquire() as conn:
             await conn.execute("CREATE SCHEMA cloned")
-            for table in ("text_entity_sources", "text_entity_names", "entity_hub_keys"):
+            for table in tables:
                 await conn.execute(f"CREATE TABLE cloned.{table} (LIKE {table} INCLUDING ALL)")
             await copy_found_texts(conn, "org_default", "cloned")
-            rows = await conn.fetch("SELECT identity, hub_key FROM cloned.entity_hub_keys")
-            return {r["identity"]: r["hub_key"] for r in rows}
+            hubs = await conn.fetch(
+                "SELECT identity AS i, hub_key AS k FROM cloned.entity_hub_keys"
+            )
+            rows = await conn.fetch("SELECT locator AS i, row_key AS k FROM cloned.entity_row_keys")
+            return [{str(r["i"]): str(r["k"]) for r in found} for found in (hubs, rows)]
 
-    assert asyncio.run(cloned()) == held
+    named = [{str(uuid.UUID(_of(i))): k for i, k in given.items()} for given in held]
+    assert asyncio.run(cloned()) == named
+
+
+@pytest.mark.parametrize(
+    "altered",
+    [
+        "RENAME COLUMN identity TO former",
+        "ADD CONSTRAINT refuses CHECK (entity <> 'company') NOT VALID",
+    ],
+)
+@pytest.mark.parametrize("among", [False, True])
+def test_a_failed_refresh_tells_the_entity_and_the_kind_of_failure(
+    con, control_plane, altered, among
+):
+    """Neither the parameters nor the row a store names in its error is told, whether the keys
+    asked for are the entity's first or not."""
+    con.execute("UPDATE src.companies SET code = NULL")
+    if among:
+        _settled(control_plane, {"another": None})
+
+    async def alter() -> None:
+        async with control_plane.org().acquire() as conn:
+            await conn.execute(f"ALTER TABLE entity_hub_keys {altered}")
+
+    asyncio.run(alter())
+    book = ScanBook()
+    with pytest.raises(hub_keys.KeysNotSettled) as failed:
+        _refresh(_store(con), _org_keys(control_plane), book=book)
+    told = [str(book.status("company").error), "".join(traceback.format_exception(failed.value))]
+    for text in told:
+        assert "the keys of entity 'company' could not be settled: " in text
+        assert "SQLSTATE 42703" in text or "SQLSTATE 23514" in text
+        assert not [n for n in ("acme", "globex", "initech") if _identity(n) in text]
+        assert not re.search(r"[0-9a-f]{8}-?[0-9a-f]{4}|DETAIL|parameters", text)
+
+
+def test_a_decision_naming_a_former_key_is_removed_with_the_keys(control_plane):
+    """A steward's decisions of before keys were random name no hub row; those made since stay."""
+    from provisa.core import model_change
+    from provisa.entities import views
+    from provisa.entities.text import found
+
+    old, new = _identity("acme"), str(uuid.uuid4())
+    target = SimpleNamespace(domain_id="crm", table_id=7, table_name="notes", column_name="body")
+
+    def edge(key: str, kind: str = "entity"):
+        return found.FoundEdge("", kind, key, "company" if kind == "entity" else None, 0.5, 3)
+
+    async def go():
+        async with control_plane.org().acquire() as conn, model_change.committed_by_caller():
+            await conn.execute("SET session_replication_role = replica")
+            # A term is no hub row, whatever its key looks like.
+            edges = [edge(old), edge(new), edge(_identity("globex")), edge(old, "term")]
+            await found.store_edges(conn, target, edges)
+            held = {
+                (e["target_kind"], e["target_key"]): e["id"] for e in await found.list_edges(conn)
+            }
+            for key, state in (
+                (old, "curated"),
+                (_identity("globex"), "excluded"),
+                (new, "curated"),
+            ):
+                await found.decide_edge(
+                    conn, held["entity", key], curation_state=state, reason="r", by="s"
+                )
+            await conn.execute(
+                "INSERT INTO entity_edge_exclusions (edge_type, from_key, to_key, reason) VALUES "
+                f"('OWNED_BY', '{old}', '{new}', 'r'), ('OWNED_BY', '{new}', '{old}', 'r'), "
+                f"('OWNED_BY', '{new}', '{new}', 'r')"
+            )
+            await conn.execute(
+                "INSERT INTO entity_exclusions (entity, hub_key, reason) VALUES "
+                f"('company', '{old}', 'r'), ('company', '{new}', 'r')"
+            )
+            await views.sync(conn)
+            return (
+                {(e["target_kind"], e["target_key"]) for e in await found.list_edges(conn)},
+                await conn.fetch("SELECT from_key, to_key FROM entity_edge_exclusions"),
+                await conn.fetch("SELECT hub_key FROM entity_exclusions"),
+            )
+
+    edges, links, hubs = asyncio.run(go())
+    assert edges == {("entity", new), ("term", old)}
+    assert [tuple(r.values()) for r in links] == [(new, new)]
+    assert [r["hub_key"] for r in hubs] == [new]

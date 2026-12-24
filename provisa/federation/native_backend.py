@@ -52,6 +52,7 @@ from provisa.federation.engine import UnreachableSource
 from provisa.federation.pgwire_replica import SourceStillStartingError, server_start_errors
 from provisa.federation.runtime_support import EngineClosed
 from provisa.otel_compat import get_tracer as _get_tracer
+from provisa.observability.system_statement import without_values
 from provisa.otel_compat import stage as _stage
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.security import redaction
@@ -1464,7 +1465,10 @@ class NativeEngineBackend(EngineBackend):
         span_name = f"provisa.query.{self.dialect}" if span_attrs else f"{self.dialect}.execute"
         with _stage(_tracer, span_name, name="execute") as span:
             span.set_attribute("db.system", self.dialect)
-            span.set_attribute("db.statement", statement.text[:1000])
+            # REQ-2394: the system's own work (no principal's attributes) is recorded without its
+            # values, which a reader of the trace may not be served.
+            text = statement.text if span_attrs else without_values(statement.text, self.dialect)
+            span.set_attribute("db.statement", text[:1000])
             if span_attrs:
                 for k, v in span_attrs.items():
                     span.set_attribute(k, v)

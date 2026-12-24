@@ -1334,8 +1334,18 @@ entity_hub_keys = Table(
     "entity_hub_keys",
     metadata,
     Column("entity", Text, primary_key=True),
-    Column("identity", Text, primary_key=True),
-    Column("hub_key", Text, nullable=False, unique=True),
+    Column("identity", Uuid(as_uuid=False), primary_key=True),
+    Column("hub_key", Uuid(as_uuid=False), nullable=False),
+    Column("tenant_id", Uuid),
+)
+
+# REQ-2394: the random key of each linked source row, by its locator (schema.sql).
+entity_row_keys = Table(
+    "entity_row_keys",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("locator", Uuid(as_uuid=False), primary_key=True),
+    Column("row_key", Uuid(as_uuid=False), nullable=False),
     Column("tenant_id", Uuid),
 )
 

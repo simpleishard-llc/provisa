@@ -39,7 +39,7 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.federation.runtime import EngineRuntime
-from tests.unit.test_req_913_entity_resolution_trees import _counted
+from tests.unit.test_req_913_entity_resolution_trees import NOTHING_ASKED, _counted
 from tests.unit.test_req_913_store_trees import _refuse_parse, _runtime, _same_sql
 from tests.helpers import KEYRING
 
@@ -208,6 +208,10 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
+    def execute_engine_stream(statement: Any, **_kw: object) -> Any:
+        sent.append(runtime._statement(statement).text)
+        return NOTHING_ASKED.schema, iter(())
+
     async def landed_table_exists(**_kw: object) -> bool:
         return True
 
@@ -215,6 +219,9 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         """The resolution's own (tests/unit/test_placed_rows.py), after the observation path."""
 
     monkeypatch.setattr(runtime, "place_rows", place_rows)
+    # Asked of the store's own connection, which this seam stands in for.
+    monkeypatch.setattr(EngineRuntime, "takes_arrow", True)
+    monkeypatch.setattr(runtime, "execute_engine_stream", execute_engine_stream)
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     monkeypatch.setattr(runtime, "landed_table_exists", landed_table_exists)
@@ -283,6 +290,10 @@ class _Broker:
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
         return _counted(sql)
+
+    def read_arrow(self, sql: str) -> Any:
+        self.sent.append(sql)
+        return NOTHING_ASKED
 
     def execute_all(self, sqls: list[str]) -> None:
         self.sent.extend(sqls)

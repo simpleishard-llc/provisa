@@ -1645,10 +1645,22 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
 -- key is given to a second identity. Read by the build and the scanner alone, and served nowhere.
 CREATE TABLE IF NOT EXISTS entity_hub_keys (
     entity    TEXT NOT NULL,
-    identity  TEXT NOT NULL,
-    hub_key   TEXT NOT NULL UNIQUE,
+    identity  UUID NOT NULL,            -- an md5, 16 bytes
+    hub_key   UUID NOT NULL,
     tenant_id UUID,
     PRIMARY KEY (entity, identity)
+);
+
+-- REQ-2394: the key of each linked source row, a random v4 UUID held against the row's locator, a
+-- digest of its entity, its table and its key's values. Kept once for the org as a hub row's is, so
+-- a link's row_key is the same in every region and in a store built again from nothing. Read by the
+-- build alone, and served nowhere.
+CREATE TABLE IF NOT EXISTS entity_row_keys (
+    entity    TEXT NOT NULL,
+    locator   UUID NOT NULL,            -- an md5, 16 bytes
+    row_key   UUID NOT NULL,
+    tenant_id UUID,
+    PRIMARY KEY (entity, locator)
 );
 
 -- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity

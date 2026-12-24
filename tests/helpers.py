@@ -781,12 +781,23 @@ def addressed_sql(pg_sql: str, routes) -> str:
 
 def finishing(resolution: Any) -> list[Any]:
     """Every statement of an entity ``resolution`` after its last round, in the order a store
-    that commits an entity's links together runs them (``runner._resolve``)."""
+    that commits an entity's links together runs them (``runner._resolve``), as a process's first
+    refresh of the entity runs them."""
+    from provisa.entities.build import HUB_KEYS, ROW_KEYS
+
+    def asked(kind: Any) -> list[Any]:
+        return [*resolution.asked(kind, every=True), resolution.asking(kind)]
+
     placed = [s for rows in resolution.placed() for s in rows.statements()]
-    keyed = [*resolution.identified(), resolution.unkeyed(), *resolution.aside()]
     return [
-        *keyed,
-        resolution.not_random(),
+        *asked(ROW_KEYS),
+        *resolution.identified(),
+        *asked(HUB_KEYS),
+        *resolution.given(HUB_KEYS, replaces=True),
+        *resolution.aside(),
+        *resolution.given(ROW_KEYS, replaces=True),
+        resolution.keyless(HUB_KEYS),
+        resolution.keyless(ROW_KEYS),
         *resolution.served(),
         *placed,
         *resolution.cleared(),
@@ -794,18 +805,27 @@ def finishing(resolution: Any) -> list[Any]:
 
 
 class HubKeyring:
-    """An org's hub keys (``provisa.entities.hub_keys``) held in memory for a build with no model
-    store: the first asker for an identity gives it its key, and everyone after is answered it."""
+    """An org's keys (``provisa.entities.hub_keys``) held in memory for a build with no model
+    store: the first asker for an identity gives it its key, and everyone after is answered it.
+    ``held``: its hub rows' keys; ``rows``: its linked rows'."""
 
     def __init__(self) -> None:
         self.held: dict[tuple[str, str], str] = {}
+        self.rows: dict[tuple[str, str], str] = {}
 
-    async def __call__(self, entity: str, offered: dict[str, str | None]) -> dict[str, str]:
-        return self.give(entity, offered)
+    async def __call__(self, kind: str, entity: str, of: Any, held: Any) -> Any:
+        import pyarrow as pa
 
-    def give(self, entity: str, offered: dict[str, str | None]) -> dict[str, str]:
+        assert len(set(of.to_pylist())) == len(of)
+        given = self.give(entity, dict(zip(of.to_pylist(), held.to_pylist(), strict=True)), kind)
+        return pa.array(given.values(), pa.large_string())
+
+    def give(
+        self, entity: str, offered: dict[str, str | None], kind: str = "hub"
+    ) -> dict[str, str]:
+        known = {"hub": self.held, "row": self.rows}[kind]
         return {
-            identity: self.held.setdefault((entity, identity), key or str(uuid.uuid4()))
+            identity: known.setdefault((entity, identity), key or str(uuid.uuid4()))
             for identity, key in offered.items()
         }
 
@@ -828,8 +848,8 @@ def hub_key_of(entity: str, node: str) -> str:
 def resolve_in_duckdb(con: Any, resolution: Any, keys: HubKeyring = KEYRING) -> None:
     """Entity ``resolution`` run whole on DuckDB connection ``con``, as ``runner._resolve`` runs
     it on a store that commits an entity's links together."""
-    from provisa.entities.build import HUB_KEY_COLUMNS, MAX_ROUNDS
-    from provisa.entities.sql_tree import insert_values, lit
+    from provisa.entities.build import GIVEN_COLUMNS, HUB_KEYS, MAX_ROUNDS, ROW_KEYS
+    from provisa.entities.sql_tree import insert_values, lit, num
 
     def run(statements: Any) -> Any:
         cursor = None
@@ -849,15 +869,22 @@ def resolve_in_duckdb(con: Any, resolution: Any, keys: HubKeyring = KEYRING) -> 
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
+
+    def give(kind: Any) -> None:
+        run(resolution.asked(kind, every=False))
+        asked = run([resolution.asking(kind)]).fetchall()
+        if asked:
+            given = keys.give(resolution.entity.name, {of: k for _, of, k in asked}, kind.name)
+            rows = [[num(place), lit(given[of])] for place, of, _ in asked]
+            run([insert_values(resolution.given_table(kind), GIVEN_COLUMNS, rows)])
+            run(resolution.given(kind, replaces=False))
+
     run(resolution.identified())
-    unkeyed = {i: None for (i,) in run([resolution.unkeyed()]).fetchall()}
-    name = resolution.entity.name
-    if unkeyed:
-        given = keys.give(name, unkeyed)
-        rows = [[lit(i), lit(k)] for i, k in sorted(given.items())]
-        run([insert_values(resolution.targets.hub_keys_table(name), HUB_KEY_COLUMNS, rows)])
+    give(HUB_KEYS)
     run(resolution.aside())
-    assert run([resolution.not_random()]).fetchall() == [(0,)]
+    give(ROW_KEYS)
+    for kind in (HUB_KEYS, ROW_KEYS):
+        assert run([resolution.keyless(kind)]).fetchall() == [(0,)]
     placed = [s for rows in resolution.placed() for s in rows.statements()]
     run([*resolution.served(), *placed, *resolution.cleared()])
 

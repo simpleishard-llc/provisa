@@ -127,11 +127,16 @@ the key of, derived from no value. Inside a build a hub row goes by its identity
 of the entity and the component's least node) and a source row by its locator
 (``sql_tree.row_key_expr``); both stay in tables no reader is served.
 
-* A hub key is minted by the org's model store (:mod:`provisa.entities.hub_keys`), so every region's
-  build and the text scanner give one hub row one key. The store keeps the entity's
-  (:data:`HUB_KEY_COLUMNS`), and :meth:`Resolution.unkeyed` lists the identities it holds none for.
-* A row key is minted where the links are kept, at the row's first link (:data:`ROW_KEY_COLUMNS`),
-  and written in place of its locator as the links are put in place (:meth:`Resolution.placed`).
+* Both are minted by the org's model store (:mod:`provisa.entities.hub_keys`), so every region's
+  build, a store built again from nothing and the text scanner give one hub row one key, and a
+  linked row one. The store keeps the entity's (:data:`HUB_KEYS`, :data:`ROW_KEYS`).
+* A row key is asked for once a row holds a value that may link it, and written in place of its
+  locator as the links are put in place (:meth:`Resolution.placed`).
+* NO IDENTITY IN A STATEMENT. What is asked is numbered in a stage table (:meth:`Resolution.asked`),
+  read as rows, and the answer written back by its number (:meth:`Resolution.given`), so no
+  statement, trace or error of an engine holds an identity or a locator.
+* NONE IS LOST. An identity or a locator with no key once they are given fails the build
+  (:meth:`Resolution.keyless`), before a row a reader is served is written.
 * WHEN LABELS MOVE. A key belongs to its identity, never to the rows. Two hub rows that become one
   keep the key of the least node, and the other is retired; of the parts of a hub row that splits,
   the one holding its least node keeps its key, and each other part has its own identity's; a hub
@@ -352,12 +357,34 @@ class BuildTargets:
     row_keys_table: Callable[[str], exp.Table]
 
 
+@dataclass(frozen=True)
+class KeyKind:
+    """REQ-2394: one kind of random key: ``name`` as the org's model store knows it
+    (``hub_keys.HUB``, ``hub_keys.ROW``) and the two columns of its table in an entity's store:
+    what a key is the key of, and the key."""
+
+    name: str
+    columns: tuple[tuple[str, str], tuple[str, str]]
+
+    @property
+    def of(self) -> str:
+        return self.columns[0][0]
+
+    @property
+    def key(self) -> str:
+        return self.columns[1][0]
+
+
 #: REQ-2394: an entity's hub keys as its store holds them: each identity (:func:`identity_expr`)
 #: and its key. Never served.
-HUB_KEY_COLUMNS: tuple[tuple[str, str], ...] = (("identity", "TEXT"), ("hub_key", "TEXT"))
+HUB_KEY_COLUMNS = (("identity", "TEXT"), ("hub_key", "TEXT"))
 #: REQ-2394: an entity's row keys: each linked source row's locator (``sql_tree.row_key_expr``)
 #: and its key. Never served.
-ROW_KEY_COLUMNS: tuple[tuple[str, str], ...] = (("locator", "TEXT"), ("row_key", "TEXT"))
+ROW_KEY_COLUMNS = (("locator", "TEXT"), ("row_key", "TEXT"))
+HUB_KEYS = KeyKind("hub", HUB_KEY_COLUMNS)
+ROW_KEYS = KeyKind("row", ROW_KEY_COLUMNS)
+#: The keys given to what a build asked for (:meth:`Resolution.asked`), by its number.
+GIVEN_COLUMNS = (("place", "BIGINT"), ("given", "TEXT"))
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -1239,6 +1266,10 @@ class Resolution:
         "blk",
         "cand",
         "placed",
+        "asked_hub",
+        "given_hub",
+        "asked_row",
+        "given_row",
     )
     #: The stage table of suggested identity values, written only where a grounding has one.
     SUGGESTED_STAGE = "sug"
@@ -2207,7 +2238,7 @@ class Resolution:
             self._t("placed", "p"),
             joins=[
                 join(
-                    derived(self._one_key_each(), "k"),
+                    derived(self._one_key_each(ROW_KEYS), "k"),
                     _by(("k.locator", "p.row_key")),
                     side="LEFT",
                 )
@@ -2215,39 +2246,88 @@ class Resolution:
             where=_is("p.domain_id", domain_id),
         )
 
-    def _one_key_each(self) -> exp.Select:
-        """One key for each locator the store holds a row key for, whatever wrote it twice."""
-        held = self.targets.row_keys_table(self.entity.name).copy()
-        columns = [c("locator"), _as(func("min", c("row_key")), "row_key")]
-        return query(columns, held, group=[c("locator")])
+    def _held(self, kind: KeyKind) -> exp.Table:
+        """The store's table of the entity's keys of ``kind``."""
+        table = self.targets.hub_keys_table if kind is HUB_KEYS else self.targets.row_keys_table
+        return table(self.entity.name).copy()
 
-    def _row_keys(self) -> exp.Expr:
-        """A random key for each linked source row that has none (REQ-2394)."""
-        held = self.targets.row_keys_table(self.entity.name)
-        fresh = query(
-            [c("p.row_key")],
-            self._t("placed", "p"),
-            where=not_(
-                exists(
-                    query(
-                        [num(1)], table_as(held.copy(), "k"), where=_by(("k.locator", "p.row_key"))
-                    )
-                )
-            ),
-            distinct=True,
+    def _one_key_each(self, kind: KeyKind) -> exp.Select:
+        """One key for each identity or locator the store holds one for, whatever wrote it twice."""
+        columns = [c(kind.of), _as(func("min", c(kind.key)), kind.key)]
+        return query(columns, self._held(kind), group=[c(kind.of)])
+
+    def _unkeyed(self, kind: KeyKind, *, linked: bool = False) -> exp.Select:
+        """What needs a key of ``kind`` the store does not hold (REQ-2394): each resolved row's hub
+        row; each source row with a value that may link it, or (``linked``) of the links written
+        aside."""
+        of_hub = kind is HUB_KEYS
+        stage = "idn" if of_hub else "placed" if linked else "obs"
+        column = "i.identity" if of_hub else "i.row_key"
+        keyed = query(
+            [num(1)], table_as(self._held(kind), "k"), where=_by((f"k.{kind.of}", column))
         )
-        minted = query([c("row_key"), cast(exp.Uuid(), "TEXT")], derived(fresh, "f"))
-        return insert(held.copy(), ROW_KEY_COLUMNS, minted)
+        where: list[exp.Expr] = [not_(exists(keyed))]
+        if stage == "obs":
+            # An attribute's value is never a link (REQ-2281 amended 2026-12-07).
+            where.append(neq(c("i.role"), lit("attribute")))
+        return query(
+            [_as(c(column), kind.of)], self._t(stage, "i"), where=and_all(where), distinct=True
+        )
 
-    def not_random(self) -> exp.Select:
-        """How many of the entity's row keys are no v4 UUID of their own: any is an engine whose
-        own UUID is of another version, which may tell its row, or is made once a statement
-        (REQ-2394)."""
-        version = func("substring", c("row_key"), num(15), num(1))
-        random = case([(eq(version, lit("4")), c("row_key"))])
-        own = count(random, distinct=True)
-        held = self.targets.row_keys_table(self.entity.name)
-        return query([exp.Sub(this=count(), expression=own)], held.copy())
+    @_all_named
+    def asked(self, kind: KeyKind, *, every: bool) -> list[exp.Expr]:
+        """What the org is asked the keys of ``kind`` of, each with a number (``place``) and the
+        key the store holds for it: what the store holds none for, and with ``every`` all it holds
+        too, which may be another org's (a store copied)."""
+        wanted: exp.Query = query(
+            [c(f"w.{kind.of}"), _as(null_of("TEXT"), "held")], derived(self._unkeyed(kind), "w")
+        )
+        if every:
+            standing = query(
+                [c(f"s.{kind.of}"), _as(c(f"s.{kind.key}"), "held")],
+                derived(self._one_key_each(kind), "s"),
+            )
+            wanted = union_all([wanted, standing])
+        place = cast(row_number([], [asc(c(f"a.{kind.of}"))]), "BIGINT")
+        return [
+            create_table(self._held(kind), kind.columns),
+            create_as(
+                self._t(f"asked_{kind.name}"),
+                query([_as(place, "place"), *_cs(f"a.{kind.of}", "a.held")], derived(wanted, "a")),
+            ),
+            create_table(self._t(f"given_{kind.name}"), GIVEN_COLUMNS),
+        ]
+
+    def asking(self, kind: KeyKind) -> exp.Select:
+        """The rows of :meth:`asked`: the number, the identity or locator, and the key held."""
+        return query(_cs("place", kind.of, "held"), self._t(f"asked_{kind.name}"))
+
+    def given_table(self, kind: KeyKind) -> exp.Table:
+        """Where the answers are written, each by its number (:data:`GIVEN_COLUMNS`)."""
+        return self._t(f"given_{kind.name}")
+
+    def given(self, kind: KeyKind, *, replaces: bool) -> list[exp.Expr]:
+        """The keys given (:meth:`given_table`) added to the store's, each against what it was
+        asked for, in place of those the store held for them where one ``replaces`` another."""
+        held = self._held(kind)
+        answered = join(self._t(f"given_{kind.name}", "g"), _by(("g.place", "a.place")))
+        asked = self._t(f"asked_{kind.name}", "a")
+        out: list[exp.Expr] = []
+        if replaces:
+            moved = query([c(f"a.{kind.of}")], asked.copy(), joins=[answered.copy()])
+            out.append(delete(held.copy(), in_query(col(kind.of), moved)))
+        rows = query(_cs(f"a.{kind.of}", "g.given"), asked, joins=[answered])
+        out.append(insert(held, kind.columns, rows))
+        return out
+
+    def keyless(self, kind: KeyKind) -> exp.Select:
+        """How many rows still need a key of ``kind`` once they are given: any would be left out of
+        the hub, or linked under none (REQ-2394). A resolved row is counted by what the hub rows
+        were staged from (stage table ``row``)."""
+        if kind is ROW_KEYS:
+            return query([count()], derived(self._unkeyed(kind, linked=True), "u"))
+        staged = query([num(1)], self._t("row", "r"), where=_by(("r.row_key", "i.row_key")))
+        return query([count()], self._t("idn", "i"), where=not_(exists(staged)))
 
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""
@@ -2269,27 +2349,13 @@ class Resolution:
     @_all_named
     def identified(self) -> list[exp.Expr]:
         """The statements after the last round: the labels settled, and each resolved row with the
-        identity of its hub row. :meth:`unkeyed` lists those to be given a key before
-        :meth:`aside`."""
-        name = self.entity.name
+        identity of its hub row. Each is given a key (:meth:`asked`) before :meth:`aside`."""
         # The second pass's last rung settles here (:meth:`next_stage`).
         return [
             *self._settle(),
             *self._final_labels(),
             create_as(self._t("idn"), self._rows()),
-            create_table(self.targets.hub_keys_table(name).copy(), HUB_KEY_COLUMNS),
-            create_table(self.targets.row_keys_table(name).copy(), ROW_KEY_COLUMNS),
         ]
-
-    def unkeyed(self) -> exp.Select:
-        """The identities the store holds no hub key for (REQ-2394)."""
-        held = table_as(self.targets.hub_keys_table(self.entity.name).copy(), "k")
-        return query(
-            [_as(c("i.identity"), "identity")],
-            self._t("idn", "i"),
-            where=not_(exists(query([num(1)], held, where=_by(("k.identity", "i.identity"))))),
-            distinct=True,
-        )
 
     @_all_named
     def aside(self) -> list[exp.Expr]:
@@ -2299,17 +2365,13 @@ class Resolution:
         relationships, then (for a closed entity) the unmatched rows and (with a threshold) the
         fuzzy candidates."""
         e = self.entity
-        # The org's one key of each identity, whatever wrote it twice.
-        held = query(
-            [c("identity"), c("hub_key")],
-            self.targets.hub_keys_table(e.name).copy(),
-            distinct=True,
-        )
         keyed = query(
             _cs("i.row_key", "k.hub_key", "i.score", "i.match")
             + _cs("i.resolved", "i.rung", "i.rung_key_space"),
             self._t("idn", "i"),
-            joins=[join(derived(held, "k"), _by(("k.identity", "i.identity")))],
+            joins=[
+                join(derived(self._one_key_each(HUB_KEYS), "k"), _by(("k.identity", "i.identity")))
+            ],
         )
         out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
@@ -2388,7 +2450,6 @@ class Resolution:
             out.append(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.append(self._fuzzy())
-        out.append(self._row_keys())
         return out
 
     def _vetoed_pairs(self) -> exp.Query:
@@ -2964,7 +3025,7 @@ class Resolution:
         )
         whole = self._excluded_whole()
         flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
-        held = query([c("hub_key")], self.targets.hub_keys_table(e.name).copy())
+        held = query([c("hub_key")], self._held(HUB_KEYS))
         return [
             create_table(hub.copy(), HUB_COLUMNS),
             # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as

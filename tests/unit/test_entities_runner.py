@@ -291,7 +291,8 @@ def test_a_failed_refresh_is_recorded_with_its_error(con):
         _run(_plan(), store, book, Signals())
     status = book.status("party")
     assert status.state == "failed"
-    assert status.error is not None and "accounts" in status.error
+    # REQ-2394: the entity and the kind of failure, never the engine's text.
+    assert status.error == "entity 'party': CatalogException"
 
 
 def test_an_entity_never_refreshed_has_no_status():

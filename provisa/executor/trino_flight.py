@@ -64,6 +64,7 @@ from provisa.core.session_time_zone import told_as, trino_spelling
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.executor.result import ArrowResult, ArrowStreamResult
 from provisa.otel_compat import get_tracer as _get_tracer
+from provisa.observability.system_statement import without_values
 from provisa.otel_compat import stage as _stage
 
 log = logging.getLogger(__name__)
@@ -513,10 +514,13 @@ def execute_trino_flight(  # REQ-028, REQ-277, REQ-278, REQ-279, REQ-302, REQ-30
     span_name = "provisa.query.trino" if span_attrs else "trino.execute"
     with _stage(_tracer, span_name, name="execute") as span:
         span.set_attribute("db.system", "trino")
-        span.set_attribute("db.statement", exec_sql[:1000])
+        # REQ-2394: the system's own work (no principal's attributes) is recorded without its
+        # values, which a reader of the trace may not be served.
+        told = exec_sql if span_attrs else without_values(exec_sql, "trino")
+        span.set_attribute("db.statement", told[:1000])
         for k, v in (span_attrs or {}).items():
             span.set_attribute(k, v)
-        log.info("[EXEC TRINO FLIGHT] sql=%s", exec_sql[:200])
+        log.info("[EXEC TRINO FLIGHT] sql=%s", told[:200])
         table = _with_retries(lambda: _fetch_table(conn, exec_sql, context), span)
         span.set_attribute("db.row_count", table.num_rows)
         log.info("[EXEC TRINO FLIGHT] rows=%d", table.num_rows)
