@@ -40,6 +40,8 @@
     "overCap": "所选内容包含 {{tables}} 张表，超过图表可绘制的 {{cap}} 张。请选择更少的域，或筛选表。",
     "overCapDomains": "选择域",
     "overCapFilter": "筛选表",
-    "cardJoin": "连接"
+    "cardJoin": "连接",
+    "cardState": "状态",
+    "cardNeedsReview": "待审核"
   }
 }

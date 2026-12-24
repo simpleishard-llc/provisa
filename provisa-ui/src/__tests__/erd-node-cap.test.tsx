@@ -86,6 +86,8 @@ vi.mock("../api/erdLayouts", () => ({
   deleteErdLayout: vi.fn(),
 }));
 vi.mock("../mcp/screenState", () => ({ useScreenInputs: () => undefined }));
+const READER = vi.hoisted(() => ({ capabilities: [], selectedRoles: [] }));
+vi.mock("../context/AuthContext", () => ({ useAuth: () => READER }));
 vi.mock("../hooks/useCapability", () => ({ useCapability: () => false }));
 vi.mock("../components/list/panelLeave", () => ({
   useLeaveGuard: () => (go: () => void) => go(),
