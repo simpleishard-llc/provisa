@@ -39,14 +39,17 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin.capabilities import allowed_domains_request
+from provisa.api.admin.capabilities import (
+    allowed_domains_request,
+    person_or_none,
+    require_person,
+)
 from provisa.api.errors import ApiError
 from provisa.core.repositories import product_suggestion as suggestions
 from provisa.core.repositories.product_suggestion import SuggestionRefused
 
 router = APIRouter(prefix="/admin/product-suggestions", tags=["admin"])
 
-_ANONYMOUS = "anonymous"
 #: The mail kind a suggestion's notices are recorded under (provisa.core.mail_stats).
 MAIL_KIND = "product_suggestion"
 
@@ -77,14 +80,11 @@ def _state() -> Any:
 
 
 def _suggester(request: Request) -> str:
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    if user_id == _ANONYMOUS:
-        raise ApiError(
-            401,
-            "product_suggestion.sign_in_required",
-            "a product is suggested by a signed-in reader",
-        )
-    return str(user_id)
+    return require_person(
+        request,
+        "product_suggestion.sign_in_required",
+        "a product is suggested by a signed-in reader",
+    )
 
 
 def _refused(refused: SuggestionRefused) -> ApiError:
@@ -219,10 +219,10 @@ async def suggest(body: SuggestionBody, request: Request) -> dict:
 async def suggestion_counts(request: Request) -> list[dict]:
     """How many suggestions name each table of the domains whose suggestions go to the caller,
     most wanted first."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    # REQ-2180: anonymous callers own no domains; return [] rather than a 401 that the
-    # browser logs as a console error (the Tables page loads this unconditionally).
-    if user_id == _ANONYMOUS:
+    user_id = person_or_none(request)
+    # REQ-2180: a caller who is not signed in owns no domains; return [] rather than a 401 that
+    # the browser logs as a console error (the Tables page loads this unconditionally).
+    if user_id is None:
         return []
     state = _state()
     async with state.model_db.acquire() as conn:
@@ -232,9 +232,9 @@ async def suggestion_counts(request: Request) -> list[dict]:
 @router.get("/mine")
 async def my_suggestions(request: Request) -> list[dict]:
     """The suggestions the caller made, newest first, each with what came of it."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    if user_id == _ANONYMOUS:
-        return []  # an anonymous caller suggests nothing, as it receives nothing (/counts)
+    user_id = person_or_none(request)
+    if user_id is None:
+        return []  # one who is not signed in suggests nothing, as they receive nothing (/counts)
     state = _state()
     async with state.model_db.acquire() as conn:
         return [_view(r) for r in await suggestions.of_suggester(conn, user_id)]

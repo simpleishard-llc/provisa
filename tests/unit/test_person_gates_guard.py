@@ -82,7 +82,77 @@ RIGHTS_MODULES = (
 
 _DEPTH = 7
 
-EXEMPT: dict[tuple[str, str], str] = {}
+_RIGHT = "the id is who did it, recorded after a right the public role cannot hold was demanded: "
+_RESULT = "who ran a read, for the audit row and the acting role; a visitor may read (REQ-1058)"
+_OWN_RIGHTS = (
+    "what a named principal may reach: a visitor asking for itself reads the public role's"
+)
+_REQUESTS = "no request is a visitor's (request_queue.store_request), so none is matched to its id"
+
+EXEMPT: dict[tuple[str, str], str] = {
+    # --- a right decides, by a check this walk cannot read a right's name from --------------------
+    (
+        "DELETE",
+        "/admin/entities/groundings/{table_id}/{column_name}",
+    ): _RIGHT + "groundings.GROUNDING_RIGHT in the table's domain",
+    ("GET", "/admin/invites/"): _RIGHT + "user_management, or cross_org",
+    ("POST", "/admin/invites/"): _RIGHT + "_require_inviter",
+    ("DELETE", "/admin/invites/{token}"): _RIGHT + "user_management, or cross_org",
+    (
+        "POST",
+        "/admin/judgments/findings/{finding_id}/reaffirm",
+    ): _RIGHT + "one of resolution.resolve_rights",
+    ("PUT", "/admin/platform/debug-trace/hint-roles"): _RIGHT + "org_settings in the role's org",
+    ("graphql:mutation", "setDomainStewards"): _RIGHT + "org_settings, or stewarding the domain",
+    (
+        "POST",
+        "/admin/data-products/{product_id}/bids/{bid_id}/accept",
+    ): _RIGHT + "owning the product (data_product_owner)",
+    (
+        "POST",
+        "/admin/data-products/{product_id}/bids/{bid_id}/decline",
+    ): _RIGHT + "owning the product (data_product_owner)",
+    # --- the request queue ------------------------------------------------------------------------
+    ("GET", "/admin/creation-requests/"): _REQUESTS,
+    ("POST", "/admin/creation-requests/{request_id}/reject"): _REQUESTS,
+    ("graphql:query", "creationRequests"): _REQUESTS,
+    ("graphql:mutation", "rejectCreationRequest"): _REQUESTS,
+    # --- rights shown, not kept -------------------------------------------------------------------
+    ("GET", "/admin/entitlements/effective"): _OWN_RIGHTS,
+    ("GET", "/admin/entitlements/effective/capabilities"): _OWN_RIGHTS,
+    ("GET", "/admin/entitlements/lists"): _OWN_RIGHTS,
+    ("GET", "/admin/entitlements/lists/history"): _OWN_RIGHTS,
+    ("GET", "/admin/entitlements/timeline"): _OWN_RIGHTS,
+    (
+        "GET",
+        "/admin/glossary/terms/{term_id}",
+    ): "whether the caller may change the term: its authors hold a write right, no visitor is one",
+    (
+        "graphql:query",
+        "tables",
+    ): "the id only tells a deployment with no sign-in; the caller's rights decide the rest",
+    # --- reading what the organization published --------------------------------------------------
+    ("GET", "/admin/entity-text/edges/{edge_id}/rows"): _RESULT,
+    ("GET", "/data/graphql"): _RESULT,
+    ("POST", "/data/graphql"): _RESULT,
+    ("GET", "/data/grpc-commands/{role_id}"): _RESULT,
+    ("POST", "/data/grpc-command/{role_id}"): _RESULT,
+    ("GET", "/data/grpc-group-by-columns/{role_id}/{type_name}"): _RESULT,
+    ("GET", "/data/jsonapi-group-by-columns/{role_id}/{domain_id}/{table_name}"): _RESULT,
+    ("GET", "/data/jsonapi/openapi.json"): _RESULT,
+    ("GET", "/data/proto/{role_id}"): _RESULT,
+    ("GET", "/data/rest/meta/resolve"): _RESULT,
+    ("GET", "/data/rest/openapi.json"): _RESULT,
+    ("GET", "/data/rest/{domain_id}/commands/{command_name}"): _RESULT,
+    ("POST", "/data/rest/{domain_id}/commands/{command_name}"): _RESULT,
+    ("GET", "/data/subscribe/{table}"): _RESULT,
+    ("POST", "/data/sql/explain"): _RESULT,
+    ("POST", "/data/sql/search_text"): _RESULT,
+    (
+        "GET",
+        "/data/redirect-file/{name}",
+    ): "the file of a read a visitor ran, fetched by its unguessable name until it expires",
+}
 
 
 def _tree(fn: Any) -> ast.AST | None:
@@ -254,3 +324,50 @@ def test_every_handler_that_acts_on_who_is_calling_asks_the_person_gate(app):  #
             *(f"  {k}: {why}" for k, why in broken.items()),
         ]
     )
+
+
+def test_a_handler_reading_the_caller_for_itself_is_named():
+    """The rule fires on a new handler of the kind: one that keeps something for the caller having
+    refused only the missing and the anonymous identity, directly or through a helper."""
+
+    def _caller(request: Any) -> str:
+        return getattr(getattr(request.state, "identity", None), "user_id", "anonymous")
+
+    def keep(request: Any) -> dict:
+        user_id = getattr(getattr(request.state, "identity", None), "user_id", "anonymous")
+        if user_id == "anonymous":
+            raise PermissionError
+        return {"kept_for": user_id}
+
+    def keep_attribute(request: Any) -> dict:
+        return {"kept_for": request.state.identity.user_id}
+
+    for handler in (keep, keep_attribute, _caller):
+        named = verdict(handler)
+        assert named is not None and named.endswith(handler.__name__)
+
+
+def test_the_gates_that_answer_the_rule():
+    from provisa.api.admin.capabilities import require_capability_request, require_person
+
+    def asks_the_person(request: Any) -> dict:
+        person = require_person(request, "x.sign_in_required", "sign in")
+        return {"kept_for": person, "same": request.state.identity.user_id}
+
+    def holds_a_right(request: Any) -> dict:
+        require_capability_request(request, "org_settings")
+        return {"by": request.state.identity.user_id}
+
+    def holds_a_visitors_right(request: Any) -> dict:
+        require_capability_request(request, "data_product_read")
+        return {"by": request.state.identity.user_id}
+
+    assert verdict(asks_the_person) is None
+    assert verdict(holds_a_right) is None
+    assert verdict(holds_a_visitors_right) is not None
+
+
+def test_no_listed_entry_is_stale(app):  # noqa: F811
+    found = {**_handlers(app), **_resolvers()}
+    stale = sorted(k for k in EXEMPT if found.get(k) is None)
+    assert not stale, f"no longer read the caller's user id for themselves, or are gone: {stale}"

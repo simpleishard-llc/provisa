@@ -254,6 +254,8 @@ async def test_a_person_is_given_no_draft_of_another_persons_request(served):
 
 
 async def test_a_request_a_signed_in_person_raises_is_theirs(served):
+    # A request's notice goes by email where the deployment has a provider; this one has none.
+    served.state.config = SimpleNamespace(mail=SimpleNamespace(provider=None))
     made = await served.ask(
         "POST",
         "/admin/creation-requests/",
