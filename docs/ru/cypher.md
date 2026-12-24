@@ -236,7 +236,7 @@ Cypher достигает того же управляемого конвейе�
 | `gds.util.asNode` | Возвращает узел, который обозначает `nodeId` |
 | `gds.util.asNodes` | Возвращает узлы, которые обозначает список значений `nodeId`, в порядке списка |
 
-У каждого алгоритма три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У каждого алгоритма в таблице те же три режима. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` и `gds.kcore` работают только с ненаправленными связями, как в Neo4j: проецируйте их с помощью `gds.graph.project` и `{orientation: 'UNDIRECTED'}`. Процедура GDS, которой нет в таблице, отклоняется по имени.
+У каждого алгоритма есть эти три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.pageRank` и `gds.wcc` есть четвёртый: `gds.pageRank.write` и `gds.wcc.write` записывают результат как свойство самих узлов, в вашем [сеансе графа](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` и `gds.kcore` работают только с ненаправленными связями, как в Neo4j: проецируйте их с помощью `gds.graph.project` и `{orientation: 'UNDIRECTED'}`. Процедура GDS, которой нет в таблице, отклоняется по имени.
 
 Этот пример ранжирует питомцев из демо по их компаньонам. Отправляйте каждую инструкцию отдельно. Сначала спроецируйте граф:
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+Чтобы сохранить оценки на питомцах, запишите их. `writeProperty` задаёт имя свойства:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Его читает каждая следующая инструкция вашего сеанса графа, по HTTP и по Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+В источник ничего не записывается, а оценки исчезают с окончанием сеанса. Скрипт сеанса содержит инструкции, которые их записали. Значение `writeProperty`, которое модель уже использует для этих узлов, например `name`, отклоняется.
 
 Удалите граф, когда закончите:
 

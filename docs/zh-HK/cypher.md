@@ -236,7 +236,7 @@ Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 | `gds.util.asNode` | 傳回 `nodeId` 所代表的節點 |
 | `gds.util.asNodes` | 按清單順序傳回一組 `nodeId` 值所代表的節點 |
 
-每個演算法有三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。表中的每個演算法都有這三種模式。與 Neo4j 一樣，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在無向關係上執行：請用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影這些關係。不在表中的 GDS 程序會按名稱被拒絕。
+每個演算法都有以下三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。`gds.pageRank` 和 `gds.wcc` 還有第四種：`gds.pageRank.write` 和 `gds.wcc.write` 把結果設為節點本身的屬性，保存在你的[圖形工作階段](#graph-session)中。與 Neo4j 一樣，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在無向關係上執行：請用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影這些關係。不在表中的 GDS 程序會按名稱被拒絕。
 
 此範例按同伴關係為示範中的寵物排名。請逐一傳送每個陳述式。首先投影圖形：
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+要把分數保留在寵物上，請寫入分數。`writeProperty` 指定屬性名稱：
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+你的圖形工作階段中之後的每個陳述式都能透過 HTTP 和 Bolt 讀取它：
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+不會向資料來源寫入任何內容，工作階段結束時分數隨之消失。工作階段指令碼包含設定這些分數的陳述式。如果模型已為這些節點使用了 `writeProperty` 指定的名稱（例如 `name`），則會被拒絕。
 
 完成後移除該圖形：
 

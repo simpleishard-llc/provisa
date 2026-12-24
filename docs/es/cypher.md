@@ -236,7 +236,7 @@ Los algoritmos de grafos se ejecutan con los procedimientos de la biblioteca Gra
 | `gds.util.asNode` | Devuelve el nodo que representa un `nodeId` |
 | `gds.util.asNodes` | Devuelve los nodos que representa una lista de valores `nodeId`, en el orden de la lista |
 
-Cada algoritmo tiene tres modos. `gds.pageRank.stream` devuelve una fila por nodo, `gds.pageRank.stats` devuelve un resumen de la ejecución y `gds.pageRank.mutate` guarda el resultado como propiedad en el grafo proyectado. Todos los algoritmos de la tabla tienen los mismos tres. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` y `gds.kcore` funcionan solo con relaciones no dirigidas, como en Neo4j: proyéctelas con `gds.graph.project` y `{orientation: 'UNDIRECTED'}`. Un procedimiento de GDS que no está en la tabla se rechaza por su nombre.
+Cada algoritmo tiene estos tres modos. `gds.pageRank.stream` devuelve una fila por nodo, `gds.pageRank.stats` devuelve un resumen de la ejecución y `gds.pageRank.mutate` guarda el resultado como propiedad en el grafo proyectado. `gds.pageRank` y `gds.wcc` tienen un cuarto: `gds.pageRank.write` y `gds.wcc.write` guardan el resultado como propiedad en los propios nodos, dentro de su [sesión de grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` y `gds.kcore` funcionan solo con relaciones no dirigidas, como en Neo4j: proyéctelas con `gds.graph.project` y `{orientation: 'UNDIRECTED'}`. Un procedimiento de GDS que no está en la tabla se rechaza por su nombre.
 
 Este ejemplo ordena las mascotas de la demo según sus compañeros. Envíe cada instrucción por separado. Primero, proyecte el grafo:
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+Para conservar las puntuaciones en las mascotas, escríbalas. `writeProperty` da nombre a la propiedad:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Cada instrucción posterior de su sesión de grafo la lee, por HTTP y por Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+No se escribe nada en el origen, y las puntuaciones desaparecen cuando termina la sesión. El script de la sesión incluye las instrucciones que las guardaron. Una `writeProperty` que el modelo ya usa para esos nodos, como `name`, se rechaza.
 
 Elimine el grafo cuando termine:
 

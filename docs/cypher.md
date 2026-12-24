@@ -236,7 +236,7 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
 | `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 
-Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. Every algorithm in the table has the same three. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` and `gds.kcore` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused by name.
+Each algorithm has these three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.pageRank` and `gds.wcc` have a fourth: `gds.pageRank.write` and `gds.wcc.write` set the result as a property on the nodes themselves, held in your [graph session](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` and `gds.kcore` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused by name.
 
 This example ranks the demo's pets by their companions. Send each statement on its own. First, project the graph:
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+To keep the scores on the pets, write them. `writeProperty` names the property:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Every later statement in your graph session reads it, over HTTP and Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Nothing is written to the source, and the scores are gone when the session ends. The session's script includes the statements that set them. A `writeProperty` that the model already uses for those nodes, such as `name`, is refused.
 
 Drop the graph when you are done:
 

@@ -235,7 +235,7 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 | `gds.util.asNode` | 返回 `nodeId` 所代表的节点 |
 | `gds.util.asNodes` | 按列表顺序返回一组 `nodeId` 值所代表的节点 |
 
-每个算法有三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。表中的每个算法都有这三种模式。与 Neo4j 一样，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在无向关系上运行：请用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影这些关系。不在表中的 GDS 过程会按名称被拒绝。
+每个算法都有以下三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.pageRank` 和 `gds.wcc` 还有第四种：`gds.pageRank.write` 和 `gds.wcc.write` 把结果设为节点本身的属性，保存在您的[图会话](#graph-session)中。与 Neo4j 一样，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在无向关系上运行：请用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影这些关系。不在表中的 GDS 过程会按名称被拒绝。
 
 此示例按伙伴关系为演示中的宠物排名。请逐条发送每个语句。首先投影图：
 
@@ -266,6 +266,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+要把得分保留在宠物上，请写入得分。`writeProperty` 指定属性名：
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+您的图会话中之后的每条语句都能通过 HTTP 和 Bolt 读取它：
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+不会向数据源写入任何内容，会话结束时得分随之消失。会话脚本包含设置这些得分的语句。如果模型已为这些节点使用了 `writeProperty` 指定的名称（例如 `name`），则会被拒绝。
 
 完成后移除该图：
 

@@ -236,7 +236,7 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
 | `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 
-לכל אלגוריתם שלושה מצבים. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. לכל אלגוריתם בטבלה אותם שלושה מצבים. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` ו-`gds.kcore` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.pageRank` ול-`gds.wcc` יש מצב רביעי: `gds.pageRank.write` ו-`gds.wcc.write` שומרות את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` ו-`gds.kcore` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
 
 הדוגמה הזו מדרגת את חיות המחמד של הדמו לפי בני הלוויה שלהן. שלחו כל פקודה בנפרד. תחילה הטילו את הגרף:
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+כדי לשמור את הציונים על חיות המחמד, כתבו אותם. `writeProperty` קובע את שם המאפיין:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+כל פקודה מאוחרת יותר בסשן הגרף שלכם קוראת אותו, דרך HTTP ודרך Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+דבר אינו נכתב למקור, והציונים נעלמים כשהסשן מסתיים. הסקריפט של הסשן כולל את הפקודות ששמרו אותם. `writeProperty` שהמודל כבר משתמש בו עבור הצמתים האלה, כמו `name`, נדחה.
 
 הסירו את הגרף כשתסיימו:
 

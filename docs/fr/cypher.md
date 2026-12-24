@@ -236,7 +236,7 @@ Les algorithmes de graphe s'exécutent avec les procédures de la bibliothèque 
 | `gds.util.asNode` | Renvoie le nœud que désigne un `nodeId` |
 | `gds.util.asNodes` | Renvoie les nœuds que désigne une liste de valeurs `nodeId`, dans l'ordre de la liste |
 
-Chaque algorithme a trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. Chaque algorithme du tableau a les trois mêmes. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` et `gds.kcore` ne s'exécutent que sur des relations non orientées, comme dans Neo4j : projetez-les avec `gds.graph.project` et `{orientation: 'UNDIRECTED'}`. Une procédure GDS absente du tableau est refusée par son nom.
+Chaque algorithme a ces trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. `gds.pageRank` et `gds.wcc` en ont un quatrième : `gds.pageRank.write` et `gds.wcc.write` enregistrent le résultat comme propriété sur les nœuds eux-mêmes, dans votre [session de graphe](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` et `gds.kcore` ne s'exécutent que sur des relations non orientées, comme dans Neo4j : projetez-les avec `gds.graph.project` et `{orientation: 'UNDIRECTED'}`. Une procédure GDS absente du tableau est refusée par son nom.
 
 Cet exemple classe les animaux de la démo d'après leurs compagnons. Envoyez chaque instruction séparément. Projetez d'abord le graphe :
 
@@ -267,6 +267,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+Pour garder les scores sur les animaux, écrivez-les. `writeProperty` nomme la propriété :
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Chaque instruction suivante de votre session de graphe la lit, par HTTP comme par Bolt :
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Rien n'est écrit dans la source, et les scores disparaissent à la fin de la session. Le script de la session contient les instructions qui les ont enregistrés. Une `writeProperty` que le modèle utilise déjà pour ces nœuds, comme `name`, est refusée.
 
 Supprimez le graphe quand vous avez terminé :
 
