@@ -37,9 +37,10 @@ label propagation (:class:`Resolution`) over its own nodes: each row takes the l
 reaches until no label moves. Two rows sharing a rung's node are one hub row; a row a rung resolves
 keeps its hub row on every later rung, which may add rows to it but never merge it with another, and
 only a row no rung resolves is ever a probabilistic candidate. A component reached only through row
-locators is no hub row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
-entity and the component's least name or identifier node hashed, nothing the engine mints, so it
-is the same on every refresh and every engine while that value stands. A closed entity's hub rows
+locators is no hub row: a locator only joins rows, whose names or identifiers give the hub row. A
+hub row's identity is its component's least name or identifier node, and its key is the one held
+against that identity (KEYS, below), so it is the same on every refresh, every engine and in every
+region while that value stands. A closed entity's hub rows
 are the components of its canonical sources' rows alone; every other row links to the hub row it
 shares a node with, by the earliest rung, or is listed as unmatched with its best candidate and
 score.
@@ -119,6 +120,23 @@ one hub row per authoritative row, keyed by the entity and its key hashed, with 
 Every other row links to the authoritative row it shares a node with (an identity relationship's
 row locator, or a name or identifier), or is listed as unmatched. No other source observes the key
 role, so a key is compared with no other source's value.
+
+KEYS (REQ-2394). A hub key and a link's row key are random v4 UUIDs, each held against what it is
+the key of: neither is derived from a value, so a reader holding a key learns nothing by hashing
+values he guesses. Inside a build a hub row goes by its identity (:func:`identity_expr`: a digest
+of the entity and the component's least node) and a source row by its locator
+(``sql_tree.row_key_expr``); both stay in tables no reader is served.
+
+* A hub key is minted by the org's model store (:mod:`provisa.entities.hub_keys`), so every region's
+  build and the text scanner give one hub row one key. The store keeps the entity's
+  (:data:`HUB_KEY_COLUMNS`), and :meth:`Resolution.unkeyed` lists the identities it holds none for.
+* A row key is minted where the links are kept, at the row's first link (:data:`ROW_KEY_COLUMNS`),
+  and written in place of its locator as the links are put in place (:meth:`Resolution.placed`).
+* WHEN LABELS MOVE. A key belongs to its identity, never to the rows. Two hub rows that become one
+  keep the key of the least node, and the other is retired; of the parts of a hub row that splits,
+  the one holding its least node keeps its key, and each other part has its own identity's; a hub
+  row whose least node changes has the new identity's key, and its old row is retired. A retired
+  key is given to no other identity: only the same identity, returning, has it again.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -330,7 +348,16 @@ class BuildTargets:
     values_table: Callable[[str], exp.Table]
     weights_table: Callable[[str], exp.Table]
     blocks_table: Callable[[str], exp.Table]
+    hub_keys_table: Callable[[str], exp.Table]
+    row_keys_table: Callable[[str], exp.Table]
 
+
+#: REQ-2394: an entity's hub keys as its store holds them: each identity (:func:`identity_expr`)
+#: and its key. Never served.
+HUB_KEY_COLUMNS: tuple[tuple[str, str], ...] = (("identity", "TEXT"), ("hub_key", "TEXT"))
+#: REQ-2394: an entity's row keys: each linked source row's locator (``sql_tree.row_key_expr``)
+#: and its key. Never served.
+ROW_KEY_COLUMNS: tuple[tuple[str, str], ...] = (("locator", "TEXT"), ("row_key", "TEXT"))
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -1064,8 +1091,10 @@ def _node(alias: str) -> exp.Expr:
     )
 
 
-def hub_key_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
-    """The hub key of entity ``entity_name`` whose least node is ``value``."""
+def identity_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
+    """The identity of the hub row of entity ``entity_name`` whose least node is ``value``: what
+    its key is held against (REQ-2394). A digest of a value, so it is written to no table a reader
+    is served."""
     return func("md5", concat([lit(entity_name + "|"), value]))
 
 
@@ -1098,7 +1127,7 @@ def found_observations(
             query(
                 [
                     aliased(lit(entity.name), "entity"),
-                    aliased(hub_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
+                    aliased(identity_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
                     aliased(lit(FOUND_UNTOLD if norm in untold else FOUND_SOURCE), "source_ref"),
                     aliased(null_of("TEXT"), "source_table"),
                     aliased(null_of("TEXT"), "source_column"),
@@ -1203,6 +1232,7 @@ class Resolution:
         "lab2",
         "nl",
         "pair",
+        "idn",
         "row",
         "link",
         "hub",
@@ -1433,7 +1463,7 @@ class Resolution:
         label is "1" and a node, "0" and a pinned row's values (an authoritative key or a vetoed
         row's identifiers), or ``LADDER_PIN`` and the label a rung resolved its hub row under: a
         pin sorts before every node, so a row a later rung reaches a resolved hub row through joins
-        it, and a resolved row keeps its label. A hub key hashes the final label without that
+        it, and a resolved row keeps its label. An identity is of the final label without that
         first character (:meth:`_final_labels`)."""
         label = func("coalesce", c("p.label"), concat([lit("1"), func("min", c("r.node"))]))
         return [
@@ -1969,7 +1999,7 @@ class Resolution:
         )
 
     def _rows(self) -> exp.Query:
-        """Each resolved row's hub key, score and match."""
+        """Each resolved row's hub row (by its identity), score and match."""
         e = self.entity
         shared = gt(c("c.n"), num(1))
         # REQ-2372: a row reached through a name scores the best name it shares.
@@ -2026,7 +2056,7 @@ class Resolution:
         minted = query(
             [
                 c("l.row_key"),
-                _as(hub_key_expr(e.name, _tail(c("l.label"))), "hub_key"),
+                _as(identity_expr(e.name, _tail(c("l.label"))), "identity"),
                 _as(cast(score, "DOUBLE PRECISION"), "score"),
                 _as(match, "match"),
                 _as(resolved, "resolved"),
@@ -2106,7 +2136,7 @@ class Resolution:
         linked = query(
             [
                 c("row_key"),
-                _as(hub_key_expr(e.name, _tail(c("label"))), "hub_key"),
+                _as(identity_expr(e.name, _tail(c("label"))), "identity"),
                 _as(
                     cast(case([(strong_one, num(1.0))], c("name_score")), "DOUBLE PRECISION"),
                     "score",
@@ -2161,10 +2191,54 @@ class Resolution:
                 LINK_COLUMNS,
                 "entity",
                 self.entity.name,
-                query(names(LINK_COLUMNS), self._t("placed"), where=_is("domain_id", d)),
+                self._keyed_links(d),
             )
             for d in self.domains
         ]
+
+    def _keyed_links(self, domain_id: str) -> exp.Select:
+        """The new links of domain ``domain_id``, each with its row's key in place of the locator
+        the build knows the row by (REQ-2394)."""
+        return query(
+            [
+                _as(c("k.row_key" if name == "row_key" else f"p.{name}"), name)
+                for name, _ in LINK_COLUMNS
+            ],
+            self._t("placed", "p"),
+            joins=[
+                join(
+                    table_as(self.targets.row_keys_table(self.entity.name).copy(), "k"),
+                    _by(("k.locator", "p.row_key")),
+                    side="LEFT",
+                )
+            ],
+            where=_is("p.domain_id", domain_id),
+        )
+
+    def _row_keys(self) -> exp.Expr:
+        """A random key for each linked source row that has none (REQ-2394)."""
+        held = self.targets.row_keys_table(self.entity.name)
+        fresh = query(
+            [c("p.row_key")],
+            self._t("placed", "p"),
+            where=not_(
+                exists(
+                    query(
+                        [num(1)], table_as(held.copy(), "k"), where=_by(("k.locator", "p.row_key"))
+                    )
+                )
+            ),
+            distinct=True,
+        )
+        minted = query([c("row_key"), cast(exp.Uuid(), "TEXT")], derived(fresh, "f"))
+        return insert(held.copy(), ROW_KEY_COLUMNS, minted)
+
+    def not_random(self) -> exp.Select:
+        """How many of the entity's row keys are no v4 UUID: any is an engine whose own UUID is
+        of another version, which may tell its row (REQ-2394)."""
+        version = func("substring", c("row_key"), num(15), num(1))
+        held = self.targets.row_keys_table(self.entity.name)
+        return query([count()], held.copy(), where=neq(version, lit("4")))
 
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""
@@ -2184,19 +2258,50 @@ class Resolution:
         ]
 
     @_all_named
+    def identified(self) -> list[exp.Expr]:
+        """The statements after the last round: the labels settled, and each resolved row with the
+        identity of its hub row. :meth:`unkeyed` lists those to be given a key before
+        :meth:`aside`."""
+        name = self.entity.name
+        # The second pass's last rung settles here (:meth:`next_stage`).
+        return [
+            *self._settle(),
+            *self._final_labels(),
+            create_as(self._t("idn"), self._rows()),
+            create_table(self.targets.hub_keys_table(name).copy(), HUB_KEY_COLUMNS),
+            create_table(self.targets.row_keys_table(name).copy(), ROW_KEY_COLUMNS),
+        ]
+
+    def unkeyed(self) -> exp.Select:
+        """The identities the store holds no hub key for (REQ-2394)."""
+        held = table_as(self.targets.hub_keys_table(self.entity.name).copy(), "k")
+        return query(
+            [_as(c("i.identity"), "identity")],
+            self._t("idn", "i"),
+            where=not_(exists(query([num(1)], held, where=_by(("k.identity", "i.identity"))))),
+            distinct=True,
+        )
+
+    @_all_named
     def aside(self) -> list[exp.Expr]:
-        """The statements after the labels settle that write no row a reader is served: the links,
-        the hub rows and the blocks staged, then the entity's new links written aside -- each
+        """The statements after every hub row has its key (:meth:`identified`) that write no row a
+        reader is served: the links, the hub rows and the blocks staged, then the entity's new links written aside -- each
         row's own, the candidates of names too common to merge and of suggested identity
         relationships, then (for a closed entity) the unmatched rows and (with a threshold) the
         fuzzy candidates."""
         e = self.entity
-        # The second pass's last rung settles here (:meth:`next_stage`).
-        out: list[exp.Expr] = [
-            *self._settle(),
-            *self._final_labels(),
-            create_as(self._t("row"), self._rows()),
-        ]
+        keyed = query(
+            _cs("i.row_key", "k.hub_key", "i.score", "i.match")
+            + _cs("i.resolved", "i.rung", "i.rung_key_space"),
+            self._t("idn", "i"),
+            joins=[
+                join(
+                    table_as(self.targets.hub_keys_table(e.name).copy(), "k"),
+                    _by(("k.identity", "i.identity")),
+                )
+            ],
+        )
+        out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
         # linked by its foreign identifier, the one value it observes (billing's customer_id).
         located = [
@@ -2273,6 +2378,7 @@ class Resolution:
             out.append(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.append(self._fuzzy())
+        out.append(self._row_keys())
         return out
 
     def _vetoed_pairs(self) -> exp.Query:
@@ -2848,8 +2954,12 @@ class Resolution:
         )
         whole = self._excluded_whole()
         flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
+        held = query([c("hub_key")], self.targets.hub_keys_table(e.name).copy())
         return [
             create_table(hub.copy(), HUB_COLUMNS),
+            # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as
+            # this one does: a derived row, replaced, never served under that key again.
+            delete(hub.copy(), not_(in_query(col("hub_key"), held))),
             update(hub.copy(), sets, in_query(col("hub_key"), staged())),
             update(
                 hub.copy(),

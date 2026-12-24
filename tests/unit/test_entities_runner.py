@@ -30,7 +30,7 @@ from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
-from tests.helpers import place_in_duckdb, store_ref
+from tests.helpers import KEYRING, place_in_duckdb, store_ref
 
 PARTY = Entity(name="party")
 CRM = GroundedColumn(
@@ -117,6 +117,8 @@ class FakeRuntime:
     def replica_address(self, *, source_id, schema_name, table_name):
         return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
 
+    takes_arrow = False
+
     async def landed_table_exists(self, *, schema, table):
         return bool(
             self.con.execute(
@@ -161,7 +163,7 @@ class Signals:
 
 
 def _run(plan, store, book, signals, at="2026-11-30 10:00:00"):
-    return asyncio.run(refresh_plan(plan, store, book=book, now=at, signals=signals))
+    return asyncio.run(refresh_plan(plan, store, book=book, now=at, signals=signals, keys=KEYRING))
 
 
 def _hub_rows(runtime_con, ref):

@@ -31,6 +31,7 @@ from provisa.entities import groundings, store, views
 from provisa.entities.attribute_checks import checked
 from provisa.mv.view_inputs import table_refs
 from tests.unit.test_entity_attributes_from_term import _conn, _ref, _table, _term
+from tests.helpers import KEYRING
 
 PETS = (
     [
@@ -130,7 +131,9 @@ async def _attribute_values(con, plan) -> set[tuple]:
     from tests.unit.test_entities_runner import FakeRuntime, Signals
 
     built = EngineStore(FakeRuntime(con), catalog=None, reason="test")
-    await refresh_plan(plan, built, book=ScanBook(), now="2026-12-12 09:00:00", signals=Signals())
+    await refresh_plan(
+        plan, built, book=ScanBook(), now="2026-12-12 09:00:00", signals=Signals(), keys=KEYRING
+    )
     served = values_table(plan.entity.name)
     table = built.table(served.schema_name, served.table_name).sql("duckdb")
     return {

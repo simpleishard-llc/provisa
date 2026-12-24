@@ -88,7 +88,7 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.repositories.integrity import ObjectRef
     from provisa.entities.plans import EdgePlan, EntityPlan
-    from provisa.entities.runner import EntityStore
+    from provisa.entities.runner import EntityStore, HubKeys
     from provisa.entities.text.scope import ScanTarget
     from provisa.mv.models import MVDefinition
 
@@ -629,6 +629,17 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
+def _hub_keys(state: Any) -> "HubKeys":
+    """REQ-2394: the org's hub keys, kept once in its model store for every region's build."""
+    from provisa.entities import hub_keys
+
+    async def keys(entity: str, offered: dict[str, str | None]) -> dict[str, str]:
+        async with state.model_db.acquire() as conn:
+            return await hub_keys.settle(conn, entity, offered)
+
+    return keys
+
+
 async def _record_sources(state: Any, name: str, held: Iterable[str]) -> None:
     """``store.record_value_sources``, a change of the model whoever runs the build: a request's
     scope is joined, a background refresh opens its own (REQ-1524)."""
@@ -697,7 +708,9 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
             # they are read, where they moved since the views were registered (:func:`sync`).
             await _record_sources(state, key, ())
-            await refresh_plan(plan, store, book=book, now=now, signals=signals)
+            await refresh_plan(
+                plan, store, book=book, now=now, signals=signals, keys=_hub_keys(state)
+            )
             # And every source its rows name, a retired row's included, that none of those is.
             await _record_sources(state, key, await held_sources(store, key))
         except Exception as exc:

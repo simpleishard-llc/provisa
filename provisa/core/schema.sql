@@ -1639,6 +1639,18 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
+-- REQ-2394: the key of each hub row, a random v4 UUID held against what the hub row is: its
+-- identity, a digest of its entity and its least name or identifier node. Kept once for the org, so
+-- every region's build and the text scanner give one hub row one key. A row is never removed, so no
+-- key is given to a second identity. Read by the build and the scanner alone, and served nowhere.
+CREATE TABLE IF NOT EXISTS entity_hub_keys (
+    entity    TEXT NOT NULL,
+    identity  TEXT NOT NULL,
+    hub_key   TEXT NOT NULL UNIQUE,
+    tenant_id UUID,
+    PRIMARY KEY (entity, identity)
+);
+
 -- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
 -- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
 -- type's name rules, with its display form, the model's best confidence, how many texts it was

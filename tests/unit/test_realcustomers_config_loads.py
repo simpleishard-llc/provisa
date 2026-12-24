@@ -34,6 +34,7 @@ from provisa.core.config_loader import apply_config, parse_config_dict, read_con
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import sources
 from provisa.entities import groundings
+from tests.helpers import KEYRING
 
 CONFIG = Path(__file__).resolve().parents[2] / "demo" / "named" / "realcustomers" / "config.yaml"
 
@@ -171,7 +172,9 @@ async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, contr
     store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
     book = ScanBook()
     for plan in plans:
-        await refresh_plan(plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals())
+        await refresh_plan(
+            plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals(), keys=KEYRING
+        )
     await refresh_edges(edge_plan, store, book=book, now="2026-12-05 11:00:00", signals=Signals())
     [customer] = [p for p in plans if p.entity.name == "customer"]
 
@@ -264,7 +267,9 @@ async def test_each_crm_record_stays_its_own_customer_after_a_first_start(
     store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
     book = ScanBook()
     for plan in plans:
-        await refresh_plan(plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals())
+        await refresh_plan(
+            plan, store, book=book, now="2026-12-05 10:00:00", signals=Signals(), keys=KEYRING
+        )
 
     def links(domain: str, source_ref: str) -> dict[str, str]:
         served = link_table(domain)

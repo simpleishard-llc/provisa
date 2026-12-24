@@ -31,6 +31,7 @@ from sqlglot import exp
 from provisa.core.config_loader import apply_config, parse_config_dict
 from provisa.core.models import Source
 from provisa.sparql.source import extract_variables
+from tests.helpers import KEYRING
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DOCS = _ROOT / "docs"
@@ -131,7 +132,7 @@ async def _built(control_plane, monkeypatch):
     book = ScanBook()
     at = "2026-12-12 10:00:00"
     for plan in plans:
-        await refresh_plan(plan, store, book=book, now=at, signals=Signals())
+        await refresh_plan(plan, store, book=book, now=at, signals=Signals(), keys=KEYRING)
     await refresh_edges(edge_plan, store, book=book, now=at, signals=Signals())
     served = [hub_table(p.entity.name) for p in plans]
     served += [link_table("crm"), link_table("reference"), edge_table("reference")]

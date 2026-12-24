@@ -326,6 +326,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # the environment whose data produced them.
         "entity_exclusions",
         "entity_edge_exclusions",
+        # REQ-2394: its own hub rows' keys, which those name.
+        "entity_hub_keys",
         # REQ-2281: its own stewards' bulk accepts, undone where they were made (term ids are the
         # environment's own).
         "term_edge_change_sets",

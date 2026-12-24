@@ -41,6 +41,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_
 from provisa.federation.runtime import EngineRuntime
 from tests.unit.test_req_913_entity_resolution_trees import _counted
 from tests.unit.test_req_913_store_trees import _refuse_parse, _runtime, _same_sql
+from tests.helpers import KEYRING
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_observations_former.json"
 
@@ -228,7 +229,14 @@ def _book() -> ScanBook:
 
 def _refresh(store: Any) -> None:
     asyncio.run(
-        refresh_plan(_plan(), store, book=_book(), now="2026-12-05 12:00:00", signals=_no_signal)
+        refresh_plan(
+            _plan(),
+            store,
+            book=_book(),
+            now="2026-12-05 12:00:00",
+            signals=_no_signal,
+            keys=KEYRING,
+        )
     )
 
 

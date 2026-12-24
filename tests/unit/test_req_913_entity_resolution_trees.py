@@ -44,12 +44,19 @@ from provisa.entities.build import (
     broader_statements,
 )
 from provisa.entities.model import Entity
-from provisa.entities.runner import BrokerStore, EngineStore, _resolve, _run, targets_of
+from provisa.entities.runner import (
+    BrokerStore,
+    EngineStore,
+    ScanBook,
+    _resolve,
+    _run,
+    targets_of,
+)
 from provisa.federation.runtime import EngineRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
 from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime, laid_out
-from tests.helpers import finishing
+from tests.helpers import KEYRING, finishing
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_resolution_former.json"
 FORMER: dict[str, list[str]] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -78,6 +85,8 @@ TARGETS = BuildTargets(
     values_table=lambda e: _t(f"values_{e}"),
     weights_table=lambda d: _t(f"weights_{d}"),
     blocks_table=lambda d: _t(f"blocks_{d}"),
+    hub_keys_table=lambda e: _t(f"hub_keys_{e}"),
+    row_keys_table=lambda e: _t(f"row_keys_{e}"),
 )
 
 G = Grounding
@@ -343,11 +352,19 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return sent
 
 
+def _resolve_case(case: Case, store: Any) -> None:
+    """``case``'s resolution, as the runner runs it after the process's first refresh of its
+    entity: the store's hub keys are settled with the org's (REQ-2394)."""
+    book = ScanBook()
+    book.keyed.add(case[0].name)
+    resolution = _resolution(case, targets_of(store))
+    asyncio.run(_resolve(resolution, store, book=book, keys=KEYRING))
+
+
 def _resolve_all(store: Any) -> None:
     """Every case's resolution, as the runner runs it."""
     for case in CASES.values():
-        targets = targets_of(store)
-        asyncio.run(_resolve(_resolution(case, targets), store))
+        _resolve_case(case, store)
 
 
 #: The statements every case's resolution sends.
@@ -366,9 +383,9 @@ def test_a_resolution_reads_no_text_at_the_engine_seam(monkeypatch, engine_name)
     _refuse_parse(monkeypatch)
     _resolve_all(store)
     # Each stage settles in one round: two passes of three rungs, each a step, a count and an
-    # advance.
+    # advance; one more count holds the row keys to be random (REQ-2394).
     assert len(sent) == TREE_STATEMENTS
-    assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == len(CASES) * 6
+    assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == len(CASES) * 7
 
 
 def _case_statements(name: str, *, until_refused: str | None = None) -> int:
@@ -408,7 +425,7 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
     case = CASES[name]
 
     def resolve() -> None:
-        asyncio.run(_resolve(_resolution(case, targets_of(store)), store))
+        _resolve_case(case, store)
 
     if name not in PHONETIC_CASES:
         resolve()  # warm-up: the lowering's modules read their templates

@@ -14,8 +14,8 @@ Each type the statistical model detects in prose is a built-in text entity of it
 entity to make first: ``text_person``, ``text_organization``, ``text_place`` (the model's GPE, LOC
 and FAC), ``text_product`` and the rest. Its hub rows are the distinct normalized names found,
 normalized by the type's standard name rules and merged by the normal build
-(``build.Resolution`` over ``build.found_observations``): one hub row per name, keyed as the build
-mints it (``patterns.hub_key``), each with links to every mention in its domain's link table.
+(``build.Resolution`` over ``build.found_observations``): one hub row per name, under the
+key held for that name (``patterns.name_identity``, REQ-2394), each with links to every mention in its domain's link table.
 
 A built-in entity has no glossary term. Its hub and values tables are numbered from a term id of
 its own, above any glossary term's (:data:`TERM_BASE`), so they never collide with a term-based

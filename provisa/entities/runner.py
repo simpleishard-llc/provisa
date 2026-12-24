@@ -40,8 +40,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlglot import exp
 
+from provisa.compiler.naming import entity_stage_name
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
+    HUB_KEY_COLUMNS,
     LINK_COLUMNS,
     MAX_ROUNDS,
     STEWARDS_ALIAS,
@@ -70,6 +72,7 @@ from provisa.entities.sql_tree import (
     drop,
     eq,
     in_list,
+    insert_values,
     lit,
     ordered,
     select,
@@ -93,8 +96,11 @@ from provisa.entities.served import (
     ALIASES_TABLE,
     BLOCKS_TABLE,
     EDGE_OBS_TABLE,
+    ENTITY_SCHEMA,
+    HUB_KEYS_PART,
     MENTIONS_TABLE,
     OBS_TABLE,
+    ROW_KEYS_PART,
     VETO_TABLE,
     WEIGHTS_TABLE,
     ServedTable,
@@ -118,6 +124,13 @@ Signals = Callable[
     ],
     Awaitable["str | None"],
 ]
+
+#: REQ-2394: the org's hub keys (``hub_keys.settle`` on its model store): the key of each of an
+#: entity's identities, given with the key the store holds for it, or None where it holds none.
+HubKeys = Callable[[str, "dict[str, str | None]"], Awaitable["dict[str, str]"]]
+
+#: How many hub keys one INSERT writes to a store that takes no Arrow batch.
+_KEY_BATCH = 1000
 
 
 @dataclass(frozen=True)
@@ -171,6 +184,16 @@ def mentions_table(domain_id: str) -> StoreTable:
     return StoreTable(domain_id, MENTIONS_TABLE)
 
 
+def hub_keys_table(entity_name: str) -> StoreTable:
+    """REQ-2394: entity ``entity_name``'s hub keys by identity: a store table, never served."""
+    return StoreTable(ENTITY_SCHEMA, entity_stage_name(entity_name, HUB_KEYS_PART))
+
+
+def row_keys_table(entity_name: str) -> StoreTable:
+    """REQ-2394: entity ``entity_name``'s row keys by locator: a store table, never served."""
+    return StoreTable(ENTITY_SCHEMA, entity_stage_name(entity_name, ROW_KEYS_PART))
+
+
 def _id(name: str) -> exp.Identifier:
     return exp.to_identifier(name, quoted=True)
 
@@ -185,6 +208,17 @@ class FuzzyMatchUnavailable(RuntimeError):
         super().__init__(
             f"entity {entity_name!r} scores names by similarity, and the engine computes no edit "
             "distance: its Postgres needs the fuzzystrmatch extension"
+        )
+
+
+class RowKeysNotRandom(RuntimeError):
+    """REQ-2394: a refresh on an engine whose own UUID is of another version than 4, which may tell
+    when or where it was made: refused by the entity's name, before a link holds one."""
+
+    def __init__(self, entity_name: str, found: int) -> None:
+        super().__init__(
+            f"entity {entity_name!r} needs random row keys, and the engine made {found} that are "
+            "no version 4 UUID"
         )
 
 
@@ -549,6 +583,9 @@ class ScanBook:
 
     statuses: dict[str, ScanStatus] = field(default_factory=dict)
     tokens: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: REQ-2394: the entities whose store's hub keys this process has settled with the org's: a
+    #: store may be a copy of another org's or environment's, whose keys it keeps.
+    keyed: set[str] = field(default_factory=set)
     fed: dict[str, set[str]] = field(default_factory=dict)
     #: REQ-2281 (amended 2026-11-30): the entity graph's last refresh, the token each domain's
     #: edges were last built at, and the domains whose edge tables it wrote.
@@ -605,6 +642,8 @@ def targets_of(store: EntityStore) -> BuildTargets:
         values_table=lambda n: _node(store, values_table(n)),
         weights_table=lambda d: _node(store, weights_table(d)),
         blocks_table=lambda d: _node(store, blocks_table(d)),
+        hub_keys_table=lambda n: _node(store, hub_keys_table(n)),
+        row_keys_table=lambda n: _node(store, row_keys_table(n)),
     )
 
 
@@ -633,8 +672,58 @@ async def _replace_outdated_links(store: EntityStore, domains: Iterable[str]) ->
             await store.run(drop(_node(store, table)))
 
 
+async def _give_keys(
+    resolution: Resolution, store: EntityStore, book: ScanBook, keys: HubKeys
+) -> None:
+    """REQ-2394: every identity ``resolution`` found given its hub key in ``store``, from the org's
+    (``keys``). This process's first refresh of the entity settles every key the store holds: one
+    the org has none for is kept as the org's, and one the org has another for is replaced."""
+    name = resolution.entity.name
+    table = hub_keys_table(name)
+    node = _node(store, table)
+    held: dict[str, str] = {}
+    if name not in book.keyed:
+        columns = [col(n) for n, _ in HUB_KEY_COLUMNS]
+        held = {str(i): str(k) for i, k in await store.read(select(columns, node))}
+    offered: dict[str, str | None] = dict(held)
+    offered.update((str(i), None) for (i,) in await store.read(resolution.unkeyed()))
+    if offered:
+        settled = await keys(name, offered)
+        moved = sorted(i for i, key in held.items() if settled[i] != key)
+        for i in range(0, len(moved), _KEY_BATCH):
+            part = in_list(col("identity"), moved[i : i + _KEY_BATCH])
+            await store.run(delete(_node(store, table), part))
+        fresh = [(i, settled[i]) for i in sorted(offered) if held.get(i) != settled[i]]
+        await _write_keys(store, table, fresh)
+    book.keyed.add(name)
+
+
+async def _write_keys(store: EntityStore, table: StoreTable, rows: list[tuple[str, str]]) -> None:
+    """``rows`` (an identity and its key) added to hub keys table ``table``."""
+    if not rows:
+        return
+    if store.takes_arrow:
+        import pyarrow as pa
+
+        batch = pa.RecordBatch.from_arrays(
+            [pa.array([row[i] for row in rows], pa.string()) for i in range(len(HUB_KEY_COLUMNS))],
+            names=[name for name, _ in HUB_KEY_COLUMNS],
+        )
+        columns = [(name, "text") for name, _ in HUB_KEY_COLUMNS]
+        await store.load(table.schema_name, table.table_name, columns, batch)
+        return
+    for i in range(0, len(rows), _KEY_BATCH):
+        values = [[lit(identity), lit(key)] for identity, key in rows[i : i + _KEY_BATCH]]
+        await store.run(insert_values(_node(store, table), HUB_KEY_COLUMNS, values))
+
+
 async def _resolve(
-    resolution: Resolution, store: EntityStore, gone: Sequence[PlacedRows] = ()
+    resolution: Resolution,
+    store: EntityStore,
+    gone: Sequence[PlacedRows] = (),
+    *,
+    book: ScanBook,
+    keys: HubKeys,
 ) -> None:
     """``resolution`` run on ``store``: its links written aside, then put in place in one step
     with ``gone`` (the links of domains that ground the entity no more, removed)."""
@@ -650,7 +739,12 @@ async def _resolve(
         else:
             raise resolution.not_converged()
         statements = resolution.next_stage()
+    await _run(store, resolution.identified())
+    await _give_keys(resolution, store, book, keys)
     await _run(store, resolution.aside())
+    [(other,)] = await store.read(resolution.not_random())
+    if int(other):
+        raise RowKeysNotRandom(resolution.entity.name, int(other))
     await store.publish(resolution.served(), [*resolution.placed(), *gone])
     await _run(store, resolution.cleared())
 
@@ -682,10 +776,17 @@ async def refresh_observations(
 
 
 async def refresh_plan(
-    plan: EntityPlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
+    plan: EntityPlan,
+    store: EntityStore,
+    *,
+    book: ScanBook,
+    now: str,
+    signals: Signals,
+    keys: HubKeys,
 ) -> RefreshResult:
     """Refresh ``plan``'s entity: the observations of each domain whose signal moved, then the
-    resolution of every feeding domain's observations into links, the hub and its values."""
+    resolution of every feeding domain's observations into links, the hub and its values, each hub
+    row under the key ``keys`` gives it."""
     entity = plan.entity
     name = entity.name
     hub = hub_table(name)
@@ -745,7 +846,7 @@ async def refresh_plan(
             found=plan.found,
             untold=plan.untold,
         )
-        await _resolve(resolution, store, gone_links)
+        await _resolve(resolution, store, gone_links, book=book, keys=keys)
         book.fed[name] = set(feeding)
     except Exception as exc:
         book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
@@ -832,7 +933,12 @@ async def refresh_edges(
         await store.prepare()
         await _replace_outdated_edges(store, tables)
         link_tables: dict[str, list[exp.Table]] = {}
+        row_keys = {name: _node(store, row_keys_table(name)) for name in plan.feeding}
         for entity, domains in plan.feeding.items():
+            # Its links are read by its row keys, which its first build of them makes (REQ-2394).
+            if not await store.exists(row_keys_table(entity)):
+                link_tables[entity] = []
+                continue
             link_tables[entity] = [
                 _node(store, link_table(d))
                 for d in sorted(domains)
@@ -870,6 +976,7 @@ async def refresh_edges(
                 edge_table=_node(store, edge_table(domain_id)),
                 obs_table=_node(store, obs),
                 link_tables=link_tables,
+                row_keys=row_keys,
                 entities=plan.entities,
                 alias_tables=alias_tables,
                 exclusions=plan.exclusions,
@@ -883,6 +990,7 @@ async def refresh_edges(
                 obs_table=_node(store, obs),
                 mentions_table=_node(store, scanned) if await store.exists(scanned) else None,
                 link_tables=link_tables,
+                row_keys=row_keys,
                 exclusions=plan.exclusions,
                 hub_exclusions=plan.hub_exclusions,
             )
@@ -899,6 +1007,7 @@ async def refresh_edges(
                     obs_table=_node(store, edge_obs_table(domain_id)),
                     mentions_table=None,
                     link_tables={},
+                    row_keys={},
                 ):
                     await store.run(statement)
             book.edge_tokens.pop(domain_id, None)

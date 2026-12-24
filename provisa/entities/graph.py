@@ -76,6 +76,7 @@ from provisa.entities.sql_tree import (
     quoted_col,
     row_key_expr,
     select,
+    table_as,
     union,
     union_all,
     value_expr,
@@ -519,20 +520,26 @@ def _table_order(table: exp.Table) -> tuple[str, ...]:
     return tuple(part.name for part in table.parts)
 
 
-def _links(entity: str, link_tables: Iterable[exp.Table]) -> exp.Query:
+def _links(entity: str, link_tables: Iterable[exp.Table], row_keys: exp.Table) -> exp.Query:
     """The links of ``entity`` that resolve a row (an exact or name match), across
-    ``link_tables``."""
+    ``link_tables``, each with its row's locator, which an edge's observations know the row by, in
+    place of its key (REQ-2394; ``row_keys``: the entity's, ``build.ROW_KEY_COLUMNS``)."""
     resolving = and_all(
         [
             eq(col("entity"), lit(entity)),
             exp.In(this=col("match"), expressions=[lit("exact"), lit("name")]),
         ]
     )
-    return union_all(
+    linked = union_all(
         [
             select([col(c) for c in _LINK_COLUMNS], table.copy(), where=resolving.copy())
             for table in sorted(set(link_tables), key=_table_order)
         ]
+    )
+    return query(
+        [aliased(col("locator", "r") if c == "row_key" else col(c, "l"), c) for c in _LINK_COLUMNS],
+        derived(linked, "l"),
+        joins=[join(table_as(row_keys.copy(), "r"), eq(col("row_key", "r"), col("row_key", "l")))],
     )
 
 
@@ -614,6 +621,7 @@ def _typing_edges(
     typing: Typing,
     obs_table: exp.Table,
     link_tables: Mapping[str, list[exp.Table]],
+    row_keys: Mapping[str, exp.Table],
     entities: Mapping[str, Entity],
     alias_tables: Mapping[str, list[exp.Table]],
 ) -> exp.Select:
@@ -633,7 +641,7 @@ def _typing_edges(
 
     def links(name: str, end: EdgeEnd | None) -> exp.Query:
         """The links of entity ``name`` its ``end`` is found among (None: by its row's key)."""
-        own = _links(name, link_tables[name])
+        own = _links(name, link_tables[name], row_keys[name])
         if end is None or end.role != "name":
             return own
         return _matched_links(entities[name], own, alias_tables.get(name, []))
@@ -694,6 +702,7 @@ def edge_statements(
     edge_table: exp.Table,
     obs_table: exp.Table,
     link_tables: Mapping[str, list[exp.Table]],
+    row_keys: Mapping[str, exp.Table],
     entities: Mapping[str, Entity],
     alias_tables: Mapping[str, list[exp.Table]],
     exclusions: Iterable[EdgeExclusion] = (),
@@ -701,7 +710,7 @@ def edge_statements(
 ) -> list[exp.Expr]:
     """Replace the declared edges of domain ``domain_id``'s edge table ``edge_table`` with those
     its declarations state, read from its edge observations ``obs_table`` and the link tables
-    ``link_tables`` (by entity) of the store, a name matched through the aliases of ``entities`` and
+    ``link_tables`` (by entity, with each one's ``row_keys``) of the store, a name matched through the aliases of ``entities`` and
     of the column alias tables ``alias_tables`` (by entity). Edges of another origin stay; an excluded edge, and
     every edge of an excluded hub row, is never written."""
     out: list[exp.Expr] = [
@@ -710,7 +719,7 @@ def edge_statements(
     ]
     mine = [s for s in sources if s.domain_id == domain_id]
     parts = [
-        _typing_edges(s, typing, obs_table, link_tables, entities, alias_tables)
+        _typing_edges(s, typing, obs_table, link_tables, row_keys, entities, alias_tables)
         for s in mine
         for typing in s.typings
         if link_tables.get(s.row_entity) and link_tables.get(s.end_entity)
@@ -732,6 +741,7 @@ def _mention_edges(
     obs_table: exp.Table,
     mentions_table: exp.Table,
     link_tables: Iterable[exp.Table],
+    row_keys: exp.Table,
 ) -> exp.Select:
     """The MENTIONS edges of ``source``: each document row's hub row (through its entity's links of
     the row) to the hub row each mention in its text names, with the mention's score, span and
@@ -757,7 +767,7 @@ def _mention_edges(
         observations,
         joins=[
             (
-                derived(_links(source.row_entity, link_tables), "f"),
+                derived(_links(source.row_entity, link_tables, row_keys), "f"),
                 eq(col("row_key", "f"), col("row_key", "e")),
             ),
             (
@@ -788,6 +798,7 @@ def mention_statements(
     obs_table: exp.Table,
     mentions_table: exp.Table | None,
     link_tables: Mapping[str, list[exp.Table]],
+    row_keys: Mapping[str, exp.Table],
     exclusions: Iterable[EdgeExclusion] = (),
     hub_exclusions: Iterable[Exclusion] = (),
 ) -> list[exp.Expr]:
@@ -796,7 +807,9 @@ def mention_statements(
     before its first scan). Exclusions withhold them as they do a declared edge."""
     out: list[exp.Expr] = [delete(edge_table.copy(), eq(col("type"), lit(MENTIONS)))]
     parts = [
-        _mention_edges(s, obs_table, mentions_table, link_tables[s.row_entity])
+        _mention_edges(
+            s, obs_table, mentions_table, link_tables[s.row_entity], row_keys[s.row_entity]
+        )
         for s in sources
         if s.domain_id == domain_id and mentions_table is not None and link_tables.get(s.row_entity)
     ]

@@ -88,6 +88,11 @@ ALIASES_TABLE = "entity_column_aliases"
 #: scanned texts with its span, spelling and score, in the store, never served; the MENTIONS edges
 #: are read from it.
 MENTIONS_TABLE = "entity_mentions"
+#: REQ-2394: what each entity's hub keys and row keys tables are named for, beside its name
+#: (``<entity>__hub_keys``, ``<entity>__row_keys``, ``runner``): what each key is held against, in
+#: the store, never served.
+HUB_KEYS_PART = "hub_keys"
+ROW_KEYS_PART = "row_keys"
 
 #: A build column's registered type, by the type the build writes it as.
 _REGISTERED_TYPE = {

@@ -160,8 +160,8 @@ async def test_a_failure_before_the_build_records_this_refresh_not_an_earlier_on
 
 
 async def test_a_build_failure_is_raised_by_the_entitys_name(tables, monkeypatch):
-    async def refresh_plan(plan, _store, *, book, now, signals):
-        del signals
+    async def refresh_plan(plan, _store, *, book, now, signals, keys):
+        del signals, keys
         book.statuses[plan.entity.name] = ScanStatus("failed", now, (), "no such table", None)
         raise RuntimeError("no such table")
 

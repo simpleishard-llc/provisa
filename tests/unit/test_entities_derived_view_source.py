@@ -40,7 +40,7 @@ from provisa.federation.engine import build_engine
 from provisa.federation.replica_address import ReplicaAddress
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.models import TableIdentity
-from tests.helpers import place_in_duckdb, store_ref
+from tests.helpers import KEYRING, place_in_duckdb, store_ref
 
 pytestmark = pytest.mark.unit
 
@@ -100,6 +100,8 @@ class _DuckRuntime(EngineRuntime):
     async def place_rows(self, placed: Any, *, reason: str) -> None:
         place_in_duckdb(self.con, placed)
 
+    takes_arrow = False
+
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         return bool(
             self.con.execute(
@@ -141,7 +143,11 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
     async def no_signal(_domain: str, _tagged: Any) -> None:
         return None
 
-    asyncio.run(refresh_plan(plan, store, book=book, now="2026-12-03 10:00:00", signals=no_signal))
+    asyncio.run(
+        refresh_plan(
+            plan, store, book=book, now="2026-12-03 10:00:00", signals=no_signal, keys=KEYRING
+        )
+    )
 
     status = book.status("neighborhood")
     assert status.state == "built", status.error

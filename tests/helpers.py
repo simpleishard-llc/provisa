@@ -8,13 +8,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import re
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import sqlglot
 from sqlalchemy import text
+from sqlglot import exp
 
 from provisa.core.pgvector import SCHEMA as PGVECTOR_SCHEMA
 from provisa.federation import store_writer
@@ -777,10 +781,83 @@ def addressed_sql(pg_sql: str, routes) -> str:
 
 
 def finishing(resolution: Any) -> list[Any]:
-    """Every statement of an entity ``resolution`` after its labels settle, in the order a store
+    """Every statement of an entity ``resolution`` after its last round, in the order a store
     that commits an entity's links together runs them (``runner._resolve``)."""
     placed = [s for rows in resolution.placed() for s in rows.statements()]
-    return [*resolution.aside(), *resolution.served(), *placed, *resolution.cleared()]
+    keyed = [*resolution.identified(), resolution.unkeyed(), *resolution.aside()]
+    return [
+        *keyed,
+        resolution.not_random(),
+        *resolution.served(),
+        *placed,
+        *resolution.cleared(),
+    ]
+
+
+class HubKeyring:
+    """An org's hub keys (``provisa.entities.hub_keys``) held in memory for a build with no model
+    store: the first asker for an identity gives it its key, and everyone after is answered it."""
+
+    def __init__(self) -> None:
+        self.held: dict[tuple[str, str], str] = {}
+
+    async def __call__(self, entity: str, offered: dict[str, str | None]) -> dict[str, str]:
+        return {
+            identity: self.held.setdefault((entity, identity), key or str(uuid.uuid4()))
+            for identity, key in offered.items()
+        }
+
+
+#: The hub keys of the tests that build in one org: what each of them is given is another's key
+#: only for the same entity and identity.
+KEYRING = HubKeyring()
+
+
+def hub_key_of(entity: str, node: str) -> str:
+    """The key :data:`KEYRING` holds for the hub row of ``entity`` whose least node is ``node``
+    (``n||acme``, ``i|lei|A1``), given one here when no build has asked yet."""
+    from provisa.entities.build import identity_expr
+
+    statement = exp.select(identity_expr(entity, exp.Literal.string(node)))
+    [(identity,)] = duckdb.sql(transpile(statement, "duckdb", generated=False)).fetchall()
+    return KEYRING.held.setdefault((entity, identity), str(uuid.uuid4()))
+
+
+def resolve_in_duckdb(con: Any, resolution: Any, keys: Any = KEYRING) -> None:
+    """Entity ``resolution`` run whole on DuckDB connection ``con``, as ``runner._resolve`` runs
+    it on a store that commits an entity's links together."""
+    from provisa.entities.build import HUB_KEY_COLUMNS, MAX_ROUNDS
+    from provisa.entities.sql_tree import insert_values, lit
+
+    def run(statements: Any) -> Any:
+        cursor = None
+        for statement in statements:
+            cursor = con.execute(transpile(statement, "duckdb", generated=False))
+        return cursor
+
+    statements = resolution.setup()
+    while statements is not None:
+        run(statements)
+        for _ in range(MAX_ROUNDS):
+            run(resolution.step())
+            [(moved,)] = run([resolution.changed()]).fetchall()
+            run(resolution.advance())
+            if moved == 0:
+                break
+        else:
+            raise resolution.not_converged()
+        statements = resolution.next_stage()
+    run(resolution.identified())
+    unkeyed = {i: None for (i,) in run([resolution.unkeyed()]).fetchall()}
+    name = resolution.entity.name
+    if unkeyed:
+        given = asyncio.run(keys(name, unkeyed))
+        rows = [[lit(i), lit(k)] for i, k in sorted(given.items())]
+        run([insert_values(resolution.targets.hub_keys_table(name), HUB_KEY_COLUMNS, rows)])
+    run(resolution.aside())
+    assert run([resolution.not_random()]).fetchall() == [(0,)]
+    placed = [s for rows in resolution.placed() for s in rows.statements()]
+    run([*resolution.served(), *placed, *resolution.cleared()])
 
 
 def place_in_duckdb(con: Any, placed: Any) -> None:
