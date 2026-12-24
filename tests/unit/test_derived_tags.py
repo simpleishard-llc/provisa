@@ -71,7 +71,7 @@ def test_a_results_table_can_also_carry_a_modeling_role():
 
 def test_every_derivable_id_is_a_registered_derived_tag():
     """A rule that derives a tag the registry does not carry would publish an unresolvable id."""
-    derivable = {"fact", "dimension", "data_quality"}
+    derivable = {"fact", "dimension", "data_quality", "entity_links", "library"}
     assert derivable == set(DERIVED_TAG_IDS)
     assert all(tag.derived for tag in DERIVED_TAGS)
     assert not any(tag.derived for tag in SYSTEM_TAGS)

@@ -2724,7 +2724,7 @@ _META_TABLES = [
     "tag_assignments",  # REQ-1377
     "tag_param_values",  # REQ-1467: the closed value list a parameterized tag accepts
     "tag_expiry",  # REQ-1375: expiring/expired assignments report (view-only, like roles_domain_access)
-    "derived_tags",  # REQ-1443: computed tags (fact/dimension/data_quality); view-only
+    "derived_tags",  # REQ-1443: computed tags (core.models.DERIVED_TAGS); view-only
     "sensitive_coverage",  # REQ-2091: sensitive columns' fake coverage; view-only
     "effective_column_tags",  # REQ-2145: each column's tags with their provenance; view-only
     "data_products",  # REQ-2125: one row per product; its parts are reached by relationship

@@ -122,6 +122,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "live, push_debounce_quiet, push_debounce_max_delay, cache_ttl, "  # REQ-1733, REQ-1730
         "row_materialize, role_ttl, replicate, load_protected, region, "  # REQ-1865/1907/826/1141/1921
         "log, "  # REQ-2451: the log it holds, NULL = none of its own
+        "generated_kind, "  # REQ-1443: what Provisa generated it as, NULL = it did not
         "root_fields, "  # REQ-194, REQ-627: the custom root fields a Hasura import kept
         f"{WITHDRAWN_TABLE} AS withdrawn, "  # REQ-1921: the table's or its source's
         f"{WITHDRAWN_SOURCE} AS source_withdrawn, "  # REQ-1921: its source's alone
