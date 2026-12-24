@@ -97,3 +97,30 @@ async def test_a_table_under_another_schema_name_is_listed_from_the_spec(parses)
         "api", "default", "find_pets_by_status"
     )
     assert [(c.name, c.data_type) for c in columns] == [("id", "integer")]
+
+
+async def test_a_table_listed_from_the_spec_drifts_only_when_the_spec_changes(parses):
+    """The first check records what the spec says of a table no type was recorded of; the next
+    finds no drift, so its columns are read. Another type in the spec is drift (REQ-2320)."""
+    from provisa.api import column_drift
+
+    table = {
+        "source_id": "api",
+        "schema_name": "default",
+        "table_name": "find_pets_by_status",
+        "columns": [{"column_name": "id"}],
+    }
+    listing = schema_query._introspect_available_columns
+    key = ("api", "default", "find_pets_by_status", "id")
+    spec = _spec("findPetsByStatus")
+    _load(parses.state, spec)
+    drifts, recorded = await column_drift.found([table], listing, {}, {})
+    assert drifts == {} and set(recorded) == {key}
+    assert await column_drift.found([table], listing, {}, recorded) == ({}, {})
+    changed = _spec("findPetsByStatus")
+    answer = changed["paths"]["/findPetsByStatus"]["get"]["responses"]["200"]
+    items = answer["content"]["application/json"]["schema"]["items"]
+    items["properties"]["id"] = {"type": "string"}
+    _load(parses.state, changed)
+    drifts, _first = await column_drift.found([table], listing, {}, recorded)
+    assert set(drifts) == {key}
