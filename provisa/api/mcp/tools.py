@@ -25,13 +25,17 @@ import dataclasses
 import json
 import os
 import types
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.api.flight.catalog import CatalogTable, _build_catalog_tables_async
 from provisa.kaggle.downloader import api_token as kaggle_api_token  # the operator's setting
 from provisa.api.engine_error_names import client_text, client_value
+
+if TYPE_CHECKING:
+    from provisa.api.admin._metric_compile import MetricCheck
 
 
 # Row ceiling for run_sql. An agent context must never absorb an unbounded
@@ -1050,6 +1054,25 @@ async def _require_may_edit_stored_metric(
     await require_may_edit_metric(conn, name, changer)
 
 
+@asynccontextmanager
+async def _metrics_compiled(
+    request: Any, conn: Any, saved: Collection[str] = ()
+) -> "AsyncIterator[MetricCheck]":
+    """The transaction of a save of metrics, with the check it runs after its writes (REQ-2438).
+    Refused, nothing of it is stored, and the caller is told only of the metrics it may read
+    (REQ-2152)."""
+    from provisa.api.admin._metric_compile import UNREAD, MetricCheck, told_refusal
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.compiler.metric_expand import MetricNotCompiled
+
+    try:
+        async with conn.transaction():
+            yield await MetricCheck.begin(conn)
+    except MetricNotCompiled as refused:
+        told = await told_refusal(conn, reader_for_request(request), refused, saved)
+        raise (ValueError(UNREAD) if told is None else told) from None
+
+
 async def upsert_metric(  # REQ-1856
     state: Any,
     role: str,
@@ -1099,10 +1122,12 @@ async def upsert_metric(  # REQ-1856
         if public is None:  # REQ-2319
             stored = await metric_repo.get(conn, name)
             public = stored is not None and stored["public"]
-        await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
         from provisa.api.admin._metric_views import regenerate_metric_views
 
-        regenerated = await regenerate_metric_views(conn, name)
+        async with _metrics_compiled(request, conn, saved={name}) as compiled:
+            await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
+            await compiled.require(conn, saved={name})  # REQ-2438: refused, nothing is stored
+            regenerated = await regenerate_metric_views(conn, name)
     from provisa.api.admin.schema_helpers import _rebuild_schemas
 
     await _rebuild_schemas()
@@ -1123,7 +1148,9 @@ async def delete_metric(state: Any, role: str, request: Any, name: str) -> dict:
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, None)
         await _require_may_edit_stored_metric(request, conn, name, None)
-        deleted = await metric_repo.delete(conn, name)
+        async with _metrics_compiled(request, conn) as compiled:
+            deleted = await metric_repo.delete(conn, name)
+            await compiled.require(conn)  # REQ-2438: another metric composed of it
     if not deleted:
         raise ValueError(f"Metric not found: {name}")
     from provisa.api.admin.schema_helpers import _rebuild_schemas

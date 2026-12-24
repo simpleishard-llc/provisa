@@ -1182,6 +1182,10 @@
       "sign_in_required": "Sign in to keep favorites",
       "target_invalid": "A favorite query keeps a language and its text; a favorite view, metric or report names what it keeps",
       "target_not_found": "There is no such {{kind}} you can read"
+    },
+    "model": {
+      "metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
+      "metric_unread": "Not saved: a metric outside your grants uses what this save changes."
     }
   }
 }
