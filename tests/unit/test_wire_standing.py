@@ -833,6 +833,35 @@ def test_results_go_on_when_the_same_lists_are_loaded_again(plane, monkeypatch):
     other.syncs()
 
 
+def test_a_token_read_again_as_its_account_is_no_change_of_the_person(plane):
+    """What a token says of itself (when it was issued, when it ends) is no attribute of the
+    person's: the account read again says none of it."""
+    from provisa.auth.providers.simple import SimpleAuthProvider
+    from provisa.core.request_context import serving
+
+    async def _id_for(username: str) -> str:
+        return username
+
+    hashed = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(4)).decode()
+    users = [{"username": WHO, "password_hash": hashed, "roles": ["analyst"]}]
+    provider = SimpleAuthProvider(
+        users, "a-signing-key-of-the-tests-not-a-secret", SimpleNamespace(id_for=_id_for)
+    )
+
+    async def _signs_in_and_is_read_again() -> tuple[AuthIdentity, AuthIdentity]:
+        signed_in = await provider.validate_token(await provider.login(WHO, PASSWORD))
+        return signed_in, await provider.ask_again(signed_in)
+
+    signed_in, again = asyncio.run(_signs_in_and_is_read_again())
+    assert "exp" in signed_in.raw_claims and "exp" not in again.raw_claims
+    reach = standing.ReachInForce()
+    with serving(ORG, "prod"):
+        assert not reach.moved(plane.state, signed_in, ["analyst"])
+        assert not reach.moved(plane.state, again, ["analyst"])
+        plane.state.user_attributes = {WHO: {"area": "north"}}
+        assert reach.moved(plane.state, again, ["analyst"])
+
+
 def test_lists_that_cannot_be_read_end_what_was_read_under_others(plane):
     plane.grant("analyst")
     _account(plane, "sales.orders")

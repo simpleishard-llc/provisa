@@ -219,6 +219,7 @@ class ReachInForce:
         as still, are others now. Read in the org and environment the connection is served by, in
         memory. It holds for every list and attribute: the identity provider's, those Provisa
         holds, which move no access stamp, and an entry whose own date has passed."""
+        from provisa.auth.attributes import TOKEN_CLAIMS
         from provisa.auth.derived_roles import principal_of
         from provisa.entitlements import runtime
         from provisa.entitlements.lists import EntitlementClaimError, parse_idp_entitlements
@@ -247,7 +248,9 @@ class ReachInForce:
                 for role_id, role in roles.items()
                 if role is not None  # a qualifier with no record of its own has no lists
             }
-        attributes, _derived = principal_of(state, identity)
+        bound, _derived = principal_of(state, identity)
+        # What a token says of itself is the sign-in's alone: the account read again has none of it.
+        attributes = {name: value for name, value in bound.items() if name not in TOKEN_CLAIMS}
         others = self._attributes is not None and self._attributes != attributes
         self._attributes = attributes
         before, self._lists = self._lists, lists
