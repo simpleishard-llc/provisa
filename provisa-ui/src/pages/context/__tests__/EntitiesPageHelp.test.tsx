@@ -182,7 +182,9 @@ describe("Entities page help", () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [party] });
     api.fetchEntity.mockResolvedValue(party);
     const user = userEvent.setup();
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     // An explanation is the (?)'s name and nowhere in the page's text.
     const behindHelp = (text: string) => {

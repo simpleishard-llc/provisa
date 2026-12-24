@@ -233,10 +233,12 @@ Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Scien
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Conta os triângulos dos quais cada nó faz parte |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Dá a parcela dos vizinhos de um nó que são vizinhos entre si |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Dá a cada nó o seu valor de núcleo: o maior k para o qual ele pertence a um grupo em que cada nó tem k relacionamentos |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Executa `gds.pageRank` e grava a pontuação de cada nó como propriedade do nó, na sua sessão de grafo |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Executa `gds.wcc` e grava o componente de cada nó como propriedade do nó, na sua sessão de grafo |
 | `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
 | `gds.util.asNodes` | Retorna os nós que uma lista de valores `nodeId` representa, na ordem da lista |
 
-Cada algoritmo tem três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. Todos os algoritmos da tabela têm os mesmos três. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` e `gds.kcore` funcionam apenas com relacionamentos não direcionados, como no Neo4j: projete-os com `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Um procedimento GDS que não está na tabela é recusado pelo nome.
+Cada algoritmo tem estes três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.pageRank` e `gds.wcc` têm um quarto: `gds.pageRank.write` e `gds.wcc.write` gravam o resultado como propriedade nos próprios nós, na sua [sessão de grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` e `gds.kcore` funcionam apenas com relacionamentos não direcionados, como no Neo4j: projete-os com `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Um procedimento GDS que não está na tabela é recusado pelo nome.
 
 Este exemplo classifica os pets da demo por seus companheiros. Envie cada instrução separadamente. Primeiro, projete o grafo:
 
@@ -267,6 +269,20 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Rabbit 1 | 0.478 |
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
+
+Para manter as pontuações nos animais, grave-as. `writeProperty` dá nome à propriedade:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Cada instrução posterior da sua sessão de grafo a lê, por HTTP e por Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Nada é gravado na origem, e as pontuações desaparecem quando a sessão termina. O script da sessão inclui as instruções que as gravaram. Uma `writeProperty` que o modelo já usa para esses nós, como `name`, é recusada.
 
 Remova o grafo quando terminar:
 

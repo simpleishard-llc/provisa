@@ -112,6 +112,7 @@
     },
     "panelTabs": "实体分区",
     "panelTab": {
+      "records": "记录",
       "overview": "概览",
       "sources": "来源",
       "matching": "匹配",

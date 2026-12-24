@@ -189,7 +189,9 @@ describe("EntityPanel defining sections", () => {
     ]);
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(PARTY);
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     const section = within(panel).getByTestId("entity-defined");
     expect(section.textContent).toContain("Defined in");
@@ -202,7 +204,9 @@ describe("EntityPanel defining sections", () => {
     libraryApi.fetchTermDefiningSections.mockResolvedValue([]);
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(PARTY);
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     expect(await within(panel).findByTestId("entity-defined-party-empty")).toHaveTextContent(
       "No document section defines it yet",

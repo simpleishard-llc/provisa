@@ -186,6 +186,27 @@ class TestSheRunsOne:
         assert scores["PetStore:Vets|10"] > scores["PetStore:Pets|1"]
         assert sessions == [("ann", ["analyst"])] * 2
 
+    @pytest.mark.parametrize(
+        ("name", "writes"), [("gds.pageRank.write", True), ("gds.pageRank.stream", False)]
+    )
+    async def test_a_write_mode_holds_the_session_for_writing(
+        self, state, monkeypatch, name, writes
+    ):
+        held: list[bool] = []
+
+        @asynccontextmanager
+        async def session_for(_state, _user_id, _claims, *, writes):
+            held.append(writes)
+            yield
+
+        async def called(_state, _role, _name, _arguments):
+            return {"rows": []}
+
+        monkeypatch.setattr(graph_session, "session_for", session_for)
+        monkeypatch.setattr(chat.command_tools, "call_cypher_only", called)
+        await _command(state, name, {"graphName": "pets"})
+        assert held == [writes]
+
     async def test_a_projection_is_not_another_persons(self, state, cypher, sessions):  # noqa: F811
         await _project(state)
         with pytest.raises(Exception, match="does not exist in the caller's graph session"):

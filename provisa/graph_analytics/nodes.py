@@ -21,6 +21,7 @@ session, negated (-7), so it is no model node's.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -97,36 +98,59 @@ async def identities_of(state: Any, ids: Iterable[int]) -> dict[int, list[str]]:
     return out
 
 
-async def nodes_of(state: Any, role: str, ids: Iterable[int]) -> dict[int, dict[str, Any]]:
-    """The node each of ``ids`` is, read as ``role`` through the Cypher pipeline; an id that is no
-    node, or a node ``role`` may not read, is left out. Each carries its graph identity, as a node
-    a statement reads does, which the answer numbers as it does every node's. No read asks for
-    more nodes than the role's row cap answers, so none is cut."""
-    from provisa.compiler.stage2 import resolve_row_cap
-    from provisa.graph_analytics.projection import caller_graph, quoted, read
+@dataclass(frozen=True)
+class Asked:
+    """Some nodes one statement names: the pattern matching their label (``n:Pet``), the label
+    ("" for a session node carrying none), whether they are the session's own, and their ids, no
+    more than the role's row cap answers, so none is cut."""
 
-    known = await identities_of(state, ids)
+    pattern: str
+    label: str
+    own: bool
+    ids: list[int]
+
+
+def statements_for(state: Any, role: str, known: dict[int, list[str]]) -> list[Asked]:
+    """The nodes ``known`` (:func:`identities_of`) as ``role``'s statements name them: by label,
+    a label the role is not served left out."""
+    from provisa.compiler.stage2 import resolve_row_cap
+    from provisa.graph_analytics.projection import caller_graph, quoted
+
     served = {n.label for n in caller_graph(state, role).nodes.values()}
-    asked: dict[str, list[int]] = {}
+    by_label: dict[tuple[str, bool], list[int]] = {}
     for i, read_under in known.items():
         for identity in read_under[:1]:
             label = identity.partition("|")[0]
             # A label the role is not served is left out; one of the session's is the session's.
             if i < 0 or label in served:
-                asked.setdefault(f"n:{quoted(label)}" if label else "n", []).append(i)
+                by_label.setdefault((label, i < 0), []).append(i)
     held = state.roles[role]
     cap = resolve_row_cap(held, held.get("max_rows"))
     size = _BATCH if cap is None else min(_BATCH, cap)
+    return [
+        Asked(f"n:{quoted(label)}" if label else "n", label, own, wanted[at : at + size])
+        for (label, own), wanted in by_label.items()
+        for at in range(0, len(wanted), size)
+    ]
+
+
+async def nodes_of(state: Any, role: str, ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """The node each of ``ids`` is, read as ``role`` through the Cypher pipeline; an id that is no
+    node, or a node ``role`` may not read, is left out. Each carries its graph identity, as a node
+    a statement reads does, which the answer numbers as it does every node's. No read asks for
+    more nodes than the role's row cap answers, so none is cut."""
+    from provisa.graph_analytics.projection import read
+
+    known = await identities_of(state, ids)
     out: dict[int, dict[str, Any]] = {}
-    for pattern, wanted in asked.items():
-        for at in range(0, len(wanted), size):
-            params = {f"i{n}": i for n, i in enumerate(wanted[at : at + size])}
-            listed = ", ".join(f"${name}" for name in params)
-            rows = await read(
-                state,
-                role,
-                f"MATCH ({pattern}) WHERE id(n) IN [{listed}] RETURN id(n) AS id, n",
-                params,
-            )
-            out.update((row["id"], {**row["n"], "id": known[row["id"]][0]}) for row in rows)
+    for asked in statements_for(state, role, known):
+        params = {f"i{n}": i for n, i in enumerate(asked.ids)}
+        listed = ", ".join(f"${name}" for name in params)
+        rows = await read(
+            state,
+            role,
+            f"MATCH ({asked.pattern}) WHERE id(n) IN [{listed}] RETURN id(n) AS id, n",
+            params,
+        )
+        out.update((row["id"], {**row["n"], "id": known[row["id"]][0]}) for row in rows)
     return out
