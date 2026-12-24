@@ -41,7 +41,7 @@ from provisa.federation.replica_state import ReplicaRecord
 from provisa.federation.replica_state_view import ReplicaStateView
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
     _TRIPS_COLUMNS,
@@ -183,6 +183,7 @@ def _launched(
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        kept_reads_settled(boot)
         yield boot
     finally:
         print(boot.log_text()[-6000:])

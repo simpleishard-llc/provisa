@@ -379,7 +379,7 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
-    # REQ-2320: each natively nested column whose type at its source is no longer the one it was
+    # REQ-2320: each column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
     # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and

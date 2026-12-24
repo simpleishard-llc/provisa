@@ -63,8 +63,6 @@ class NestedColumn:
     element_type: str | None = None
     #: The source type whose catalog spells ``native_type``; empty where the reader needs none.
     platform: str = ""
-    #: Its table's name and the type its source states now, where that is not ``native_type``.
-    drift: tuple[str, str] | None = None
 
 
 class NativeJsonUnsupported(JsonRefused):
