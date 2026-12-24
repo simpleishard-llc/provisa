@@ -30,6 +30,8 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 
+# Imported before `planes` patches the current org: the app keeps the function it imports.
+from provisa.api import app
 from provisa.cache.store import RedisCacheStore
 from provisa.codesource import pgwire_sidecar, services, source as code_source
 from provisa.codesource.worker import pool
@@ -92,7 +94,6 @@ def accounts(tmp_path, monkeypatch):
 
 @pytest.fixture
 def plane(planes, accounts, monkeypatch):  # noqa: F811 -- the imported fixture
-    from provisa.api import app
     from provisa.core.redis_factory import make_redis
 
     make_redis(None, decode_responses=False).client().flushall()
