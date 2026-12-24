@@ -31,7 +31,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.compiler import params, sql_rewrite, sql_validator, stage2, write_admission
+from provisa.compiler import in_clear, params, sql_rewrite, sql_validator, stage2, write_admission
 from provisa.compiler.governed_relation import OWN_IDENTIFIER, reserved_names_written
 from provisa.compiler.stage2 import GovernanceContext, apply_governance, governed_tree
 from provisa.core.domain_policy import is_trusted_mark
@@ -137,6 +137,7 @@ def test_each_trusted_key_is_keyed_with_the_process_secret():
         params.IMPLIED_VALUE,
         params.PARAMS_META,
         OWN_IDENTIFIER,
+        in_clear.IN_CLEAR,
     ]
     assert all(is_trusted_mark(k) for k in keys)
     assert not any(is_trusted_mark(k) for k in _PLAIN)

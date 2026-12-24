@@ -799,6 +799,31 @@ def test_a_key_masked_on_some_rows_answers_the_rows_read_in_clear(
     assert rows() == own  # and an ordinary read is none of that
 
 
+def test_no_explain_shows_how_a_row_is_read_in_clear(provisa, tokens, provisa_sdl):
+    type_name, _ = _entity_named(provisa_sdl, "permits", "code")
+    headers = tokens[f"{_CLERK}-{_AGENT}"]
+    (found,) = _entities(provisa, headers, type_name, "code", [{"code": "E-1"}])
+    assert found["code"] == "E-1"
+
+    def explained(statement: str, arguments: dict | None = None) -> httpx.Response:
+        return httpx.post(
+            f"{provisa.base_url}/data/explain",
+            json={"language": "graphql", "statement": statement, "arguments": arguments or {}},
+            headers=headers,
+            timeout=provisa.request_timeout + 30,
+        )
+
+    # What an ordinary read of the table becomes, after an entity read of it.
+    plain = explained("{ permits { code } }")
+    assert plain.status_code == 200, plain.text
+    assert "clear_" not in plain.text and "in_clear" not in plain.text
+    # An entity read is the router's, and is no statement EXPLAIN takes.
+    query = f"query ($r: [_Any!]!) {{ _entities(representations: $r) {{ ... on {type_name} {{ code }} }} }}"
+    entity = explained(query, {"r": [{"__typename": type_name, "code": "E-1"}]})
+    assert entity.status_code != 200 or "errors" in entity.json(), entity.text
+    assert "clear_" not in entity.text and "in_clear" not in entity.text
+
+
 def test_a_boolean_and_a_uuid_key(provisa, tokens, provisa_sdl):
     flag, _ = _entity(provisa_sdl, "flags", "up")
     found = _entities(provisa, tokens[_PARTNER], flag, "label", [{"up": True}, {"up": False}])

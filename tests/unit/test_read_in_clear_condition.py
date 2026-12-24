@@ -150,6 +150,12 @@ def test_only_the_rows_of_a_view_read_in_clear_are_kept(members, body):
     assert _rows(_through_view(members, body)) == [("E-1", 3), ("XX", 4)]
 
 
+def test_two_long_columns_are_answered_apart():
+    long = "shipment_destination_region_registration_code_"
+    names = {clear_name(f"{long}{end}") for end in ("a", "b")}
+    assert len(names) == 2 and all(len(name.encode()) <= 63 for name in names)
+
+
 # --- no client's -------------------------------------------------------------------------------
 
 

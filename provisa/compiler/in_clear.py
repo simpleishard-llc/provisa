@@ -24,6 +24,7 @@ not exist, and none a client writes can ask it or name the answer."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -61,10 +62,9 @@ def in_clear(column: exp.Column) -> exp.Expr:
 
 
 def clear_name(physical: str) -> str:
-    """The internal name the answer for the column ``physical`` is carried under."""
-    from provisa.compiler.naming import apply_sql_name
-
-    return f"{KEY_MARK}clear__{apply_sql_name(physical)}"
+    """The internal name the answer for the column ``physical`` is carried under: of one length,
+    so an engine that cuts a long name short (PostgreSQL's 63 bytes) never makes two alike."""
+    return f"{KEY_MARK}clear_{hashlib.sha256(physical.encode()).hexdigest()[:16]}"
 
 
 class Asked:
