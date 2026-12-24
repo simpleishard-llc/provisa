@@ -102807,7 +102807,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     (5) AN MCP CLIENT does not need it, since the client brings its own model. (6) THE STANDARD ROLES HOLD IT, Viewer
     included, since a person''s grants already decide what they see; an administrator who wants to limit AI spending
     takes it off a role. On upgrade the standard Viewer role and every role holding query_development are given
-    it, so no one loses chat. (superseded 2026-12-23, see WHO HOLDS CHAT) (Amended 2026-12-23, lead''s decision while the maintainer had asked for no questions; open to their review:) WHO HOLDS CHAT WITHOUT BEING GIVEN IT: the standard roles, and no other. A role an organization made itself is given chat by its administrator; no upgrade writes to such a role.'
+    it, so no one loses chat. (superseded 2026-12-23, see WHO HOLDS CHAT) (Amended 2026-12-23, lead''s decision while the maintainer had asked for no questions; open to their review:) WHO HOLDS CHAT WITHOUT BEING GIVEN IT: the standard roles, and no other. A role an organization made itself is given chat by its administrator; no upgrade writes to such a role. (Amended 2026-12-24, lead.) WRITING A QUERY FROM A QUESTION ASKS FOR THE RIGHT ITS PAGE ASKS FOR. The routes that turn a question into a query (Ask your data) spend the organization''s AI model as the chat does. They ask for query_development, the right that opens the page, and refuse by name without it; a person who only chats asks Polly.'
   scenario: |
     Given a role with usage and chat and without query_development
     When its user asks the chat a question
