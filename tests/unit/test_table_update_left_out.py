@@ -22,6 +22,7 @@ import pytest
 from sqlalchemy import select, update
 
 from provisa.api import app as appmod
+from provisa.api.admin.schema import admin_schema  # before ``plane`` replaces the pool it takes
 from provisa.core.schema_org import registered_tables, table_columns
 from provisa.entities.crosswalk import COLUMNS as CROSSWALK_COLUMNS
 from tests.unit.gate_identity import serve_every_column
@@ -181,7 +182,6 @@ async def _column(editor, name: str = "id") -> dict[str, Any]:
 async def _save(editor, **given: Any) -> Any:
     """The answer to the ``updateTable`` a client sends naming the table's address, its columns
     and ``given``, and nothing else."""
-    from provisa.api.admin.schema import admin_schema
     from provisa.api.mcp.table_edit import read_table
 
     sent = {
