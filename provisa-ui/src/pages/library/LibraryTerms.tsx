@@ -16,7 +16,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Badge, Group, Loader, ScrollArea, Stack, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Group, Loader, ScrollArea, Stack, Table, Text } from "@mantine/core";
 import {
   fetchDocumentTerms,
   type DocumentTerm,
@@ -68,7 +68,7 @@ function SearchState({ came }: { came: DocumentTerms }) {
       return (
         <Group gap="xs" wrap="nowrap">
           <Loader size="xs" />
-          <Text size="sm">{progress(came)}</Text>
+          <Text size="sm">{t("referenceLibrary.termsLooking", { progress: progress(came) })}</Text>
         </Group>
       );
     case "done":
@@ -122,9 +122,7 @@ function TermRow({
       <Table.Td>
         <Group gap="xs" wrap="wrap">
           {found.state === "in_ontology" && (
-            <Badge size="sm" variant="light" color="green">
-              {t("referenceLibrary.termsInOntology")}
-            </Badge>
+            <Text size="sm">{t("referenceLibrary.termsInOntology")}</Text>
           )}
           {found.state === "other_name" && term !== null && (
             <Anchor size="sm" component={Link} to={term}>

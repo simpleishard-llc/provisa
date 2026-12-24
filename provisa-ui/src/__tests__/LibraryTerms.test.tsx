@@ -70,7 +70,7 @@ describe("what came of a document's terms", () => {
     ],
     [
       { ...NONE, state: "running" as const, step: "reading" as const, batch: 2, batches: 5 },
-      "Reading part 2 of 5...",
+      "Looking for terms. Reading part 2 of 5...",
     ],
     [FOUND, "Terms found: 3"],
   ])("says it: %#", async (came, said) => {
