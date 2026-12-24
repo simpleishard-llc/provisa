@@ -199,3 +199,23 @@ async def test_the_kept_statement_is_never_handed_out(counted):
         _pipeline._hot_routed = real  # type: ignore[assignment]
     assert len(trees) == 2 and trees[0] is not trees[1]
     assert trees[0].sql(dialect="postgres") == trees[1].sql(dialect="postgres")
+
+
+async def test_a_write_is_given_no_hot_rows(counted):
+    """Rows put in for the table a write names are not that table: it would be sent to the engine,
+    which refuses it."""
+    import sqlglot
+
+    state, _ = counted
+
+    async def given(sql: str, *, is_mutation: bool):  # type: ignore[no-untyped-def]
+        tree = sqlglot.parse_one(sql, read="postgres")
+        gov = SimpleNamespace(rls_rules={}, table_map={})
+        return await _pipeline._hot_rows(
+            state, None, (one_parse.CUSTOMERS,), (), tree, gov, is_mutation=is_mutation
+        )
+
+    read = await given("SELECT * FROM sales.customers", is_mutation=False)
+    assert set(read.entries) == {one_parse.CUSTOMERS}
+    write = await given("UPDATE sales.customers SET name = 'n' WHERE id = 1", is_mutation=True)
+    assert write.entries == {}

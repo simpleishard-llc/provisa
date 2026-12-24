@@ -1694,13 +1694,18 @@ async def _hot_rows(
     views_read: tuple[int, ...],
     governed_tree: Any,
     gov_ctx: Any,
+    *,
+    is_mutation: bool,
 ) -> "Answering | None":
     """The rows held hot a statement may be answered from (``HotTableManager.confirm``, REQ-231):
     of the tables and views it reads and of each table a row rule reads (REQ-1366), as
-    :func:`_route_by_model` counts them. None with no hot tier."""
+    :func:`_route_by_model` counts them. None with no hot tier. A write is given none: rows put in
+    for the table it writes are not that table, and what it reads is to be its source's own."""
     hot = getattr(state, "hot_manager", None)
     if hot is None:
         return None
+    if is_mutation:
+        return await hot.confirm(state.federation_engine, ())
     read = (
         _read_by(table_ids, governed_tree, gov_ctx)
         if memo is None
@@ -4978,7 +4983,15 @@ async def route_governed(
 
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
-    _hot = await _hot_rows(state, governed.memo, _table_ids, _views_read, governed.tree, gov_ctx)
+    _hot = await _hot_rows(
+        state,
+        governed.memo,
+        _table_ids,
+        _views_read,
+        governed.tree,
+        gov_ctx,
+        is_mutation=_is_mutation,
+    )
     _hot_gen = (
         _hot.generation
         if _hot is not None and _physical is _kept and not (_read_args or _nf_args)
@@ -9525,7 +9538,9 @@ async def _route_compiled(
         await _hydrate_api_tables_before_engine(api_compiled, ctx, state)
     # Taken before routing: what a lowering of a statement rows held hot were put into is kept
     # under (_hot_lowered).
-    _hot = await _hot_rows(state, memo, _table_ids, views_read, governed_tree, gov_ctx)
+    _hot = await _hot_rows(
+        state, memo, _table_ids, views_read, governed_tree, gov_ctx, is_mutation=_is_write
+    )
     _hot_gen = (
         _hot.generation
         if _hot is not None
