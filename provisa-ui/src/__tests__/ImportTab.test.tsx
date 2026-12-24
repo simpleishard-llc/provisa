@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, waitFor, fireEvent } from "../test-utils/render";
 import { ImportTab } from "../components/admin/ImportTab";
+import { TextProposals } from "../components/admin/TextProposals";
 import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
 import type { ImportPreview, ImportTextProposal } from "../api/importer";
 import type { ProseReason } from "../api/admin";
@@ -351,30 +352,22 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
       table_name,
       proposal: { ...proposal, ...said },
     });
-    mockApply.mockResolvedValue({
-      summary: preview().summary,
-      text_proposals: [
-        table("tickets", {
-          columns: [
-            column("notes", true, "prose", 12, 0.97),
-            column("remarks", true, "prose_by_name", 5, 0.8),
-            column("status", false, "few_words", 1, 0.1),
-          ],
-        }),
-        table("codes", { columns: [column("code", false, "few_words", 1, 0.1)] }),
-        table("events", { key: [], suggested_key: "event_ref" }),
-        table("lines", { key: [] }),
-        table("calls", { status: "failed", error: "the server is gone" }),
-        table("topics", { status: "not_read" }),
-        table("pages", { status: "source_declares" }),
-      ],
-    });
-    render(<ImportTab />);
-    pickFile();
-    fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
-    await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Apply to this organization" }));
-    await screen.findByTestId("import-text-proposals-list");
+    const proposals = [
+      table("tickets", {
+        columns: [
+          column("notes", true, "prose", 12, 0.97),
+          column("remarks", true, "prose_by_name", 5, 0.8),
+          column("status", false, "few_words", 1, 0.1),
+        ],
+      }),
+      table("codes", { columns: [column("code", false, "few_words", 1, 0.1)] }),
+      table("events", { key: [], suggested_key: "event_ref" }),
+      table("lines", { key: [] }),
+      table("calls", { status: "failed", error: "the server is gone" }),
+      table("topics", { status: "not_read" }),
+      table("pages", { status: "source_declares" }),
+    ];
+    render(<TextProposals proposals={proposals} />);
 
     const filter = screen.getByTestId("import-text-proposals-filter");
     await expectFilterFindsEveryCell(filter, () =>

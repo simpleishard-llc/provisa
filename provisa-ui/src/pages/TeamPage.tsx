@@ -67,6 +67,7 @@ import {
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { Tip } from "../components/Tip";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
+import { GitIdField } from "../components/admin/GitIdField";
 import { MemberAttributes } from "../components/admin/MemberAttributes";
 import { SuspendedAccess } from "../components/admin/SuspendedAccess";
 import { AccessReviews } from "../components/admin/AccessReviews";
@@ -655,6 +656,7 @@ export function TeamPage() {
             ) : selectedMemberId === null ? null : (
               <>
                 {selectedMember !== null && memberActions(selectedMember)}
+                <GitIdField key={`git-id:${selectedMemberId}`} userId={selectedMemberId} />
                 {canAssign ? (
                   <Tabs
                     defaultValue="attributes"

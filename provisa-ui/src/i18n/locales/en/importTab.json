@@ -49,7 +49,7 @@
     "username": "Username",
     "password": "Password",
     "textProposalsHeading": "Natural language columns proposed ({{count}})",
-    "textProposalsHelp": "A sample of each table this import registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
+    "textProposalsHelp": "A sample of each table registered for the first time proposes which of its text columns read as natural language. Nothing is tagged by it: tag a column natural_language on its table to have its text embedded and searched.",
     "textProposalTable": "Table",
     "textProposalColumns": "Natural language columns",
     "textProposalFailed": "The sample could not be read: {{error}}",

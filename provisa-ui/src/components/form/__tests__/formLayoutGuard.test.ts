@@ -71,7 +71,7 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
     "the prefix name and namespace editor in the SPARQL endpoint bar, edited in place",
   "components/graph/SparqlVocabularyPanel.tsx":
     "the property search box above the SPARQL vocabulary pills",
-  "components/graph/GraphSidebar.tsx": "renaming a favourite in place in the sidebar list",
+  "components/graph/GraphFavorites.tsx": "renaming a favorite in place in the sidebar list",
   "components/EditorTabStrip.tsx": "renaming an editor tab in place in the tab strip",
   "components/provisa-graph/GraphOptionsBar.tsx": "a graph's options row above its canvas",
   "components/provisa-graph/IncludeToggle.tsx":
@@ -95,6 +95,7 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
   "pages/DataProductsPage.tsx": "the To review filter tick above the list of data products",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
+  "components/admin/TermFilterControls.tsx": "the filters above the Ontology term list",
   "pages/context/EntityMapTab.tsx":
     "the entity and record pickers above the Entities map, choosing the record whose graph is shown",
   "plugins/provisa-tools.tsx": "controls of the GraphiQL tools plugin",
@@ -122,8 +123,6 @@ const IN_PLACE_EDIT: Readonly<Record<string, string>> = {
     "Polly's composer and the answer boxes of a question it asks, in the conversation itself",
   "components/admin/GlossaryRelationships.tsx":
     "a term's relationship picked in the row that adds it, and a relationship's alias typed in its row, in the term's detail",
-  "components/admin/GlossaryTab.tsx":
-    "a term's name, definition and export tick each saved in place in its detail; the list's filter ticks",
   "components/TagControl.tsx":
     "the tag picker's ticks beside what it tags; each tag's assignment is TagAssignmentForm, a form",
   "components/ColumnPiiForm.tsx":

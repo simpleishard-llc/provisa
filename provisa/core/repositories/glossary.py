@@ -2060,6 +2060,71 @@ async def bindings(conn: "Connection") -> list[tuple[int, int, str | None]]:
     return [(r[0], r[1], r[2]) for r in refs] + [(r[0], r[1], None) for r in classes]
 
 
+async def named_bindings(conn: "Connection") -> list[dict]:
+    """REQ-2277 (amended 2026-12-23): what each term is grounded to, named as a term's detail names
+    its refs: first the tables it grounds as a class (``column_name`` None), then its columns, then
+    the columns it is bound to at a value (REQ-2385); each kind by table, then column."""
+    table = (
+        registered_tables.c.table_name,
+        registered_tables.c.alias,
+        registered_tables.c.domain_id,
+    )
+    out: list[dict] = [
+        dict(r._mapping) | {"column_name": None, "column_alias": None}
+        for r in (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.class_term_id.label("term_id"),
+                    registered_tables.c.id.label("table_id"),
+                    *table,
+                )
+                .where(registered_tables.c.class_term_id.is_not(None))
+                .order_by(registered_tables.c.table_name, registered_tables.c.id)
+            )
+        ).fetchall()
+    ]
+    for refs in (glossary_term_refs, glossary_term_value_refs):
+        rows = (
+            await conn.execute_core(
+                select(
+                    refs.c.term_id,
+                    refs.c.table_id,
+                    refs.c.column_name,
+                    table_columns.c.alias.label("column_alias"),
+                    *table,
+                )
+                .join(registered_tables, refs.c.table_id == registered_tables.c.id)
+                .outerjoin(
+                    table_columns,
+                    (table_columns.c.table_id == refs.c.table_id)
+                    & (table_columns.c.column_name == refs.c.column_name),
+                )
+                .order_by(
+                    registered_tables.c.table_name, registered_tables.c.id, refs.c.column_name
+                )
+            )
+        ).fetchall()
+        out.extend(dict(r._mapping) for r in rows)
+    return out
+
+
+async def relationship_counts(conn: "Connection") -> dict[int, int]:
+    """REQ-2277 (amended 2026-12-23): how many relationships each term is on, either end, as its
+    detail lists them: proposed and confirmed, never rejected (REQ-2281 rule 2)."""
+    rows = (
+        await conn.execute_core(
+            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
+                glossary_term_edges.c.status != REJECTED
+            )
+        )
+    ).fetchall()
+    counts: dict[int, int] = {}
+    for r in rows:
+        for term_id in (r.from_term_id, r.to_term_id):
+            counts[term_id] = counts.get(term_id, 0) + 1
+    return counts
+
+
 async def get_term(conn: "Connection", term_id: int) -> dict | None:
     row = (
         await conn.execute_core(select(glossary_terms).where(glossary_terms.c.id == term_id))

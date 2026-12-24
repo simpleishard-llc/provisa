@@ -49,7 +49,7 @@
     "username": "Benutzername",
     "password": "Passwort",
     "textProposalsHeading": "Vorgeschlagene Spalten in natürlicher Sprache ({{count}})",
-    "textProposalsHelp": "Eine Stichprobe jeder Tabelle, die dieser Import zum ersten Mal registriert hat, schlägt vor, welche ihrer Textspalten sich als natürliche Sprache lesen. Dadurch wird nichts getaggt: Taggen Sie eine Spalte in ihrer Tabelle mit natural_language, damit ihr Text eingebettet und durchsucht wird.",
+    "textProposalsHelp": "Eine Stichprobe jeder Tabelle, die zum ersten Mal registriert wurde, schlägt vor, welche ihrer Textspalten sich als natürliche Sprache lesen. Dadurch wird nichts getaggt: Taggen Sie eine Spalte in ihrer Tabelle mit natural_language, damit ihr Text eingebettet und durchsucht wird.",
     "textProposalTable": "Tabelle",
     "textProposalColumns": "Spalten in natürlicher Sprache",
     "textProposalFailed": "Die Stichprobe konnte nicht gelesen werden: {{error}}",

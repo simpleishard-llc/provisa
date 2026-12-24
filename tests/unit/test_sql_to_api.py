@@ -459,6 +459,533 @@ def test_mcp_runs_the_statement_as_written(model):
     assert out["mcp"].query == {"tool": "run_sql", "arguments": {"sql": sql}}
 
 
+# --- Joins --------------------------------------------------------------------------------------
+
+
+_JOIN_TABLES = {
+    # table: (id, domain, its columns with their types, its rows)
+    "employees": (
+        1,
+        "shelter",
+        {"id": "integer", "name": "varchar", "dept": "varchar"},
+        [(1, "Ann", "cats"), (2, "Bob", None), (3, "Cy", "dogs")],
+    ),
+    "assignments": (
+        2,
+        "shelter",
+        {"id": "integer", "employee_id": "integer", "breed_name": "varchar", "status": "varchar"},
+        [
+            (10, 1, "Persian", "open"),
+            (11, 1, "Beagle", "done"),
+            (12, 2, "Beagle", None),
+            (13, None, "Persian", "open"),
+            (14, 2, "Unknown", "open"),
+            (15, 3, None, "done"),
+        ],
+    ),
+    "breeds": (
+        3,
+        "shelter",
+        {"name": "varchar", "species": "varchar"},
+        [("Persian", "cat"), ("Beagle", "dog"), ("Manx", None)],
+    ),
+    "pets": (
+        4,
+        "pet_store",
+        {"id": "integer", "name": "varchar", "breed_name": "varchar", "parent_id": "integer"},
+        [
+            (1, "Rex", "Beagle", None),
+            (2, "Tom", "Persian", 1),
+            (3, "Ivy", "Beagle", 1),
+            (4, "Zed", None, 2),
+        ],
+    ),
+    "vets": (5, "pet_store", {"id": "integer", "name": "varchar"}, [(1, "Vic"), (2, "Val")]),
+    "visits": (
+        6,
+        "pet_store",
+        {"pet_id": "integer", "vet_id": "integer", "kind": "varchar"},
+        [(1, 1, "checkup"), (1, 2, "checkup"), (2, 1, "surgery"), (3, 1, "checkup")],
+    ),
+}
+
+
+def _relationship(name: str, source: str, target: str, to_many: bool = False, **more) -> dict:
+    """The relationship ``name`` of ``table.column`` to ``table.column``, a field of that name."""
+    (s_table, s_col), (t_table, t_col) = source.split("."), target.split(".")
+    return {
+        "id": name,
+        "source_table_id": _JOIN_TABLES[s_table][0],
+        "source_column": s_col,
+        "target_table_id": _JOIN_TABLES[t_table][0],
+        "target_column": t_col,
+        "cardinality": "one-to-many" if to_many else "many-to-one",
+        "graphql_alias": name,
+        **more,
+    }
+
+
+def _joined_model(*more: dict):
+    """The demo's shapes: an assignment's employee (a field of the assignment alone), a breed's
+    assignments and an assignment's breed, a breed's pets, a pet's parent, and the vets who saw a
+    pet, through its visits; and the relationships ``more``."""
+    _naming.configure(gql="snake")
+    tables = [
+        {
+            **_table(table_id, name, list(columns), True),
+            "domain_id": domain,
+            "schema_name": domain,
+        }
+        for name, (table_id, domain, columns, _rows) in _JOIN_TABLES.items()
+    ]
+    si = SchemaInput(
+        tables=tables,
+        relationships=[
+            _relationship("employee", "assignments.employee_id", "employees.id"),
+            _relationship("breed", "assignments.breed_name", "breeds.name"),
+            _relationship("assignments", "breeds.name", "assignments.breed_name", True),
+            _relationship("pets", "breeds.name", "pets.breed_name", True),
+            _relationship("parent", "pets.parent_id", "pets.id"),
+            _relationship(
+                "checked_by",
+                "pets.id",
+                "vets.id",
+                True,
+                via_table_id=_JOIN_TABLES["visits"][0],
+                via_source_column="pet_id",
+                via_target_column="vet_id",
+                via_type_column="kind",
+                via_type_value="checkup",
+                via_label_source="fixed",
+                alias="CHECKED_BY",
+            ),
+            *more,
+        ],
+        column_types={
+            table_id: [_col(c, t, nullable=c != "id") for c, t in columns.items()]
+            for table_id, _domain, columns, _rows in _JOIN_TABLES.values()
+        },
+        naming_rules=[],
+        role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
+        domains=[
+            {"id": "shelter", "description": "Shelter"},
+            {"id": "pet_store", "description": "Pet store"},
+        ],
+    )
+    ctx = build_context(si)
+    return SimpleNamespace(
+        schema=generate_schema(si), ctx=ctx, path_map=build_table_path_map(si), lm=None
+    )
+
+
+@pytest.fixture(scope="module")
+def joined():
+    return _joined_model()
+
+
+@pytest.fixture(scope="module")
+def store():
+    """The tables of ``joined``, holding their rows."""
+    import duckdb
+
+    con = duckdb.connect()
+    # DuckDB has no JSON_ARRAYAGG; the engine writes its spelling (duckdb_backend.lower_physical).
+    con.execute("CREATE MACRO json_arrayagg(x) AS to_json(list(x))")
+    for name, (_id, domain, columns, rows) in _JOIN_TABLES.items():
+        con.execute(f"CREATE SCHEMA IF NOT EXISTS {domain}")
+        con.execute(
+            f"CREATE TABLE {domain}.{name} ({', '.join(f'{c} {t}' for c, t in columns.items())})"
+        )
+        con.executemany(
+            f"INSERT INTO {domain}.{name} VALUES ({', '.join('?' for _ in columns)})", rows
+        )
+    yield con
+    con.close()
+
+
+def _flat(value: object, selection, prefix: tuple[str, ...] = ()) -> list[dict]:
+    """The flat rows the selected ``value`` states: an object's fields beside each row of its
+    lists; a relationship with no related row, a row of nulls."""
+    rows: list[dict] = [{}]
+    for node in selection.selections:
+        key = node.alias.value if node.alias else node.name.value
+        held = value[key] if isinstance(value, dict) else None
+        if node.selection_set is None:
+            if key != "__typename":
+                rows = [{**r, (*prefix, key): held} for r in rows]
+            continue
+        related = held if isinstance(held, list) and held else [held or None]
+        below = [f for v in related for f in _flat(v, node.selection_set, (*prefix, key))]
+        rows = [{**r, **f} for r in rows for f in below]
+    return rows
+
+
+def _graphql_rows(model, store, text: str) -> list[dict]:
+    """The rows ``text`` answers over ``store``, flat."""
+    import json
+
+    from provisa.transpiler.transpile import transpile
+
+    document = parse_query(model.schema, text, None, ctx=model.ctx)
+    (compiled,) = compile_query(document, model.ctx, None)
+    (root,) = document.definitions[0].selection_set.selections
+    statement = transpile(compiled.sql, "duckdb", generated=True)
+    out: list[dict] = []
+    for answered in store.execute(statement, compiled.params or None).fetchall():
+        row = {
+            c.field_name: json.loads(v) if c.is_agg and isinstance(v, str) else v
+            for c, v in zip(compiled.columns, answered, strict=True)
+        }
+        out.extend(_flat(row, root.selection_set))
+    return out
+
+
+#: Each statement, and the GraphQL it is.
+_JOINS = {
+    # The reported statement.
+    "many_to_one": (
+        "select a.id, a.status, e.name as employee_name from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id",
+        "{ assignments(where: {employee: {}}) { id status employee { employee_name: name } } }",
+    ),
+    "reversed_on": (
+        "select a.id, e.name from shelter.assignments a "
+        "join shelter.employees e on e.id = a.employee_id",
+        "{ assignments(where: {employee: {}}) { id employee { name } } }",
+    ),
+    "left_keeps_every_row": (
+        "select a.id, e.name from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id",
+        "{ assignments { id employee { name } } }",
+    ),
+    "one_to_many": (
+        "select b.name, p.id, p.name as pet from shelter.breeds b "
+        "join pet_store.pets p on b.name = p.breed_name where p.id > 1 "
+        "order by b.name, p.name desc",
+        "{ breeds(where: {pets: {id: {gt: 1}}}, order_by: [{name: asc}]) { name "
+        "pets(where: {id: {gt: 1}}, order_by: [{name: desc}]) { id pet: name } } }",
+    ),
+    "left_one_to_many": (
+        "select b.name, p.id from shelter.breeds b "
+        "left join pet_store.pets p on b.name = p.breed_name",
+        "{ breeds { name pets { id } } }",
+    ),
+    "left_one_to_many_on_condition": (
+        "select b.name, p.id from shelter.breeds b "
+        "left join pet_store.pets p on b.name = p.breed_name and p.id > 2",
+        "{ breeds { name pets(where: {id: {gt: 2}}) { id } } }",
+    ),
+    "two_joins_along_a_path": (
+        "select b.species, a.id, e.name from shelter.breeds b "
+        "join shelter.assignments a on a.breed_name = b.name "
+        "join shelter.employees e on a.employee_id = e.id where e.dept = 'cats'",
+        '{ breeds(where: {assignments: {employee: {dept: {eq: "cats"}}}}) { species '
+        'assignments(where: {employee: {dept: {eq: "cats"}}}) { id employee { name } } } }',
+    ),
+    "two_joins_of_one_table": (
+        "select a.id, e.name, b.species from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id "
+        "left join shelter.breeds b on a.breed_name = b.name",
+        "{ assignments(where: {employee: {}}) { id employee { name } breed { species } } }",
+    ),
+    "conditions_on_one_related_row": (
+        "select b.name, a.id from shelter.breeds b "
+        "join shelter.assignments a on a.breed_name = b.name "
+        "where a.status = 'open' and a.employee_id = 1 and b.species = 'cat'",
+        '{ breeds(where: {_and: [{species: {eq: "cat"}}, {assignments: {_and: '
+        '[{status: {eq: "open"}}, {employee_id: {eq: 1}}]}}]}) { name assignments(where: '
+        '{_and: [{status: {eq: "open"}}, {employee_id: {eq: 1}}]}) { id } } }',
+    ),
+    "not_is_of_the_related_row": (
+        "select a.id from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id where not e.dept = 'cats'",
+        '{ assignments(where: {employee: {_not: {dept: {eq: "cats"}}}}) { id } }',
+    ),
+    "a_condition_drops_a_left_joins_unmatched_rows": (
+        "select a.id, e.name from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id where e.dept = 'cats'",
+        '{ assignments(where: {employee: {dept: {eq: "cats"}}}) { id employee { name } } }',
+    ),
+    "left_join_with_no_match": (
+        "select b.name from shelter.breeds b "
+        "left join shelter.assignments a on a.breed_name = b.name where a.id is null",
+        "{ breeds(where: {_or: [{_not: {assignments: {}}}, {assignments: {id: {is_null: true}}}]"
+        "}) { name assignments(where: {id: {is_null: true}}) { __typename } } }",
+    ),
+    "left_join_of_a_null_column": (
+        "select a.id, e.name from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id where e.dept is null",
+        "{ assignments(where: {_or: [{_not: {employee: {}}}, {employee: {dept: "
+        "{is_null: true}}}]}) { id employee { name } } }",
+    ),
+    "an_inner_join_past_a_left_one": (
+        "select b.name, a.id, e.name as employee from shelter.breeds b "
+        "left join shelter.assignments a on a.breed_name = b.name "
+        "join shelter.employees e on e.id = a.employee_id",
+        "{ breeds(where: {assignments: {employee: {}}}) { name "
+        "assignments(where: {employee: {}}) { id employee { employee: name } } } }",
+    ),
+    "rows_repeat_for_each_related_row": (
+        "select b.name from shelter.breeds b join pet_store.pets p on b.name = p.breed_name",
+        "{ breeds(where: {pets: {}}) { name pets { __typename } } }",
+    ),
+    "a_table_joined_to_itself": (
+        "select child.name, parent.name as parent_name from pet_store.pets child "
+        "join pet_store.pets parent on child.parent_id = parent.id where child.id > 2",
+        "{ pets(where: {_and: [{id: {gt: 2}}, {parent: {}}]}) "
+        "{ name parent { parent_name: name } } }",
+    ),
+    "a_relationship_joined_twice": (
+        "select a.id, e.name, f.dept from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id "
+        "join shelter.employees f on a.employee_id = f.id",
+        "{ assignments(where: {_and: [{employee: {}}, {employee: {}}]}) "
+        "{ id employee { name } f: employee { dept } } }",
+    ),
+    "a_field_of_the_joined_table_alone": (
+        "select e.name, a.id from shelter.employees e "
+        "join shelter.assignments a on a.employee_id = e.id where e.id < 3",
+        "{ assignments(where: {employee: {id: {lt: 3}}}) { id employee { name } } }",
+    ),
+    "a_right_join": (
+        "select a.id, e.name from shelter.employees e "
+        "right join shelter.assignments a on a.employee_id = e.id",
+        "{ assignments { id employee { name } } }",
+    ),
+    "two_lists_of_one_table": (
+        "select p.id, a.id as assignment from shelter.breeds b "
+        "join pet_store.pets p on p.breed_name = b.name "
+        "join shelter.assignments a on a.breed_name = b.name",
+        "{ breeds(where: {_and: [{pets: {}}, {assignments: {}}]}) "
+        "{ pets { id } assignments { assignment: id } } }",
+    ),
+    "a_junction": (
+        "select p.name, v.name as vet from pet_store.pets p "
+        "join pet_store.visits s on s.pet_id = p.id and s.kind = 'checkup' "
+        "join pet_store.vets v on v.id = s.vet_id",
+        "{ pets(where: {checked_by: {}}) { name checked_by { vet: name } } }",
+    ),
+    "star": (
+        "select * from shelter.assignments a join shelter.employees e on a.employee_id = e.id",
+        "{ assignments(where: {employee: {}}) { id employee_id breed_name status "
+        "employee { id name dept } } }",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _JOINS)
+def test_a_join_along_an_approved_relationship(joined, name):
+    sql, graphql = _JOINS[name]
+    assert _graphql(joined, sql) == graphql
+
+
+@pytest.mark.parametrize("name", _JOINS)
+def test_a_joins_graphql_answers_the_statements_rows(joined, store, name):
+    """Both run over one store: the nested answer, flat, is the statement's rows, each as often."""
+    sql, _ = _JOINS[name]
+
+    def counted(rows) -> list[str]:
+        return sorted(repr(sorted(map(repr, row))) for row in rows)
+
+    stated = store.execute(sql).fetchall()
+    assert stated
+    answered = [tuple(r.values()) for r in _graphql_rows(joined, store, _graphql(joined, sql))]
+    assert counted(answered) == counted(stated)
+
+
+@pytest.mark.parametrize(
+    ("sql", "graphql"),
+    [
+        (
+            "select b.species, p.name from shelter.breeds b "
+            "join pet_store.pets p on b.name = p.breed_name order by b.species, p.name",
+            "{ breeds(where: {pets: {}}, order_by: [{species: asc}]) "
+            "{ species pets(order_by: [{name: asc}]) { name } } }",
+        ),
+        (
+            # One employee per assignment: the limit counts the assignments, ordered by theirs.
+            "select e.name, a.id from shelter.employees e join shelter.assignments a "
+            "on a.employee_id = e.id order by e.name desc, a.id limit 2 offset 1",
+            "{ assignments(where: {employee: {}}, order_by: [{employee: {name: desc}}, "
+            "{id: asc}], limit: 2, offset: 1) { id employee { name } } }",
+        ),
+        (
+            # The limit counts the joined rows, one per assignment: a breed's list of them has
+            # no such limit, an assignment's breed has.
+            "select a.id, b.species from shelter.breeds b join shelter.assignments a "
+            "on a.breed_name = b.name order by a.id limit 3",
+            "{ assignments(where: {breed: {}}, order_by: [{id: asc}], limit: 3) "
+            "{ id breed { species } } }",
+        ),
+    ],
+    ids=["within_each_list", "by_a_related_row", "limit_of_joined_rows"],
+)
+def test_a_joins_order_and_page(joined, store, sql, graphql):
+    assert _graphql(joined, sql) == graphql
+    rows = [sorted(map(repr, r.values())) for r in _graphql_rows(joined, store, graphql)]
+    assert rows == [sorted(map(repr, r)) for r in store.execute(sql).fetchall()]
+
+
+@pytest.mark.parametrize(
+    ("join", "graphql"),
+    [
+        (
+            "join",
+            "{ assignments(where: {same_breed: {}}) { breed_name same_breed { name } } }",
+        ),
+        ("left join", "{ assignments { breed_name same_breed { name } } }"),
+    ],
+)
+def test_using_joins_on_the_column_named(store, join, graphql):
+    """The column named is one, the first table's: unqualified, it is no column of two tables."""
+    model = _joined_model(
+        _relationship("same_breed", "assignments.breed_name", "pets.breed_name", True)
+    )
+    sql = f"select breed_name, p.name from shelter.assignments a {join} pet_store.pets p using (breed_name)"
+    assert _graphql(model, sql) == graphql
+    answered = [tuple(r.values()) for r in _graphql_rows(model, store, graphql)]
+    assert sorted(map(repr, answered)) == sorted(map(repr, store.execute(sql).fetchall()))
+
+
+def test_a_bare_order_key_is_the_column_selected_under_its_name(joined):
+    sql = (
+        "select a.id, e.name from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id order by id"
+    )
+    assert _graphql(joined, sql) == (
+        "{ assignments(where: {employee: {}}, order_by: [{id: asc}]) { id employee { name } } }"
+    )
+    both = _refused(joined, sql.replace("e.name", "e.id"))
+    assert (both.clause, both.reason) == ("id", "is a column of more than one of the tables")
+
+
+def test_using_a_column_no_relationship_joins_is_refused(joined):
+    refused = _refused(
+        joined, "select a.id from shelter.assignments a join pet_store.pets p using (breed_name)"
+    )
+    assert refused.clause == "JOIN pet_store.pets AS p USING (breed_name)"
+    assert "no approved relationship" in refused.reason
+
+
+@pytest.mark.parametrize(
+    ("sql", "clause", "why"),
+    [
+        (
+            "select a.id from shelter.assignments a join shelter.employees e on a.id = e.id",
+            "JOIN shelter.employees AS e ON a.id = e.id",
+            "no approved relationship",
+        ),
+        (
+            # The ends of a junction-backed relationship are not joined to each other.
+            "select p.id from pet_store.pets p join pet_store.vets v on p.id = v.id",
+            "JOIN pet_store.vets AS v ON p.id = v.id",
+            "no approved relationship",
+        ),
+        (
+            # Every kind of visit: the relationship is of its checkups.
+            "select p.id from pet_store.pets p join pet_store.visits s on s.pet_id = p.id "
+            "join pet_store.vets v on v.id = s.vet_id",
+            "JOIN pet_store.visits AS s ON s.pet_id = p.id",
+            "no approved relationship",
+        ),
+        (
+            "select e.name, a.id from shelter.employees e "
+            "left join shelter.assignments a on a.employee_id = e.id",
+            "LEFT JOIN shelter.assignments AS a ON a.employee_id = e.id",
+            "a field of a only",
+        ),
+        (
+            "select b.name, p.id from shelter.breeds b "
+            "left join pet_store.pets p on b.name = p.breed_name limit 5",
+            "LIMIT 5",
+            "counts the joined rows",
+        ),
+        (
+            "select a.id from shelter.assignments a full join shelter.employees e "
+            "on a.employee_id = e.id",
+            "FULL JOIN shelter.employees AS e ON a.employee_id = e.id",
+            "only an inner",
+        ),
+        (
+            "select a.id from shelter.assignments a, shelter.employees e "
+            "where a.employee_id = e.id",
+            ", shelter.employees AS e",
+            "in its ON",
+        ),
+        (
+            "select a.id from shelter.assignments a join shelter.employees e "
+            "on a.employee_id = e.id where a.id = 1 or e.id = 1",
+            "a.id = 1 OR e.id = 1",
+            "columns of one table",
+        ),
+        (
+            "select a.id, e.name from shelter.assignments a left join shelter.employees e "
+            "on a.employee_id = e.id and e.dept = 'cats'",
+            "LEFT JOIN shelter.employees AS e ON a.employee_id = e.id AND e.dept = 'cats'",
+            "takes no condition",
+        ),
+        (
+            "select count(*) from shelter.assignments a join shelter.employees e "
+            "on a.employee_id = e.id",
+            "COUNT(*)",
+            "over joined rows",
+        ),
+        (
+            "select id from shelter.assignments a join shelter.employees e on a.employee_id = e.id",
+            "id",
+            "more than one",
+        ),
+    ],
+)
+def test_a_join_with_no_graphql_equivalent_names_the_clause(joined, sql, clause, why):
+    refused = _refused(joined, sql)
+    assert refused.clause == clause
+    assert why in refused.reason
+
+
+_LEFT_JOIN = (
+    "select a.id, e.name, e.dept from shelter.assignments a "
+    "left join shelter.employees e on a.employee_id = e.id where a.id > 10 limit 5"
+)
+
+
+def test_rest_reads_a_left_joins_columns(joined):
+    read = _read(joined, _LEFT_JOIN)
+    request = rest_request(read, joined.schema, joined.ctx)
+    assert dict(parse_qsl(urlsplit(request).query))["fields"] == "id,employee.name,employee.dept"
+    assert _rest_compiled(joined, request) == _compiled(
+        joined, graphql_query(read, joined.schema, joined.ctx)
+    )
+
+
+def test_jsonapi_includes_a_left_joins_resource(joined):
+    assert jsonapi_request(_read(joined, _LEFT_JOIN), joined.schema, joined.ctx) == (
+        "/data/jsonapi/shelter/assignments?filter[id][gt]=10&include=employee"
+        "&fields[assignments]=id&fields[employee]=name,dept&page[size]=5"
+    )
+
+
+def test_grpc_masks_a_left_joins_columns(joined):
+    read = _read(joined, _LEFT_JOIN.replace("a.id > 10", "a.id = 10"))
+    call = grpc_request(read, joined.schema, joined.ctx)
+    assert call.body["read_mask"] == {"paths": ["id", "employee.name", "employee.dept"]}
+    text, values, _mask = row_read_graphql(
+        joined.ctx, joined.schema, "Assignments", call.body["limit"], call.body, "admin"
+    )
+    assert _compiled(joined, text, values) == _compiled(
+        joined, graphql_query(read, joined.schema, joined.ctx)
+    )
+
+
+@pytest.mark.parametrize("request_of", [rest_request, jsonapi_request, grpc_request])
+def test_a_surface_that_filters_by_no_related_row_refuses_an_inner_join(joined, request_of):
+    sql = _LEFT_JOIN.replace("left join", "join").replace("a.id > 10", "a.id = 10")
+    with pytest.raises(NoEquivalent) as caught:
+        request_of(_read(joined, sql), joined.schema, joined.ctx)
+    assert caught.value.clause == "JOIN shelter.employees AS e ON a.employee_id = e.id"
+    assert "with a related row or not" in caught.value.reason
+
+
 # --- A metric's expansion names its tables bare -------------------------------------------------
 
 

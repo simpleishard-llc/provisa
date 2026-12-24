@@ -1,0 +1,431 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 0f3b8e27-9a64-4c1d-b5e2-7d19a6c4f853
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Favorites (REQ-2425), first piece, on a control plane: a person keeps favorites of queries, views,
+metrics and reports on the server; reads, renames and removes only their own; and a favorite grants
+nothing -- one whose target they no longer read, or that was withdrawn, is listed unavailable and
+names nothing of it."""
+
+# Requirements: REQ-2425
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import insert, select, update
+
+from provisa.api.admin import favorites_router
+from provisa.api.errors import ApiError
+from provisa.core.repositories import favorite as favorite_repo
+from provisa.core.schema_org import domains, favorites, metrics, registered_tables, sources
+
+pytestmark = pytest.mark.unit
+
+_SQL = "SELECT id, region FROM sales.orders"
+
+
+class _Reads:
+    """What the caller reads: the table ids and metric names in it."""
+
+    def __init__(self) -> None:
+        self.tables: set[int] = set()
+        self.metrics: set[str] = set()
+
+    def reader(self) -> favorite_repo.FavoriteReader:
+        return favorite_repo.FavoriteReader(
+            table=lambda table_id: table_id in self.tables,
+            metric=lambda row: row["name"] in self.metrics,
+        )
+
+
+async def _model(db) -> dict[str, Any]:
+    async with db.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute_core(insert(sources).values(id="lake", type="iceberg"))
+            await conn.execute_core(insert(domains).values(id="sales"))
+            view = (
+                await conn.execute_core(
+                    insert(registered_tables)
+                    .values(
+                        source_id="lake",
+                        domain_id="sales",
+                        schema_name="public",
+                        table_name="view_ctr_required",
+                    )
+                    .returning(registered_tables.c.id)
+                )
+            ).scalar_one()
+            secret = (
+                await conn.execute_core(
+                    insert(registered_tables)
+                    .values(
+                        source_id="lake",
+                        domain_id="sales",
+                        schema_name="public",
+                        table_name="payroll",
+                    )
+                    .returning(registered_tables.c.id)
+                )
+            ).scalar_one()
+            await conn.execute_core(
+                insert(metrics).values(name="revenue", expression="SUM(orders.amount)")
+            )
+    return {"view": view, "secret": secret}
+
+
+@pytest.fixture
+async def model(control_plane):
+    db = control_plane.org()
+    ids = await _model(db)
+    reads = _Reads()
+    reads.tables = {ids["view"]}
+    reads.metrics = {"revenue"}
+    return SimpleNamespace(db=db, reads=reads, **ids)
+
+
+# --- the repository -------------------------------------------------------------------------
+
+
+async def test_a_person_reads_only_their_own_favorites(model):
+    async with model.db.acquire() as conn:
+        mine = await favorite_repo.create(
+            conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=model.reads.reader()
+        )
+        await favorite_repo.create(
+            conn, "bob", "query", "Bob's", language="sql", text=_SQL, reader=model.reads.reader()
+        )
+        held = await favorite_repo.mine(conn, "ada")
+    assert [p.id for p in held] == [mine.id]
+    assert (held[0].kind, held[0].label, held[0].language, held[0].text) == (
+        "query",
+        "Orders",
+        "sql",
+        _SQL,
+    )
+
+
+async def test_renaming_and_removing_reach_only_the_persons_own_favorite(model):
+    async with model.db.acquire() as conn:
+        favorite = await favorite_repo.create(
+            conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=model.reads.reader()
+        )
+        renamed = await favorite_repo.rename(conn, "ada", favorite.id, "  Orders by region ")
+        assert renamed.label == "Orders by region"
+        # Another person's favorite does not exist for them.
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.rename(conn, "bob", favorite.id, "mine now")
+        assert refused.value.code == "favorite.not_found"
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.remove(conn, "bob", favorite.id)
+        assert refused.value.code == "favorite.not_found"
+        assert [p.label for p in await favorite_repo.mine(conn, "ada")] == ["Orders by region"]
+        await favorite_repo.remove(conn, "ada", favorite.id)
+        assert await favorite_repo.mine(conn, "ada") == []
+
+
+async def test_a_blank_label_is_refused(model):
+    async with model.db.acquire() as conn:
+        with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+            await favorite_repo.create(
+                conn, "ada", "query", "  ", language="sql", text=_SQL, reader=model.reads.reader()
+            )
+    assert refused.value.code == "favorite.label_required"
+
+
+async def test_a_query_favorite_keeps_a_language_and_text_and_an_object_favorite_an_object(model):
+    async with model.db.acquire() as conn:
+        for kwargs in (
+            {"kind": "query", "language": "sql", "text": "  "},
+            {"kind": "query", "language": "prolog", "text": _SQL},
+            {"kind": "query", "language": "sql", "text": _SQL, "object_id": "1"},
+            {"kind": "view", "object_id": str(model.view), "language": "sql"},
+            {"kind": "metric"},
+            {"kind": "dashboard", "object_id": "x"},
+        ):
+            with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+                await favorite_repo.create(
+                    conn, "ada", label="x", reader=model.reads.reader(), **kwargs
+                )
+            assert refused.value.code == "favorite.target_invalid", kwargs
+
+
+async def test_an_object_the_person_does_not_read_cannot_be_kept(model):
+    async with model.db.acquire() as conn:
+        for kind, object_id in (
+            ("view", str(model.secret)),
+            ("report", "999999"),
+            ("metric", "margin"),
+        ):
+            with pytest.raises(favorite_repo.FavoriteRefused) as refused:
+                await favorite_repo.create(
+                    conn, "ada", kind, "x", object_id=object_id, reader=model.reads.reader()
+                )
+            assert refused.value.code == "favorite.target_not_found"
+        assert await favorite_repo.mine(conn, "ada") == []
+
+
+async def test_a_favorite_whose_target_is_gone_or_unread_is_unavailable(model):
+    reader = model.reads.reader()
+    async with model.db.acquire() as conn:
+        query = await favorite_repo.create(
+            conn, "ada", "query", "Orders", language="sql", text=_SQL, reader=reader
+        )
+        view = await favorite_repo.create(
+            conn, "ada", "view", "CTRs", object_id=str(model.view), reader=reader
+        )
+        metric = await favorite_repo.create(
+            conn, "ada", "metric", "Revenue", object_id="revenue", reader=reader
+        )
+        held = await favorite_repo.mine(conn, "ada")
+        assert await favorite_repo.targets(conn, held, reader) == {
+            query.id: "Orders",
+            view.id: "view_ctr_required",
+            metric.id: "revenue",
+        }
+        # The view is withdrawn from the person, and the metric retired: both stay, unavailable.
+        model.reads.tables.clear()
+        await conn.execute_core(
+            update(metrics).where(metrics.c.name == "revenue").values(retired=True)
+        )
+        held = await favorite_repo.mine(conn, "ada")
+        assert [p.id for p in held] == [query.id, view.id, metric.id]
+        assert await favorite_repo.targets(conn, held, model.reads.reader()) == {query.id: "Orders"}
+
+
+async def test_a_favorite_copied_from_a_browser_twice_is_kept_once(model):
+    """Two tabs, or a visit after a lost answer, send the same browser favorite again."""
+    reader = model.reads.reader()
+
+    async def copy(conn, person: str, label: str, copied_from: str):
+        return await favorite_repo.create(
+            conn,
+            person,
+            "query",
+            label,
+            language="cypher",
+            text="MATCH (n:Orders) RETURN n",
+            copied_from=copied_from,
+            reader=reader,
+        )
+
+    async with model.db.acquire() as conn:
+        first = await copy(conn, "ada", "Orders", "1-a")
+        await favorite_repo.rename(conn, "ada", first.id, "Renamed since")
+        again = await copy(conn, "ada", "Orders", "1-a")
+        assert (again.id, again.label) == (first.id, "Renamed since")
+        other = await copy(conn, "ada", "Other", "2-b")
+        bobs = await copy(conn, "bob", "Orders", "1-a")
+        assert [f.id for f in await favorite_repo.mine(conn, "ada")] == [first.id, other.id]
+        assert [f.id for f in await favorite_repo.mine(conn, "bob")] == [bobs.id]
+
+
+# --- the router -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def api(model, monkeypatch):
+    # Sign-in on: the deployment has an auth section (state.auth_config, read by AuthMiddleware's
+    # wiring); `None` is a deployment that signs nobody in.
+    state = SimpleNamespace(model_db=model.db, auth_config={"provider": "basic"})
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    monkeypatch.setattr(favorites_router, "_reader", lambda _request: model.reads.reader())
+    caller: dict[str, Any] = {"user": "ada"}
+    # The identity each request carried once its route answered.
+    seen: list[str | None] = []
+
+    app = FastAPI()
+    app.include_router(favorites_router.router)
+
+    @app.get("/whoami")
+    async def _whoami(request: Request):  # pyright: ignore[reportUnusedFunction]
+        return {"user": getattr(request.state.identity, "user_id", None)}
+
+    @app.exception_handler(ApiError)
+    async def _coded(_request, exc):  # pyright: ignore[reportUnusedFunction]
+        return JSONResponse(
+            {"detail": exc.detail, "code": exc.code, "params": exc.params},
+            status_code=exc.status_code,
+        )
+
+    @app.middleware("http")
+    async def _bind(request, call_next):  # pyright: ignore[reportUnusedFunction]
+        user = caller["user"]
+        request.state.identity = None if user is None else SimpleNamespace(user_id=user)
+        response = await call_next(request)
+        seen.append(getattr(request.state.identity, "user_id", None))
+        return response
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        yield SimpleNamespace(client=client, caller=caller, model=model, state=state, seen=seen)
+
+
+async def test_favorites_are_kept_listed_renamed_and_removed_over_rest(api):
+    made = await api.client.post(
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
+    )
+    assert made.status_code == 200, made.text
+    query = made.json()
+    assert query["available"] is True and query["target"] is None
+    view = (
+        await api.client.post(
+            "/admin/favorites",
+            json={"kind": "view", "label": "CTRs", "objectId": str(api.model.view)},
+        )
+    ).json()
+    assert view["target"] == "view_ctr_required"
+
+    listed = (await api.client.get("/admin/favorites")).json()["favorites"]
+    assert [(p["kind"], p["label"], p["available"]) for p in listed] == [
+        ("query", "Orders", True),
+        ("view", "CTRs", True),
+    ]
+    assert listed[0]["language"] == "sql" and listed[0]["text"] == _SQL
+
+    renamed = await api.client.patch(f"/admin/favorites/{query['id']}", json={"label": "By region"})
+    assert renamed.json()["label"] == "By region"
+    gone = await api.client.delete(f"/admin/favorites/{query['id']}")
+    assert gone.json() == {"deleted": query["id"]}
+    assert [p["id"] for p in (await api.client.get("/admin/favorites")).json()["favorites"]] == [
+        view["id"]
+    ]
+
+
+async def test_a_favorite_copied_twice_over_rest_answers_the_one_kept(api):
+    body = {
+        "kind": "query",
+        "label": "Orders",
+        "language": "cypher",
+        "text": "MATCH (n:Orders) RETURN n",
+        "copiedFrom": "1-a",
+    }
+    first = await api.client.post("/admin/favorites", json=body)
+    again = await api.client.post("/admin/favorites", json=body)
+    assert first.status_code == again.status_code == 200, again.text
+    assert again.json() == first.json()
+    assert len((await api.client.get("/admin/favorites")).json()["favorites"]) == 1
+
+
+async def test_another_persons_favorite_is_not_found_over_rest(api):
+    favorite = (
+        await api.client.post(
+            "/admin/favorites",
+            json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
+        )
+    ).json()
+    api.caller["user"] = "bob"
+    assert (await api.client.get("/admin/favorites")).json() == {"favorites": []}
+    for response in (
+        await api.client.patch(f"/admin/favorites/{favorite['id']}", json={"label": "mine"}),
+        await api.client.delete(f"/admin/favorites/{favorite['id']}"),
+    ):
+        assert response.status_code == 404
+        assert response.json()["code"] == "favorite.not_found"
+    async with api.model.db.acquire() as conn:
+        kept = (await conn.execute_core(select(favorites.c.user_id, favorites.c.label))).all()
+    assert [tuple(r) for r in kept] == [("ada", "Orders")]
+
+
+async def test_an_unavailable_favorite_names_nothing_of_its_target_over_rest(api):
+    await api.client.post(
+        "/admin/favorites", json={"kind": "view", "label": "CTRs", "objectId": str(api.model.view)}
+    )
+    api.model.reads.tables.clear()
+    (listed,) = (await api.client.get("/admin/favorites")).json()["favorites"]
+    assert listed["available"] is False
+    assert listed["target"] is None
+    assert listed["label"] == "CTRs"
+
+
+async def test_keeping_what_the_caller_does_not_read_is_not_found_over_rest(api):
+    response = await api.client.post(
+        "/admin/favorites", json={"kind": "view", "label": "x", "objectId": str(api.model.secret)}
+    )
+    assert response.status_code == 404
+    assert response.json()["code"] == "favorite.target_not_found"
+
+
+async def test_an_anonymous_caller_keeps_no_favorites(api):
+    api.caller["user"] = None
+    response = await api.client.get("/admin/favorites")
+    assert response.status_code == 401
+    assert response.json()["code"] == "favorite.sign_in_required"
+    api.caller["user"] = "anonymous"
+    response = await api.client.post(
+        "/admin/favorites", json={"kind": "query", "label": "x", "language": "sql", "text": _SQL}
+    )
+    assert response.status_code == 401
+
+
+# --- sign-in off: the dev identity (REQ-2425 amended 2026-12-21) ----------------------------
+
+
+async def test_with_sign_in_off_favorites_are_kept_and_listed_under_dev(api):
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    made = await api.client.post(
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
+    )
+    assert made.status_code == 200, made.text
+    listed = (await api.client.get("/admin/favorites")).json()["favorites"]
+    assert [(p["id"], p["label"]) for p in listed] == [(made.json()["id"], "Orders")]
+    renamed = await api.client.patch(
+        f"/admin/favorites/{made.json()['id']}", json={"label": "Mine"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    async with api.model.db.acquire() as conn:
+        kept = (await conn.execute_core(select(favorites.c.user_id, favorites.c.label))).all()
+    assert [tuple(r) for r in kept] == [("dev", "Mine")]
+
+
+async def test_with_sign_in_off_the_devs_favorites_are_not_a_signed_in_persons(api):
+    async with api.model.db.acquire() as conn:
+        async with conn.transaction():
+            await favorite_repo.create(
+                conn,
+                "ada",
+                "query",
+                "Ada's",
+                language="sql",
+                text=_SQL,
+                reader=api.model.reads.reader(),
+            )
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    assert (await api.client.get("/admin/favorites")).json() == {"favorites": []}
+
+
+async def test_with_sign_in_off_a_request_with_no_identity_is_still_refused(api):
+    api.state.auth_config = None
+    api.caller["user"] = None
+    response = await api.client.get("/admin/favorites")
+    assert response.status_code == 401
+    assert response.json()["code"] == "favorite.sign_in_required"
+
+
+async def test_the_dev_identity_is_the_favorites_alone(api):
+    """The dev identity names the favorites' owner and nothing else: the request keeps the server-wide
+    anonymous identity, and every other route sees that identity."""
+    api.state.auth_config = None
+    api.caller["user"] = "anonymous"
+    made = await api.client.post(
+        "/admin/favorites",
+        json={"kind": "query", "label": "Orders", "language": "sql", "text": _SQL},
+    )
+    assert made.status_code == 200, made.text
+    assert (await api.client.get("/whoami")).json() == {"user": "anonymous"}
+    assert api.seen == ["anonymous", "anonymous"]

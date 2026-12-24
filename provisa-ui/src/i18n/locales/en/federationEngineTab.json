@@ -6,7 +6,7 @@
     "current": " (running)",
     "unavailable": " (unavailable: {{reason}})",
     "pendingSelection": "Saved selection: {{engine}}. The service is still running {{running}}.",
-    "envPinned": "Pinned to {{engine}} by $PROVISA_ENGINE. A selection saved here is stored but the pin wins on restart.",
+    "envPinned": "Set to {{engine}} by $PROVISA_ENGINE. A selection saved here is stored but $PROVISA_ENGINE wins on restart.",
     "saveButton": "Save engine selection",
     "saved": "Saved.",
     "savedRestartRequired": "Saved. Restart the service to apply the new federation engine."

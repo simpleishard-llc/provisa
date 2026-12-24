@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -179,7 +179,8 @@ const mockMoveRef = vi.mocked(moveGlossaryRef);
 const mockRetypeEdge = vi.mocked(retypeGlossaryEdge);
 const mockNotify = vi.mocked(notifications.show);
 
-const REVENUE: GlossaryTermSummary = {
+const UNLINKED = { grounded_to: null, relationships: 0 };
+const REVENUE: ListedGlossaryTerm = {
   id: 1,
   name: "Revenue",
   definition: "Money in.",
@@ -190,6 +191,7 @@ const REVENUE: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  ...UNLINKED,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -201,7 +203,7 @@ const REVENUE: GlossaryTermSummary = {
   agent_visible: true,
   domains: [],
 };
-const CHURN: GlossaryTermSummary = {
+const CHURN: ListedGlossaryTerm = {
   id: 2,
   name: "Churn",
   definition: null,
@@ -212,6 +214,7 @@ const CHURN: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  ...UNLINKED,
   findings: 0,
   status: "approved",
   status_reason: null,
@@ -223,7 +226,7 @@ const CHURN: GlossaryTermSummary = {
   agent_visible: true,
   domains: [],
 };
-const MARGIN: GlossaryTermSummary = {
+const MARGIN: ListedGlossaryTerm = {
   id: 3,
   name: "Margin",
   definition: null,
@@ -234,6 +237,7 @@ const MARGIN: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  ...UNLINKED,
   findings: 0,
   status: "deprecated",
   status_reason: null,
@@ -247,7 +251,7 @@ const MARGIN: GlossaryTermSummary = {
   domains: [],
 };
 // Abstract with no edge chain to a rooted term -- the dangling case (grounded: false).
-const DANGLING: GlossaryTermSummary = {
+const DANGLING: ListedGlossaryTerm = {
   id: 4,
   name: "Orphan Concept",
   definition: "Declared but wired to nothing physical.",
@@ -258,6 +262,7 @@ const DANGLING: GlossaryTermSummary = {
   table_count: 0,
   identity_gap: false,
   related_to: 0,
+  ...UNLINKED,
   findings: 0,
   status: "draft",
   status_reason: null,
@@ -380,7 +385,11 @@ describe("GlossaryTab", () => {
 
     const revenue = screen.getByTestId("glossary-item-1");
     expect(within(revenue).getByText("Revenue")).toBeInTheDocument();
-    expect(within(revenue).getByText("1")).toBeInTheDocument();
+    // REQ-2277 (amended 2026-12-23): the full list has columns for its grounding and status, so the
+    // name carries no count or status mark of its own.
+    expect(within(revenue).getByTestId("glossary-grounded-to-1")).toHaveTextContent(
+      t("glossaryTab.groundingValue_grounded"),
+    );
 
     // A concept names no column: its role says so, and no count is shown.
     const churn = screen.getByTestId("glossary-item-2");
@@ -393,16 +402,8 @@ describe("GlossaryTab", () => {
     expect(within(margin).getByTestId("glossary-status-3")).toHaveTextContent(
       t("glossaryTab.status_deprecated"),
     );
-    // A live term is the ordinary case: no status badge.
-    expect(within(revenue).queryByTestId("glossary-status-1")).toBeNull();
-  });
-
-  // REQ-1387 (amended 2026-12-07, COVERAGE STATES): a list row carries no Draft badge.
-  it("leaves a draft term unbadged in the list", async () => {
-    mockList.mockResolvedValue([REVENUE, DANGLING]);
-    render(<GlossaryTab />);
-    await screen.findByTestId("glossary-item-4");
-    expect(screen.queryByTestId("glossary-status-4")).toBeNull();
+    // The Status column says every term's status (REQ-2277, amended 2026-12-23).
+    expect(within(revenue).getByText(t("glossaryTab.status_approved"))).toBeInTheDocument();
   });
 
   it("deprecates a live term with a reason", async () => {
@@ -539,13 +540,13 @@ describe("GlossaryTab", () => {
     expect(screen.getByTestId("glossary-item-1")).toBeInTheDocument();
   });
 
-  it("passes the search text to the list endpoint and always fetches deprecated terms", async () => {
+  // REQ-2277 (amended 2026-12-23): as on every list page the search reads the rows already read, so
+  // it finds a term by what its columns say too (ontologyListPage.test.tsx).
+  it("searches the terms read, and always fetches deprecated terms", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
 
-    mockList.mockResolvedValue([REVENUE]);
     fireEvent.change(screen.getByTestId("glossary-search"), { target: { value: "rev" } });
-    await waitFor(() => expect(mockList).toHaveBeenCalledWith("rev", true, null));
     await waitFor(() => expect(screen.queryByTestId("glossary-item-3")).toBeNull());
     expect(screen.getByTestId("glossary-item-1")).toBeInTheDocument();
     expect(mockList).not.toHaveBeenCalledWith(expect.anything(), false, expect.anything());
@@ -721,7 +722,7 @@ describe("GlossaryTab", () => {
     expect(await screen.findByTestId("glossary-delete-btn-problem")).toHaveTextContent(
       t("common.deleteFailed", { reason: "term 3 still has refs" }),
     );
-    expect(screen.getByTestId("panel-delete-lock")).not.toBeDisabled();
+    expect(screen.getByTestId("glossary-panel-body")).not.toBeDisabled();
     expect(screen.getByTestId("glossary-delete-btn")).toBeEnabled();
     expect(screen.getByTestId("glossary-item-3")).not.toHaveAttribute("data-deleting");
   });

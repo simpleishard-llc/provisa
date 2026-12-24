@@ -97,6 +97,10 @@
     "accessTab": "Toegang",
     "filterPlaceholder": "Leden filteren",
     "inviteButton": "Uitnodiging",
-    "closeInvite": "Uitnodigingsformulier sluiten"
+    "closeInvite": "Uitnodigingsformulier sluiten",
+    "gitId": {
+      "label": "Gebruikersnaam op de Git-host",
+      "hint": "De gebruikersnaam op GitHub of GitLab, waar reviews voor de eigen domeinen worden aangevraagd."
+    }
   }
 }

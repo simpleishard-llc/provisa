@@ -79,7 +79,7 @@
     "accessKey": "アクセスキー",
     "sasToken": "SAS トークン",
     "exasolTrustStoreDefault": "なし(トラストストアに対して検証)",
-    "exasolTlsFingerprintPin": "TLS フィンガープリントのピン留め",
+    "exasolTlsFingerprintPin": "TLS フィンガープリント",
     "tlsFingerprint": "TLS フィンガープリント(SHA-256)",
     "sqlserverCertTrust": "証明書の信頼",
     "sqlserverTrustStoreDefault": "なし(トラストストアに対して検証)",

@@ -49,6 +49,8 @@ vi.mock("../api/admin", () => ({
   updateOrgSettings: vi.fn(),
   fetchMemberAttributes: () => Promise.resolve([]),
   setMemberAttribute: vi.fn(),
+  fetchGitId: () => Promise.resolve(null),
+  setGitId: vi.fn(),
   deleteMemberAttribute: vi.fn(),
   OrgError: class OrgError extends Error {},
 }));

@@ -8,16 +8,16 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { TextInput } from "@mantine/core";
 import { labelColor, labelTextColor } from "./graph-model";
 import { DatabaseIcon, HistoryIcon, StarIcon, ExportIcon, SlidersIcon } from "./GraphIcons";
 import { GraphViewSettings } from "./GraphViewSettings";
 import type { RelLineOverride } from "./graph-model";
 import type { Relationship } from "../../types/admin";
 import type { CountEntry, GraphCounts, SchemaNodeLabel, SchemaRel } from "./graph-schema-types";
-import type { Favorite } from "./graph-persistence";
+import type { Favorite } from "../../api/favorites";
+import { GraphFavorites } from "./GraphFavorites";
 import {
   NodeContextMenu,
   RelContextMenu,
@@ -73,11 +73,14 @@ interface SidebarProps {
   width: number;
   onWidthChange: (w: number) => void;
   highlightedLabel?: string | null;
-  favorites?: Favorite[];
+  /** Oldest first; null until they are read. */
+  favorites?: Favorite[] | null;
+  /** Why the favorites were not read. */
+  favoritesError?: string;
   onFavoriteSelect?: (query: string) => void;
   onFavoriteRun?: (query: string) => void;
-  onFavoriteRename?: (id: string, name: string) => void;
-  onFavoriteDelete?: (id: string) => void;
+  onFavoriteRename?: (id: number, name: string) => void;
+  onFavoriteDelete?: (id: number) => void;
   propertyKeys?: string[];
   onPropertyKeyClick?: (key: string) => void;
   /** What /data/graph-counts said; null until it has. */
@@ -140,7 +143,8 @@ export function Sidebar({
   width,
   onWidthChange,
   highlightedLabel,
-  favorites = [],
+  favorites = null,
+  favoritesError = "",
   onFavoriteSelect,
   onFavoriteRun,
   onFavoriteRename,
@@ -238,18 +242,6 @@ export function Sidebar({
     lastPage(new Set(schemaRels.map((r) => r.type)).size),
   );
   const dragging = useRef(false);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const renameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (renamingId && renameInputRef.current) renameInputRef.current.select();
-  }, [renamingId]);
-
-  const commitRename = useCallback(() => {
-    if (renamingId && renameValue.trim()) onFavoriteRename?.(renamingId, renameValue.trim());
-    setRenamingId(null);
-  }, [renamingId, renameValue, onFavoriteRename]);
 
   // The handle starts the drag on pointerdown, whose preventDefault suppresses the compatibility
   // mouse events: the drag follows pointer events (REQ-2277).
@@ -933,84 +925,14 @@ export function Sidebar({
         )}
 
         {section === "favorites" && (
-          <div className="graph-schema-section">
-            <div className="graph-schema-heading">{t("graphSidebar.favorites")}</div>
-            {favorites.length === 0 ? (
-              <div className="graph-schema-empty">{t("graphSidebar.noFavorites")}</div>
-            ) : (
-              <div className="graph-history-list">
-                {[...favorites]
-                  .sort((a, b) => b.ts - a.ts)
-                  .map((fav) => (
-                    <div key={fav.id} className="graph-fav-item">
-                      {renamingId === fav.id ? (
-                        <TextInput
-                          ref={renameInputRef}
-                          aria-label={t("graphSidebar.renameFavoriteInput")}
-                          classNames={{ input: "graph-fav-rename-input" }}
-                          value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") commitRename();
-                            if (e.key === "Escape") setRenamingId(null);
-                          }}
-                          onBlur={commitRename}
-                        />
-                      ) : (
-                        <>
-                          <Tip text={t("graphSidebar.run")} named>
-                            <button
-                              type="button"
-                              className="graph-fav-run"
-                              aria-label={t("graphSidebar.run")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onFavoriteRun?.(fav.query);
-                              }}
-                            >
-                              ▶
-                            </button>
-                          </Tip>
-                          <Tip text={fav.query}>
-                            <button
-                              type="button"
-                              className="graph-fav-label"
-                              onClick={() => onFavoriteSelect?.(fav.query)}
-                            >
-                              {fav.label}
-                            </button>
-                          </Tip>
-                          <Tip text={t("graphSidebar.rename")} named>
-                            <button
-                              type="button"
-                              className="graph-fav-rename-btn"
-                              aria-label={t("graphSidebar.rename")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setRenameValue(fav.label);
-                                setRenamingId(fav.id);
-                              }}
-                            >
-                              ✎
-                            </button>
-                          </Tip>
-                          <Tip text={t("graphSidebar.remove")} named>
-                            <button
-                              type="button"
-                              className="graph-fav-del"
-                              aria-label={t("graphSidebar.remove")}
-                              onClick={() => onFavoriteDelete?.(fav.id)}
-                            >
-                              ✕
-                            </button>
-                          </Tip>
-                        </>
-                      )}
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
+          <GraphFavorites
+            favorites={favorites}
+            error={favoritesError}
+            onSelect={onFavoriteSelect}
+            onRun={onFavoriteRun}
+            onRename={onFavoriteRename}
+            onDelete={onFavoriteDelete}
+          />
         )}
       </div>
 

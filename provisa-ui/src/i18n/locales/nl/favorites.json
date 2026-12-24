@@ -1,0 +1,21 @@
+{
+  "favorites": {
+    "add": "Aan favorieten toevoegen",
+    "added": "{{label}} aan favorieten toegevoegd",
+    "title": "Favorieten",
+    "empty": "Nog geen favorieten. Voeg een query, view, metriek of rapport toe met de sterknop.",
+    "kind": {
+      "query": "Query's",
+      "view": "Views",
+      "metric": "Metrieken",
+      "report": "Rapporten"
+    },
+    "unavailable": "Niet beschikbaar",
+    "unavailableHint": "U kunt dit niet meer openen: het is verwijderd of valt buiten uw toegang.",
+    "rename": "Naam wijzigen",
+    "remove": "Verwijderen",
+    "renameTitle": "Naam van favoriet wijzigen",
+    "label": "Label",
+    "copyFailed": "Sommige favorieten in deze browser zijn niet op de server opgeslagen. Ze blijven hier bewaard en worden bij uw volgende bezoek opnieuw verstuurd. {{reason}}"
+  }
+}

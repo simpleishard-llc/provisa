@@ -32,7 +32,6 @@ const NOT_YET_CONVERTED: readonly string[] = [
   "components/admin/DomainsTab.tsx",
   "components/admin/EmbeddedColumns.tsx",
   "components/admin/EnvironmentsTab.tsx",
-  "components/admin/GlossaryTab.tsx",
   "components/admin/GrantEditor.tsx",
   "components/admin/LocalUsersTab.tsx",
   "components/admin/MemberAttributes.tsx",

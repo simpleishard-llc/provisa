@@ -30,6 +30,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.engine_error_names import client_text
+from provisa.api.mcp.command_tools import CONFIRMED_PATH
 
 router = APIRouter()
 
@@ -225,6 +226,60 @@ async def mcp_search_catalog(  # REQ-1008, REQ-2376
     return {"results": results}
 
 
+@router.post(CONFIRMED_PATH)
+async def mcp_call_command(request: Request):  # REQ-2114
+    """Run a command Polly proposed, sent by the person's own browser once they confirmed it.
+
+    The body is the call as they read it: ``name`` and ``arguments`` as call_command takes them,
+    and ``domains``, the ones the turn worked within, when the domain filter selected any. It runs
+    as the caller's verified acting role, admitted and governed as every call of the command is.
+    """
+    require_capability_request(request, "query_development")
+    from fastapi.responses import Response
+
+    from provisa.api.app import state
+    from provisa.api.json_response import dumps_plain
+    from provisa.api.mcp.chat import run_confirmed_command
+    from provisa.compiler.complexity import ComplexityLimitExceeded
+    from provisa.core.parameter_binding import ParameterBindingRefused
+
+    role = getattr(request.state, "role", None)
+    if not role:
+        raise HTTPException(status_code=401, detail="authenticated role required")
+    body = await request.json()
+    if not (
+        isinstance(body, dict)
+        and isinstance(body.get("name"), str)
+        and isinstance(body.get("arguments"), dict)
+    ):
+        raise HTTPException(status_code=400, detail="the body is {name, arguments, domains?}")
+    domains = _selected_domains(body)
+    try:
+        answer = await run_confirmed_command(
+            state, role, body["name"], body["arguments"], domains=domains, request=request
+        )
+    except (ComplexityLimitExceeded, ParameterBindingRefused):
+        raise  # the app answers each under its own code
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=client_text(str(exc))) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=client_text(str(exc))) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=client_text(str(exc))) from exc
+    return Response(dumps_plain(answer), media_type="application/json")
+
+
+def _selected_domains(body: dict) -> list[str] | None:
+    """REQ-2253: the domain filter's selection a request's ``domains`` carries, a list; absent is
+    no selection (every domain the role reaches), the one case the UI sends none."""
+    domains = body.get("domains")
+    if domains is not None and not (
+        isinstance(domains, list) and all(isinstance(d, str) for d in domains)
+    ):
+        raise HTTPException(status_code=400, detail="domains must be a list of domain ids")
+    return domains
+
+
 @router.post("/admin/mcp/chat")
 async def mcp_chat(request: Request):  # REQ-1008
     """Stream an LLM chat that drives the MCP tools, governed by the caller's role.
@@ -249,13 +304,7 @@ async def mcp_chat(request: Request):  # REQ-1008
     role = getattr(request.state, "role", None) or body.get("role") or ""
     messages = body.get("messages") or []
     current_route = body.get("current_route") or None  # REQ-1800
-    # REQ-2253: the domain filter's selection, a list; absent is no selection (every domain the
-    # role reaches), the one case the UI sends none.
-    domains = body.get("domains")
-    if domains is not None and not (
-        isinstance(domains, list) and all(isinstance(d, str) for d in domains)
-    ):
-        raise HTTPException(status_code=400, detail="domains must be a list of domain ids")
+    domains = _selected_domains(body)
     # REQ-2114: the files the person attached in the chat, held in this request only, never at a
     # path; one over the stated size limit is refused here, before any model call.
     from provisa.api.mcp import polly_files

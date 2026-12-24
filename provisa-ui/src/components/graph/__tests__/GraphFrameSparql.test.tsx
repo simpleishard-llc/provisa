@@ -94,6 +94,7 @@ describe("a SPARQL frame", () => {
         frame={frame(query)}
         language="sparql"
         onAddFavorite={starred}
+        favoriteReady
         onClose={() => {}}
         onRerun={() => {}}
         schemaRels={[]}
