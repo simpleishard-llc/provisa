@@ -92,6 +92,23 @@ def _span(module, name) -> None:
 _span(_dq, "fetch_tables")
 _span(_mr, "reload_model")
 
+import asyncio  # noqa: E402
+
+from provisa.api.app import state as _state  # noqa: E402
+from provisa.core.repositories import table as _tr  # noqa: E402
+
+if os.environ["DIAG_ARM"] == "nofix":
+    _rg.NOT_CARRIED.clear()
+if os.environ["DIAG_ARM"] != "natural":
+    _record = _tr.record_first_listed
+
+    async def _after_ready(conn, listed):
+        while not _state.is_warm:
+            await asyncio.sleep(0.01)
+        await _record(conn, listed)
+
+    _tr.record_first_listed = _after_ready
+
 _IDLE = {"wait", "select", "poll", "get", "_worker", "accept", "sleep", "_recv", "acquire"}
 _IDLE |= {
     "_work",

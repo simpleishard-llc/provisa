@@ -59,7 +59,11 @@ def _timed(client: httpx.Client, column: str) -> float:
     return elapsed
 
 
-@pytest.mark.parametrize("diag", range(36))
+@pytest.mark.parametrize(
+    "diag",
+    ["nofix-1", "fix-1", "nofix-2", "fix-2", "nofix-3", "fix-3", "nofix-4", "fix-4"]
+    + [f"natural-{i}" for i in range(12)],
+)
 def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
     record_property,
     diag,
@@ -75,7 +79,7 @@ def test_the_first_request_after_ready_costs_what_a_later_first_compile_costs(
             materialize_store_url=f"duckdb:///{Path(store_dir) / 'materialize.duckdb'}",
             health="/ready",
             app="tests.integration.diag_sampler_app:app",
-            env={"DIAG_OUT": f"{store_dir}/diag.jsonl"},
+            env={"DIAG_OUT": f"{store_dir}/diag.jsonl", "DIAG_ARM": diag.split("-")[0]},
         )
         server.start()
         try:
