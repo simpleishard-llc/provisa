@@ -14,7 +14,7 @@ import type { Scan } from "../../api/termFinding";
 /** What a running scan is doing, in words. */
 export function useScanProgress() {
   const { t } = useTranslation();
-  return (scan: Scan) =>
+  return (scan: Pick<Scan, "step" | "batch" | "batches">) =>
     scan.step === "merging"
       ? t("findTerms.progressMerging")
       : scan.step === "reading"
