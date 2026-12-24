@@ -145,19 +145,30 @@ describe("the tag's panel: grouped, collapsible, each name a link", () => {
     expect(within(tables).getByTestId("tags-where-pii-tables-source-hr")).toHaveTextContent(
       "core.staff",
     );
-    const crmColumns = screen.getByTestId("tags-where-pii-columns-source-crm");
-    expect(crmColumns).toHaveTextContent("public.customers.email");
-    expect(crmColumns).toHaveTextContent("public.customers.ssn");
+    // The columns: one row per table with its source, opening to its columns.
+    const columns = screen.getByTestId("tags-where-pii-columns-list");
+    const rows = () =>
+      within(columns)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(rows()).toEqual([
+      "public.customers2 columnscrm",
+      "public.vendors1 columnerp",
+      "core.staff1 columnhr",
+    ]);
+    fireEvent.click(screen.getByTestId("tags-where-pii-columns-list-toggle-1"));
+    expect(rows().slice(1, 3)).toEqual(["email", "ssn"]);
   });
 
   it("links each source, table and column", async () => {
     await openPii();
-    const crm = screen.getByTestId("tags-where-pii-columns-source-crm");
+    fireEvent.click(screen.getByTestId("tags-where-pii-columns-list-toggle-1"));
+    const crm = screen.getByTestId("tags-where-pii-columns-list");
     expect(within(crm).getByRole("link", { name: "crm" })).toHaveAttribute(
       "href",
       "/sources?expanded=crm",
     );
-    expect(within(crm).getByRole("link", { name: "public.customers.email" })).toHaveAttribute(
+    expect(within(crm).getByRole("link", { name: "email" })).toHaveAttribute(
       "href",
       expect.stringContaining("column=email"),
     );
