@@ -21,6 +21,7 @@ import type { MaskEntry } from "../lib/masks";
 import type { ResultRedirect } from "../types/resultRedirect";
 import { columnKeys, rowByKeys } from "../lib/columnKeys";
 import { selectedDomainsQuery, withSelectedDomains } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -1171,10 +1172,12 @@ export async function applyRunDecisions(
   decisions: RunDecisions,
 ): Promise<DecisionResult[]> {
   return (
-    await discoveryRequest<{ results: DecisionResult[] }>(
-      `/runs/${runId}/apply`,
-      "Apply",
-      postJson(decisions),
+    await changesTables(
+      discoveryRequest<{ results: DecisionResult[] }>(
+        `/runs/${runId}/apply`,
+        "Apply",
+        postJson(decisions),
+      ),
     )
   ).results;
 }
@@ -1331,11 +1334,13 @@ export type ConfigUploaded =
   | { success: false; message: string };
 
 export async function uploadConfig(yaml: string): Promise<ConfigUploaded> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/config`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/x-yaml" },
-    body: yaml,
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/x-yaml" },
+      body: yaml,
+    }),
+  );
   if (!resp.ok) throw httpError("Config upload", resp.status);
   return resp.json();
 }
@@ -2053,11 +2058,13 @@ export async function setAuthConfig(body: {
 export async function updateSettings(
   settings: Partial<PlatformSettings>,
 ): Promise<{ success: boolean; updated: string[]; restart_required: boolean }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/settings`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(settings),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    }),
+  );
   if (!resp.ok) {
     // A 400 names the offending field in its error `params`; the error carries them so the surface
     // can show the message on that field.
@@ -2084,11 +2091,13 @@ export async function setDomainPolicy(body: {
   /** REQ-2400: set when domains were turned off -- the one domain every table is stored under. */
   default_domain?: string;
 }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/domain-policy`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/domain-policy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!resp.ok) {
     const data = await resp.json().catch(() => ({ detail: resp.statusText }));
     throw new Error(serverMessage(data, requestFailed("Domain policy update", resp.status)));

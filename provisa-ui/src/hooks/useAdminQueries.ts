@@ -410,8 +410,9 @@ export function useRelationships() {
 }
 
 export function useCreateDomain() {
+  const refetchTables = useShownTableQueries();
   const [createDomain, { loading }] = useMutation<{ createDomain: MutationResult }>(CreateDomain, {
-    refetchQueries: [{ query: DOMAINS_QUERY }],
+    refetchQueries: () => [{ query: DOMAINS_QUERY }, ...refetchTables()],
   });
   return {
     createDomain: async (
@@ -432,8 +433,9 @@ export function useCreateDomain() {
 }
 
 export function useDeleteDomain() {
+  const refetchTables = useShownTableQueries();
   const [deleteDomain, { loading }] = useMutation<{ deleteDomain: MutationResult }>(DeleteDomain, {
-    refetchQueries: [{ query: DOMAINS_QUERY }],
+    refetchQueries: () => [{ query: DOMAINS_QUERY }, ...refetchTables()],
   });
   return {
     deleteDomain: async (id: string) => {
@@ -445,8 +447,12 @@ export function useDeleteDomain() {
 }
 
 export function useUpsertRelationship() {
+  const refetchTables = useShownTableQueries();
   // The save is done when the list holds the relationship: the page opens it straight away.
-  const saved = { refetchQueries: [{ query: RELATIONSHIPS_QUERY }], awaitRefetchQueries: true };
+  const saved = {
+    refetchQueries: () => [{ query: RELATIONSHIPS_QUERY }, ...refetchTables()],
+    awaitRefetchQueries: true,
+  };
   const [createRelationship, { loading: creating }] = useMutation<{
     createRelationship: MutationResult;
   }>(CreateRelationship, saved);
@@ -471,10 +477,11 @@ export function useUpsertRelationship() {
 }
 
 export function useDeleteRelationship() {
+  const refetchTables = useShownTableQueries();
   const [deleteRelationship, { loading }] = useMutation<{ deleteRelationship: MutationResult }>(
     DeleteRelationship,
     {
-      refetchQueries: [{ query: RELATIONSHIPS_QUERY }],
+      refetchQueries: () => [{ query: RELATIONSHIPS_QUERY }, ...refetchTables()],
     },
   );
   return {
@@ -496,8 +503,13 @@ export function useDeleteRelationship() {
 /** REQ-2249: the code resolver sets in service, and saving, changing and retiring one. Each
  * act changes three objects (a bridge view and two relationships), so the lists are read again. */
 export function useCodeResolvers() {
+  const refetchTables = useShownTableQueries();
   const reread = {
-    refetchQueries: [{ query: RELATIONSHIPS_QUERY }, { query: CODE_RESOLVERS_QUERY }],
+    refetchQueries: () => [
+      { query: RELATIONSHIPS_QUERY },
+      { query: CODE_RESOLVERS_QUERY },
+      ...refetchTables(),
+    ],
     awaitRefetchQueries: true,
   };
   const { data, loading } = useQuery<{ codeResolvers: CodeResolver[] }>(CODE_RESOLVERS_QUERY);
@@ -524,7 +536,10 @@ export function useCodeResolvers() {
 }
 
 export function useCreateSource() {
-  const [createSource, { loading }] = useMutation<{ createSource: MutationResult }>(CreateSource);
+  const refetchTables = useShownTableQueries();
+  const [createSource, { loading }] = useMutation<{ createSource: MutationResult }>(CreateSource, {
+    refetchQueries: refetchTables,
+  });
   return {
     createSource: async (input: Record<string, unknown>) => {
       const result = await createSource({ variables: { input } });
@@ -535,9 +550,10 @@ export function useCreateSource() {
 }
 
 export function useRefreshKaggleSource() {
+  const refetchTables = useShownTableQueries();
   const [refreshKaggleSource, { loading }] = useMutation<{
     refreshKaggleSource: MutationResult;
-  }>(RefreshKaggleSource);
+  }>(RefreshKaggleSource, { refetchQueries: refetchTables });
   return {
     refreshKaggleSource: async (sourceId: string) => {
       const result = await refreshKaggleSource({ variables: { sourceId } });
@@ -552,7 +568,10 @@ export function useRefreshKaggleSource() {
 
 /** REQ-2451: attach the log a Logs source reads to the registered source it describes. */
 export function useAttachLog() {
-  const [attachLog, { loading }] = useMutation<{ attachLog: MutationResult }>(AttachLog);
+  const refetchTables = useShownTableQueries();
+  const [attachLog, { loading }] = useMutation<{ attachLog: MutationResult }>(AttachLog, {
+    refetchQueries: refetchTables,
+  });
   return {
     attachLog: async (sourceId: string, logsSourceId: string) => {
       const result = await attachLog({ variables: { sourceId, logsSourceId } });
@@ -563,7 +582,10 @@ export function useAttachLog() {
 }
 
 export function useUpdateSource() {
-  const [updateSource, { loading }] = useMutation<{ updateSource: MutationResult }>(UpdateSource);
+  const refetchTables = useShownTableQueries();
+  const [updateSource, { loading }] = useMutation<{ updateSource: MutationResult }>(UpdateSource, {
+    refetchQueries: refetchTables,
+  });
   return {
     updateSource: async (input: Record<string, unknown>) => {
       const result = await updateSource({ variables: { input } });
@@ -574,7 +596,10 @@ export function useUpdateSource() {
 }
 
 export function useDeleteSource() {
-  const [deleteSource, { loading }] = useMutation<{ deleteSource: MutationResult }>(DeleteSource);
+  const refetchTables = useShownTableQueries();
+  const [deleteSource, { loading }] = useMutation<{ deleteSource: MutationResult }>(DeleteSource, {
+    refetchQueries: refetchTables,
+  });
   return {
     deleteSource: async (id: string) => {
       const result = await deleteSource({ variables: { id } });
@@ -717,8 +742,10 @@ export function useUpdateTableLoadProtection() {
 }
 
 export function useUpdateSourceNaming() {
+  const refetchTables = useShownTableQueries();
   const [updateSourceNaming, { loading }] = useMutation<{ updateSourceNaming: MutationResult }>(
     UpdateSourceNaming,
+    { refetchQueries: refetchTables },
   );
   return {
     updateSourceNaming: async (sourceId: string, gqlNamingConvention: string | null) => {
@@ -730,8 +757,10 @@ export function useUpdateSourceNaming() {
 }
 
 export function useUpdateTableNaming() {
+  const refetchTables = useShownTableQueries();
   const [updateTableNaming, { loading }] = useMutation<{ updateTableNaming: MutationResult }>(
     UpdateTableNaming,
+    { refetchQueries: refetchTables },
   );
   return {
     updateTableNaming: async (tableId: number, gqlNamingConvention: string | null) => {
@@ -743,9 +772,10 @@ export function useUpdateTableNaming() {
 }
 
 export function useUpdateSourceAllowedDomains() {
+  const refetchTables = useShownTableQueries();
   const [updateSourceAllowedDomains, { loading }] = useMutation<{
     updateSourceAllowedDomains: MutationResult;
-  }>(UpdateSourceAllowedDomains);
+  }>(UpdateSourceAllowedDomains, { refetchQueries: refetchTables });
   return {
     /** A source's governance: its allowed domains and its approval flag (REQ-204), saved together. */
     updateSourceAllowedDomains: async (
@@ -1025,8 +1055,9 @@ export function useCompileQuery() {
 }
 
 export function useRenameSource() {
+  const refetchTables = useShownTableQueries();
   const [renameSource, { loading }] = useMutation<{ renameSource: MutationResult }>(RenameSource, {
-    refetchQueries: [{ query: SOURCES_QUERY }],
+    refetchQueries: () => [{ query: SOURCES_QUERY }, ...refetchTables()],
   });
   return {
     renameSource: async (oldId: string, newId: string) => {
@@ -1055,25 +1086,36 @@ export function useDeployViewToDb() {
 /** REQ-2240: several metrics deleted in one call, each through its single delete; the same lists
  *  read again. */
 export function useDeleteMetrics() {
-  return useBulkDelete(DeleteMetrics, "deleteMetrics", "names", [{ query: METRICS_QUERY }]);
+  const refetchTables = useShownTableQueries();
+  return useBulkDelete(DeleteMetrics, "deleteMetrics", "names", () => [
+    { query: METRICS_QUERY },
+    ...refetchTables(),
+  ]);
 }
 
 /** REQ-2240: several domains deleted in one call, each through its single delete; the same lists
  *  read again. */
 export function useDeleteDomains() {
-  return useBulkDelete(DeleteDomains, "deleteDomains", "ids", [{ query: DOMAINS_QUERY }]);
+  const refetchTables = useShownTableQueries();
+  return useBulkDelete(DeleteDomains, "deleteDomains", "ids", () => [
+    { query: DOMAINS_QUERY },
+    ...refetchTables(),
+  ]);
 }
 
 /** REQ-2240: several relationships deleted in one call, each through its single delete; the same lists
  *  read again. */
 export function useDeleteRelationships() {
-  return useBulkDelete(DeleteRelationships, "deleteRelationships", "ids", [
+  const refetchTables = useShownTableQueries();
+  return useBulkDelete(DeleteRelationships, "deleteRelationships", "ids", () => [
     { query: RELATIONSHIPS_QUERY },
+    ...refetchTables(),
   ]);
 }
 
 /** REQ-2240: several sources deleted in one call, each through its single delete; the same lists
  *  read again. */
 export function useDeleteSources() {
-  return useBulkDelete(DeleteSources, "deleteSources", "ids");
+  const refetchTables = useShownTableQueries();
+  return useBulkDelete(DeleteSources, "deleteSources", "ids", refetchTables);
 }
