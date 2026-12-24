@@ -121,7 +121,7 @@ def server():
                 {
                     "description": "Test role.",
                     "id": _ROLE,
-                    "capabilities": ["query_development", "full_results", "catalog_read"],
+                    "capabilities": ["query_development", "full_results", "catalog_read", "write"],
                     # The gds procedures are meta commands granted to viewer, developer's parent.
                     "parents": ["developer", "data_writer"],
                     "domain_access": ["*"],
@@ -350,15 +350,16 @@ def test_a_node_hops_from_a_label_the_session_adds_as_from_its_own(server, value
 def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
     try:
         values(server, "MATCH (p:People {id: 2}) SET p:Star")
-        # The id of a node read by no label, which names its type beside its key.
+        # REQ-394: the id of a node read by no label is its number, as at a hop's end.
         any_node = "MATCH (n) WHERE n.name IN ['ann', 'bo'] RETURN n.name AS n, id(n) AS i"
         ids = {r["n"]: r["i"] for r in values(server, any_node)}
         for walk in ("(a:Star)-[x]-(b)", "(a:People {id: 2})-[x]->(b)", "(a)-[x]->(b)"):
-            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b"
+            read = f"MATCH {walk} RETURN id(a) AS a, id(b) AS b, labels(a) AS of"
             # The role holds catalog_read, so over HTTP a hop of no label and no type reads the
             # catalog's relationships too (REQ-1132); a Bolt home database is the business view.
-            own = [r for r in values(server, read) if not r["a"].startswith("Meta:")]
-            assert own == [{"a": ids["bo"], "b": ids["ann"]}], walk
+            read_rows = values(server, read)
+            own = [r for r in read_rows if not any(name.startswith("Meta") for name in r["of"])]
+            assert [(r["a"], r["b"]) for r in own] == [(ids["bo"], ids["ann"])], (walk, read_rows)
     finally:
         assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
 
@@ -534,6 +535,9 @@ def test_a_node_of_a_large_table_is_read_by_its_key_and_registers_no_other(serve
             read = f"MATCH (n:Events) WHERE id(n) = {ids[key]} RETURN n.name AS name"
             assert _rows(server, read) == [{"name": f"e{key}"}]
 
+        # What the module's earlier reads of every table read of this one is counted when their
+        # connections have been idle ten seconds, which is before this test's own reads.
+        time.sleep(11)
         key_rows, key_s = _read_of_events(engine, [partial(by_key, k) for k in keys])
         assert registered() == len(keys)
         id_rows, id_s = _read_of_events(engine, [partial(by_id, k) for k in keys])
