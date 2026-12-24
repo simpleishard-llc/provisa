@@ -232,6 +232,8 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | 统计每个节点所属的三角形数 |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | 返回节点的邻居中彼此也是邻居的比例 |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | 返回每个节点的核心值：使该节点属于一个每个节点都有 k 个关系的组的最大 k |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 运行 `gds.pageRank`，并在您的图会话中把每个节点的得分设为该节点的属性 |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 运行 `gds.wcc`，并在您的图会话中把每个节点所属的连通分量设为该节点的属性 |
 | `gds.util.asNode` | 返回 `nodeId` 所代表的节点 |
 | `gds.util.asNodes` | 按列表顺序返回一组 `nodeId` 值所代表的节点 |
 

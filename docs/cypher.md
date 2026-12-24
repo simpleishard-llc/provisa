@@ -233,6 +233,8 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Counts the triangles each node is part of |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Gives the share of a node's neighbours that are neighbours of each other |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Gives each node its core value: the largest k for which it belongs to a group where every node has k relationships |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Runs `gds.pageRank` and sets each node's score as a property on the node, in your graph session |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Runs `gds.wcc` and sets each node's component as a property on the node, in your graph session |
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
 | `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 

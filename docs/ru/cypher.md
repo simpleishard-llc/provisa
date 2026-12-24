@@ -233,6 +233,8 @@ Cypher достигает того же управляемого конвейе�
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Считает треугольники, в которые входит каждый узел |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Возвращает долю соседей узла, которые соседствуют друг с другом |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Возвращает для каждого узла его значение ядра: наибольшее k, при котором он входит в группу, где у каждого узла k связей |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Выполняет `gds.pageRank` и записывает оценку каждого узла как свойство узла в вашем сеансе графа |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Выполняет `gds.wcc` и записывает компоненту каждого узла как свойство узла в вашем сеансе графа |
 | `gds.util.asNode` | Возвращает узел, который обозначает `nodeId` |
 | `gds.util.asNodes` | Возвращает узлы, которые обозначает список значений `nodeId`, в порядке списка |
 

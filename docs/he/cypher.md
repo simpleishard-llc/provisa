@@ -233,6 +233,8 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | סופרת את המשולשים שכל צומת הוא חלק מהם |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | מחזירה את חלקם של שכני הצומת שהם שכנים זה של זה |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | נותנת לכל צומת את ערך הליבה שלו: ה-k הגדול ביותר שעבורו הוא שייך לקבוצה שבה לכל צומת יש k קשרים |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | מריצה את `gds.pageRank` ושומרת את הציון של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מריצה את `gds.wcc` ושומרת את הרכיב של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
 | `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 

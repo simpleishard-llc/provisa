@@ -233,6 +233,8 @@ Les algorithmes de graphe s'exécutent avec les procédures de la bibliothèque 
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Compte les triangles dont chaque nœud fait partie |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Donne la part des voisins d'un nœud qui sont voisins entre eux |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Donne à chaque nœud sa valeur de cœur : le plus grand k pour lequel il appartient à un groupe où chaque nœud a k relations |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Exécute `gds.pageRank` et enregistre le score de chaque nœud comme propriété du nœud, dans votre session de graphe |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Exécute `gds.wcc` et enregistre la composante de chaque nœud comme propriété du nœud, dans votre session de graphe |
 | `gds.util.asNode` | Renvoie le nœud que désigne un `nodeId` |
 | `gds.util.asNodes` | Renvoie les nœuds que désigne une liste de valeurs `nodeId`, dans l'ordre de la liste |
 

@@ -233,6 +233,8 @@ Graph-Algorithmen laufen über die Prozeduren der Bibliothek Neo4j Graph Data Sc
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Zählt die Dreiecke, zu denen jeder Knoten gehört |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Gibt den Anteil der Nachbarn eines Knotens an, die untereinander benachbart sind |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Gibt jedem Knoten seinen Core-Wert: das größte k, für das er zu einer Gruppe gehört, in der jeder Knoten k Beziehungen hat |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Führt `gds.pageRank` aus und setzt den Wert jedes Knotens als Eigenschaft auf den Knoten, in Ihrer Graph-Sitzung |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Führt `gds.wcc` aus und setzt die Komponente jedes Knotens als Eigenschaft auf den Knoten, in Ihrer Graph-Sitzung |
 | `gds.util.asNode` | Gibt den Knoten zurück, für den eine `nodeId` steht |
 | `gds.util.asNodes` | Gibt die Knoten zurück, für die eine Liste von `nodeId`-Werten steht, in der Reihenfolge der Liste |
 

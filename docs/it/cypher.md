@@ -233,6 +233,8 @@ Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data S
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Conta i triangoli di cui fa parte ogni nodo |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Dà la quota dei vicini di un nodo che sono vicini tra loro |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Dà a ogni nodo il suo valore di core: il k più grande per cui appartiene a un gruppo in cui ogni nodo ha k relazioni |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Esegue `gds.pageRank` e imposta il punteggio di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Esegue `gds.wcc` e imposta la componente di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
 | `gds.util.asNode` | Restituisce il nodo a cui corrisponde un `nodeId` |
 | `gds.util.asNodes` | Restituisce i nodi a cui corrisponde una lista di valori `nodeId`, nell'ordine della lista |
 

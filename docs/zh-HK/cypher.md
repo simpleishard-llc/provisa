@@ -233,6 +233,8 @@ Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | 統計每個節點所屬的三角形數 |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | 傳回節點的鄰居中彼此也是鄰居的比例 |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | 傳回每個節點的核心值：使該節點屬於一個每個節點都有 k 個關係的組的最大 k |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 執行 `gds.pageRank`，並在你的圖形工作階段中把每個節點的分數設為該節點的屬性 |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 執行 `gds.wcc`，並在你的圖形工作階段中把每個節點所屬的連通分量設為該節點的屬性 |
 | `gds.util.asNode` | 傳回 `nodeId` 所代表的節點 |
 | `gds.util.asNodes` | 按清單順序傳回一組 `nodeId` 值所代表的節點 |
 

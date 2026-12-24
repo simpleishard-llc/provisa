@@ -233,6 +233,8 @@ Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Scien
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Conta os triângulos dos quais cada nó faz parte |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Dá a parcela dos vizinhos de um nó que são vizinhos entre si |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Dá a cada nó o seu valor de núcleo: o maior k para o qual ele pertence a um grupo em que cada nó tem k relacionamentos |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Executa `gds.pageRank` e grava a pontuação de cada nó como propriedade do nó, na sua sessão de grafo |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Executa `gds.wcc` e grava o componente de cada nó como propriedade do nó, na sua sessão de grafo |
 | `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
 | `gds.util.asNodes` | Retorna os nós que uma lista de valores `nodeId` representa, na ordem da lista |
 
