@@ -359,6 +359,9 @@ def wiring(monkeypatch):
             built_store="postgres" if at is not None else None,
             last_error=None,
             partial=False,
+            model_stamp=1,
+            # Of the one table here that declares any (_no_rows_table): as its build records them.
+            built_columns=[["id", "integer"], ["note", "text"]],
             exists_in=lambda store: at is not None,
         )
 
