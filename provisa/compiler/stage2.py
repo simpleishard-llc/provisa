@@ -3205,8 +3205,10 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
         return None
     item, others, scopes = named
     of_items = alias.lower() == ITEMS_NAME
+    if of_items and _aggregated_in_having(col):
+        return None  # DuckDB reads no select item there, and refuses the aggregate of a renamed one
     if of_items and not any(item is i for i in scopes[0].seen):
-        if _names_an_item(col) or not _starred_as_a_column(col, item, alias):
+        if _names_an_item(col) or not _alias_kept(col, item, alias):
             return item
         return None
     if not isinstance(col.this, exp.Star) and not _has_column(item, col.name):
@@ -3223,20 +3225,24 @@ def _misread(col: exp.Column, *, stored: bool) -> exp.Expr | None:  # pyright: i
     elsewhere = any(
         (i is not item and _alias_of(i) == alias) or _has_column(i, alias) for i in others
     )
-    return item if elsewhere and not _starred_as_a_column(col, item, alias) else None
+    return item if elsewhere and not _alias_kept(col, item, alias) else None
 
 
-def _starred_as_a_column(col: exp.Column, item: exp.Expr, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether the statement of ``col`` holds ``alias.*`` that names ``item`` from inside a query
-    with a column that may be called ``alias``: DuckDB reads that column's fields there, never the
-    item's row, so the two keep the name they share."""
-    for star in col.root().find_all(exp.Column):
-        if not isinstance(star.this, exp.Star) or _folded(star.args.get("table")) != alias:
+def _alias_kept(col: exp.Column, item: exp.Expr, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the statement of ``col`` names ``item`` by ``alias`` where DuckDB needs it to: in
+    ``alias.*`` inside a query with a column that may be called ``alias``, whose fields it reads
+    there and never the item's row; and, of :data:`ITEMS_NAME`, in an aggregate of a HAVING, which
+    reads no select item and is refused of an outer relation called anything else."""
+    for read in col.root().find_all(exp.Column):
+        starred = isinstance(read.this, exp.Star)
+        if _folded(read.args.get("table")) != alias or not (
+            starred or (alias.lower() == ITEMS_NAME and _aggregated_in_having(read))
+        ):
             continue
-        named = _named(star, alias)
+        named = _named(read, alias)
         if named is None or named[0] is not item or any(item is i for i in named[2][0].seen):
             continue
-        if any(_has_column(i, alias) is not False for i in named[1]):
+        if not starred or any(_has_column(i, alias) is not False for i in named[1]):
             return True
     return False
 
@@ -3274,6 +3280,15 @@ def _names_an_item(col: exp.Column) -> bool:
             return True
         below, parent = parent, parent.parent
     return False
+
+
+def _aggregated_in_having(col: exp.Column) -> bool:
+    """Whether ``col`` is what an aggregate of its own SELECT's HAVING is over, or filters by."""
+    aggregated, parent = False, col.parent
+    while parent is not None and not isinstance(parent, (exp.Select, exp.Having)):
+        aggregated = aggregated or isinstance(parent, (exp.AggFunc, exp.Filter))
+        parent = parent.parent
+    return aggregated and isinstance(parent, exp.Having)
 
 
 def _filters(col: exp.Column) -> bool:
@@ -3326,7 +3341,7 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
         alias = _alias_of(found.item)
         if any(
             _alias_of(i) == alias or _has_column(i, alias) for i in found.nearer
-        ) and not _starred_as_a_column(col, found.item, alias):
+        ) and not _alias_kept(col, found.item, alias):
             _own_alias(tree, found.item)
         col.set("table", exp.to_identifier(_alias_of(found.item), quoted=True))
     alone_there = {

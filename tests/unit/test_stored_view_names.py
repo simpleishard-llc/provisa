@@ -1187,3 +1187,15 @@ async def test_a_column_named_as_an_item_around_it_is_not_that_items_row(engine,
     run = engine(view.columns)
     for hidden in ((), ("title",)):
         assert await view.read(run, (), "SELECT v.p FROM s.plain v", hidden=hidden) == [("n",)] * 2
+
+
+@pytest.mark.parametrize(
+    "having", ["max(alias.title) = 'one'", "count(*) FILTER (WHERE alias.title = 'one') > 0"]
+)
+def test_an_aggregate_a_having_tests_reads_the_item_around_it(having):
+    said = (
+        "SELECT q.k FROM s.person alias, LATERAL (SELECT d.town AS title, d.town AS k "
+        f"FROM s.town d GROUP BY d.town HAVING {having}) q WHERE alias.id = 1"
+    )
+    governed = stage2.apply_governance(sqlglot.parse_one(said, read="duckdb"), _open_writes())
+    assert _answered_by_duckdb(governed) == {("A",), ("B",)}
