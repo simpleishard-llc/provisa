@@ -39,7 +39,7 @@ pub mod rate;
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
-    Cancel, Client, Connection, Connections, Encoder, Fault, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
+    param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
     Thrown, Unwritten, Writing,
 };
 #[cfg(unix)]

@@ -11,8 +11,8 @@
 """Integration: raw-SQL surfaces write and read their own response-cache namespace (REQ-1897, #127).
 
 A real isolated server (DuckDB engine, pgwire + Arrow Flight, the stack's Redis as the response
-cache) over a SQLite source — a VIRTUAL source, so every statement takes the ENGINE route, the
-streaming terminal each transport drains itself. A HIT is proven, not inferred: the entry the MISS
+cache) over a SQLite source, read as types SQLite does not have, so every statement takes the ENGINE
+route, the streaming terminal each transport drains itself. A HIT is proven, not inferred: the entry the MISS
 wrote is located in Redis and its rows are replaced with marker rows (same kind, same schema); a
 read that returns the marker rows was served from the cache, decoded by that surface's reader.
 

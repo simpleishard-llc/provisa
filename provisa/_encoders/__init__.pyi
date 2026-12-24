@@ -26,5 +26,6 @@ from . import pgwire as pgwire
 from . import plans as plans
 from . import redis as redis
 from . import runtime as runtime
+from . import sqliteexec as sqliteexec
 from . import token as token
 from . import trace as trace
