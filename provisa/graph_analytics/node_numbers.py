@@ -604,7 +604,8 @@ class _Putting:
         if null:
             tests.append(exp.Null())
         if not tests:
-            if isinstance(test, exp.In) and not values:
+            listed = isinstance(test, exp.In) or isinstance(_bare(test.expression), exp.Any)
+            if listed and not values:
                 tests.append(exp.false())  # IN [] is false, of null too
             elif filters:
                 tests.append(exp.false())

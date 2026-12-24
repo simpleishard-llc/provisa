@@ -103,7 +103,16 @@ def _exec_args(statement: BoundStatement) -> tuple[str, dict[str, Any] | None]:
         return text, None
     (named,) = values
     assert isinstance(named, dict)  # PYFORMAT binds by name (BoundStatement.parameters)
-    return text, named
+    return text, {name: _of_one_number(value) for name, value in named.items()}
+
+
+def _of_one_number(value: object) -> object:  # object-ok: any bound value
+    """``value``, a list of whole numbers and fractions (JSON's ``[1, 2.5]``) with each as the
+    numeric it is written as: psycopg sends a list of one type, and a double holds no whole number
+    past 2**53."""
+    if not isinstance(value, (list, tuple)) or not {int, float} <= {type(v) for v in value}:
+        return value
+    return [Decimal(repr(v)) if type(v) in (int, float) else v for v in value]
 
 
 class _PgIntervalLoader(IntervalLoader):
