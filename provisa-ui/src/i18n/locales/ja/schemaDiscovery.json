@@ -27,6 +27,7 @@
     "selectColumnRequired": "名前のある列を少なくとも 1 つ選択してください",
     "domainTableRequired": "ドメイン ID とテーブル名は必須です",
     "selectAllColumns": "すべての列を選択",
+    "selectedOfAll": "全ページで {{total}} 列中 {{selected}} 列を選択中",
     "selectColumn": "列 {{name}} を選択",
     "colName": "名前",
     "colType": "型",

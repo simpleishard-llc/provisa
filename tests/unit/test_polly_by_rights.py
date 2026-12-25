@@ -260,7 +260,9 @@ async def test_the_prompt_names_no_tool_or_action_the_person_is_not_given(
     assert ("REGISTERING TABLES:" in prompt) is (role == "org_admin")
     assert ("Manage the glossary with" in prompt) is (role != "viewer")
     # What everyone does stays.
-    assert "THE QUERY SURFACES:" in prompt and "THE PAGE-FIRST RULE:" in prompt
+    assert "THE PAGE-FIRST RULE:" in prompt
+    # REQ-2469: the Explore pages are told of to who may open them.
+    assert ("THE QUERY SURFACES:" in prompt) is ("query_development" in rights)
 
 
 @pytest.mark.parametrize("right", sorted(c.value for c in Capability))
@@ -484,4 +486,5 @@ async def test_what_a_page_says_of_an_action_goes_with_the_right_to_it(monkeypat
         for words, roles in action.items():
             assert (words in prompt) is (role in roles), (role, words)
         for route in polly_pages.PAGES:
-            assert f"\n- {route}: " in prompt
+            closed = role == "viewer" and route in polly_pages.EXPLORE_PAGES  # REQ-2469
+            assert (f"\n- {route}: " in prompt) is not closed, (role, route)

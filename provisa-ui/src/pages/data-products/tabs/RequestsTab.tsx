@@ -30,6 +30,8 @@ import { declineReasonText } from "../../../components/requests/reasonText";
 import { EntityLink } from "../../../components/EntityLink";
 import { RoleBreadth } from "../../../components/requests/RoleBreadth";
 import { TableAccessPanel } from "../../tables/TableAccessPanel";
+import { ListPager } from "../../../components/list/ListTable";
+import { useListPage } from "../../../components/list/useListSortGroup";
 import { usePanelDirty } from "../../../components/list/panelLeave";
 import type { OfferDataset } from "../offers/AddOfferForm";
 
@@ -48,18 +50,21 @@ function message(e: unknown): string {
 function DeclineForm({
   productId,
   bid,
+  reason,
+  setReason,
   onDone,
   onCancel,
 }: {
   productId: string;
   bid: Bid;
+  /** Held by the tab: it stays as typed while another page of the bids is shown. */
+  reason: string;
+  setReason: (reason: string) => void;
   onDone: () => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  usePanelDirty(reason.trim() !== "", t("dataProductOffers.decline"));
   return (
     <FormLayout data-testid={`bid-${bid.id}-decline-form`}>
       <DeclineReason
@@ -104,7 +109,16 @@ export function RequestsTab({
   const [bids, setBids] = useState<Bid[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [declining, setDeclining] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  usePanelDirty(declining !== null && reason.trim() !== "", t("dataProductOffers.decline"));
+  const decline = (bidId: number | null) => {
+    setDeclining(bidId);
+    setReason("");
+  };
   const [version, setVersion] = useState(0);
+  // REQ-2367: the bids, and the datasets whose readers follow, draw a page at a time.
+  const page = useListPage(bids ?? [], "data-product-bids", { of: productId });
+  const held = useListPage(datasets, "data-product-holders", { of: productId });
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     let live = true;
@@ -138,96 +152,101 @@ export function RequestsTab({
         </Text>
       )}
       {bids !== null && bids.length > 0 && (
-        <Table.ScrollContainer minWidth={640}>
-          <Table striped withTableBorder verticalSpacing="xs" fz="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>{t("dataProductOffers.requester")}</Table.Th>
-                <Table.Th>{t("dataProductOffers.role")}</Table.Th>
-                <Table.Th>{t("dataProductOffers.reason")}</Table.Th>
-                <Table.Th>{t("dataProductOffers.status")}</Table.Th>
-                <Table.Th>{t("dataProductOffers.requestedAt")}</Table.Th>
-                <Table.Th />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {bids.map((bid) => (
-                <Table.Tr key={bid.id} data-testid={`bid-${bid.id}`}>
-                  <Table.Td>{bid.requester}</Table.Td>
-                  <Table.Td>
-                    <Text size="sm" ff="monospace">
-                      {bid.terms.role_id && (
-                        <EntityLink kind="role" id={bid.terms.role_id}>
-                          {bid.terms.role_id}
-                        </EntityLink>
-                      )}
-                    </Text>
-                    {bid.breadth && (
-                      <RoleBreadth breadth={bid.breadth} testId={`bid-${bid.id}-breadth`} />
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    {bid.reason}
-                    {bid.decline_reason && (
-                      <Text size="xs" c="dimmed">
-                        {t("dataProductOffers.declinedBecause", {
-                          reason: declineReasonText(t, bid.decline_reason),
-                        })}
-                      </Text>
-                    )}
-                    {declining === bid.id && (
-                      <DeclineForm
-                        productId={productId}
-                        bid={bid}
-                        onCancel={() => setDeclining(null)}
-                        onDone={() => {
-                          setDeclining(null);
-                          reload();
-                        }}
-                      />
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge size="sm" variant="light" color={STATUS_COLOR[bid.status]}>
-                      {t(`dataProductOffers.status_${bid.status}`)}
-                    </Badge>
-                  </Table.Td>
-                  <Table.Td>{new Date(bid.created_at).toLocaleString(i18n.language)}</Table.Td>
-                  <Table.Td>
-                    {bid.status === "pending" && declining !== bid.id && (
-                      <Group gap={4} wrap="nowrap">
-                        <Button
-                          size="compact-xs"
-                          onClick={() =>
-                            acceptBid(productId, bid.id).then(reload, (e: unknown) =>
-                              setError(message(e)),
-                            )
-                          }
-                          data-testid={`bid-${bid.id}-accept`}
-                        >
-                          {t("dataProductOffers.accept")}
-                        </Button>
-                        <Button
-                          size="compact-xs"
-                          variant="subtle"
-                          color="red"
-                          onClick={() => setDeclining(bid.id)}
-                          data-testid={`bid-${bid.id}-decline`}
-                        >
-                          {t("dataProductOffers.decline")}
-                        </Button>
-                      </Group>
-                    )}
-                  </Table.Td>
+        <>
+          <Table.ScrollContainer minWidth={640}>
+            <Table striped withTableBorder verticalSpacing="xs" fz="sm">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{t("dataProductOffers.requester")}</Table.Th>
+                  <Table.Th>{t("dataProductOffers.role")}</Table.Th>
+                  <Table.Th>{t("dataProductOffers.reason")}</Table.Th>
+                  <Table.Th>{t("dataProductOffers.status")}</Table.Th>
+                  <Table.Th>{t("dataProductOffers.requestedAt")}</Table.Th>
+                  <Table.Th />
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+              </Table.Thead>
+              <Table.Tbody>
+                {page.rows.map((bid) => (
+                  <Table.Tr key={bid.id} data-testid={`bid-${bid.id}`}>
+                    <Table.Td>{bid.requester}</Table.Td>
+                    <Table.Td>
+                      <Text size="sm" ff="monospace">
+                        {bid.terms.role_id && (
+                          <EntityLink kind="role" id={bid.terms.role_id}>
+                            {bid.terms.role_id}
+                          </EntityLink>
+                        )}
+                      </Text>
+                      {bid.breadth && (
+                        <RoleBreadth breadth={bid.breadth} testId={`bid-${bid.id}-breadth`} />
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      {bid.reason}
+                      {bid.decline_reason && (
+                        <Text size="xs" c="dimmed">
+                          {t("dataProductOffers.declinedBecause", {
+                            reason: declineReasonText(t, bid.decline_reason),
+                          })}
+                        </Text>
+                      )}
+                      {declining === bid.id && (
+                        <DeclineForm
+                          productId={productId}
+                          bid={bid}
+                          reason={reason}
+                          setReason={setReason}
+                          onCancel={() => decline(null)}
+                          onDone={() => {
+                            decline(null);
+                            reload();
+                          }}
+                        />
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge size="sm" variant="light" color={STATUS_COLOR[bid.status]}>
+                        {t(`dataProductOffers.status_${bid.status}`)}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>{new Date(bid.created_at).toLocaleString(i18n.language)}</Table.Td>
+                    <Table.Td>
+                      {bid.status === "pending" && declining !== bid.id && (
+                        <Group gap={4} wrap="nowrap">
+                          <Button
+                            size="compact-xs"
+                            onClick={() =>
+                              acceptBid(productId, bid.id).then(reload, (e: unknown) =>
+                                setError(message(e)),
+                              )
+                            }
+                            data-testid={`bid-${bid.id}-accept`}
+                          >
+                            {t("dataProductOffers.accept")}
+                          </Button>
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            color="red"
+                            onClick={() => decline(bid.id)}
+                            data-testid={`bid-${bid.id}-decline`}
+                          >
+                            {t("dataProductOffers.decline")}
+                          </Button>
+                        </Group>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+          <ListPager state={page.state} />
+        </>
       )}
       <Title order={6}>{t("dataProductOffers.holders")}</Title>
       <Collapsibles id={`data-product.holders.${productId}`}>
-        {datasets.map((d) => (
+        {held.rows.map((d) => (
           <CollapsibleItem
             key={d.id}
             value={String(d.id)}
@@ -244,6 +263,7 @@ export function RequestsTab({
           </CollapsibleItem>
         ))}
       </Collapsibles>
+      <ListPager state={held.state} />
     </Stack>
   );
 }

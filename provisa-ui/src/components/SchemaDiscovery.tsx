@@ -29,8 +29,11 @@ import { discoverSourceSchema, fetchIrTypes } from "../api/admin";
 import type { DiscoveredColumn } from "../api/admin";
 import { useRegisterTable, useRoles } from "../hooks/useAdminQueries";
 import { IR_TYPES_FALLBACK, toIrType } from "../irTypes";
+import { refusedColumnOf } from "../pages/tables/helpers";
 import { refusalError } from "../i18n/serverMessage";
 import { Tip } from "./Tip";
+import { ListPager } from "./list/ListTable";
+import { useListPage } from "./list/useListSortGroup";
 
 interface ColumnRow {
   selected: boolean;
@@ -187,6 +190,14 @@ export function SchemaDiscovery({
 }: SchemaDiscoveryProps) {
   const { t } = useTranslation();
   const [columns, setColumns] = useState<ColumnRow[]>([]);
+  // REQ-2367: one page of the columns is drawn; an edit names a column by its place among all.
+  const [refusedColumn, setRefusedColumn] = useState<{ column: string } | null>(null);
+  const page = useListPage(columns, "schema-discovery", {
+    open: refusedColumn && {
+      key: refusedColumn,
+      index: columns.findIndex((c) => (c.alias || c.name) === refusedColumn.column),
+    },
+  });
   // REQ-1767: the full current role-id list, matching RegisterTableForm's own working
   // convention (its column checkboxes default to ALL roles) — NOT `["*"]` (stage2.py's V003
   // authorization gate treats only `visible_to === null` as unrestricted, never a literal "*"
@@ -221,6 +232,7 @@ export function SchemaDiscovery({
     try {
       const resp = await discoverSourceSchema(sourceId, hints);
       setColumns(toColumnRows(resp.columns));
+      page.showRow(0);
       if (resp.columns.length === 0) {
         setError(t("schemaDiscovery.noColumnsDiscovered"));
       }
@@ -252,6 +264,7 @@ export function SchemaDiscovery({
         isPrimaryKey: false,
       },
     ]);
+    page.showRow(columns.length);
   };
 
   const removeColumn = (idx: number) => {
@@ -301,7 +314,10 @@ export function SchemaDiscovery({
           isPrimaryKey: c.isPrimaryKey || undefined,
         })),
       });
-      if (!result.success) throw refusalError(result);
+      if (!result.success) {
+        setRefusedColumn(refusedColumnOf(result));
+        throw refusalError(result);
+      }
       onRegistered?.();
       onClose();
     } catch (e) {
@@ -311,7 +327,8 @@ export function SchemaDiscovery({
     }
   };
 
-  const allSelected = columns.length > 0 && columns.every((c) => c.selected);
+  const selectedCount = columns.filter((c) => c.selected).length;
+  const allSelected = columns.length > 0 && selectedCount === columns.length;
   const irTypeOptions = irTypes.map((it) => ({ value: it, label: it }));
 
   return (
@@ -348,6 +365,15 @@ export function SchemaDiscovery({
 
       {columns.length > 0 && (
         <>
+          {/* The header's box selects every column, not the page's: past one page, say so. */}
+          {page.state.pageCount > 1 && (
+            <Text size="sm" c="dimmed" mt="md" data-testid="discover-selected-count">
+              {t("schemaDiscovery.selectedOfAll", {
+                selected: selectedCount,
+                total: columns.length,
+              })}
+            </Text>
+          )}
           <Table.ScrollContainer minWidth={720} mt="md">
             <Table withTableBorder verticalSpacing="xs">
               <Table.Thead>
@@ -355,6 +381,7 @@ export function SchemaDiscovery({
                   <Table.Th>
                     <Checkbox
                       checked={allSelected}
+                      indeterminate={!allSelected && selectedCount > 0}
                       onChange={(e) => toggleAll(e.currentTarget.checked)}
                       aria-label={t("schemaDiscovery.selectAllColumns")}
                     />
@@ -373,88 +400,93 @@ export function SchemaDiscovery({
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {columns.map((col, idx) => (
-                  <Table.Tr key={idx} opacity={col.selected ? 1 : 0.5}>
-                    <Table.Td>
-                      <Checkbox
-                        checked={col.selected}
-                        onChange={(e) => updateColumn(idx, { selected: e.currentTarget.checked })}
-                        aria-label={t("schemaDiscovery.selectColumn", {
-                          name: col.name || idx + 1,
-                        })}
-                      />
-                    </Table.Td>
-                    <Table.Td>
-                      <TextInput
-                        aria-label={t("schemaDiscovery.colName")}
-                        value={col.name}
-                        onChange={(e) => updateColumn(idx, { name: e.currentTarget.value })}
-                        placeholder={t("schemaDiscovery.namePlaceholder")}
-                        w="8rem"
-                      />
-                    </Table.Td>
-                    <Table.Td>
-                      <Select
-                        aria-label={t("schemaDiscovery.colType")}
-                        data={irTypeOptions}
-                        value={col.type}
-                        onChange={(v) => v && updateColumn(idx, { type: v })}
-                        allowDeselect={false}
-                        w="9rem"
-                      />
-                    </Table.Td>
-                    <Table.Td>
-                      <TextInput
-                        aria-label={t("schemaDiscovery.colAlias")}
-                        value={col.alias}
-                        onChange={(e) => updateColumn(idx, { alias: e.currentTarget.value })}
-                        placeholder={t("schemaDiscovery.aliasOptional")}
-                        w="7rem"
-                      />
-                    </Table.Td>
-                    <Table.Td>
-                      <TextInput
-                        aria-label={t("schemaDiscovery.colDescription")}
-                        value={col.description}
-                        onChange={(e) => updateColumn(idx, { description: e.currentTarget.value })}
-                        placeholder={t("schemaDiscovery.descriptionOptional")}
-                        w="10rem"
-                      />
-                    </Table.Td>
-                    <Table.Td c="dimmed" fz="xs">
-                      {col.sourcePath}
-                    </Table.Td>
-                    <Table.Td ta="center">
-                      <Tip text={t("schemaDiscovery.primaryKeyTitle")}>
+                {page.rows
+                  .map((col, at) => ({ col, idx: page.first + at }))
+                  .map(({ col, idx }) => (
+                    <Table.Tr key={idx} opacity={col.selected ? 1 : 0.5}>
+                      <Table.Td>
                         <Checkbox
-                          checked={col.isPrimaryKey}
-                          onChange={(e) =>
-                            updateColumn(idx, { isPrimaryKey: e.currentTarget.checked })
-                          }
-                          aria-label={t("schemaDiscovery.primaryKeyAriaLabel", {
+                          checked={col.selected}
+                          onChange={(e) => updateColumn(idx, { selected: e.currentTarget.checked })}
+                          aria-label={t("schemaDiscovery.selectColumn", {
                             name: col.name || idx + 1,
                           })}
-                          data-testid={`discover-col-pk-${col.name || idx}`}
                         />
-                      </Tip>
-                    </Table.Td>
-                    <Table.Td>
-                      <ActionIcon
-                        variant="subtle"
-                        color="red"
-                        aria-label={t("schemaDiscovery.removeColumn", {
-                          name: col.name || idx + 1,
-                        })}
-                        onClick={() => removeColumn(idx)}
-                      >
-                        <Trash2 size={14} />
-                      </ActionIcon>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
+                      </Table.Td>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("schemaDiscovery.colName")}
+                          value={col.name}
+                          onChange={(e) => updateColumn(idx, { name: e.currentTarget.value })}
+                          placeholder={t("schemaDiscovery.namePlaceholder")}
+                          w="8rem"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <Select
+                          aria-label={t("schemaDiscovery.colType")}
+                          data={irTypeOptions}
+                          value={col.type}
+                          onChange={(v) => v && updateColumn(idx, { type: v })}
+                          allowDeselect={false}
+                          w="9rem"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("schemaDiscovery.colAlias")}
+                          value={col.alias}
+                          onChange={(e) => updateColumn(idx, { alias: e.currentTarget.value })}
+                          placeholder={t("schemaDiscovery.aliasOptional")}
+                          w="7rem"
+                        />
+                      </Table.Td>
+                      <Table.Td>
+                        <TextInput
+                          aria-label={t("schemaDiscovery.colDescription")}
+                          value={col.description}
+                          onChange={(e) =>
+                            updateColumn(idx, { description: e.currentTarget.value })
+                          }
+                          placeholder={t("schemaDiscovery.descriptionOptional")}
+                          w="10rem"
+                        />
+                      </Table.Td>
+                      <Table.Td c="dimmed" fz="xs">
+                        {col.sourcePath}
+                      </Table.Td>
+                      <Table.Td ta="center">
+                        <Tip text={t("schemaDiscovery.primaryKeyTitle")}>
+                          <Checkbox
+                            checked={col.isPrimaryKey}
+                            onChange={(e) =>
+                              updateColumn(idx, { isPrimaryKey: e.currentTarget.checked })
+                            }
+                            aria-label={t("schemaDiscovery.primaryKeyAriaLabel", {
+                              name: col.name || idx + 1,
+                            })}
+                            data-testid={`discover-col-pk-${col.name || idx}`}
+                          />
+                        </Tip>
+                      </Table.Td>
+                      <Table.Td>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          aria-label={t("schemaDiscovery.removeColumn", {
+                            name: col.name || idx + 1,
+                          })}
+                          onClick={() => removeColumn(idx)}
+                        >
+                          <Trash2 size={14} />
+                        </ActionIcon>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+          <ListPager state={page.state} />
 
           <Title order={5} mt="md" mb="xs">
             {t("schemaDiscovery.registerTableHeading")}

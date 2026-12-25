@@ -319,7 +319,7 @@ export const NAV_GROUPS: NavGroup[] = [
         labelKey: "navBar.itemExplore",
         icon: Compass,
         cluster: APIS,
-        capability: "query_development",
+        capability: "chat", // REQ-2469: the chat's own page.
       },
       // REQ-2071: Python over the role's governed data, as a script and as a Jupyter notebook.
       {
@@ -797,6 +797,16 @@ export const NAV_BAR: NavBarEntry[] = [
   { kind: "group", group: group("explore") },
   { kind: "group", group: group("security"), apart: true },
 ];
+
+/** REQ-2469: the right the page at ``path`` (its query string aside) asks, as the navigation's
+ * entry for it states; `undefined` for a page no entry names. */
+export function pageRequirement(path: string): CapabilityRequirement | undefined {
+  const trimmed = `/${path.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "")}`;
+  const page = trimmed === "/science" ? "/python" : trimmed; // its old address, redirected (App.tsx)
+  const link = NAV_BAR.find((e) => e.kind === "link" && e.to === page);
+  if (link !== undefined && link.kind === "link") return link;
+  return NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === page);
+}
 
 /** Where a bar entry goes for this caller, or `undefined` when the bar does not show it. */
 export function barEntryTarget(
