@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Agent repository: the one writer of the ``agents`` table (REQ-2465).
+"""Agent repository: the one writer of the ``agents`` table, and of the values people keep for an
+agent's settings (REQ-2465).
 
 An agent is a named setup of the MCP server for one subject. It names its domain, the other domains
 it works within, the roles granted its use and the commands it features, and each must exist when it
@@ -20,16 +21,24 @@ name in the agent, and a removal is refused naming the agents.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.models import Agent
 from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
-from provisa.core.schema_org import agents, domains, roles, tracked_functions, tracked_webhooks
+from provisa.core.schema_org import (
+    agent_setting_values,
+    agents,
+    domains,
+    roles,
+    tracked_functions,
+    tracked_webhooks,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -118,7 +127,7 @@ async def list_all(conn: "Connection") -> list[dict]:
 
 
 async def delete(conn: "Connection", name: str) -> bool:
-    """Delete one agent with its tags; False when there is none. It passes the consequences gate
+    """Delete one agent with its tags and the values people keep for it; False when there is none. It passes the consequences gate
     (REQ-1969); no kind of object refers to an agent. The caller holds the transaction."""
     held = await get(conn, name)
     if held is None:
@@ -131,3 +140,31 @@ async def delete(conn: "Connection", name: str) -> bool:
     await remove_parts(conn, ref)
     await conn.execute_core(_delete(agents).where(agents.c.name == name))
     return True
+
+
+async def kept_values(conn: "Connection", name: str, user_id: str) -> dict[str, Any]:
+    """The values ``user_id`` keeps for the settings of the agent ``name``, as they were saved;
+    ``agents.contract.values_in_force`` says which the agent still takes."""
+    v = agent_setting_values.c
+    result = await conn.execute_core(
+        select(v.setting, v.value).where(v.agent_name == name, v.user_id == user_id)
+    )
+    return {r.setting: r.value for r in result.fetchall()}
+
+
+async def keep_values(
+    conn: "Connection", name: str, user_id: str, values: Mapping[str, Any]
+) -> None:
+    """Keep ``values`` as all that ``user_id`` sets of the agent ``name``: a setting left out goes
+    back to its default. The caller has checked each (``agents.contract.setting_refusal``) and
+    holds the transaction."""
+    v = agent_setting_values.c
+    await conn.execute_core(
+        _delete(agent_setting_values).where(v.agent_name == name, v.user_id == user_id)
+    )
+    for setting, value in values.items():
+        await conn.execute_core(
+            insert(agent_setting_values).values(
+                user_id=user_id, agent_name=name, setting=setting, value=value
+            )
+        )

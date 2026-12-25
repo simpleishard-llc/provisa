@@ -597,6 +597,19 @@ agents = Table(
     Column("opening_message", Text),
     Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
     Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
+    # Its settings, ask, answer and layout (agents.contract); NULL for one that declares none.
+    Column("contract", JSON(none_as_null=True)),
+)
+
+# REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
+# schema.sql.
+agent_setting_values = Table(
+    "agent_setting_values",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("agent_name", Text, primary_key=True),
+    Column("setting", Text, primary_key=True),
+    Column("value", JSON, nullable=False),
 )
 
 roles = Table(

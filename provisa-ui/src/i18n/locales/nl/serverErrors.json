@@ -1078,7 +1078,8 @@
       "not_found": "Geen agent met de naam {{name}}",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
-      "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig"
+      "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
+      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}"
     },
     "column_rules": {
       "database_unavailable": "Het control plane is niet bereikbaar",

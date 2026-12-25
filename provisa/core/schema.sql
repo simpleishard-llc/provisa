@@ -1888,7 +1888,20 @@ CREATE TABLE IF NOT EXISTS agents (
     skills              JSONB NOT NULL DEFAULT '[]',
     opening_message     TEXT,
     suggested_questions JSONB NOT NULL DEFAULT '[]',
-    chat_page           BOOLEAN NOT NULL DEFAULT FALSE
+    chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
+    contract            JSONB               -- its settings, ask, answer and layout (agents/contract.py)
+);
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
+-- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
+-- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
+-- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
+-- reference registry). A value the agent no longer takes is not in force (agents/contract.py).
+CREATE TABLE IF NOT EXISTS agent_setting_values (
+    user_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    setting    TEXT NOT NULL,
+    value      JSONB NOT NULL,
+    PRIMARY KEY (user_id, agent_name, setting)
 );
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS agent_name TEXT;
 DO $$ BEGIN

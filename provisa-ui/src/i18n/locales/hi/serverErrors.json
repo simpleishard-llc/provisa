@@ -1078,7 +1078,8 @@
       "not_found": "{{name}} नाम का कोई एजेंट नहीं",
       "invalid": "एजेंट मान्य नहीं है: {{reason}}",
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
-      "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए"
+      "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
+      "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}"
     },
     "column_rules": {
       "database_unavailable": "कंट्रोल प्लेन तक पहुँचा नहीं जा सकता",

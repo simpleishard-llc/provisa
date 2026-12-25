@@ -31,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from provisa.agents.contract import AgentContract
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
 from provisa.core.source_registry import (
@@ -2376,6 +2377,8 @@ class Agent(BaseModel):  # REQ-2465
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
+    # Its settings, what it asks, what it answers and its page; none is a question answered in text.
+    contract: AgentContract | None = None
 
     @field_validator("name")
     @classmethod

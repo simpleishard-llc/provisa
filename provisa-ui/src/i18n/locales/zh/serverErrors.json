@@ -1078,7 +1078,8 @@
       "not_found": "没有名为 {{name}} 的代理",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
-      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}"
+      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
+      "setting_refused": "设置 {{setting}} 未保存：{{reason}}"
     },
     "column_rules": {
       "database_unavailable": "无法连接控制平面",
