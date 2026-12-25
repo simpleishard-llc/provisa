@@ -36,6 +36,7 @@ import os
 from contextvars import ContextVar
 from typing import Any, Literal
 
+from provisa.agents import mcp_address
 from provisa.api import catalog_commands, data_change_commands, search_commands
 from provisa.api.mcp import entity_tools, sessions, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
@@ -344,6 +345,10 @@ def _may_name() -> set[str]:
     return set(named)
 
 
+class LocalPinMissing(ValueError):
+    """A local MCP call on a server whose operator pinned no role."""
+
+
 def _pinned_stdio_role() -> str:
     """The role for local stdio calls. Must be explicitly configured via
     PROVISA_MCP_ROLE — there is no admin default."""
@@ -351,7 +356,7 @@ def _pinned_stdio_role() -> str:
 
     role = settings_registry.value("mcp.role")
     if role is None:
-        raise ValueError(
+        raise LocalPinMissing(
             "mcp.role (PROVISA_MCP_ROLE) must be set to a provisa role for the local stdio MCP "
             "transport"
         )
@@ -417,6 +422,93 @@ def _redacted_error(exc: BaseException) -> RuntimeError | None:
 
     said = client_text(str(exc))
     return None if said == str(exc) else RuntimeError(said)
+
+
+def _capability_request(resolved_role: str) -> Any:  # REQ-1857
+    """A minimal request-shaped shim for the handful of tools that carry their own
+    capability check (glossary/data-product/metric writes) via
+    ``require_capability_request``/``require_active_org_id`` — see the ContextVars' own
+    docstring for why a real Request isn't available here."""
+    from types import SimpleNamespace
+
+    identity = _request_identity.get()
+    org_id = _request_org_id.get()
+    if identity is None:
+        # stdio: no bearer token. The call acts for the principal the operator named, and its
+        # capabilities resolve purely from the pinned role's own capability list
+        # (capabilities_for_claims keys on role id, not on anything else the identity
+        # carries), so an identity naming just that one role resolves correctly.
+        identity = SimpleNamespace(
+            user_id=_local_principal().user_id,
+            roles=[resolved_role],
+            acting_roles=[resolved_role],
+        )
+        # The loopback request's org, bound by _wrap_role_auth (REQ-1266).
+        org_id = require_current_org()
+    else:
+        # A remote call's identity is the transport's, never bound by the HTTP middleware:
+        # it acts as the role the call resolved to (a set's meta-role is a role too), and its
+        # rights are read from that role alone, as an HTTP request's are -- plus what owning
+        # the environment it is served by confers, settled there (REQ-1528).
+        identity = dataclasses.replace(
+            identity, roles=list(identity.roles), acting_roles=[resolved_role]
+        )
+    # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
+    # is that role's (REQ-2152, catalog_scope).
+    # No headers: a tool call carries no Idempotency-Key, so a decision applies as it always
+    # did (REQ-2216).
+    return SimpleNamespace(
+        headers={},
+        state=SimpleNamespace(identity=identity, active_org_id=org_id, role=resolved_role),
+    )
+
+
+async def _as_principal(state: Any, make_coro: Any) -> Any:
+    """Run the call ``make_coro`` makes as the call's principal (REQ-1105). A remote call's was bound by the
+    transport from its token; a local call acts for the principal the operator named, found
+    in the call's org, and is refused by name when there is none."""
+    if _request_identity.get() is not None:
+        return await make_coro()
+    from provisa.api.mcp import local_principal
+    from provisa.audit.context import audit_identity_scope
+
+    from provisa.core import settings_registry
+
+    # The roles the identity holds are the operator's pin; a tool that acts as a role
+    # requires the pin itself (_pinned_stdio_role), and one that acts as none does not.
+    pin = settings_registry.value("mcp.role") or ""
+    pinned = sorted({r.strip() for r in pin.split(",") if r.strip()})
+    identity = await local_principal.resolve(state, require_current_org(), pinned)
+    reset = _local_identity.set(identity)
+    try:
+        with audit_identity_scope(identity.user_id, "mcp"):
+            return await make_coro()
+    finally:
+        _local_identity.reset(reset)
+
+
+def _acting_role(role: str | None, state: Any) -> str:
+    """The role a tool call acts as: the one it names, or its session's."""
+    if role and str(role).strip():
+        return named_role(str(role).strip(), state)
+    # Remote HTTP: the transport middleware resolved the bearer token to a role for this
+    # request (REQ-1105); prefer it over any ambient stdio role.
+    req_role = _request_role.get()
+    if req_role and req_role.strip():
+        return req_role.strip()
+    # stdio: fall back to the explicitly-pinned dev role (never admin), which may be a set.
+    return named_role(_pinned_stdio_role(), state)
+
+
+async def _served_agent(state: Any, name: str) -> mcp_address.ServedAgent:
+    """The agent ``name`` for the principal of the request being served, who must be entitled to it
+    (REQ-2465), read as a tool call reads: on a request thread, as that principal."""
+    from provisa.api.admin.agents_admin import agent_at_mcp_address
+
+    async def _read() -> mcp_address.ServedAgent:
+        return await agent_at_mcp_address(_capability_request(_acting_role(None, state)), name)
+
+    return await run_on_request_thread(lambda: _as_principal(state, _read))
 
 
 def build_mcp_server(state: Any):
@@ -508,29 +600,6 @@ def build_mcp_server(state: Any):
         await sessions.end_current(state)
         return PermissionError(role_probe.NOT_PERMITTED if identity is not None else str(refused))
 
-    async def _as_principal(make_coro: Any) -> Any:
-        """Run the call ``make_coro`` makes as the call's principal (REQ-1105). A remote call's was bound by the
-        transport from its token; a local call acts for the principal the operator named, found
-        in the call's org, and is refused by name when there is none."""
-        if _request_identity.get() is not None:
-            return await make_coro()
-        from provisa.api.mcp import local_principal
-        from provisa.audit.context import audit_identity_scope
-
-        from provisa.core import settings_registry
-
-        # The roles the identity holds are the operator's pin; a tool that acts as a role
-        # requires the pin itself (_pinned_stdio_role), and one that acts as none does not.
-        pin = settings_registry.value("mcp.role") or ""
-        pinned = sorted({r.strip() for r in pin.split(",") if r.strip()})
-        identity = await local_principal.resolve(state, require_current_org(), pinned)
-        reset = _local_identity.set(identity)
-        try:
-            with audit_identity_scope(identity.user_id, "mcp"):
-                return await make_coro()
-        finally:
-            _local_identity.reset(reset)
-
     async def _governed(name: str, make_coro: Any) -> Any:
         """One tool call ``name``, the coroutine ``make_coro`` makes, run on its own request
         thread (REQ-1882) as the call's principal, under MCP's request deadline.
@@ -549,7 +618,9 @@ def build_mcp_server(state: Any):
             with collecting() as found:
                 try:
                     result = await run_on_request_thread(
-                        lambda: _within_request(lambda: _as_principal(make_coro), f"MCP {name}")
+                        lambda: _within_request(
+                            lambda: _as_principal(state, make_coro), f"MCP {name}"
+                        )
                     )
                 except RoleNotHeld as refused:
                     raise await _probed(refused, name) from refused
@@ -570,58 +641,23 @@ def build_mcp_server(state: Any):
         return mcp.tool(annotations=annotations)(_on_request_thread)
 
     def _role(role: str | None) -> str:
-        if role and str(role).strip():
-            return named_role(str(role).strip(), state)
-        # Remote HTTP: the transport middleware resolved the bearer token to a role for this
-        # request (REQ-1105); prefer it over any ambient stdio role.
-        req_role = _request_role.get()
-        if req_role and req_role.strip():
-            return req_role.strip()
-        # stdio: fall back to the explicitly-pinned dev role (never admin), which may be a set.
-        return named_role(_pinned_stdio_role(), state)
+        resolved = _acting_role(role, state)
+        served = mcp_address.current()
+        if served is not None:
+            # REQ-2465: a call that names a role uses the agent as that role, which must be
+            # entitled to it as the session's is; asked of the same function.
+            from provisa.entitlements.runtime import reaches_agent
+
+            if not reaches_agent(state, resolved, served.agent):
+                raise PermissionError(
+                    f"The agent {served.name!r} is not offered to the role {resolved!r}"
+                )
+        return resolved
 
     def _proposer(resolved_role: str) -> str:
         """The user a proposal made through this server is recorded as made by: the remote
         caller's validated identity, or over stdio the principal the call acts for."""
         return _capability_request(resolved_role).state.identity.user_id
-
-    def _capability_request(resolved_role: str) -> Any:  # REQ-1857
-        """A minimal request-shaped shim for the handful of tools that carry their own
-        capability check (glossary/data-product/metric writes) via
-        ``require_capability_request``/``require_active_org_id`` — see the ContextVars' own
-        docstring for why a real Request isn't available here."""
-        from types import SimpleNamespace
-
-        identity = _request_identity.get()
-        org_id = _request_org_id.get()
-        if identity is None:
-            # stdio: no bearer token. The call acts for the principal the operator named, and its
-            # capabilities resolve purely from the pinned role's own capability list
-            # (capabilities_for_claims keys on role id, not on anything else the identity
-            # carries), so an identity naming just that one role resolves correctly.
-            identity = SimpleNamespace(
-                user_id=_local_principal().user_id,
-                roles=[resolved_role],
-                acting_roles=[resolved_role],
-            )
-            # The loopback request's org, bound by _wrap_role_auth (REQ-1266).
-            org_id = require_current_org()
-        else:
-            # A remote call's identity is the transport's, never bound by the HTTP middleware:
-            # it acts as the role the call resolved to (a set's meta-role is a role too), and its
-            # rights are read from that role alone, as an HTTP request's are -- plus what owning
-            # the environment it is served by confers, settled there (REQ-1528).
-            identity = dataclasses.replace(
-                identity, roles=list(identity.roles), acting_roles=[resolved_role]
-            )
-        # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
-        # is that role's (REQ-2152, catalog_scope).
-        # No headers: a tool call carries no Idempotency-Key, so a decision applies as it always
-        # did (REQ-2216).
-        return SimpleNamespace(
-            headers={},
-            state=SimpleNamespace(identity=identity, active_org_id=org_id, role=resolved_role),
-        )
 
     @_tool
     async def describe_role(role: str | None = None) -> dict:  # REQ-2082
@@ -1574,6 +1610,7 @@ def build_mcp_server(state: Any):
         _capability_request,
         lambda: _call_identity().user_id,
         require_current_org,
+        lambda: None if (served := mcp_address.current()) is None else served.name,
         state,
     )
 
@@ -1616,7 +1653,7 @@ def build_mcp_server(state: Any):
 
             return principal_rights(state), command_tools.tools_for(state, _role(None))
 
-        return await run_on_request_thread(lambda: _as_principal(_read))
+        return await run_on_request_thread(lambda: _as_principal(state, _read))
 
     async def _call_command(name: str, arguments: dict[str, Any]) -> Any:
         """REQ-2246: a call of a command's tool, run as the session's role, governed as any tool
@@ -1643,9 +1680,19 @@ def build_mcp_server(state: Any):
         async def _read() -> list[str]:
             return await channel_service.owed_notices(state, _call_identity().user_id)
 
-        return await run_on_request_thread(lambda: _as_principal(_read))
+        return await run_on_request_thread(lambda: _as_principal(state, _read))
 
-    _install_tool_groups(mcp, state, _offer, _rights, _call_command, _notices)
+    async def _read_skill(arguments: dict[str, Any]) -> Any:
+        """REQ-2465: a call of the skill tool of the agent this request's address names."""
+        served = mcp_address.current()
+        assert served is not None  # the tool is served at an agent's address alone
+
+        async def _read() -> dict[str, Any]:
+            return mcp_address.read_skill(served, arguments)
+
+        return await _governed(mcp_address.SKILL_TOOL, _read)
+
+    _install_tool_groups(mcp, state, _offer, _rights, _call_command, _notices, _read_skill)
     # A client is sent every tool's schemas on every model call. Pydantic titles each schema and
     # property after its own name ("Role", "list_tablesArguments"), which says nothing the names
     # do not. A title is an annotation: arguments are validated by each tool's argument model and
@@ -1691,7 +1738,13 @@ def with_channel_notices(answer: Any, lines: list[str]) -> Any:
 
 
 def _install_tool_groups(
-    mcp: Any, state: Any, offer: Any, rights: Any, call_command: Any, notices: Any
+    mcp: Any,
+    state: Any,
+    offer: Any,
+    rights: Any,
+    call_command: Any,
+    notices: Any,
+    read_skill: Any,
 ) -> None:
     """REQ-2246: register ``tool_groups``, check every tool has one group and one rights entry,
     and answer each session's tools/list and tools/call.
@@ -1703,8 +1756,10 @@ def _install_tool_groups(
     built-in tool the principal's rights allow (``rights``) as before, listed in the mode or not,
     and a command's tool through ``call_command``; any other name is refused by name. Every
     answer carries the channel notices ``notices`` reads for the call's person (REQ-2411,
-    :func:`with_channel_notices`)."""
-    import functools as _functools
+    :func:`with_channel_notices`).
+
+    At an agent's address (REQ-2465) the agent's skill tool is listed too, called through
+    ``read_skill``, and a client is told the agent's instructions after the server's own."""
 
     from mcp import types
     from mcp.server.fastmcp import Context
@@ -1755,13 +1810,25 @@ def _install_tool_groups(
         # session reaches commands through list_commands and run_sql, and a call of a command's
         # tool runs as in full mode, as an unlisted built-in the principal may use does.
         listed_commands = commands if mode == tool_groups.FULL else []
-        return types.ListToolsResult(tools=[*builtins, *listed_commands])
+        skills = _skill_tool()
+        of_agent = [] if skills is None else [skills]
+        return types.ListToolsResult(tools=[*builtins, *of_agent, *listed_commands])
+
+    def _skill_tool() -> Any | None:
+        served = mcp_address.current()
+        return None if served is None else mcp_address.skill_tool(served)
+
+    def _is_skill_tool(name: str) -> bool:
+        # Asked before the commands: at an agent's address the name is the agent's tool.
+        return name == mcp_address.SKILL_TOOL and _skill_tool() is not None
 
     async def _answered(name: str, arguments: dict[str, Any]) -> Any:
         if mcp._tool_manager.get_tool(name) is not None:
             if not tool_groups.offered(name, await rights()):
                 raise ToolError(f"Tool {name} is not offered to your roles")
             return await mcp.call_tool(name, arguments)
+        if _is_skill_tool(name):
+            return list(_convert_to_content(await read_skill(arguments)))
         return list(_convert_to_content(await call_command(name, arguments)))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
@@ -1780,7 +1847,7 @@ def _install_tool_groups(
         tool the session's role sees is a protocol error (-32602), not a tool result. The SDK's
         handler turns every exception into a tool result, so the name is checked before it."""
         name = request.params.name
-        if mcp._tool_manager.get_tool(name) is None:
+        if mcp._tool_manager.get_tool(name) is None and not _is_skill_tool(name):
             _held, commands = await offer()
             if name not in {c.name for c in commands}:
                 raise McpError(
@@ -1790,9 +1857,19 @@ def _install_tool_groups(
 
     low.request_handlers[types.CallToolRequest] = _known_or_refused
     # The capability that tells a client its tool list changes (tools.listChanged).
-    low.create_initialization_options = _functools.partial(
-        low.create_initialization_options, NotificationOptions(tools_changed=True)
-    )
+    server_options = low.create_initialization_options
+
+    def _options() -> Any:
+        """What a client is told as it connects: made for each request, in the request's own
+        context, since the library answers each on its own (stateless_http)."""
+        options = server_options(NotificationOptions(tools_changed=True))
+        served = mcp_address.current()
+        if served is None:
+            return options
+        said = mcp_address.instructions(options.instructions, served)
+        return options.model_copy(update={"instructions": said})
+
+    low.create_initialization_options = _options
 
 
 # Schema keywords whose values are data, not subschemas: a "title" inside them is not a title.
@@ -1869,7 +1946,10 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
 
         try:
             # REQ-2246: the tools this connection is listed, by the mode its address names.
-            mode = tool_groups.mode_of_address(scope.get("query_string") or b"")
+            mode = tool_groups.mode_of_address(
+                scope.get("query_string") or b"",
+                of_agent=mcp_address.STATE_KEY in (scope.get("state") or {}),
+            )
         except ValueError as exc:
             body = _json.dumps({"error": client_text(str(exc))}).encode("utf-8")
             await send(
@@ -1984,9 +2064,55 @@ def _request_user() -> str | None:
     return None if identity is None else identity.user_id
 
 
+def _named_agent(app: Any, path: str) -> Any:
+    """``app``, the MCP server at ``path``, answering at each agent's address too (REQ-2465): the
+    same server, the name the address carries kept in the request's state."""
+
+    async def _middleware(scope: dict, receive: Any, send: Any) -> None:
+        name = mcp_address.named_in(scope["path"], path) if scope["type"] == "http" else None
+        if name is not None:
+            held = {**(scope.get("state") or {}), mcp_address.STATE_KEY: name}
+            scope = {**scope, "path": path, "raw_path": path.encode("ascii"), "state": held}
+        await app(scope, receive, send)
+
+    return _middleware
+
+
+def _served_as_agent(app: Any, state: Any) -> Any:
+    """``app``, with each request at an agent's address served as that agent's (REQ-2465), within
+    the authentication: the caller's entitlement to it is asked for every request, so that one
+    taken away ends at the next. One that does not exist and one the caller is not entitled to are
+    refused alike, by name. What the request reads stays within the agent's domains."""
+    from provisa.api.errors import ApiError
+    from provisa.security.selected_domains import within
+
+    async def _middleware(scope: dict, receive: Any, send: Any) -> None:
+        name = (scope.get("state") or {}).get(mcp_address.STATE_KEY)
+        if name is None:
+            await app(scope, receive, send)
+            return
+        try:
+            served = await _served_agent(state, name)
+        except ApiError as refused:
+            await sessions.answer(send, refused.status_code, str(refused.detail))
+            return
+        except (PermissionError, LocalPinMissing) as refused:
+            # A local server whose operator named no role or no principal, as a tool call says it.
+            await sessions.answer(send, 403, str(refused))
+            return
+        with (
+            mcp_address.serving(served),
+            within(served.scope(), named=mcp_address.DOMAINS_NAMED),
+        ):
+            await app(scope, receive, send)
+
+    return _middleware
+
+
 def mcp_http_app(mcp: Any, state: Any, *, require_token: bool) -> Any:
     """The ASGI app of the MCP server ``mcp``: each request authenticated (:func:`_wrap_role_auth`),
-    then served in its session (``sessions.serving``) by the Streamable-HTTP transport."""
+    then served in its session (``sessions.serving``) by the Streamable-HTTP transport, at the
+    server's own address and at each agent's (:func:`_named_agent`)."""
     app = sessions.serving(
         mcp.streamable_http_app(),
         state,
@@ -1994,7 +2120,10 @@ def mcp_http_app(mcp: Any, state: Any, *, require_token: bool) -> Any:
         principal=_request_user,
         max_body=mcp.settings.max_request_body_size,
     )
-    return _wrap_role_auth(app, state, require_token=require_token)
+    authenticated = _wrap_role_auth(
+        _served_as_agent(app, state), state, require_token=require_token
+    )
+    return _named_agent(authenticated, mcp.settings.streamable_http_path)
 
 
 def _uvicorn_config(app: Any, fd: int, ssl_kwargs: dict[str, Any]) -> Any:

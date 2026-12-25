@@ -206,7 +206,7 @@ def _find_role_table(ctx: Any, schema: str, table: str) -> Any:
 async def _refuse_source_outside_selection(state: Any, source_id: str) -> None:
     """REQ-2253: under a selection in the domain filter, a source open to none of its domains is
     not read. A source naming no domains is open to every one (domain_guard)."""
-    from provisa.security.selected_domains import admits_any, current
+    from provisa.security.selected_domains import admits_any, current, named
 
     if current() is None:
         return
@@ -219,9 +219,7 @@ async def _refuse_source_outside_selection(state: Any, source_id: str) -> None:
     if row is None:
         raise ValueError(f"Source not found: {source_id}")
     if not admits_any(row["allowed_domains"] or ["*"]):
-        raise PermissionError(
-            f"Source {source_id!r} is open to none of the domains selected in the domain filter"
-        )
+        raise PermissionError(f"Source {source_id!r} is open to none of {named()}")
 
 
 async def _refuse_term_outside_selection(conn: Any, term_id: int) -> None:

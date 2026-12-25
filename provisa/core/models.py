@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from provisa.agents.contract import AgentContract
+from provisa.agents.skills import Skill
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
 from provisa.core.source_registry import (
@@ -2327,7 +2328,8 @@ class Agent(BaseModel):  # REQ-2465
     roles: list[str] = Field(min_length=1)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
-    skills: list[str] = Field(default_factory=list)
+    # Folders in the Agent Skills format, each kept whole.
+    skills: list[Skill] = Field(default_factory=list)
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
@@ -2345,7 +2347,7 @@ class Agent(BaseModel):  # REQ-2465
     @model_validator(mode="after")
     def _names_each_thing_once(self) -> "Agent":
         for field in ("other_domains", "roles", "commands", "skills"):
-            named = getattr(self, field)
+            named = [n.name if isinstance(n, Skill) else n for n in getattr(self, field)]
             if any(not n.strip() for n in named):
                 raise ValueError(f"agent {self.name!r}: {field} holds an empty name")
             twice = sorted({n for n in named if named.count(n) > 1})

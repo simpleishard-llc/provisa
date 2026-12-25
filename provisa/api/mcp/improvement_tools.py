@@ -313,10 +313,12 @@ def register(
     request_of: Callable[[str], Any],
     caller: Callable[[], str],
     org_of: Callable[[], str],
+    agent_of: Callable[[], str | None],
     state: Any,
 ) -> None:
     """Register the improvement tools through ``tool`` (server._tool). ``request_of`` is the
-    request-shaped stand-in of a call as its role; ``caller`` its person, ``org_of`` its org."""
+    request-shaped stand-in of a call as its role; ``caller`` its person, ``org_of`` its org and
+    ``agent_of`` the agent whose address it came to, None at the server's own (REQ-2465)."""
     from mcp import types
 
     @tool
@@ -352,7 +354,8 @@ def register(
                 *(Statement("sql", s) for s in sql or ()),
                 *(Statement("cypher", s) for s in cypher or ()),
             ),
-            agent=agent,
+            # Made at an agent's address, it is about that agent, whatever the call says.
+            agent=agent_of() or agent,
         )
         viewer = Viewer(resolved, allowed_domains_request(request_of(resolved)))
         async with state.model_db.acquire() as conn:
