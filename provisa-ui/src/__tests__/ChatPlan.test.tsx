@@ -251,6 +251,67 @@ describe("Polly's plan", () => {
   });
 });
 
+// REQ-2470: parts that do not need each other are worked on at the same time.
+describe("parts worked on at once", () => {
+  const part = (text: string, status: string, more: Ev = {}) => ({ text, status, ...more });
+  const time = (i: number) => within(steps()[i]).queryByTestId("chat-plan-time");
+
+  it("shows them running together, each ending with its own time and result", async () => {
+    render(<ChatPanel />);
+    const r = await ask("show pets, vets and users");
+    r.send(
+      plan(
+        part("Pets", "running", { seconds: 0 }),
+        part("Vets", "running", { seconds: 0 }),
+        part("Users", "running", { seconds: 0 }),
+      ),
+    );
+    await waitFor(() => expect(statuses()).toEqual(["running", "running", "running"]));
+    await waitFor(() => expect(time(0)).toHaveTextContent("1 sec"), { timeout: 3000 });
+    r.send(
+      plan(
+        part("Pets", "running", { seconds: 0 }),
+        part("Vets", "done", { seconds: 0.05, rows: 4 }),
+        part("Users", "failed", { seconds: 2, result: "no such table" }),
+      ),
+    );
+    await waitFor(() => expect(statuses()).toEqual(["running", "done", "failed"]));
+    expect(within(steps()[1]).getByTestId("chat-plan-result")).toHaveTextContent("4 rows");
+    expect(time(1)).toHaveTextContent("0.05 sec");
+    expect(within(steps()[2]).getByTestId("chat-plan-result")).toHaveTextContent("no such table");
+    expect(time(2)).toHaveTextContent("2 sec");
+  });
+
+  it("shows no time for a step only Polly speaks for, nor for a part the turn left", async () => {
+    render(<ChatPanel />);
+    const r = await ask("show pets and chart them");
+    r.send(plan(part("Pets", "running", { seconds: 0 }), part(CHART, "running")));
+    await waitFor(() => expect(steps()).toHaveLength(2));
+    expect(time(1)).toBeNull();
+    fireEvent.click(screen.getByTestId("chat-panel-stop"));
+    await idle();
+    expect(statuses()).toEqual(["unfinished", "unfinished"]);
+    expect(time(0)).toBeNull();
+  });
+
+  it("keeps a part's time when the plan is restated after the turn went through the browser", async () => {
+    render(<ChatPanel />);
+    const first = await ask("show pets and open them");
+    first.send(plan(part("Pets", "done", { seconds: 3, rows: 7 }), part(CHART, "pending")), {
+      type: "awaiting_client_tools",
+      pending: [],
+      assistant_content: [],
+      server_tool_results: [],
+    });
+    first.end();
+    const second = await round(2);
+    second.send(plan(part("Pets", "done", { result: "7 pets" }), part(CHART, "running")));
+    await waitFor(() => expect(statuses()).toEqual(["done", "running"]));
+    expect(time(0)).toHaveTextContent("3 sec");
+    expect(steps()[0]).toHaveTextContent("7 pets");
+  });
+});
+
 describe("the plan's animation", () => {
   it("animates the tick and the running step", () => {
     expect(CSS).toMatch(/\[data-animate="true"\] \[data-status="done"\] \.chat-plan-mark/);
