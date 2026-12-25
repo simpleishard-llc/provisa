@@ -101,11 +101,14 @@ def _schema(held: Projection) -> tuple[dict, dict]:
             props = nodes.setdefault(label, {})
             for prop, value in data["properties"].items():
                 props[prop] = _type_of(value)
-    relationships = {kind: {} for kind in held.orientations}
+    relationships: dict[str, dict[str, str]] = {kind: {} for kind in held.orientations}
+    for _source, _target, data in held.graph.edges(data=True):
+        for prop, value in data.get("properties", {}).items():
+            relationships[data["type"]][prop] = _type_of(value)
     oriented = {
         kind: {
             "direction": "UNDIRECTED" if orientation == "UNDIRECTED" else "DIRECTED",
-            "properties": {},
+            "properties": relationships[kind],
         }
         for kind, orientation in held.orientations.items()
     }

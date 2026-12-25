@@ -127,7 +127,7 @@ PAGES: dict[str, PollyPage] = {
         "any OData client, and the role's entity sets, each with a query builder and its rows",
         "state.odataUrl, a read of one entity set as /data/odata/<set>?<options> with any of "
         "$filter, $select, $expand, $orderby, $top, $skip, $count=true, opened in its panel with "
-        "those options set; state.autoRun true runs it",
+        "those options set, for the user to press Run",
         "inputs: entitySets, set, url, filter, select, expand, orderby, top, skip, count, status, "
         "error, rows, total, nextPage, warnings, handoffError",
     ),
@@ -315,8 +315,15 @@ PAGES: dict[str, PollyPage] = {
     "/context/entities": PollyPage(
         "entities, on four tabs: Entities, Map, Alias review and Settings (entities-tabs; each tab "
         "entities-tab-<tab>). An entity is made "
-        "from its term's panel on /context/ontology, never here; with none, entities-empty says so "
-        "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
+        "from a glossary term: from the term's panel on /context/ontology, or here with "
+        "entities-add, shown to a holder of table registration in the Entities domain (with no "
+        "entity, entities-empty-state-action does the same). It opens new-entity in the panel: "
+        "new-entity-search over new-entity-terms, the terms of the domains in view, those that can "
+        "become an entity first; new-entity-term-<term id> opens term-entity-form on it, the form "
+        "of the term's panel, and one that cannot says why in new-entity-reason-<term id> with "
+        "new-entity-fix-<term id> to what fixes it; new-entity-another-term goes back, and "
+        "new-entity-create-term opens the glossary's new-term form with the name typed. The "
+        "Entities tab (entities-page, "
         "entities-intro, entities-filter, entities-split): the list entities-table, one row "
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
         "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>, on five "

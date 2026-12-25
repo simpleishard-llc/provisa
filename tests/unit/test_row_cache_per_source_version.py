@@ -13,7 +13,7 @@ its source's connection. The cache is named for that version, as the fill tables
 fetched from where the source was never answers a model of where it is now, a row kept without
 expiry included."""
 
-# Requirements: REQ-1914, REQ-1865
+# Requirements: REQ-1914, REQ-1865, REQ-2404
 
 from __future__ import annotations
 
@@ -21,10 +21,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlglot
 
 from provisa.api import org_runtime
 from provisa.api.errors import SourceBeingRebuilt
+from provisa.federation import query_residency
 from provisa.federation.query_residency import (
+    _reads_row_level,
     row_cache_address,
     row_cache_version,
     row_cache_version_known,
@@ -38,6 +41,8 @@ REPLICA = "crm__public__orders"
 
 class _State:
     """One org's runtime, its model read at ``READ_AT``."""
+
+    federation_engine: Any
 
     def __init__(self, versions: dict[str, int]) -> None:
         self.runtime = org_runtime.OrgRuntime(org_id="default")
@@ -106,3 +111,30 @@ def test_a_table_kept_by_key_is_the_one_routed_to_its_row_cache(
     )
     table = {"row_materialize": row_materialize}
     assert keyed_here(SimpleNamespace(id="crm"), table, object()) is keyed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("versions", "read", "row_level"),
+    [
+        ({}, row_cache_table_name(REPLICA, 0), True),
+        ({"crm": 3}, row_cache_table_name(REPLICA, 3), True),
+        ({"crm": 3}, "crm__public__customers", False),
+        # Another table's source moved past this model: this read is not refused for it.
+        ({"crm": READ_AT + 1}, "crm__public__customers", False),
+    ],
+)
+async def test_a_read_of_a_row_cache_is_known_as_one_at_every_version_of_its_source(
+    monkeypatch: pytest.MonkeyPatch, versions: dict[str, int], read: str, row_level: bool
+) -> None:
+    """REQ-2404: rows landed by key for each read are judged by no facts, so such a read must be
+    recognized under the name its source's version gives the row cache."""
+
+    async def tables(_state: Any) -> list[Any]:
+        return [SimpleNamespace(source_id="crm", schema_name="public", table_name="orders")]
+
+    monkeypatch.setattr(query_residency, "active_row_materialize_tables", tables)
+    state = _State(versions)
+    state.federation_engine = SimpleNamespace(engine=SimpleNamespace(backend=_Backend()))
+    physical = sqlglot.parse_one(f'SELECT id FROM org_replicas."{read}"', read="postgres")
+    assert await _reads_row_level(state, physical) is row_level
