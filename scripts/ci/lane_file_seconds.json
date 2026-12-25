@@ -40,7 +40,9 @@
  "bench": {
   "tests/integration/test_bench_competitors_e2e.py": 251.0,
   "tests/integration/test_bench_competitors_tlc_e2e.py": 129.0,
-  "tests/integration/test_bench_features_e2e.py": 4111.0,
+  "tests/integration/test_bench_features_e2e.py": 1485.0,
+  "tests/integration/test_bench_features_governance_e2e.py": 1489.0,
+  "tests/integration/test_bench_features_joins_e2e.py": 1493.0,
   "tests/integration/test_bench_setup_effort_e2e.py": 263.0,
   "tests/integration/test_bench_types_e2e.py": 99.0
  },
@@ -83,6 +85,8 @@
   "tests/integration/test_bench_competitors_tlc_e2e.py": 600.0,
   "tests/integration/test_bench_types_e2e.py": 420.0,
   "tests/integration/test_bench_features_e2e.py": 0.0,
+  "tests/integration/test_bench_features_governance_e2e.py": 0.0,
+  "tests/integration/test_bench_features_joins_e2e.py": 0.0,
   "tests/integration/test_bench_setup_effort_e2e.py": 900.0,
   "tests/integration/test_bigquery_federation_engine_e2e.py": 0.0,
   "tests/integration/test_bitemporal_http_e2e.py": 0.0,
@@ -771,7 +775,7 @@
   "tests/integration/test_two_org_trino_isolation.py": 90.2,
   "tests/integration/test_type_io_on_engines.py": 53.4,
   "tests/integration/test_ui_data_address_nodes.py": 61.8,
-  "tests/integration/test_ui_query_time_measure.py": 360.0,
+  "tests/integration/test_ui_query_time_measure.py": 0.0,
   "tests/integration/test_underscore_digit_names_e2e.py": 21.9,
   "tests/integration/test_url_engine_null_result_types.py": 30.0,
   "tests/integration/test_url_engine_psycopg2_reads.py": 180.0,

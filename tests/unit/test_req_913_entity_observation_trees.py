@@ -39,8 +39,9 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.federation.runtime import EngineRuntime
-from tests.unit.test_req_913_entity_resolution_trees import _counted
+from tests.unit.test_req_913_entity_resolution_trees import NOTHING_ASKED, _counted
 from tests.unit.test_req_913_store_trees import _refuse_parse, _runtime, _same_sql
+from tests.helpers import KEYRING
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_observations_former.json"
 
@@ -207,6 +208,10 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
+    def execute_engine_stream(statement: Any, **_kw: object) -> Any:
+        sent.append(runtime._statement(statement).text)
+        return NOTHING_ASKED.schema, iter(())
+
     async def landed_table_exists(**_kw: object) -> bool:
         return True
 
@@ -214,6 +219,9 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         """The resolution's own (tests/unit/test_placed_rows.py), after the observation path."""
 
     monkeypatch.setattr(runtime, "place_rows", place_rows)
+    # Asked of the store's own connection, which this seam stands in for.
+    monkeypatch.setattr(EngineRuntime, "takes_arrow", True)
+    monkeypatch.setattr(runtime, "execute_engine_stream", execute_engine_stream)
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     monkeypatch.setattr(runtime, "landed_table_exists", landed_table_exists)
@@ -228,7 +236,14 @@ def _book() -> ScanBook:
 
 def _refresh(store: Any) -> None:
     asyncio.run(
-        refresh_plan(_plan(), store, book=_book(), now="2026-12-05 12:00:00", signals=_no_signal)
+        refresh_plan(
+            _plan(),
+            store,
+            book=_book(),
+            now="2026-12-05 12:00:00",
+            signals=_no_signal,
+            keys=KEYRING,
+        )
     )
 
 
@@ -237,12 +252,14 @@ def _refresh(store: Any) -> None:
 #: (a broker store reads them from its broker); each feeding domain's observations (create, the two
 #: alias list columns added where absent -- REQ-2281 amended 2026-12-08 --, delete, insert); the
 #: withdrawn domain's observations (create, the two columns, delete) and its rows of the veto,
-#: weights, blocks and aliases tables; its links go with the step that places the new ones. The resolution's statements follow.
+#: weights, blocks and aliases tables; its links go with the step that places the new ones; and, a
+#: process's first refresh, each feeding domain's mentions under a key of an earlier release (its
+#: mentions, its edges and its links: REQ-2394). The resolution's statements follow.
 DOMAINS = 3
 
 
 def _refresh_statements(*, probed: bool) -> int:
-    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 4
+    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 4 + 2 * 3
 
 
 def _observation_path(sent: list[str], *, probed: bool) -> list[str]:
@@ -275,6 +292,10 @@ class _Broker:
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
         return _counted(sql)
+
+    def read_arrow(self, sql: str) -> Any:
+        self.sent.append(sql)
+        return NOTHING_ASKED
 
     def execute_all(self, sqls: list[str]) -> None:
         self.sent.extend(sqls)

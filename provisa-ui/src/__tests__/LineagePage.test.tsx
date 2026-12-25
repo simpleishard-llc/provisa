@@ -126,9 +126,9 @@ describe("LineagePage — REQ-1160/1161", () => {
   it("heads the page with the work-surface header: the trace at the right, its state as a chip", async () => {
     render(<LineagePage />, { initialEntries: LINEAGE });
     const header = screen.getByTestId("work-surface-header");
-    // The same head as every page: its icon, its name and the (?) help (PageTitle), no breadcrumb.
-    expect(header).toContainElement(screen.getByTestId("page-title"));
-    expect(screen.getByRole("heading", { level: 2, name: "Data Lineage" })).toBeTruthy();
+    // No page title (REQ-2277, amended 2026-12-24) and no breadcrumb.
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Data Lineage" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(header).toContainElement(screen.getByTestId("lineage-build"));
     expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Not analyzed");
@@ -231,7 +231,10 @@ describe("LineagePage — REQ-1160/1161", () => {
     const toggle = screen.getByTestId("lineage-intro-toggle");
     expect(toggle).toHaveTextContent("How lineage works");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByTestId("lineage-intro")).toHaveAttribute("data-collapsible-id", "lineage.intro");
+    expect(screen.getByTestId("lineage-intro")).toHaveAttribute(
+      "data-collapsible-id",
+      "lineage.intro",
+    );
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/maps each result column back/)).toBeInTheDocument();

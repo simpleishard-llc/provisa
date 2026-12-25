@@ -84,6 +84,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/sql/SqlEditorPanel.tsx": "the SQL editor toolbar",
   "pages/SqlPage.tsx": "the SQL page toolbar",
   "pages/QueryPage.tsx": "the query explorer toolbar",
+  "pages/nl/AnswerCard.tsx":
+    "the column pickers above an answer's chart, each applied on its choice",
   "pages/NlPage.tsx": "the question box of the natural-language page",
   "pages/GrpcPage.tsx": "the request builder of the gRPC explorer",
   "pages/JsonApiPage.tsx": "the request builder of the JSON:API explorer",
@@ -93,7 +95,6 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/jsonapi/ParamsSection.tsx": "the parameter inputs of the JSON:API request builder",
   "pages/McpExplorePage.tsx": "the address bar of the MCP explorer",
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
-  "pages/DataProductsPage.tsx": "the To review filter tick above the list of data products",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
   "components/admin/TermFilterControls.tsx": "the filters above the Ontology term list",
   "pages/context/EntityMapTab.tsx":

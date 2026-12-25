@@ -21,8 +21,6 @@ without a staged model."""
 
 from __future__ import annotations
 
-import hashlib
-
 import pytest
 
 from provisa.entities.text import patterns as pl
@@ -38,6 +36,7 @@ from provisa.entities.text.ner import (
     TextScanSettings,
     TypeSetting,
     added_mentions,
+    added_names,
     default_types,
     handle,
     parse_settings,
@@ -183,9 +182,9 @@ def test_add_makes_each_name_a_row_of_the_text_entity_linked_by_confidence():
     added = added_mentions(
         scanned.proposals,
         {("text_organization", "Acme Corp"): "acme", ("text_organization", "Globex"): "globex"},
+        {("text_organization", "acme"): "k-acme", ("text_organization", "globex"): "k-globex"},
     )
-    expected = hashlib.md5(b"text_organization|n||globex").hexdigest()
-    assert (expected, "text_organization", 0.81, MODEL) in [
+    assert ("k-globex", "text_organization", 0.81, MODEL) in [
         (m.key.key, m.key.entity, m.score, m.found_by) for m in added
     ]
 
@@ -194,7 +193,8 @@ def test_review_offers_each_name_and_links_none_until_approved():
     scanned = _analyze(REVIEW)
     assert [p.handling for p in scanned.proposals] == [REVIEW, REVIEW]
     normalized = {(p.entity, p.surface): p.surface.lower() for p in scanned.proposals}
-    assert added_mentions(scanned.proposals, normalized) == []
+    assert added_names(scanned.proposals, normalized) == {}
+    assert added_mentions(scanned.proposals, normalized, {}) == []
 
 
 def test_resolve_against_links_a_matching_mention_to_the_entitys_row_and_the_rest_stay_text():
@@ -225,11 +225,12 @@ def test_a_review_type_resolved_against_an_entity_still_links_a_match_and_offers
 
 def test_a_name_that_normalizes_to_nothing_or_was_rejected_is_never_linked():
     proposal = Proposal("text_organization", "Globex", 0.81, ADD, (0, 6))
-    assert added_mentions([proposal], {("text_organization", "Globex"): None}) == []
+    assert added_mentions([proposal], {("text_organization", "Globex"): None}, {}) == []
     assert (
         added_mentions(
             [proposal],
             {("text_organization", "Globex"): "globex"},
+            {},
             frozenset({("text_organization", "globex")}),
         )
         == []

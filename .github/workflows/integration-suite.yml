@@ -37,7 +37,7 @@ on:
         required: false
         default: ""
       lanes:
-        description: "Lanes: all, or comma-separated (core, core_long, app, hive_s3, kafka, neo4j, datastores, isolated, e2e, vector, cluster, leak -- leak only when named; core also runs core_long, the core files too long for a core shard)"
+        description: "Lanes: all, or comma-separated (core, core_long, app, hive_s3, kafka, neo4j, datastores, isolated, e2e, vector, cluster, leak, measure -- leak and measure only when named; core also runs core_long, the core files too long for a core shard)"
         required: false
         default: "all"
       tests:

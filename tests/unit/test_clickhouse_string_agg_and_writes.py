@@ -185,6 +185,59 @@ def test_the_systems_update_writes_the_rows_postgresql_does(hub, update: str) ->
     assert tables == [("hub",)], "the previous rows are dropped"
 
 
+#: A DELETE by a subquery of the row itself, as an entity's hub is deleted from (REQ-2394).
+UNHELD = (
+    "DELETE FROM org_acme_replicas.hub WHERE NOT EXISTS(SELECT 1 FROM string_agg.s AS s "
+    "WHERE s.k = org_acme_replicas.hub.k AND s.v = 'b')"
+)
+
+
+@pytest.mark.parametrize(
+    ("delete", "left"),
+    [
+        (UNHELD, [(1, "old", 1)]),
+        # A condition that is NULL deletes no row: k is NULL in the third.
+        (f"{UNHELD} AND k > 0", [(1, "old", 1), (None, "old", 3)]),
+    ],
+)
+def test_the_systems_delete_by_the_row_itself_leaves_the_rows_postgresql_does(
+    hub, delete: str, left: list[tuple]
+) -> None:
+    asyncio.run(hub.execute(delete, generated=True))
+    rows, _ = hub._backend.query("SELECT k, v, n FROM org_acme_replicas.hub ORDER BY n")
+    assert rows == left
+    tables, _ = hub._backend.query(
+        "SELECT name FROM system.tables WHERE database = 'org_acme_replicas'"
+    )
+    assert tables == [("hub",)], "the previous rows are dropped"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "n = 2",
+        "k IN (SELECT s.k FROM string_agg.s AS s WHERE s.v = 'c')",
+        # The subquery's own hub, not the row's.
+        "n IN (SELECT hub.n FROM org_acme_replicas.hub AS hub WHERE hub.k = 2)",
+    ],
+)
+def test_any_other_delete_is_sent_as_it_is_written(hub, monkeypatch, condition: str) -> None:
+    """Its table may have another writer (a domain's links are every entity's of the domain),
+    whose rows an exchange would lose."""
+    sent: list[str] = []
+    monkeypatch.setattr(hub._backend, "write", lambda sql, params=None: sent.append(sql))
+    monkeypatch.setattr(hub._backend, "command", lambda sql, params=None: pytest.fail(sql))
+    asyncio.run(hub.execute(f"DELETE FROM org_acme_replicas.hub WHERE {condition}", generated=True))
+    assert [sql.split()[0] for sql in sent] == ["DELETE"]
+
+
+def test_a_governed_delete_by_the_row_itself_is_sent_as_it_is_written(hub) -> None:
+    with asked_before_kept(GovernedPlanAuth(stamp="s", writes=True)), pytest.raises(ChdbRefused):
+        asyncio.run(hub.execute(UNHELD, generated=True))
+    rows, _ = hub._backend.query("SELECT count() FROM org_acme_replicas.hub")
+    assert rows == [(3,)]
+
+
 def test_an_update_that_fails_leaves_the_rows(hub) -> None:
     with pytest.raises(ValueError, match="'nowhere'"):
         asyncio.run(hub.execute("UPDATE org_acme_replicas.hub SET nowhere = 1", generated=True))

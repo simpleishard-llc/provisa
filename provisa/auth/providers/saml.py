@@ -580,6 +580,12 @@ class SamlAuthProvider(AuthProvider):  # REQ-1265
 
     # -- the provider interface ----------------------------------------------------------------
 
+    def sign_in_settings(self) -> dict[str, str | None]:  # REQ-1263
+        return {
+            "issuer": self._settings.idp_metadata_url or self._settings.idp_metadata_file,
+            "roles": self._settings.groups_attribute,
+        }
+
     async def validate_token(self, token: str) -> AuthIdentity:
         """Validate a session token minted by ``consume_response``."""
         claims = self._sessions.verify(token)
@@ -597,6 +603,7 @@ class SamlAuthProvider(AuthProvider):  # REQ-1265
                 # REQ-812: an assertion cannot be asked again what it holds, so what it grants is
                 # trusted until the session it was exchanged for expires.
                 "exp": claims["exp"],
+                "iat": claims["iat"],
             },
             proven_until=proven_until(claims),
             credential_ends=proven_until(claims),

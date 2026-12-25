@@ -86,6 +86,26 @@ async def _reader(state):
             await task
 
 
+@contextlib.contextmanager
+def _between_passes(state, monkeypatch):
+    """The background reader makes no pass meanwhile. It passes every ``TICK_S`` by its own clock,
+    so on a loaded host one falls between two reads of a burst and asks, rightly, for the refresh
+    of the first: what is asked for in here, a read asked for."""
+    view, over = view_for(state), asyncio.Event()
+    passes = view.reread
+
+    async def held(state, *, everything):
+        await over.wait()
+        await passes(state, everything=everything)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(view, "reread", held)
+        try:
+            yield
+        finally:
+            over.set()
+
+
 async def _until(holds) -> None:
     ends = time.monotonic() + 20
     while not await holds():
@@ -190,9 +210,10 @@ async def test_a_burst_asks_once_and_after_it_was_answered(
     async with _reader(state):
         await _soon_past(state, plane, pets, monkeypatch)
         requests.clear()
-        burst = await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(16)])
-        assert all(read.past_freshness == {} and read.replicas_read for read in burst)
-        assert requests == []
+        with _between_passes(state, monkeypatch):
+            burst = await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(16)])
+            assert all(read.past_freshness == {} and read.replicas_read for read in burst)
+            assert requests == []
 
         async def asked():
             return requests == [True] and wiring.kicks == 1
@@ -213,6 +234,31 @@ async def test_a_burst_asks_once_and_after_it_was_answered(
             return record.build_state == replica_state.IDLE
 
         await _until(fresh)
+
+
+async def test_a_burst_the_reader_passes_in_the_middle_of_asks_once(
+    wiring,  # noqa: F811
+    plane,  # noqa: F811
+    monkeypatch,
+    requests,
+):
+    """The refresh is asked for after the first reads were answered and before the last were: the
+    last are answered from the old copy all the same, and ask for nothing more."""
+    wiring.hold = True
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    view = view_for(state)
+    view.kept = True  # its passes are made here, where the test has them fall
+    await _soon_past(state, plane, pets, monkeypatch)
+    requests.clear()
+    burst = await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(8)])
+    assert requests == []
+    await view.reread(state, everything=False)
+    assert requests == [True] and wiring.kicks == 1
+    burst += await asyncio.gather(*[_residency(state, {"pets-db"}) for _ in range(8)])
+    assert all(read.past_freshness == {} and read.replicas_read for read in burst)
+    await view.reread(state, everything=False)
+    assert requests == [True] and wiring.kicks == 1
 
 
 async def test_a_read_the_compiled_adapter_answered_is_asked_for_too(
@@ -392,6 +438,7 @@ async def test_a_table_that_never_expires_is_never_asked_for(
 async def test_a_worker_that_first_meets_an_old_copy_reads_its_record_and_asks_after(
     wiring,  # noqa: F811
     plane,  # noqa: F811
+    monkeypatch,
     requests,
 ):
     """It cannot know that there is a copy before it has read the record; it waits for no more."""
@@ -401,8 +448,9 @@ async def test_a_worker_that_first_meets_an_old_copy_reads_its_record_and_asks_a
     await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
     requests.clear()
     async with _reader(state):
-        read = await _residency(state, {"pets-db"})
-        assert read.replicas_read and requests == []
+        with _between_passes(state, monkeypatch):
+            read = await _residency(state, {"pets-db"})
+            assert read.replicas_read and requests == []
 
         async def asked():
             return requests == [True]

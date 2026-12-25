@@ -160,8 +160,8 @@ async def test_a_failure_before_the_build_records_this_refresh_not_an_earlier_on
 
 
 async def test_a_build_failure_is_raised_by_the_entitys_name(tables, monkeypatch):
-    async def refresh_plan(plan, _store, *, book, now, signals):
-        del signals
+    async def refresh_plan(plan, _store, *, book, now, signals, keys, scanned):
+        del signals, keys, scanned
         book.statuses[plan.entity.name] = ScanStatus("failed", now, (), "no such table", None)
         raise RuntimeError("no such table")
 
@@ -218,3 +218,35 @@ async def test_a_link_build_failure_is_raised_by_the_entitys_name_not_its_domain
     )
     assert str(failed.value).startswith("refresh of entity 'party' failed: ")
     assert tables.book.status("party").error == "Table with name cows does not exist"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_a_drivers_failure_is_told_by_its_kind_everywhere(
+    tables, monkeypatch, caplog, wrapped
+):
+    """REQ-2394: a driver's text may hold the row it failed on, so neither the scan status, the
+    view's error, what is raised nor the log repeats it."""
+    import traceback
+
+    import duckdb
+
+    value = "one" + " value"  # joined here, as a traceback shows this file's own lines
+
+    async def refresh_plan(*_a, **_k):
+        try:
+            duckdb.sql("SELECT CAST($v AS INTEGER)", params={"v": value}).fetchall()
+        except duckdb.Error as exc:
+            if wrapped:
+                raise RuntimeError(f"the rows cannot be read: {exc}") from exc
+            raise
+
+    monkeypatch.setattr(tables.runner, "refresh_plan", refresh_plan)
+    with pytest.raises(EntityRefreshFailed) as failed:
+        await tables.tables.refresh_entities({"party"}, edges=False)
+    status = tables.book.status("party")
+    kind = "ConversionException"
+    told = f"entity 'party': RuntimeError: {kind}" if wrapped else f"entity 'party': {kind}"
+    assert (failed.value.entity_name, failed.value.error, status.error) == ("party", told, told)
+    assert all(value not in str(mv.last_error) for mv in tables.registry.all())
+    assert value not in "".join(traceback.format_exception(failed.value))
+    assert "refresh_plan" in caplog.text and value not in caplog.text

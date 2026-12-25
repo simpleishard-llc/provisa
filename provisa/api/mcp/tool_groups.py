@@ -218,6 +218,7 @@ _TAG_EDITOR = frozenset(
         "masking_config",
         "user_management",
         "org_settings",  # REQ-1375 (amended 2026-12-08): a domain's editor tags the domain
+        "agent_rw",  # REQ-2465
     }
 )
 _PRODUCT_READ = frozenset({"data_product_read"})
@@ -343,6 +344,7 @@ POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
     "read_attachment": _NONE,
     "offer_download": _NONE,
     "show_plan": _NONE,
+    "run_helpers": _NONE,  # each lookup of a helper is governed as the person's own
     # The product's own documentation and source-type registry.
     "search_docs": _NONE,
     "read_doc": _NONE,

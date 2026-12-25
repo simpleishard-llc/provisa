@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2427, points (1) to (4) and (6): the question box, the example chips, the answer first, and
-// one tab per language with its own state.
+// REQ-2427: the question box, the example chips, the answer first with how it was reached beside it,
+// and one tab per language with its own state.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "../../test-utils/render";
@@ -18,7 +18,17 @@ import type { NlBranchEvent } from "../../api/admin";
 import { getStored, setStored } from "../../lib/browserStorage";
 import { writeBulk } from "../../lib/bulkStorage";
 import { kept } from "../../lib/resultWithQuery";
-import { EMPTY_BRANCH, answerOf, barsOf, chartShape, everyBranch } from "../nl/answer";
+import {
+  EMPTY_BRANCH,
+  answerOf,
+  barsOf,
+  chartColumns,
+  chartShape,
+  everyBranch,
+  opensAsChart,
+  withCategory,
+  withMeasure,
+} from "../nl/answer";
 
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
@@ -73,6 +83,18 @@ const answered = (target: string, result: unknown = null) => ({
   elapsed_ms: 343,
   route: "engine",
 });
+const how = (over: object = {}) => ({
+  tables: ["users", "inquiries"],
+  joins: [
+    {
+      left: { table: "inquiries", column: "user_id" },
+      right: { table: "users", column: "id" },
+    },
+  ],
+  model_input: { tables_named: 9, tables_described: 2, attempts: 1, run_errors: 0 },
+  row_security: { roles: ["analyst"], applied: false, tables: [] },
+  ...over,
+});
 const refused = (target: string) => ({
   target,
   query: null,
@@ -87,6 +109,20 @@ const BY_USER = {
     { name: "Frank Lee", inquiries: 5 },
     { name: "Carol White", inquiries: 1 },
   ],
+};
+const PETS = {
+  columns: ["id", "name", "species", "breed_name", "price", "available"],
+  rows: [
+    ["Rex", "dog", "Labrador", "120.50", true],
+    ["Tom", "cat", "Siamese", "80.00", false],
+  ].map(([name, species, breed_name, price, available], i) => ({
+    id: i + 1,
+    name,
+    species,
+    breed_name,
+    price,
+    available,
+  })),
 };
 const send = (event: unknown) => act(async () => stream.branch(event));
 const tab = (target: string) => screen.getByTestId(`nl-tab-${target}`);
@@ -194,13 +230,49 @@ describe("the answer card", () => {
     expect(screen.getByTestId("nl-answer-title")).toHaveTextContent(/^Pets$/);
   });
 
-  it("shows any other shape as a table and offers no chart", async () => {
+  it("shows a list as a table, and its price by name once Chart is chosen", async () => {
+    render(<NlPage />);
+    await askFor("show me pets");
+    await send(answered("sql", PETS));
+    const card = within(screen.getByTestId("nl-answer"));
+    expect(card.getByRole("cell", { name: "Siamese" })).toBeInTheDocument();
+    expect(card.queryByTestId("nl-answer-no-chart")).not.toBeInTheDocument();
+    await userEvent.click(card.getByText("Chart"));
+    const bars = () => card.getAllByTestId("nl-answer-bar").map((b) => b.textContent);
+    const pick = async (picker: string, column: string) => {
+      await userEvent.click(card.getByRole("textbox", { name: picker }));
+      const list = await screen.findByRole("listbox", { name: picker, hidden: true });
+      await userEvent.click(within(list).getByRole("option", { name: column, hidden: true }));
+    };
+    expect(card.getByRole("list", { name: "price by name" })).toBeInTheDocument();
+    expect(bars()).toEqual(["Rex120.50", "Tom80.00"]);
+
+    await pick("By", "species");
+    expect(bars()).toEqual(["dog120.50", "cat80.00"]);
+    await pick("Number", "id");
+    expect(bars()).toEqual(["dog1", "cat2"]);
+  });
+
+  it("offers no pickers where there is nothing else to draw", async () => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send(answered("sql", BY_USER));
+    const card = within(screen.getByTestId("nl-answer"));
+    expect(card.getByText("inquiries by name")).toBeInTheDocument();
+    expect(card.queryByTestId("nl-chart-measure")).not.toBeInTheDocument();
+    expect(card.queryByTestId("nl-chart-category")).not.toBeInTheDocument();
+  });
+
+  it("shows an answer with no number as a table and says why it has no chart", async () => {
     render(<NlPage />);
     await askFor("pets");
     await send(answered("sql", { columns: ["name"], rows: [{ name: "Rex" }] }));
     const card = within(screen.getByTestId("nl-answer"));
     expect(card.getByRole("cell", { name: "Rex" })).toBeInTheDocument();
     expect(card.getByRole("radio", { name: "Chart" })).toBeDisabled();
+    expect(card.getByTestId("nl-answer-no-chart")).toHaveTextContent(
+      "it needs a numeric column that is not a key",
+    );
   });
 
   it("says why there is none", async () => {
@@ -219,6 +291,69 @@ describe("the answer card", () => {
       "The question could not be answered",
     );
     expect(state("sql")).toBe("unavailable");
+  });
+});
+
+describe("how this was answered", () => {
+  const answeredHow = async (over: object = {}) => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send({ ...answered("sql", BY_USER), how: how(over) });
+  };
+  const fact = (name: string) => screen.getByTestId(`nl-how-${name}`);
+
+  it("stands beside the answer with the tables, the joins, what was sent and the rules", async () => {
+    await answeredHow();
+    expect(
+      within(screen.getByTestId("nl-answer")).getByRole("complementary", {
+        name: "How this was answered",
+      }),
+    ).toBeInTheDocument();
+    expect(fact("tables")).toHaveTextContent("users and inquiries");
+    expect(fact("joins")).toHaveTextContent("inquiries.user_id = users.id");
+    expect(fact("sent")).toHaveTextContent("Your question and the names of 9 tables");
+    expect(fact("sent")).toHaveTextContent("The columns and relationships of 2 tables");
+    expect(fact("sent")).toHaveTextContent("No row data");
+    expect(fact("security")).toHaveTextContent("No row rule for analyst applies here");
+  });
+
+  it("does not say no row data was sent once a failed run's error was", async () => {
+    await answeredHow({
+      model_input: { tables_named: 9, tables_described: 2, attempts: 3, run_errors: 1 },
+    });
+    expect(fact("sent")).toHaveTextContent("The errors of 2 earlier attempts");
+    expect(fact("sent")).toHaveTextContent("can quote a value from your data");
+    expect(fact("sent")).not.toHaveTextContent("No row data");
+  });
+
+  it("names the tables a rule limits, and the rule only when the server gives it", async () => {
+    const limited = (rule: string | null) => ({
+      row_security: { roles: ["analyst"], applied: true, tables: [{ table: "users", rule }] },
+    });
+    await answeredHow(limited(null));
+    expect(fact("security")).toHaveTextContent("Row rules for analyst apply to users");
+    expect(fact("security").querySelector("code, pre")).toBeNull();
+    await send({ ...answered("sql", BY_USER), how: how(limited("region = 'east'")) });
+    expect(fact("security")).toHaveTextContent("users: region = 'east'");
+  });
+
+  it("says rows are limited by a rule on a table it does not name", async () => {
+    await answeredHow({ row_security: { roles: ["analyst"], applied: true, tables: [] } });
+    expect(fact("security")).toHaveTextContent("Row rules for analyst apply here");
+  });
+
+  it("names a join by another condition by its tables", async () => {
+    await answeredHow({
+      joins: [{ left: { table: "a", column: null }, right: { table: "b", column: null } }],
+    });
+    expect(fact("joins")).toHaveTextContent("a and b, by a condition other than equal columns");
+  });
+
+  it("is not shown for an answer with no account of it", async () => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send({ ...answered("sql", BY_USER), how: null });
+    expect(screen.queryByTestId("nl-how")).not.toBeInTheDocument();
   });
 });
 
@@ -303,23 +438,71 @@ describe("the answer's rules", () => {
     });
   });
 
-  it("charts exact decimals, which arrive as text", () => {
-    const rows = [
-      { product: "Bed", revenue: "5.60" },
-      { product: "Toy", revenue: null },
-    ];
-    expect(chartShape({ columns: ["product", "revenue"], rows })).toEqual({
-      category: "product",
-      measure: "revenue",
+  const answer = (...rows: Record<string, unknown>[]) => ({ columns: Object.keys(rows[0]), rows });
+  const first = (of: ReturnType<typeof answer>) => {
+    const columns = chartColumns(of);
+    return columns && { ...chartShape(columns), opens: opensAsChart(of, columns) };
+  };
+
+  it("opens on a category and a number; an exact decimal arrives as text", () => {
+    expect(
+      first(answer({ product: "Bed", revenue: "5.60" }, { product: "Toy", revenue: null })),
+    ).toEqual({ category: "product", measure: "revenue", opens: true });
+    // Counts of 0 and 1 are not taken for a yes/no flag here.
+    expect(first(answer({ user: "Ann", pets: 0 }, { user: "Bo", pets: 1 }))).toEqual({
+      category: "user",
+      measure: "pets",
+      opens: true,
     });
   });
 
-  it("charts nothing else", () => {
-    expect(chartShape({ columns: ["a", "b"], rows: [] })).toBeNull();
-    expect(chartShape({ columns: ["a", "b"], rows: [{ a: 1, b: 2 }] })).toBeNull();
-    expect(chartShape({ columns: ["a", "b"], rows: [{ a: "x", b: "y" }] })).toBeNull();
-    expect(chartShape({ columns: ["a", "b"], rows: [{ a: { x: 1 }, b: 2 }] })).toBeNull();
-    expect(chartShape({ columns: ["a", "b", "c"], rows: [{ a: "x", b: 1, c: 2 }] })).toBeNull();
+  it("draws the first number that is no key or flag, by the first name", () => {
+    const priceByName = { category: "name", measure: "price", opens: false };
+    expect(first(PETS)).toEqual(priceByName);
+    const flagged = { id: 7, owner_id: 3, available: 1, species: "dog", name: "Rex", price: 5 };
+    expect(first(answer(flagged, { ...flagged, available: 0 }))).toEqual(priceByName);
+    expect(first(answer({ petId: 7, species: "dog", paid: 5 }))).toEqual({
+      category: "species",
+      measure: "paid",
+      opens: false,
+    });
+    expect(first(answer({ "p.id": 7, "p.name": "Rex", "p.price": 5 }))).toEqual({
+      category: "p.name",
+      measure: "p.price",
+      opens: false,
+    });
+  });
+
+  it("offers the key and the flag last, and never a nested value", () => {
+    expect(chartColumns(answer({ id: 7, up: 1, name: "Rex", owner: { id: 1 }, price: 5 }))).toEqual(
+      {
+        measures: ["price", "up", "id"],
+        categories: ["name", "up", "price", "id"],
+      },
+    );
+  });
+
+  it("charts nothing without a number that is no key, and a column to draw it by", () => {
+    expect(chartColumns({ columns: ["a", "b"], rows: [] })).toBeNull();
+    expect(chartColumns(answer({ a: "x", b: "y" }))).toBeNull();
+    expect(chartColumns(answer({ a: { x: 1 }, b: 2 }))).toBeNull();
+    expect(chartColumns(answer({ name: "Rex", id: 7 }))).toBeNull();
+    expect(chartColumns(answer({ total: 12 }))).toBeNull();
+  });
+
+  it("swaps the two columns when one takes the other's", () => {
+    const columns = { measures: ["year", "revenue"], categories: ["year", "revenue"] };
+    const shape = chartShape(columns);
+    const swapped = { measure: "revenue", category: "year" };
+    expect(shape).toEqual({ measure: "year", category: "revenue" });
+    expect(withMeasure(shape, "revenue")).toEqual(swapped);
+    expect(withCategory(shape, "year", columns)).toEqual(swapped);
+    expect(
+      withCategory({ measure: "year", category: "name" }, "year", {
+        measures: ["year", "revenue"],
+        categories: ["name", "year", "revenue"],
+      }),
+    ).toEqual(swapped);
   });
 
   it("draws every bar from zero, negatives to its other side", () => {

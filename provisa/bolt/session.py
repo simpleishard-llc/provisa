@@ -25,7 +25,7 @@ from sqlalchemy import select
 import provisa.bolt.messages as msg
 from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
-from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, OwnerListsUnread
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
@@ -914,7 +914,7 @@ class BoltSession:
             except LockedOut as locked:
                 self.send_failure(_RATE_LIMIT_CODE, str(locked))
                 return
-            except NoRoleHeld as refused:
+            except (NoRoleHeld, OwnerListsUnread) as refused:
                 self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
                 return
             except EnvironmentRefused as exc:
@@ -961,7 +961,7 @@ class BoltSession:
         except LockedOut as locked:
             self.send_failure(_RATE_LIMIT_CODE, str(locked))
             return
-        except NoRoleHeld as refused:
+        except (NoRoleHeld, OwnerListsUnread) as refused:
             # REQ-120, REQ-802: a sign-in holding no role is told so by name, not "Invalid
             # credentials" -- its credential was valid.
             self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))

@@ -25,6 +25,7 @@ from sqlglot import exp, parse_one
 
 from provisa.federation.execution_auth import run_as_system
 from tests.bound_statements import ch_authored
+from tests.helpers import KEYRING
 
 pytestmark = [
     pytest.mark.integration,
@@ -195,7 +196,7 @@ async def test_an_entity_is_built_end_to_end(server):
         return server.rows(f"SELECT {columns} FROM {store.node(table).sql('clickhouse')}")
 
     for moment in ("2026-12-24 10:00:00", "2026-12-24 11:00:00"):
-        await refresh_plan(plan, store, book=book, now=moment, signals=_no_signal)
+        await refresh_plan(plan, store, book=book, now=moment, signals=_no_signal, keys=KEYRING)
         status = book.status("party")
         assert (status.state, status.error) == ("built", None)
         # Each refresh updates the hub's standing rows: first seen at the first, last at this one.
@@ -225,3 +226,8 @@ async def test_an_entity_is_built_end_to_end(server):
         ((*vetoed, score),) = rows_of("a_raw_value, b_raw_value, score", veto_table("crm"))
         assert (sorted(vetoed), score) == (["ada@x.com", "lee@y.com"], 0.0)
         assert rows_of("a_raw_value", veto_table("billing")) == []
+        # REQ-2394: a hub row under a key no identity holds is gone after the next refresh.
+        stored = store.node(hub_table("party")).sql("clickhouse")
+        server.command(
+            f"INSERT INTO {stored} (hub_key, retired, excluded) VALUES ('of no identity', 0, 0)"
+        )

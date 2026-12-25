@@ -39,6 +39,7 @@ from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickh
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.registry import MVRegistry
 from tests.bound_statements import ch_authored  # noqa: E402
+from tests.helpers import KEYRING
 
 
 @pytest.fixture(scope="module")
@@ -200,7 +201,14 @@ def test_an_entity_refresh_on_clickhouse_builds_its_hub(clickhouse, chdb_runtime
 
     try:
         asyncio.run(
-            refresh_plan(plan, store, book=book, now="2026-12-02 10:00:00", signals=_no_signal)
+            refresh_plan(
+                plan,
+                store,
+                book=book,
+                now="2026-12-02 10:00:00",
+                signals=_no_signal,
+                keys=KEYRING,
+            )
         )
         status = book.status("party")
         assert (status.state, status.error) == ("built", None)

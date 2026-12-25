@@ -267,9 +267,11 @@ export function TermEditForm({
   // column of a declared many-to-one relationship, whatever it is named, follow from their table's
   // class: no term claims them, and none moves them. Each is shown by its kind.
   const keys: Map<string, IdentifierKind> = tableIdentifiers(allTables, tagAssignments);
-  for (const r of relationships)
-    if (r.cardinality === "many-to-one" && r.viaTableId === null)
+  for (const r of relationships) {
+    // A generated one (REQ-2281) is declared by nobody, and the server reads no key from it.
+    if (!r.generated && r.cardinality === "many-to-one" && r.viaTableId === null)
       keys.set(columnKey(r.sourceTableId, r.sourceColumn), "key");
+  }
   // What the term would be after Save: a class (tables), a property (columns) or a concept.
   const keepsColumns =
     term.refs.some(

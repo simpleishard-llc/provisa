@@ -71,9 +71,11 @@ from provisa.federation.clickhouse_answer_types import (
 )
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import (
+    deletes_by_its_own_row,
     drop_table_ddl,
     exchange_tables_ddl,
     existing_columns,
+    kept_rows,
     system_rows,
     table_like_ddl,
     updated_rows,
@@ -1185,15 +1187,17 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             return False  # sqlglot reads ClickHouse's SHOW as a Command; it answers rows
         if not statement.writes:
             return False
-        if ask is not None or not self._updated_whole(statement):
+        if ask is not None or not self._written_whole(statement):
             self._backend.write(*driven)
         return True
 
-    def _updated_whole(self, statement: BoundStatement) -> bool:
+    def _written_whole(self, statement: BoundStatement) -> bool:
         """Run ``statement`` as the table's rows written again where it is an UPDATE of a table in
-        a replicas schema, and say whether it did. ClickHouse updates no row of a table made
-        without row numbers, and none by a subquery of the row itself, which an entity's hub is
-        updated by (REQ-2281): the rows as the statement leaves them are written beside the table
+        a replicas schema, or a DELETE from one by a subquery of the row itself, and say whether it
+        did. ClickHouse updates no row of a table made without row numbers, and neither updates nor
+        deletes one by a subquery of the row itself, as an entity's hub is written (REQ-2281,
+        REQ-2394); any other DELETE it runs as written, for its table may have another writer. The
+        rows as the statement leaves them are written beside the table
         and the two exchanged, so a reader is served the rows before or the rows after. What else
         wrote the table meanwhile would be lost, so it is the system's own statement alone, on the
         tables Provisa writes: an entity's hub has one writer, the refresh that holds its view's
@@ -1202,14 +1206,20 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         from provisa.federation.replica_target import build_table_name
 
         tree = statement.lowered
-        if not isinstance(tree, exp.Update) or not is_replicas_schema(tree.this.db):
+        if isinstance(tree, exp.Update):
+            left = updated_rows
+        elif isinstance(tree, exp.Delete) and deletes_by_its_own_row(tree):
+            left = kept_rows
+        else:
+            return False
+        if not is_replicas_schema(tree.this.db):
             return False
         database, name = tree.this.db, tree.this.name
         table, beside = (database, name), (database, build_table_name(name))
         self._backend.command(drop_table_ddl(beside))
         self._backend.command(table_like_ddl(beside, table))
         columns = existing_columns(self._backend, beside)
-        rows = statement.wrapped(lambda update: updated_rows(update, columns, beside))
+        rows = statement.wrapped(lambda written: left(written, columns, beside))
         self._backend.write(*self._driven(rows))
         self._backend.command(exchange_tables_ddl(beside, table))
         self._backend.command(drop_table_ddl(beside))

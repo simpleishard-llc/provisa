@@ -28,6 +28,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
+from sqlglot.optimizer.scope import build_scope
 
 from provisa.core.ir_types import to_ir
 from provisa.federation.clickhouse_quoting import ch_ident
@@ -306,6 +307,30 @@ def updated_rows(update: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
 
     rows = exp.select(*(left(name) for name in columns)).from_(update.this.copy())
     return exp.Insert(this=schema_node(table_node(*into), columns), expression=rows)
+
+
+def deletes_by_its_own_row(delete: exp.Delete) -> bool:
+    """Whether a subquery of ``delete``'s condition names a column of the table deleted from: a
+    condition ClickHouse reads for no DELETE (UNKNOWN_IDENTIFIER)."""
+    where, table = delete.args.get("where"), delete.this
+    if where is None:
+        return False
+    for query in where.find_all(exp.Query):
+        scope = build_scope(query)
+        if scope is not None and any(
+            c.table == table.name and c.db in ("", table.db) for c in scope.external_columns
+        ):
+            return True
+    return False
+
+
+def kept_rows(delete: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
+    """``INSERT INTO into (columns) SELECT ... FROM table WHERE ...``: the rows of the table
+    ``delete`` (a ``DELETE FROM table WHERE held``) names that it leaves: those where ``held`` is
+    false or NULL."""
+    held = exp.Coalesce(this=delete.args["where"].this.copy(), expressions=[exp.false()])
+    kept = exp.select(*column_nodes(columns)).from_(delete.this.copy()).where(exp.not_(held))
+    return exp.Insert(this=schema_node(table_node(*into), columns), expression=kept)
 
 
 def drop_table_ddl(parts: Parts) -> str:

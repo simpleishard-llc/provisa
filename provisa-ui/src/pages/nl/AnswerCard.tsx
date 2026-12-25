@@ -12,18 +12,23 @@
 // and by which route, and the result as a chart or a table.
 
 import { useState } from "react";
-import { Box, Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { Tip } from "../../components/Tip";
+import { Select } from "../../components/Select";
 import {
   TOP_LIMIT,
-  barsOf,
+  categoryChoices,
+  chartColumns,
   chartShape,
-  formatCell,
+  opensAsChart,
+  withCategory,
+  withMeasure,
   type Answer,
+  type ChartColumns,
   type ChartShape,
-  type Rows,
 } from "./answer";
+import { AnswerChart } from "./AnswerChart";
+import { HowAnswered } from "./HowAnswered";
 import { ResultTable } from "./ResultTable";
 
 /** The server's route names (its audit log's), in the reader's words. */
@@ -33,44 +38,47 @@ const ROUTE_KEYS: Readonly<Record<string, string>> = {
   cache: "nlPage.routeCache",
 };
 
-function AnswerChart({ rows: { rows }, shape }: { rows: Rows; shape: ChartShape }) {
+/** What the chart draws: the number and the column it is drawn by, each a picker where the answer has another. */
+function ChartPickers({
+  columns,
+  shape,
+  onChange,
+}: {
+  columns: ChartColumns;
+  shape: ChartShape;
+  onChange: (shape: ChartShape) => void;
+}) {
   const { t } = useTranslation();
-  const shown = rows.slice(0, TOP_LIMIT);
-  const bars = barsOf(shown.map((r) => r[shape.measure]));
-  return (
-    <Stack gap={8} data-testid="nl-answer-chart">
+  const categories = categoryChoices(columns);
+  if (columns.measures.length === 1 && categories.length === 1)
+    return (
       <Text size="xs" c="dimmed">
         {t("nlPage.chartOf", { measure: shape.measure, category: shape.category })}
       </Text>
-      <Stack component="ul" gap={8} m={0} p={0} className="nl-chart nl-scroll">
-        {shown.map((row, i) => {
-          const bar = bars[i];
-          return (
-            <li key={i} className="nl-chart__row" data-testid="nl-answer-bar">
-              <Text size="sm" truncate>
-                {formatCell(row[shape.category])}
-              </Text>
-              <Box className="nl-chart__track" aria-hidden>
-                {bar && (
-                  <Box
-                    className="nl-chart__bar"
-                    style={{ insetInlineStart: `${bar.start}%`, width: `${bar.length}%` }}
-                  />
-                )}
-              </Box>
-              <Text size="sm" className="nl-chart__value">
-                {formatCell(row[shape.measure])}
-              </Text>
-            </li>
-          );
-        })}
-      </Stack>
-      {rows.length > TOP_LIMIT && (
-        <Text size="xs" c="dimmed">
-          {t("nlPage.showingRows", { shown: TOP_LIMIT, total: rows.length })}
-        </Text>
-      )}
-    </Stack>
+    );
+  return (
+    <Group gap="sm">
+      <Select
+        size="xs"
+        label={t("nlPage.chartMeasure")}
+        data={columns.measures}
+        value={shape.measure}
+        allowDeselect={false}
+        onChange={(measure) => measure !== null && onChange(withMeasure(shape, measure))}
+        data-testid="nl-chart-measure"
+      />
+      <Select
+        size="xs"
+        label={t("nlPage.chartCategory")}
+        data={categories}
+        value={shape.category}
+        allowDeselect={false}
+        onChange={(category) =>
+          category !== null && onChange(withCategory(shape, category, columns))
+        }
+        data-testid="nl-chart-category"
+      />
+    </Group>
   );
 }
 
@@ -99,12 +107,15 @@ function AnswerFacts({ answer }: { answer: Extract<Answer, { state: "answered" }
 
 export function AnswerCard({ question, answer }: { question: string; answer: Answer }) {
   const { t } = useTranslation();
-  // The reader's own choice for this answer; until then its shape decides. The page gives each
-  // question a card of its own, so the next answer starts from its shape again.
-  const [chosen, setChosen] = useState<"chart" | "table" | null>(null);
+  // The reader's own choices for this answer; until then its columns decide. The page gives each
+  // question a card of its own, so the next answer starts from its columns again.
+  const [chosenView, setChosenView] = useState<"chart" | "table" | null>(null);
+  const [chosenShape, setChosenShape] = useState<ChartShape | null>(null);
   const rows = answer.state === "answered" ? answer.rows : null;
-  const shape = rows && chartShape(rows);
-  const view = shape ? (chosen ?? "chart") : "table";
+  const columns = rows && chartColumns(rows);
+  const shape = columns && (chosenShape ?? chartShape(columns));
+  const view =
+    columns && rows ? (chosenView ?? (opensAsChart(rows, columns) ? "chart" : "table")) : "table";
   return (
     <Paper
       component="section"
@@ -120,24 +131,26 @@ export function AnswerCard({ question, answer }: { question: string; answer: Ans
         </Text>
         {answer.state === "answered" && <AnswerFacts answer={answer} />}
         {rows && rows.rows.length > 0 && (
-          <Tip text={shape ? null : t("nlPage.chartNeeds")}>
-            <span style={{ marginInlineStart: "auto" }}>
-              <SegmentedControl
-                size="xs"
-                aria-label={t("nlPage.answerView")}
-                value={view}
-                onChange={(v) => setChosen(v as "chart" | "table")}
-                data={[
-                  { value: "chart", label: t("nlPage.chart"), disabled: !shape },
-                  { value: "table", label: t("nlPage.table") },
-                ]}
-                data-testid="nl-answer-view"
-              />
-            </span>
-          </Tip>
+          <Group gap="xs" ms="auto">
+            {!columns && (
+              <Text size="xs" c="dimmed" data-testid="nl-answer-no-chart">
+                {t("nlPage.chartNeeds")}
+              </Text>
+            )}
+            <SegmentedControl
+              size="xs"
+              aria-label={t("nlPage.answerView")}
+              value={view}
+              onChange={(v) => setChosenView(v as "chart" | "table")}
+              data={[
+                { value: "chart", label: t("nlPage.chart"), disabled: !columns },
+                { value: "table", label: t("nlPage.table") },
+              ]}
+              data-testid="nl-answer-view"
+            />
+          </Group>
         )}
       </Group>
-      {/* A row, so that How this was answered (REQ-2427 (5)) stands beside the answer. */}
       <div className="nl-answer__body">
         <div className="nl-answer__result">
           {answer.state === "working" && (
@@ -154,12 +167,18 @@ export function AnswerCard({ question, answer }: { question: string; answer: Ans
             </Text>
           )}
           {answer.state === "answered" &&
-            (rows && shape && view === "chart" ? (
-              <AnswerChart rows={rows} shape={shape} />
+            (rows && columns && shape && view === "chart" ? (
+              <Stack gap="sm">
+                <ChartPickers columns={columns} shape={shape} onChange={setChosenShape} />
+                <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
+              </Stack>
             ) : (
               <ResultTable result={answer.branch.result} />
             ))}
         </div>
+        {answer.state === "answered" && answer.branch.how && (
+          <HowAnswered how={answer.branch.how} />
+        )}
       </div>
     </Paper>
   );
