@@ -38,15 +38,16 @@ from provisa.agents.contract import (
     layout_refusal,
     settings_refusal,
 )
+from provisa.agents.skills import Skill
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
+from provisa.core.source_pool_size import SOURCE_POOL_MAX
 from provisa.core.source_registry import (
     _MYSQL_WIRE_TYPES,
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
 from provisa.core.table_log import TableLog, problem as table_log_problem
-from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -2340,7 +2341,8 @@ class Agent(BaseModel):  # REQ-2465
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
-    skills: list[str] = Field(default_factory=list)
+    # Folders in the Agent Skills format, each kept whole.
+    skills: list[Skill] = Field(default_factory=list)
     settings: list[AgentSetting] = Field(default_factory=list)
     # Presentation: whether it has a page, how that is laid out, and what it opens with.
     chat_page: bool = False
@@ -2359,7 +2361,7 @@ class Agent(BaseModel):  # REQ-2465
     @model_validator(mode="after")
     def _names_each_thing_once(self) -> "Agent":
         for field in ("other_domains", "roles", "commands", "skills"):
-            named = getattr(self, field)
+            named = [n.name if isinstance(n, Skill) else n for n in getattr(self, field)]
             if any(not n.strip() for n in named):
                 raise ValueError(f"agent {self.name!r}: {field} holds an empty name")
             twice = sorted({n for n in named if named.count(n) > 1})

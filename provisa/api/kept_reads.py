@@ -15,8 +15,8 @@ statement (REQ-2404; docs/arch/compiled-operations.md, section 8).
 A front (``provisa.api.http_graphql`` is the first) observes a request the Python pipeline
 answers, and keeps its read when nothing but the plan decides the next one. What it checks of the
 deployment, the org, the plan and its route is here, and holds for every front; what it checks of
-its own request is its own. A run of a MySQL, Oracle or SQL Server source is taken from the
-source's line (:class:`Lines`) by threads of Python's, and answered by the front's
+its own request is its own. A run of a MySQL, Oracle or SQL Server source, or of the DuckDB
+engine, is taken from its line (:class:`Lines`) by threads of Python's, and answered by the front's
 :class:`Reader`. A SQLite source's file is read by the adapter's own driver
 (:func:`opened_file`)."""
 
@@ -246,10 +246,11 @@ def judged_replicas(plan: Any) -> list[tuple[Any, ...]]:
 
 def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = False) -> None:
     """Whether ``plan`` was one statement on a PostgreSQL source, on a source whose Python driver
-    runs it for the adapter (:func:`run_by_python`), or on the PostgreSQL engine on a connection
-    its read pool lent (REQ-2404). ``libpq_columns``: how the encoder reads its columns from
-    libpq, when it reads every one. ``files``: the front reads a SQLite source's file too
-    (:func:`read_from_file`, REQ-2444)."""
+    runs it for the adapter (:func:`run_by_python`), on the PostgreSQL engine on a connection
+    its read pool lent, or on an engine whose own driver runs it (``EngineRuntime.keeps``: DuckDB)
+    (REQ-2404). ``libpq_columns``: how the encoder reads its columns from libpq, when it reads
+    every one. ``files``: the front reads a SQLite source's file too (:func:`read_from_file`,
+    REQ-2444)."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.pgwire._pipeline import wakes_engine
     from provisa.transpiler.router import CODE_SOURCES
@@ -264,9 +265,9 @@ def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = Fals
         if any(state.source_types.get(s) in CODE_SOURCES for s in plan.sources or ()):
             raise Pythons("a code source's sidecar is started again for a read")  # REQ-2267
         # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
-        # are encoded from libpq: libpq_columns, below.
-        if libpq_columns is None:
-            raise Pythons("the encoder does not read one of its columns from libpq")
+        # are encoded from libpq: libpq_columns.
+        if libpq_columns is None and not state.federation_engine.keeps(plan.physical_tree):
+            raise Pythons("the encoder reads it from no libpq, and no driver of the engine runs it")
     elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise Pythons(f"its route is {plan.route}")
     else:
@@ -286,7 +287,10 @@ def most_rows(plan: Any, state: Any) -> int | None:
     """The most rows ``plan``'s statement can return, when it states so; None when it does not."""
     from provisa.executor.drivers.postgresql import row_bound
 
-    if plan.route != Route.ENGINE:
+    if plan.route == Route.ENGINE:
+        if state.federation_engine.kept_line() is not None:
+            return stated_bound(plan.physical_tree, plan.exec_params or [])
+    else:
         driver = plan.handles(state).get(plan.source_id)
         if run_by_python(driver) or read_from_file(driver):
             return stated_bound(plan.direct.tree, plan.exec_params or [])
@@ -506,8 +510,8 @@ def run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
 
 
 class Line:
-    """One source's line, and the threads of Python's that run its statements: as many as its
-    pool holds connections."""
+    """One source's line, or an engine's (``EngineRuntime.kept_line``), and the threads of Python's
+    that run its statements: as many as its pool holds connections."""
 
     def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
         self.driver = driver
@@ -537,7 +541,8 @@ class Line:
 
 
 class Lines:
-    """The line of each source whose statements its Python driver runs for the adapter."""
+    """The line of each source, and of the engine, whose statements its Python driver runs for the
+    adapter."""
 
     def __init__(self, adapter: http_graphql.Adapter) -> None:
         self._adapter = adapter

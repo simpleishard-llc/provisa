@@ -1196,6 +1196,9 @@
       "note_required": "Indiquez dans une note pourquoi elle en relève.",
       "domain_not_found": "Il n'y a pas de domaine {{domain}}.",
       "change_unknown": "{{changes}} n'est pas une modification que vous avez faite depuis l'envoi de la demande."
+    },
+    "nl": {
+      "examples_not_written": "Le modèle de langage n’a pas rédigé d’exemples de questions"
     }
   }
 }

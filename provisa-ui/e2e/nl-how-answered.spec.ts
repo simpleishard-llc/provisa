@@ -81,6 +81,10 @@ test("an example chip is answered first, and says how", async ({ page }) => {
           `event: done\ndata: ${JSON.stringify({ state: "complete" })}\n\n`,
       }),
   );
+  await page.route(
+    (url) => url.pathname === "/query/nl/examples",
+    (route) => route.fulfill({ json: { examples: [QUESTION] } }),
+  );
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/nl");
   const asked = page.waitForRequest(

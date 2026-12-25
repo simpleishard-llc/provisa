@@ -79,13 +79,20 @@ ROLES = {
     "outsider": {"capabilities": ["command_execution"], "domain_access": ["*"]},
     PUBLIC_ROLE: {"capabilities": ["query_development"], "domain_access": ["sales"]},
 }
+QUARTER_CLOSE = {
+    "name": "quarter-close",
+    "files": {
+        "SKILL.md": "---\nname: quarter-close\ndescription: Closing a quarter.\n---\nCheck refunds.\n",
+        "references/dates.md": "Q1 ends in March.\n",
+    },
+}
 DESK: dict[str, Any] = {
     "domain_id": "sales",
     "other_domains": ["finance"],
     "roles": ["seller"],
     "commands": ["of_sales", "of_finance"],
     "instructions": "Answer in euros.",
-    "skills": ["quarter_close"],
+    "skills": [QUARTER_CLOSE],
     "opening_message": "Ask me about sales.",
     "suggested_questions": ["What sold best?"],
     "chat_page": True,
@@ -839,7 +846,7 @@ async def test_an_import_shows_its_text_before_it_is_saved(
         "name": "sales_desk",
         "domain_id": "sales",
         "instructions": "Answer in euros.",
-        "skills": ["quarter_close"],
+        "skills": [QUARTER_CLOSE],
         "opening_message": "Ask me about sales.",
         "suggested_questions": ["What sold best?"],
         "contract": None,

@@ -28,6 +28,7 @@ import sqlglot
 
 from provisa.codehost import residual
 from provisa.transpiler.transpile import lowered
+from tests.embedded_pg import own_database
 
 
 @pytest.fixture(autouse=True)
@@ -54,19 +55,13 @@ _ROWS = [
 
 @pytest.fixture(scope="module")
 def pg(embedded_postgres):
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE IF EXISTS code_dialect")
-        conn.execute(
-            "CREATE DATABASE code_dialect TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' "
-            "ENCODING 'UTF8'"
-        )
-    with psycopg.connect(embedded_postgres.dsn("code_dialect"), autocommit=True) as conn:
-        conn.execute("CREATE TABLE t (s text, v int)")
-        for row in _ROWS:
-            conn.execute("INSERT INTO t VALUES (%s, %s)", row)
-    yield embedded_postgres
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE code_dialect WITH (FORCE)")
+    collated = "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' ENCODING 'UTF8'"
+    with own_database(embedded_postgres, "code_dialect", collated) as name:
+        with psycopg.connect(embedded_postgres.dsn(name), autocommit=True) as conn:
+            conn.execute("CREATE TABLE t (s text, v int)")
+            for row in _ROWS:
+                conn.execute("INSERT INTO t VALUES (%s, %s)", row)
+        yield embedded_postgres.dsn(name)
 
 
 _ROW_TABLE = pa.table(
@@ -98,7 +93,7 @@ _STATEMENTS = [
 
 
 def _postgres(pg, sql: str) -> list[tuple]:
-    with psycopg.connect(pg.dsn("code_dialect")) as conn:
+    with psycopg.connect(pg) as conn:
         return [tuple(r) for r in conn.execute(cast(LiteralString, sql)).fetchall()]
 
 
