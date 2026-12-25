@@ -471,6 +471,71 @@ def stored_beside(
 
 
 @dataclass(frozen=True)
+class _Grouped:
+    """A definition that groups the rows of one registered table read directly (REQ-2131, amended
+    2026-12-24). ``held``: each column of the table that is a group key the definition outputs
+    unchanged, with that output's name."""
+
+    alias: str
+    table_id: int
+    held: Mapping[str, str]
+
+    def holds(self, rule: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+        """Whether ``rule`` reads group keys the definition outputs and nothing else, so it keeps
+        or drops whole groups. A subquery reads another relation, and may read a column of this
+        one that :func:`rule_columns` does not tell."""
+        return rule.find(exp.Query) is None and rule_columns(rule) <= self.held.keys()
+
+
+def _only(node: exp.Expr, *parts: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` says nothing but ``parts``."""
+    return all(name in parts for name, value in node.args.items() if value)
+
+
+def _grouped(definition: str, gov: "GovernanceContext") -> _Grouped | None:
+    """:class:`_Grouped` of ``definition``: one SELECT over one registered table, grouped by plain
+    columns, its rows neither chosen nor computed across groups (no HAVING, DISTINCT, LIMIT,
+    window, ROLLUP or subquery); None for any other."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import registered_name  # noqa: PLC0415
+
+    select = parsed_view(definition)
+    if not isinstance(select, exp.Select) or not _only(
+        select, "expressions", "from_", "where", "group", "order"
+    ):
+        return None
+    group, origin = select.args.get("group"), select.args.get("from_")
+    if group is None or origin is None or not _only(group, "expressions"):
+        return None
+    table = origin.this
+    if not isinstance(table, exp.Table) or not _only(table, "this", "db", "catalog", "alias"):
+        return None
+    alias = table.args.get("alias")
+    if alias is not None and not _only(alias, "this"):  # its column list renames the table's
+        return None
+    if any(node is not select for node in select.find_all(exp.Query)) or select.find(exp.Window):
+        return None
+    table_id = table_id_of(table, gov.table_map)
+    if table_id is None or not all(isinstance(key, exp.Column) for key in group.expressions):
+        return None
+
+    def read_as(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+        """The table's column ``node`` is, as it is."""
+        if not isinstance(node, exp.Column) or node.table not in ("", table.alias_or_name):
+            return None
+        return registered_name(gov, table_id, node.name)
+
+    keys = {read_as(key) for key in group.expressions}
+    said = [item.alias_or_name for item in select.expressions]
+    held: dict[str, str] = {}
+    for item in select.expressions:
+        column, output = read_as(item.unalias()), item.alias_or_name
+        if column is not None and column in keys and said.count(output) == 1:
+            held.setdefault(column, output)
+    return _Grouped(table.alias_or_name, table_id, held)
+
+
+@dataclass(frozen=True)
 class _Named:
     """How stored rows made from rows of an entity's hub are read without the names of a source the
     reader does not read (REQ-2281, amended 2026-12-23). ``sources``: the stored columns holding
@@ -689,7 +754,9 @@ def reader_rows(
     ``history``: the stored rows are a bitemporal view's kept history (REQ-2131, amended
     2026-12-13), written with no input column beside the view's own. A row rule on an input is
     read over the view's output that holds its column (:func:`stored_beside`), and refused by
-    name where no output does; ``stored`` is not read.
+    name where no output does; ``stored`` is not read. A history that groups one table read
+    directly (:func:`_grouped`; amended 2026-12-24) is filtered by a rule that reads only group
+    keys the view outputs, since such a rule keeps or drops whole groups; any other is refused.
 
     REQ-2281 (amended 2026-12-23): a hub or values table the reader reads every source of whole
     (``governance.read_whole_by``) narrows nothing the stored rows fold together. To any other,
@@ -739,6 +806,20 @@ def reader_rows(
             raise ViewAwaitsRuleRebuild(view)
         filters.append(_reader_filter(rule, alias, table_id, held, gov))
         filtered.add(table_id)
+    grouped = _grouped(definition, gov) if history else None
+    if grouped is not None and grouped.table_id not in whole:
+        rule = gov.rls_rules.get(grouped.table_id)
+        if rule is not None:
+            if not grouped.holds(rule):
+                raise RowRuleUnheld(
+                    f"[V003] This role's row rule on table "
+                    f"{_table_name(grouped.table_id, gov)!r} cannot filter view {view!r}: it "
+                    "reads more than the group keys the view's kept history holds"
+                )
+            filters.append(
+                _reader_filter(rule, grouped.alias, grouped.table_id, held, gov, grouped.held)
+            )
+            filtered.add(grouped.table_id)
     given = command_inputs(definition, gov.table_map, commands)
     keys = view_keys(view_table_id, given, state.relationships)
     for table_id, (name, input_column, view_column) in sorted(keys.items()):
