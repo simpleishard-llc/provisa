@@ -428,12 +428,26 @@ def test_the_request_timeout_is_each_transports_own():
 
             # Flight's own value at 2 s: the Flight scan is cut, naming Flight's setting.
             _put_settings(boot, {"limits": {"request_timeouts": {"flight": 2}}})
+            took = []
+            for _ in range(4):
+                started = time.monotonic()
+                try:
+                    took.append(
+                        (
+                            _flight("SELECT id, region FROM sales.big").num_rows,
+                            time.monotonic() - started,
+                        )
+                    )
+                except fl.FlightServerError as exc:
+                    took.append((str(exc)[:200], time.monotonic() - started))
+            print("PROBE", took)
             started = time.monotonic()
             with pytest.raises(fl.FlightServerError) as raised:
                 _flight("SELECT id, region FROM sales.big")
             elapsed = time.monotonic() - started
             assert "flight request exceeded its 2s request deadline" in str(raised.value)
             assert "limits.request_timeouts.flight" in str(raised.value)
+            pytest.fail(f"PROBE {took}")
             assert 1.5 < elapsed < 8.0
 
             # The server is still serving, and the cut-off stream gave its slot back.
