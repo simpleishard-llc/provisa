@@ -15,6 +15,7 @@ PROVISA_LEAK_PROBE=1 -- no deployment sets it, and without it the route is not t
 
 from __future__ import annotations
 
+import threading
 import tracemalloc
 
 import pytest
@@ -753,3 +754,28 @@ def test_runtimes_answers_the_after_answer_passes_not_ended(monkeypatch):
     assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before + 1
     asyncio.run(build_after_answer.run(held))
     assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before
+
+
+def test_jobs_that_came_due_together_once_do_not_read_as_growth(monkeypatch):
+    """Jobs of a scheduler come due in the same second now and then, more of them than ever
+    before: the workers and loops they leave idle are bounded, and no leak (run 51693665469: two
+    more read as 13 descriptors, 5 threads and 684,002 B)."""
+    from provisa.core.connection_loop import shutdown_background, spawn_background
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    shutdown_background(timeout=5)
+    try:
+        before = client.get("/debug/leak-probe").json()
+        together = threading.Barrier(6)
+
+        async def _job() -> None:
+            together.wait(10)
+
+        for job in [spawn_background(_job(), name="due-together") for _ in range(6)]:
+            job.result(10)
+        after = client.get("/debug/leak-probe").json()
+    finally:
+        shutdown_background(timeout=5)
+    assert after["loops"] == before["loops"]
+    assert after["thread_names"].get("provisa-bg", 0) == 0

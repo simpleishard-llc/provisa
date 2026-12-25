@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.core.db import _validate_org_id
 from provisa.core.org_files import NODES
+from provisa.core.statement_cache import addressed
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -269,7 +270,7 @@ async def views_unsettled(
     (``mv_build_state``) says their last refresh failed, each with its error, and those a refresh
     holds now: what a template is not exported with. Every sandbox opened from it is copied from
     those records and rows."""
-    from sqlalchemy import MetaData, select
+    from sqlalchemy import select
 
     from provisa.core.schema_org import mv_build_state
 
@@ -292,7 +293,7 @@ async def views_unsettled(
         ]
         now = datetime.now(UTC)
         for schema in recording:
-            held = mv_build_state.to_metadata(MetaData(), schema=schema)
+            held = addressed(mv_build_state, schema)
             for r in (
                 await conn.execute_core(
                     select(held.c.mv_id, held.c.status, held.c.last_error, held.c.lease_until)

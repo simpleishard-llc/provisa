@@ -415,11 +415,15 @@ async def _asked(request: Request, worker: Executor, read: Callable[[threading.E
         await asyncio.wait((left,))  # ended before the process's tasks are counted
 
 
+#: How long a reading waits for the background work under way to end.
+_SETTLE_S = 5.0
+
+
 def mount(app: Any) -> None:
     """Mount ``/debug/leak-probe`` on ``app`` when :data:`ENV` is set; otherwise nothing."""
     if not enabled():
         return
-    from provisa.core.connection_loop import live_loops
+    from provisa.core.connection_loop import live_loops, release_idle
     from provisa.core import held_sizes
     from provisa.core.org_forget import sizes
     from provisa.core.sync_pool import pools
@@ -451,14 +455,25 @@ def mount(app: Any) -> None:
             return await _asked(request, worker, lambda _gone: read())
         if runtimes:
             return await _asked(request, worker, _runtimes)
+
         # Garbage first: cyclic garbage awaiting its collection is not held, and counted as if it
         # were it looked like growth (a SPARQL request's vocabulary is freed only by a full pass).
-        # The snapshot walks every traced block: off the loop, which goes on serving.
-        if tracemalloc.is_tracing():
-            held, grew = await _asked(request, worker, lambda _gone: _grew(last, top, hold))
-        else:
-            await _asked(request, worker, lambda _gone: gc.collect())
-            held, grew = 0, []
+        # What the pools keep idle is let go for the same reason: a loop is 260 KB and six
+        # descriptors, and two more jobs due in one second read as a leak (run 51693665469).
+        # The snapshot walks every traced block: off the loop, which goes on serving. It stops the
+        # other threads, and the jobs that came due meanwhile start together after it: the idle are
+        # let go again before the threads and loops are counted.
+        def _read(_gone: threading.Event) -> tuple[int, list[dict[str, Any]]]:
+            release_idle(_SETTLE_S)
+            if tracemalloc.is_tracing():
+                read = _grew(last, top, hold)
+            else:
+                gc.collect()
+                read = 0, []
+            release_idle(_SETTLE_S)
+            return read
+
+        held, grew = await _asked(request, worker, _read)
         loops = [loop for loop in live_loops() if not loop.is_closed()]
         return {
             "tasks": sum(len(asyncio.all_tasks(loop)) for loop in loops),

@@ -26,6 +26,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import re
 import socket
 import time
 import urllib.parse
@@ -102,7 +103,9 @@ def _boot() -> WorkerBoot:
     )
     boot.create_database()
     boot.start()
-    boot.wait_all_ready(timeout=300)
+    # Traced from its first line on, the server took 275 s to be ready on one runner and over 300 s
+    # on another (runs 51693665469, 51704569778): how long it takes is not what is measured here.
+    boot.wait_all_ready(timeout=900)
     return boot
 
 
@@ -198,7 +201,15 @@ def _stacks_of(boot: WorkerBoot, token: str, names: dict[str, int]) -> str:
     assert status == 200, tenancy.said(boot, "leak probe stacks", status, body)
     shown = []
     for name in names:
-        thread = next((t for t in body["stacks"] if t["name"].startswith(name)), None)
+        # A pool's worker carries its number; "provisa-bg:<task>" is another thread's name.
+        thread = next(
+            (
+                t
+                for t in body["stacks"]
+                if re.fullmatch(re.escape(name) + r"([_-]\d.*)?", t["name"])
+            ),
+            None,
+        )
         if thread is not None:
             shown.append(f"  {thread['name']}:\n" + "".join(thread["stack"][-6:]))
     return "stacks of threads that rose:\n" + "\n".join(shown) + "\n"
