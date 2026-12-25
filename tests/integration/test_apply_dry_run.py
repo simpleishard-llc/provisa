@@ -141,7 +141,10 @@ class TestDryRun:
 
         assert await plane.tables() == 0
         assert await plane.stamps() == stamps
-        effects.commit.assert_not_awaited()
+        committed = [
+            f"{c.args[2]}/{c.args[3]}: {c.args[5]}" for c in effects.commit.await_args_list
+        ]
+        assert committed == [], "a dry run commits nothing"
         effects.engine.register_source.assert_not_called()
         effects.pools.add.assert_not_awaited()
 
