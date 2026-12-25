@@ -1087,6 +1087,9 @@
       "not_found": "Nessuna regola di colonna {{rule}}",
       "tag_not_found": "Tag {{tag}} non trovato"
     },
+    "nl": {
+      "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
+    },
     "commands": {
       "argument_required": "{{argument}} è obbligatorio",
       "positive_integer_required": "{{argument}} deve essere un intero positivo",

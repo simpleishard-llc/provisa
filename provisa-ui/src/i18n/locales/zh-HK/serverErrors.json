@@ -1087,6 +1087,9 @@
       "not_found": "沒有欄位規則 {{rule}}",
       "tag_not_found": "找不到標籤 {{tag}}"
     },
+    "nl": {
+      "examples_not_written": "語言模型未能寫出示例問題"
+    },
     "commands": {
       "argument_required": "必須提供 {{argument}}",
       "positive_integer_required": "{{argument}} 必須是正整數",

@@ -1087,6 +1087,9 @@
       "not_found": "没有列规则 {{rule}}",
       "tag_not_found": "未找到标签 {{tag}}"
     },
+    "nl": {
+      "examples_not_written": "语言模型未能写出示例问题"
+    },
     "commands": {
       "argument_required": "{{argument}} 为必填项",
       "positive_integer_required": "{{argument}} 必须是正整数",

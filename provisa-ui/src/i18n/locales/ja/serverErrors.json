@@ -1087,6 +1087,9 @@
       "not_found": "列ルール {{rule}} はありません",
       "tag_not_found": "タグ {{tag}} が見つかりません"
     },
+    "nl": {
+      "examples_not_written": "言語モデルが質問例を作成できませんでした"
+    },
     "commands": {
       "argument_required": "{{argument}} は必須です",
       "positive_integer_required": "{{argument}} は正の整数である必要があります",

@@ -54,6 +54,8 @@ vi.mock("../../context/DomainFilterContext", () => ({
 }));
 
 const submitNlQuery = vi.hoisted(() => vi.fn());
+const fetchNlExamples = vi.hoisted(() => vi.fn());
+const EXAMPLES = ["How many pets per species?", "Inquiries of each user", "List the pets"];
 const stream = vi.hoisted(() => ({
   branch: (_: unknown) => {},
   done: (_: string) => {},
@@ -61,6 +63,7 @@ const stream = vi.hoisted(() => ({
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchNlMode: async () => ({ non_strict: false }),
+  fetchNlExamples,
   submitNlQuery,
   streamNlResult: (
     _job: string,
@@ -148,6 +151,7 @@ async function askFor(text: string) {
 beforeEach(async () => {
   localStorage.clear();
   submitNlQuery.mockReset().mockResolvedValue({ job_id: "j1" });
+  fetchNlExamples.mockReset().mockResolvedValue(EXAMPLES);
   toggleDomain.mockReset();
   await writeBulk("nl-branches", null);
 });
@@ -199,14 +203,49 @@ describe("the question box", () => {
   it("fills the box with a chosen example and sends that example", async () => {
     render(<NlPage />);
     await userEvent.type(screen.getByTestId("nl-question-input"), "something else");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Top 5 products by revenue, last 30 days" }),
-    );
-    expect(screen.getByTestId("nl-question-input")).toHaveValue(
-      "Top 5 products by revenue, last 30 days",
-    );
+    await userEvent.click(await screen.findByRole("button", { name: EXAMPLES[1] }));
+    expect(screen.getByTestId("nl-question-input")).toHaveValue(EXAMPLES[1]);
     await waitFor(() => expect(submitNlQuery).toHaveBeenCalled());
-    expect(submitNlQuery.mock.calls[0][0]).toBe("Top 5 products by revenue, last 30 days");
+    expect(submitNlQuery.mock.calls[0][0]).toBe(EXAMPLES[1]);
+  });
+});
+
+describe("the example questions", () => {
+  const shown = () => screen.queryAllByTestId("nl-example").map((e) => e.textContent);
+
+  it("are the ones written for the role, the domains and the language", async () => {
+    render(<NlPage />);
+    expect(await screen.findAllByTestId("nl-example")).toHaveLength(3);
+    expect(shown()).toEqual(EXAMPLES);
+    expect(fetchNlExamples).toHaveBeenCalledTimes(1);
+    expect(fetchNlExamples).toHaveBeenCalledWith("analyst", checkedDomains, "en");
+  });
+
+  it("are not waited for: the box works before they are written", async () => {
+    let written = (_: string[]) => {};
+    fetchNlExamples.mockReturnValue(new Promise<string[]>((done) => (written = done)));
+    render(<NlPage />);
+    expect(screen.queryByTestId("nl-examples")).not.toBeInTheDocument();
+    await askFor("pets");
+    expect(submitNlQuery.mock.calls[0][0]).toBe("pets");
+    await act(async () => written(EXAMPLES));
+    expect(shown()).toEqual(EXAMPLES);
+  });
+
+  it("are left out, label and all, where none were written", async () => {
+    fetchNlExamples.mockResolvedValue([]);
+    render(<NlPage />);
+    await waitFor(() => expect(fetchNlExamples).toHaveBeenCalled());
+    expect(screen.queryByText("Try")).not.toBeInTheDocument();
+  });
+
+  it("say why when they could not be written", async () => {
+    fetchNlExamples.mockRejectedValue(new Error("The language model did not write any"));
+    render(<NlPage />);
+    expect(await screen.findByTestId("nl-global-error")).toHaveTextContent(
+      "The language model did not write any",
+    );
+    expect(shown()).toEqual([]);
   });
 });
 

@@ -1087,6 +1087,9 @@
       "not_found": "Keine Spaltenregel {{rule}}",
       "tag_not_found": "Tag {{tag}} nicht gefunden"
     },
+    "nl": {
+      "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
+    },
     "commands": {
       "argument_required": "{{argument}} ist erforderlich",
       "positive_integer_required": "{{argument}} muss eine positive ganze Zahl sein",

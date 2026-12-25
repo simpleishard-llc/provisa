@@ -1087,6 +1087,9 @@
       "not_found": "कोई कॉलम नियम {{rule}} नहीं",
       "tag_not_found": "टैग {{tag}} नहीं मिला"
     },
+    "nl": {
+      "examples_not_written": "भाषा मॉडल ने उदाहरण प्रश्न नहीं लिखे"
+    },
     "commands": {
       "argument_required": "{{argument}} आवश्यक है",
       "positive_integer_required": "{{argument}} एक धनात्मक पूर्णांक होना चाहिए",

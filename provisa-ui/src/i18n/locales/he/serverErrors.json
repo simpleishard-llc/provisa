@@ -1087,6 +1087,9 @@
       "not_found": "אין כלל עמודה {{rule}}",
       "tag_not_found": "התג {{tag}} לא נמצא"
     },
+    "nl": {
+      "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
+    },
     "commands": {
       "argument_required": "{{argument}} הוא שדה חובה",
       "positive_integer_required": "{{argument}} חייב להיות מספר שלם חיובי",

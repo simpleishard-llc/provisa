@@ -1087,6 +1087,9 @@
       "not_found": "Geen kolomregel {{rule}}",
       "tag_not_found": "Tag {{tag}} niet gevonden"
     },
+    "nl": {
+      "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
+    },
     "commands": {
       "argument_required": "{{argument}} is vereist",
       "positive_integer_required": "{{argument}} moet een positief geheel getal zijn",

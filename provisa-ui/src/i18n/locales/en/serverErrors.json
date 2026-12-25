@@ -1087,6 +1087,9 @@
       "not_found": "No column rule {{rule}}",
       "tag_not_found": "Tag {{tag}} not found"
     },
+    "nl": {
+      "examples_not_written": "The language model did not write example questions"
+    },
     "commands": {
       "argument_required": "{{argument}} is required",
       "positive_integer_required": "{{argument}} must be a positive integer",

@@ -1087,6 +1087,9 @@
       "not_found": "Нет правила столбца {{rule}}",
       "tag_not_found": "Тег {{tag}} не найден"
     },
+    "nl": {
+      "examples_not_written": "Языковая модель не составила примеры вопросов"
+    },
     "commands": {
       "argument_required": "требуется {{argument}}",
       "positive_integer_required": "{{argument}} должно быть положительным целым числом",
