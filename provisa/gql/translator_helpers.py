@@ -272,30 +272,17 @@ def _const_literal(v: int | str) -> exp.Expression:  # pyright: ignore[reportPri
 
 
 def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Build an aliased table expression for a NodeMapping.
-
-    When physical column names differ from SQL aliases (e.g. breedName vs breed_name),
-    wraps the physical table in a subquery: SELECT *, "phys" AS "sql_alias" FROM table.
-    This keeps physical column names accessible for JOIN conditions while the outer SQL
-    can reference SQL aliases throughout — preserving governance on the outer query.
-    """
-    phys_table = exp.Table(
-        this=exp.Identifier(this=nm.sql_table_name, quoted=True),
-        db=exp.Identifier(this=nm.schema_name, quoted=True),
-        catalog=exp.Identifier(this=nm.catalog_name, quoted=True),
+    """The table of a NodeMapping, read as ``alias``. Governance exposes its columns under the
+    names they are published under (stage2), which every clause writes them by."""
+    return exp.alias_(  # pyright: ignore[reportReturnType]
+        exp.Table(
+            this=exp.Identifier(this=nm.sql_table_name, quoted=True),
+            db=exp.Identifier(this=nm.schema_name, quoted=True),
+            catalog=exp.Identifier(this=nm.catalog_name, quoted=True),
+        ),
+        alias=alias,
+        table=True,
     )
-    alias_exprs = [
-        exp.alias_(
-            exp.Column(this=exp.Identifier(this=phys, quoted=True)),
-            sql_al,
-        )
-        for cql, sql_al in nm.properties.items()
-        if (phys := nm.physical_properties.get(cql)) and phys != sql_al
-    ]
-    if not alias_exprs:
-        return exp.alias_(phys_table, alias=alias, table=True)  # pyright: ignore[reportReturnType]
-    subq = exp.Select(expressions=[exp.Star(), *alias_exprs]).from_(phys_table)
-    return exp.alias_(exp.Subquery(this=subq), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
 
 def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
@@ -303,7 +290,7 @@ def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
     if rm.target_expr is not None:
         return fill_alias(rm.target_expr, alias, quoted=False)
     return exp.Column(
-        this=exp.Identifier(this=rm.join_target_column, quoted=True),
+        this=exp.Identifier(this=rm.target_read, quoted=True),
         table=exp.Identifier(this=alias),
     )
 
@@ -324,7 +311,7 @@ def _src_col_expr_for_rm(
             raise ValueError(f"node {src_nm.label!r} carries no name to join its _name_ on")
         return exp.Literal.string(src_nm.query_name)
     return exp.Column(
-        this=exp.Identifier(this=rm.join_source_column, quoted=True),
+        this=exp.Identifier(this=rm.source_read, quoted=True),
         table=exp.Identifier(this=src_table_ref),
     )
 
@@ -363,7 +350,7 @@ def junction_edge_fields(  # REQ-1586
     prop_exprs: list[exp.Expression] = []
     for prop_name, col_name in via_map.attributes.items():
         prop_exprs.append(exp.Literal.string(prop_name))
-        prop_exprs.append(via_column(via_alias, col_name))
+        prop_exprs.append(via_column(via_alias, via_map.read_as(col_name)))
     return [
         exp.Literal.string("properties"),
         exp.Anonymous(this="JSON_OBJECT", expressions=prop_exprs),
@@ -431,13 +418,13 @@ def _make_junction_joins(  # REQ-1586
     if is_bwd:
         src_keys, tgt_keys = via.target_columns, via.source_columns
         src_types, tgt_types = via.target_types, via.source_types
-        src_node_cols = key_list(rm.join_target_column)
-        tgt_node_cols = key_list(rm.join_source_column)
+        src_node_cols = key_list(rm.target_read)
+        tgt_node_cols = key_list(rm.source_read)
     else:
         src_keys, tgt_keys = via.source_columns, via.target_columns
         src_types, tgt_types = via.source_types, via.target_types
-        src_node_cols = key_list(rm.join_source_column)
-        tgt_node_cols = key_list(rm.join_target_column)
+        src_node_cols = key_list(rm.source_read)
+        tgt_node_cols = key_list(rm.target_read)
     # A composite end pairs its columns positionally, so the two lists must be the same length —
     # a mismatch is a malformed declaration, not a case to truncate around.
     if len(src_keys) != len(src_node_cols) or len(tgt_keys) != len(tgt_node_cols):
@@ -457,7 +444,7 @@ def _make_junction_joins(  # REQ-1586
                     table=exp.Identifier(this=src_table_ref),
                 ),
                 node_type,
-                via_column(via_alias, via_col),
+                via_column(via_alias, via.read_as(via_col)),
                 via_type,
             )
             for node_col, via_col, (via_type, node_type) in zip(
@@ -467,7 +454,7 @@ def _make_junction_joins(  # REQ-1586
     )
     # An untyped hop's junction (type_value and type_values both unset) reads every row of it.
     if via.type_column is not None and (via.type_values or via.type_value is not None):
-        discriminator = via_column(via_alias, via.type_column)
+        discriminator = via_column(via_alias, via.read_as(via.type_column))
         src_cond = exp.And(
             this=src_cond,
             expression=(
@@ -486,7 +473,7 @@ def _make_junction_joins(  # REQ-1586
             [
                 src_cond,
                 *(
-                    exp.EQ(this=via_column(via_alias, column), expression=value.copy())
+                    exp.EQ(this=via_column(via_alias, via.read_as(column)), expression=value.copy())
                     for column, value in via.hop_conditions
                 ),
             ]
@@ -494,7 +481,7 @@ def _make_junction_joins(  # REQ-1586
     tgt_cond = _and_all(
         [
             join_equality(
-                via_column(via_alias, via_col),
+                via_column(via_alias, via.read_as(via_col)),
                 via_type,
                 exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),

@@ -90,11 +90,13 @@ const SERVED: Record<string, string[]> = {
 };
 
 function Probe() {
-  const { domains, checkedDomains, ensureDomainChecked, toggleDomain } = useDomainFilter();
+  const { domains, checkedDomains, ensureDomainChecked, toggleDomain, selectDomains } =
+    useDomainFilter();
   return (
     <>
       <button onClick={() => ensureDomainChecked("archive")}>reveal archive</button>
       <button onClick={() => toggleDomain("meta")}>toggle meta</button>
+      <button onClick={() => selectDomains(["shelter", "ops", "payroll"])}>open favorite</button>
       <div data-testid="domains">{[...domains].sort().join(",")}</div>
       <div data-testid="checked">{[...checkedDomains].sort().join(",")}</div>
     </>
@@ -339,5 +341,19 @@ describe("DomainFilterContext system domains unselected by default", () => {
     await waitFor(() =>
       expect(screen.getByTestId("checked").textContent).toBe("pet-store,shelter"),
     );
+  });
+});
+
+// REQ-2425 (amended 2026-12-25): a diagram favorite's ticked domains replace the selection.
+describe("a favorite's domains replace the selection", () => {
+  it("ticks exactly its own among those the roles read, and stays so afterwards", async () => {
+    const { unmount } = renderWith([ORG_ADMIN]);
+    await domainsShown();
+    await act(async () => screen.getByText("open favorite").click());
+    // `ops` is a system domain, ticked as the reader would; `payroll` is no domain of the roles'.
+    expect(await checkedShown()).toEqual(["ops", "shelter"]);
+    unmount();
+    renderWith([ORG_ADMIN]);
+    expect(await checkedShown()).toEqual(["ops", "shelter"]);
   });
 });

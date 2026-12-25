@@ -22,6 +22,7 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | `similarity.py` | Node similarity and k nearest neighbours |
 | `paths.py` | Shortest paths, breadth-first and depth-first search and spanning trees |
 | `path_values.py` | The `path` column: the nodes read as the calling role, and the relationships between them |
+| `../gql/virtual.py` | Virtual nodes and relationships: the SQL that makes one, and its number |
 | `apoc_paths.py` | `apoc.path.spanningTree`, `apoc.algo.dijkstra` and `apoc.algo.allSimplePaths`, which read the model and use no projection |
 
 ## Projections

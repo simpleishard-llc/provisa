@@ -777,7 +777,7 @@ def _build_join_to_rel(
     for rel in label_map.relationships.values():
         tgt_nm = label_map.nodes.get(rel.target_label)
         tgt_display = label_map.display_label(tgt_nm) if tgt_nm is not None else rel.target_label
-        key = (rel.join_source_column, rel.join_target_column, tgt_display)
+        key = (rel.source_read, rel.target_read, tgt_display)
         if key not in join_to_rel:
             join_to_rel[key] = rel
         elif join_to_rel[key] is not None and join_to_rel[key].rel_type != rel.rel_type:  # pyright: ignore[reportOptionalMemberAccess]

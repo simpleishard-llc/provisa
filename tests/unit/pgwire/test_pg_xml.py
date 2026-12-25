@@ -580,6 +580,7 @@ def governed(pgwire):
     import psycopg
 
     from provisa.compiler.sql_gen import CompilationContext
+    from provisa.core.source_indexes import SourceIndexes
     from provisa.pgwire import _pipeline
     from provisa.pgwire.server import ProvisaSession
     from provisa.security.masking import MaskingRule, MaskType
@@ -616,6 +617,8 @@ def governed(pgwire):
     state.org_id = "org"
     state.schema_build_cache = {"column_types": {}}
     state.federation_engine = None
+    # As the real state: its runtime always holds what is known of the sources' tables, none yet.
+    state.source_indexes = SourceIndexes()
     assert isinstance(state.contexts["analyst"], CompilationContext)
 
     class Reached(Exception):

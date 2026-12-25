@@ -94,7 +94,8 @@ def refuse_left(tree: exp.Expr) -> None:
 def served_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:
     """``relation_columns.model_columns`` of the role, each column with the name a star gives it by
     and its type (:class:`_Served`)."""
-    from provisa.compiler.naming import apply_sql_name, table_id_of
+    from provisa.compiler.naming import table_id_of
+    from provisa.compiler.stage2 import exposed_names
 
     given = model_columns(gov_ctx)
 
@@ -104,10 +105,9 @@ def served_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:
         if columns is None or table_id is None:
             return None
         visible = gov_ctx.visible_columns.get(table_id)
+        exposed = exposed_names(gov_ctx, table_id)
         served = [
-            _Served.of(
-                gov_ctx.published_name.get((table_id, physical), apply_sql_name(physical)), kind
-            )
+            _Served.of(exposed[physical], kind)
             for physical, kind in gov_ctx.all_columns[table_id]
             if visible is None or physical in visible
         ]
@@ -129,7 +129,7 @@ def registered_columns(tables: Iterable[Mapping[str, Any]]) -> RegisteredColumns
     """The columns of each registered table of ``tables`` (its rows, with ``columns``), by any name
     a view's definition may give the table (``table_spellings.row_spellings``). None for a name no
     table has, or several."""
-    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.naming import apply_sql_name, unique_names
     from provisa.compiler.table_spellings import row_spellings
 
     by_name: dict[tuple[str, ...], list[Mapping[str, Any]]] = {}
@@ -142,11 +142,19 @@ def registered_columns(tables: Iterable[Mapping[str, Any]]) -> RegisteredColumns
         found = by_name.get(said, [])
         if len(found) != 1 or not found[0]["columns"]:
             return None
+        columns = found[0]["columns"]
+        exposed = unique_names(
+            {c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"]) for c in columns}
+        )
+        # A name a column is exposed or stored under is that column's, whatever another's is by
+        # the convention.
+        held = {*exposed, *exposed.values()}
         named = []
-        for column in found[0]["columns"]:
-            name, alias = column["column_name"], column.get("alias")
-            served = _Served.of(alias or apply_sql_name(name), column.get("data_type"))
-            named.append(frozenset((served, name, apply_sql_name(name))))
+        for column in columns:
+            name = column["column_name"]
+            served = _Served.of(exposed[name], column.get("data_type"))
+            by_convention = {apply_sql_name(name)} - held
+            named.append(frozenset((served, name, *by_convention)))
         return Columns(tuple(named), whole=True)
 
     return of

@@ -24,7 +24,7 @@ graph into a Neo4j server.
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
 # Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2448
+# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
 
 from __future__ import annotations
 
@@ -181,6 +181,42 @@ def test_a_path_is_answered_with_its_nodes_and_edges(instance):
     assert set(path) == {"nodes", "edges"}, path
     assert len(path["nodes"]) == len(path["edges"]) + 1, path
     assert all(e["type"] == "HAS_PETS" for e in path["edges"]), path
+
+
+def test_a_path_collapsed_to_one_virtual_edge(instance):
+    """REQ-2168: from a pet through its breed and an assignment to the employee, one edge, over
+    HTTP and Bolt; it is the pets' and employees' own values, and no write."""
+    from neo4j import GraphDatabase
+
+    # The statement docs/commands.md gives.
+    path = (
+        "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+        "(e:Employees) "
+    )
+    query = path + "RETURN DISTINCT p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r"
+    wanted = {
+        (row["p"], row["e"])
+        for row in _cypher_ok(instance, path + "RETURN p.id AS p, e.id AS e")["rows"]
+    }
+    assert wanted
+    rows = _cypher_ok(instance, query)["rows"]
+    assert len(rows) == len(wanted)
+    for row in rows:
+        edge = row["r"]
+        assert (edge["type"], edge["virtual"], edge["properties"]) == ("CARED_FOR_BY", True, {})
+        assert (edge["start"], edge["end"]) == (row["p"]["id"], row["e"]["id"]), row
+    assert {(r["p"]["properties"]["id"], r["e"]["properties"]["id"]) for r in rows} == wanted
+    assert len({r["r"]["identity"] for r in rows}) == len(rows)
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{instance.bolt}", auth=("org_admin", "")
+    ) as driver:
+        with driver.session() as session:
+            records = list(session.run(query))
+    assert {(r["p"]["id"], r["e"]["id"]) for r in records} == wanted
+    for record in records:
+        assert record["r"].type == "CARED_FOR_BY"
+        assert record["r"].start_node.element_id == record["p"].element_id
+        assert record["r"].end_node.element_id == record["e"].element_id
 
 
 @pytest.mark.parametrize(

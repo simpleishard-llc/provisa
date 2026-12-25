@@ -34,7 +34,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
 from tests.unit.test_governed_sql_engine_internals import _state
 
-VALUES, PEOPLE, BOOK, SALES = 1, 2, 3, 4
+VALUES, PEOPLE, BOOK, SALES, VISITS = 1, 2, 3, 4, 5
 
 #: Each table with its columns (name, type) and rows. ``ssn`` is served to nobody here.
 _TABLES = {
@@ -61,6 +61,10 @@ _TABLES = {
     (SALES, "sales"): (
         [("cust_no", "integer"), ("prod", "varchar"), ("amt", "integer"), ("fee", "integer")],
         [(1, "tea", 5, 1), (1, "tea", 7, 1), (1, "jam", 2, None), (2, "jam", 3, 4)],
+    ),
+    (VISITS, "visits"): (
+        [("userId", "integer"), ("user_id", "integer"), ("kind", "varchar"), ("n", "integer")],
+        [(1, 10, "web", 5), (1, 20, "web", 7), (1, 10, "app", 2), (2, 10, "app", 3)],
     ),
 }
 _HIDDEN = {"ssn"}
@@ -136,7 +140,8 @@ def _model(monkeypatch, rights: str):
         (table_id, column): _ALIASES.get(column, column)
         for (table_id, _name), (columns, _rows) in _TABLES.items()
         for column, _kind in columns
-        if column not in _HIDDEN
+        # The two columns of ``visits`` that ask for one name are given theirs by governance.
+        if column not in _HIDDEN and table_id != VISITS
     }
     st.contexts["analyst"].physical_to_sql |= {
         (BOOK, column): column for column in ("hub_key", "key_space", "value")
@@ -283,6 +288,12 @@ _SAME = {
         'SUM(CASE WHEN amount = 7 THEN charge END) AS "7" '
         "FROM entities.sales GROUP BY customer, product",
     ),
+    "a pivot of a table two of whose columns ask for one name": (
+        'SELECT * FROM entities.visits PIVOT (SUM(n) FOR kind IN ("web", "app")) AS g',
+        "SELECT \"userId\", user_id, SUM(CASE WHEN kind = 'web' THEN n END) AS web, "
+        "SUM(CASE WHEN kind = 'app' THEN n END) AS app "
+        'FROM entities.visits GROUP BY "userId", user_id',
+    ),
     "a pivot turned back": (
         "SELECT * FROM (SELECT hub_key, key_space, value FROM entities.customer__values) AS v "
         'PIVOT (MAX(value) FOR key_space IN ("email", "phone")) AS g '
@@ -303,9 +314,14 @@ async def test_either_spelling_answers_the_same_for_every_role(ruled, form):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    # A statement that computes over a table with aliased columns has no description, either way.
+    # A statement that computes over a table with aliased columns, or columns the model publishes
+    # no name for (``visits``), has no description, either way.
     "form",
-    [form for form, (_short, plain) in _SAME.items() if "entities.sales" not in plain],
+    [
+        form
+        for form, (_short, plain) in _SAME.items()
+        if "entities.sales" not in plain and "entities.visits" not in plain
+    ],
 )
 async def test_either_spelling_is_described_the_same(model, form):
     """What a pgwire and a Flight SQL client are told of the columns before the statement runs."""
@@ -642,6 +658,8 @@ def test_a_configured_view_whose_pivot_lists_no_values_is_refused():
     [
         _DEFINED,
         'SELECT * FROM entities.sales PIVOT (SUM(amount) FOR product IN ("tea", "jam")) AS g',
+        'SELECT * FROM entities.visits PIVOT (SUM(n) FOR kind IN ("web", "app")) AS g',
+        'SELECT * FROM entities.visits PIVOT (SUM(n) FOR user_id IN ("10", "20")) AS g',
     ],
 )
 async def test_a_saved_view_holds_the_sql_its_pivot_stands_for(monkeypatch, defined):

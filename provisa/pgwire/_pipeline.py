@@ -3304,6 +3304,8 @@ async def _govern_anew(
     def _governance() -> Any:
         if not built:
             governance = role_governance(state, surface, role_id, view.statement)
+            # REQ-039: this is the path of SQL a role wrote; a surface's is _govern_compiled.
+            governance = dataclasses.replace(governance, role_wrote=True)
             built.append(governance if narrow is None else narrow(governance))
         return built[0]
 

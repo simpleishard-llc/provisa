@@ -15,7 +15,9 @@ layout draws the results: a block draws one, and one may have several. All three
 whichever way the agent is saved, and travel with it. One that declares nothing takes a question and
 answers in text. A person's own values for the settings they may set are kept for them.
 
-A number in the prose of an answer names the result it comes from and is written from it.
+A figure in the prose of an answer names the result it comes from and is written from it, for a
+person to read; the result beside it keeps the full value. Years, dates and the numbers of a list are
+no figures and stand as written.
 """
 
 # Requirements: REQ-2465
@@ -27,6 +29,8 @@ import copy
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from decimal import Decimal
 from typing import Any, get_args
 
 import pytest
@@ -234,15 +238,16 @@ def test_the_numbers_of_a_text_are_written_from_the_results_they_name():
         )
     )
     assert answer["summary"] == (
-        "east sold 1200.5 in Q4 and west 3 the rest. Expect 1300 EUR, from 1100 to 1500."
+        "east sold 1,201 in Q4 and west 3 the rest. Expect 1,300 EUR, from 1,100 to 1,500."
     )
+    # What a caller reads beside the text is the value in full.
     assert answer["sales"] == ROWS
     assert answer["outlook"] == [{**OUTLOOK[0], "basis": None}]
 
 
 def test_a_text_is_written_again_when_the_result_it_names_changes():
     kept = _made("East sold {{sales[region=east].total}}; the first is {{sales.0.region}}.")
-    assert _filled(kept)["summary"] == "East sold 1200.5; the first is east."
+    assert _filled(kept)["summary"] == "East sold 1,201; the first is east."
     # East is followed to where it now stands, and the first row is whichever is first.
     again = _made(kept["summary"], sales=[ROWS[1], {"region": "east", "total": 7}])
     assert _filled(again)["summary"] == "East sold 7; the first is west 3."
@@ -257,16 +262,147 @@ def test_a_text_is_written_again_when_the_result_it_names_changes():
     ("summary", "named"),
     [
         ("East sold 1200.5.", "1200.5"),
-        ("East sold {{sales.0.total}}, up 12%.", "12"),
-        ("It sold €1,200 and 5m more.", "1,200, 5"),
-        ("In 2026 it grew.", "2026"),
+        ("East sold {{sales.0.total}}, up 12%.", "12%"),
+        ("It sold €1,200 and 5m more, 5m in all.", "€1,200, 5m"),
+        ("It sold USD5m and 7 EUR.", "USD 5m, 7 EUR"),
+        # Beside what is no figure, only the figures are named.
+        ("1. In 2026 it sold 40.\n2. On 2026-12-25, 12.5 percent.", "40, 12.5 percent"),
+        ("1. 5 customers", "5"),
+        # What looks like a year or a date and is an amount.
+        ("It sold €2026.", "€2026"),
+        ("It sold USD 2000.", "USD 2000"),
+        ("It sold 2000 EUR.", "2000 EUR"),
+        ("It sold 2000 tonnes.", "2000 tonnes"),
+        ("It grew 2026%.", "2026%"),
+        ("It sold 2000 million.", "2000 million"),
+        ("It sold 2000kg.", "2000kg"),
+        ("It fell by -2000.", "2000"),
+        ("It sold 2,026.", "2,026"),
+        ("It sold 2026.5.", "2026.5"),
+        ("It sold 12026.", "12026"),
+        ("It sold 1850.", "1850"),
+        ("In March 12% left.", "12%"),
+        ("In May 12.5 left.", "12.5"),
+        ("On 2026-13-45 it grew.", "2026-13-45"),
+        ("It won 3/4 of them.", "3/4"),
+        # A figure a reference stands before is no number of a list.
+        ("{{sales.0.total}} 12. Next", "12"),
     ],
 )
-def test_a_number_that_names_no_result_is_refused_and_said_so(summary, named):
+def test_a_figure_that_names_no_result_is_refused_and_said_so(summary, named):
+    outlook = [*OUTLOOK, {"name": "volume", "value": 9, "unit": "tonnes"}]
     with pytest.raises(
-        parts.AnswerRefused, match=f"text 'summary' writes {named} without naming the result"
+        parts.AnswerRefused,
+        match=f"text 'summary' writes {re.escape(named)} without naming the result",
     ):
-        _made(summary)
+        _made(summary, outlook=outlook)
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "In 2026 it grew, as in 2025-2026, 2025/26, FY2024, 2026Q4 and the 1990s.",
+        "From 2024–2026, mid-2026 and **2026**.",
+        "On 2026-12-25, at 2026-12-25T10:00:30Z and by 2026-12.",
+        "On 25/12/2026, 12/25/2026, 25.12.2026 and 2026/12/25.",
+        "On 25 December 2026, December 25, 2026, Dec 25, 3-5 May, the 1st of June and 25-Dec-2026.",
+        "1. East\n2) West\n  (3) North\n**4.** South\n## 10. The rest",
+    ],
+)
+def test_years_dates_and_the_numbers_of_a_list_stand_as_written(summary):
+    assert _filled(_made(summary))["summary"] == summary
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "written"),
+    [
+        (1234567.89, "EUR", "1,234,568"),
+        (-1234567.89, "EUR", "-1,234,568"),
+        (12.4321, "percent", "12.4"),
+        (12.0, "%", "12"),
+        (0.4567, "percent", "0.457"),
+        (19.99, "EUR", "19.99"),
+        (12.5, "EUR", "12.50"),
+        (12.5, "tonnes", "12.5"),
+        (3.14159, "tonnes", "3.14"),
+        (999.996, "EUR", "1,000"),
+        (0.00012345, "tonnes", "0.000123"),
+        (0, "EUR", "0"),
+        (-0.0, "EUR", "0"),
+        (10**30, "EUR", "1" + ",000" * 10),
+        (2031, "year", "2031"),
+        (2031.0, "year", "2031"),
+        (2031, "years", "2,031"),
+    ],
+)
+def test_a_figure_is_rounded_as_its_size_and_unit_call_for(value, unit, written):
+    answer = _made("{{outlook.a}}", outlook=[{"name": "a", "value": value, "unit": unit}])
+    assert _filled(answer)["summary"] == written
+    assert _filled(answer)["outlook"][0]["value"] == value
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "written"),
+    [
+        ("total", Decimal("1234567.891"), "1,234,568"),
+        ("total_eur", Decimal("12.50"), "12.50"),
+        ("growth_pct", 12.4321, "12.4"),
+        ("fiscal_year", 2026, "2026"),
+        ("fiscalYear", 2026, "2026"),
+        ("orders_last_year", 1234567, "1,234,567"),
+        ("order_id", 1234567, "1234567"),
+        ("day", date(2026, 12, 25), "2026-12-25"),
+        ("code", "1234567", "1234567"),
+    ],
+)
+def test_a_figure_of_a_row_has_the_unit_its_column_ends_in(column, value, written):
+    answer = _filled(_made(f"{{{{sales.0.{column}}}}}", sales=[{column: value}]))
+    assert answer["summary"] == written
+    assert answer["sales"] == [{column: value}]
+
+
+@pytest.mark.parametrize(
+    ("form", "value", "written"),
+    [
+        ("whole", 12.5, "13"),
+        ("whole", -0.4, "0"),
+        ("one decimal", 1234567.89, "1,234,567.9"),
+        ("one decimal", 80, "80.0"),
+        ("thousands", 1234567.89, "1,235 thousand"),
+        ("thousands", 12345, "12.3 thousand"),
+        ("millions", 1234567.89, "1.2 million"),
+        ("millions", 12345, "0.0123 million"),
+        (" millions ", 3000000, "3 million"),
+    ],
+)
+def test_a_text_asks_for_the_form_of_a_figure(form, value, written):
+    rows = [{"region": "a|b", "total": value}]
+    for row in ("[region=a|b]", ".0"):
+        answer = _made(f"{{{{sales{row}.total|{form}}}}}", sales=rows)
+        assert _filled(answer)["summary"] == written
+        assert _filled(answer)["sales"] == rows
+
+
+@pytest.mark.parametrize(
+    ("reference", "reason"),
+    [
+        ("sales.0.total|billions", "in the form 'billions'.*whole, one decimal, thousands, mill"),
+        ("sales.0.total|", "in the form ''"),
+        ("sales.0.region|whole", "holds no figure"),
+        ("sales.0.bad", "holds no figure"),
+    ],
+)
+def test_a_form_that_is_none_and_a_value_that_is_no_figure_are_refused(reference, reason):
+    rows = [{"region": "east", "total": 1, "bad": float("nan")}]
+    with pytest.raises(parts.AnswerRefused, match=f"names '{re.escape(reference)}'.*{reason}"):
+        _made(f"It is {{{{{reference}}}}}.", sales=rows)
+
+
+def test_a_refused_text_is_told_how_to_write_a_figure():
+    with pytest.raises(parts.AnswerRefused) as refused:
+        _made("It sold 40.")
+    for told in ("{{result.estimate}}", "{{result.estimate|millions}}", *parts.FORMS):
+        assert told in str(refused.value)
 
 
 @pytest.mark.parametrize(

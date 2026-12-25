@@ -20,7 +20,8 @@ from provisa.core.domain_policy import trusted_mark
 #: The mark on each column of a row rule's subquery as the rule's guard judged it
 #: (``rls.qualified_filter``): the published-name lowering leaves it as written
 #: (``sql_rewrite._lower_column_aliases``), so the engine reads the name the guard admitted
-#: (REQ-263, REQ-039).
+#: (REQ-263, REQ-039). Each column governance reads of a table by the name the table holds it
+#: under carries it too (``stage2._source_column``).
 RULE_NAME_AS_JUDGED = trusted_mark("provisa_rule_name_as_judged")  # REQ-039: keyed
 
 #: The mark on each bare column of a row rule's subquery its guard judged the row's: no relation
@@ -423,7 +424,7 @@ def _gives(
         return None if registered is None else name in registered
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
-        if isinstance(relation, exp.Subquery) and _is_a_group(body):
+        if isinstance(relation, exp.Subquery) and is_a_group(body):
             members = [member for member in _members(body) if shown_to(member, relation)]
             return _any_gives(members, name, columns_of, read, any_case)
         if isinstance(body, exp.Query):
@@ -437,7 +438,7 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = Fa
         relation.this, (exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)
     ):
         return False
-    if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or _is_a_group(relation.this):
+    if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or is_a_group(relation.this):
         return None
     select = _first_select(relation.this)
     if select is None or select.is_star:
@@ -445,11 +446,12 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = Fa
     return _names_one(select.expressions[renamed:], name, any_case)
 
 
-def _is_a_group(body: exp.Expr) -> bool:
+def is_a_group(body: exp.Expr) -> bool:
     """Whether the parentheses around ``body`` hold relations -- a table, a named derived table, a
     join -- and not a query."""
     if isinstance(body, exp.Subquery):
-        return bool(body.args.get("alias") or body.args.get("joins")) or _is_a_group(body.this)
+        named_or_more = any(body.args.get(k) for k in ("alias", "joins", "pivots"))
+        return named_or_more or is_a_group(body.this)
     return not isinstance(body, exp.Query)
 
 
