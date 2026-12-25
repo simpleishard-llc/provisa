@@ -28,6 +28,15 @@ const ROWS = [
   { initiative: "Claims", group: "Care", severity: 1 },
 ];
 
+// The browser's own account of each call it blocked: a policy's or the frame's sandbox.
+test.use({
+  allowedBrowserErrors: [
+    "violates the following Content Security Policy directive",
+    "Blocked form submission",
+    "Blocked opening",
+  ],
+});
+
 let outside: Server;
 let address: string;
 let reached: string[];
