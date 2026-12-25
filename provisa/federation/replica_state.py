@@ -642,6 +642,7 @@ async def request_refreshes(
     """Ask for a build of each of the replicas ``keys`` that has a record, for the reads that were
     answered from its old copy (REQ-2404), in one statement: as :func:`request_build` asks for a
     read, :data:`REASON_READ`. How many requests this call made."""
+    __import__("logging").getLogger(__name__).warning("WIPTRACE request_refreshes %s", keys)
     at = datetime.now(UTC)
     result = await conn.execute_core(
         update(replica_state)
@@ -831,6 +832,7 @@ async def claim_sibling(conn: "Connection", key: ReplicaKey, *, holder: str, now
     own state -- idle and not yet due, or failed and still waiting. Called only by the process
     that holds the replica's lock. False when the row is retired or gone. Its failure record
     is left as it is: the build's completion clears it, and a failed read adds one attempt."""
+    __import__("logging").getLogger(__name__).warning("WIPTRACE claim_sibling %s", key)
     result = await conn.execute_core(
         update(replica_state)
         .where(_is(key), _t.retired_at.is_(None))
@@ -1122,6 +1124,13 @@ async def record_completed(
     (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
     advances with the completion (REQ-826, ``mark_first_completion``): the completion and the
     stamp are one transaction, so no process is told of a replica that was not recorded."""
+    __import__("logging").getLogger(__name__).warning(
+        "WIPTRACE completed %s def=%s cols=%s next=%s",
+        key,
+        definition_hash,
+        built_columns,
+        next_refresh_at,
+    )
     async with conn.transaction():
         await mark_first_completion(conn, key, store, kept_for_good=kept_for_good)
         await _log_build(
