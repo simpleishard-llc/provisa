@@ -194,7 +194,6 @@
     "groundingThroughMetrics_other": "Par les métriques {{metrics}}",
     "pendingOn": "Approuver {{terms}} l'ancre.",
     "filterStatus": "Statut",
-    "filterStatusHint": "Afficher uniquement ces statuts",
     "filterGrounding": "Ancrage",
     "approve": "Approuver",
     "approveHint": "Approuver ce terme. Les agents et les catalogues trouvent et citent les données via des termes approuvés et ancrés.",

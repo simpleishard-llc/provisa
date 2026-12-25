@@ -17,16 +17,35 @@
 /* In a page header the line takes the filter's middle track. The box keeps the width the header
  * gives a filter alone (App.css .page-header) and the strip is added after it, so the track is the
  * line's own width (auto) between two equal side tracks: the line stays centred. The header is the
- * size container the box's width is read against, as the track's percentages were. */
+ * size container the box's width is read against, as the track's percentages were.
+ * Where the pills leave too little room (every status and To review counted, in a narrow window) the
+ * box gives way first, down to --page-filter-min, and the line stands no nearer than the title's own
+ * width on its left and the actions' (...) button on its right: neither is drawn under it. */
 .page-header:has(> .filter-line) {
   container-type: inline-size;
-  /* Side tracks floor at 0 (App.css .page-header): the actions yield, the line does not move. */
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The actions' side does not floor at their row's width (App.css .page-header): the actions yield
+   * into their menu, the line does not move for them. */
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(2.25rem, 1fr);
 }
 .page-header > .search-wrap.filter-line {
   width: auto;
 }
 .page-header > .search-wrap.filter-line > .search-wrap {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   width: clamp(23.5cqw, 100cqw - 49.5rem, (100cqw - 1.5rem) / 3);
+}
+/* After a page title the box is narrower in a narrow header, so that the title fits beside the line
+ * with the line still centred. */
+.page-header > :not(.filter-line) ~ .search-wrap.filter-line > .search-wrap {
+  width: clamp(var(--page-filter-min), 100cqw - 62rem, (100cqw - 1.5rem) / 3);
+}
+/* In a header beside a section's list in a 1280px window the pills stand closer, so that every
+ * status and To review keep to one line in the longer languages too. */
+@container (max-width: 66rem) {
+  .page-header > .search-wrap.filter-line > .count-strip {
+    gap: 0.25rem;
+  }
+  .page-header > .search-wrap.filter-line > .count-strip .mantine-Chip-label:not([data-checked]) {
+    padding-inline: 0.75rem;
+  }
 }

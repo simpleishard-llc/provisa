@@ -135,7 +135,9 @@ async def test_nobody_is_seated_when_accounts_already_exist(setup):
 def wizard(setup, monkeypatch):
     pool = _Pool()
     monkeypatch.setattr(
-        "provisa.api.app.state", types.SimpleNamespace(admin_db=pool), raising=False
+        "provisa.api.app.state",
+        types.SimpleNamespace(admin_db=pool, auth_config=None),
+        raising=False,
     )
     return types.SimpleNamespace(pool=pool, **vars(setup))
 
