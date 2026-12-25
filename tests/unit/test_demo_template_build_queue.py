@@ -26,8 +26,19 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api.demo_templates import TemplateBuilds
+from provisa.core.connection_loop import shutdown_background
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _no_retry_outlives_its_test():
+    """A failed template is queued again by itself TEMPLATE_RETRY_DELAY_S (120 s) later, on the
+    process's background timer. The retry of a test here fired during a later test of the same
+    worker, whose log then held "demo template a could not be prepared" (Unit Tests run
+    51705784930, test_source_watch). What a test left due is dropped when it ends."""
+    yield
+    shutdown_background(timeout=5)
 
 
 def _demo(name: str, order: int | None = None) -> SimpleNamespace:

@@ -1109,6 +1109,15 @@ class AppState:
         self._active_runtime().data_product_refs = value
 
     @property
+    def agent_refs(self) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+        """(name, domain id, the roles granted it) of every agent, for agents lists (REQ-2465)."""
+        return self._active_runtime().agent_refs
+
+    @agent_refs.setter
+    def agent_refs(self, value: tuple[tuple[str, str, tuple[str, ...]], ...]) -> None:
+        self._active_runtime().agent_refs = value
+
+    @property
     def glossary_term_refs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
         """(name, domain ids) of every glossary term, for term_owner lists (REQ-2219)."""
         return self._active_runtime().glossary_term_refs
@@ -4500,8 +4509,9 @@ async def _rebuild_schemas_impl(
 
         _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
-        # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
-        # terms and judgment bases a list can name, so a request's mask reads nothing.
+        # REQ-2219: what Provisa holds of its members' entitlements, and the products, agents,
+        # glossary terms and judgment bases a list can name, so a request's mask reads nothing.
+        from provisa.core.repositories import agent as _agent_repo
         from provisa.core.repositories import data_product as _product_repo
         from provisa.core.repositories import glossary as _glossary_repo
         from provisa.entitlements import store as _entitlement_store
@@ -4511,6 +4521,7 @@ async def _rebuild_schemas_impl(
         state.role_owner_rows = await _entitlement_store.load_role_owner_rows(conn)
         state.idp_entitlements = await _entitlement_store.load_idp(conn)
         state.data_product_refs = await _product_repo.refs(conn)
+        state.agent_refs = await _agent_repo.refs(conn)
         state.glossary_term_refs = await _glossary_repo.term_refs(conn)
         state.judgment_basis_ids = await _bases.basis_ids(conn)
         await _check_fakes(conn)  # REQ-1494
@@ -6942,6 +6953,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.access_requests_router import router as access_requests_router
 
     app.include_router(access_requests_router)  # REQ-2340
+    from provisa.api.admin.improvement_requests_router import router as improvement_requests_router
+
+    app.include_router(improvement_requests_router)  # REQ-2467
     from provisa.api.admin.channels_router import router as channels_router
 
     app.include_router(channels_router)  # REQ-2411

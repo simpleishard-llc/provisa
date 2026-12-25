@@ -201,6 +201,7 @@ def table_input(t: Any) -> Any:
         enable_aggregates=t.enable_aggregates,
         enable_group_by=t.enable_group_by,
         approval_hook=t.approval_hook,  # REQ-204
+        mdm_mapping=t.mdm_mapping,  # REQ-2281
         live=live_input(t.live),
         unique_constraints=[
             UniqueConstraintInput(name=u.name, columns=list(u.columns))

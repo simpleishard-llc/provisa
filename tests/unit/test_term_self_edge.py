@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """REQ-2281 rule 3 (amended 2026-12-06, A HIERARCHY WITHIN ONE TERM): a PART_OF term edge may run
-from a term to itself, stating a hierarchy among its own members (a customer CHILD_OF its parent
+from a term to itself, stating a hierarchy among its own members (a customer and its parent
 customer). It is the only term edge allowed from a term to itself; every other self-edge is
 refused. The rows it states stay acyclic: a cycle among them is refused by name."""
 
@@ -47,12 +47,9 @@ async def test_a_part_of_edge_from_a_term_to_itself_is_accepted(control_plane, m
     async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
         async with db.acquire() as conn:
             customer = await _term(conn, "client")
-            await glossary_repo.add_edge(conn, customer, customer, "PART_OF", "CHILD_OF")
-            assert await glossary_repo.edge_alias(conn, customer, customer, "PART_OF") == (
-                "CHILD_OF"
-            )
+            await glossary_repo.add_edge(conn, customer, customer, "PART_OF")
             [out] = (await glossary_repo.get_term(conn, customer))["edges_out"]
-            assert (out["rel_type"], out["alias"]) == ("PART_OF", "CHILD_OF")
+            assert (out["term_id"], out["rel_type"]) == (customer, "PART_OF")
 
 
 @pytest.mark.asyncio

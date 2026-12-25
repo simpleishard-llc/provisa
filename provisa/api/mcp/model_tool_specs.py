@@ -32,13 +32,8 @@ _CHECKER_ID = {
         "scans the target; with several, the call is refused naming them."
     ),
 }
-_RIGHT_TABLE = "Needs table_registration."
-# The profiler routes' own rights (tool_groups.RIGHTS_OF).
-_RIGHT_DQ_READ = "Needs dq_read."
-_RIGHT_DQ_WRITE = "Needs dq_rw."
-_RIGHT_HIDING = "Needs table_registration or a governance right."
-_RIGHT_ENV = "Needs environment_management."
-_RIGHT_SENSITIVE = "Needs sensitive_data."
+# No description names the right a tool needs: a tool is given only to who holds it
+# (tool_groups.offered), so on every call the words would say what its presence says.
 
 
 def _obj(properties: dict, required: list[str] | None = None) -> dict:
@@ -50,7 +45,7 @@ SPECS: list[dict] = [
         "name": "find_table_id",
         "description": (
             "A registered table's id, for the tools taking table_id. domain: its schema; table:"
-            " its name or alias. Returns every match, with its source and profiler. " + _RIGHT_TABLE
+            " its name or alias. Returns every match, with its source and profiler."
         ),
         "input_schema": _obj(
             {"domain": {"type": "string"}, "table": {"type": "string"}}, ["domain", "table"]
@@ -59,8 +54,7 @@ SPECS: list[dict] = [
     {
         "name": "list_profilers",
         "description": (
-            "The Data Profiler sources: id, cron schedule, sampling settings, member tables. "
-            + _RIGHT_DQ_READ
+            "The Data Profiler sources: id, cron schedule, sampling settings, member tables."
         ),
         "input_schema": _obj({}),
     },
@@ -69,7 +63,7 @@ SPECS: list[dict] = [
         "description": (
             "Add a table to a profiler (profiler_source_id from list_profilers) or remove it "
             "(null). A table whose rows need a required filter cannot join. Removing stops its "
-            "scheduled profiling: confirm with the user first. " + _RIGHT_TABLE
+            "scheduled profiling: confirm with the user first."
         ),
         "input_schema": _obj(
             {
@@ -81,14 +75,12 @@ SPECS: list[dict] = [
     },
     {
         "name": "run_profiler",
-        "description": (
-            "Run a profiler now over all its member tables. Needs source_registration."
-        ),
+        "description": ("Run a profiler now over all its member tables."),
         "input_schema": _obj({"source_id": {"type": "string"}}, ["source_id"]),
     },
     {
         "name": "run_table_profile",
-        "description": ("Profile one table now; it must have joined a profiler. " + _RIGHT_TABLE),
+        "description": ("Profile one table now; it must have joined a profiler."),
         "input_schema": _obj({"table_id": _TABLE_ID}, ["table_id"]),
     },
     {
@@ -98,8 +90,7 @@ SPECS: list[dict] = [
             " a what-if): {rowCount, columns: {<column>: {nullShare, distinctCount, range {min,"
             " max} | quantiles [101] | values [{value, weight}] | shapes [{shape, weight}], "
             "integerOnly}}, fanouts: {<relationship>: {range | quantiles}}, dependence}. An "
-            "omitted column uses its fake or synthetic rule; one with neither is refused. Copy "
-            "a run with get_profile_run_as_declared. " + _RIGHT_TABLE
+            "omitted column uses its fake or synthetic rule; one with neither is refused."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "profile": {"type": "object"}}, ["table_id", "profile"]
@@ -109,7 +100,7 @@ SPECS: list[dict] = [
         "name": "get_profile_run_as_declared",
         "description": (
             "A profile run (measured or declared) as a profile to edit and store with "
-            "declare_table_profile. " + _RIGHT_DQ_READ
+            "declare_table_profile."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "run_id": {"type": "string"}}, ["table_id", "run_id"]
@@ -117,10 +108,7 @@ SPECS: list[dict] = [
     },
     {
         "name": "list_profile_runs",
-        "description": (
-            "A table's profile runs, newest first; it must have joined a profiler. "
-            + _RIGHT_DQ_READ
-        ),
+        "description": ("A table's profile runs, newest first; it must have joined a profiler."),
         "input_schema": _obj({"table_id": _TABLE_ID}, ["table_id"]),
     },
     {
@@ -130,7 +118,7 @@ SPECS: list[dict] = [
             " succeeded run. kinds: default runs, columns, top_values, plausible_type, "
             "constraints, constraint_checks, classifications, drift; also quantiles, histogram,"
             " fits, fit_quality, fanout, fanout_runs, shapes, duplicates, correlations, "
-            "dependencies, joint_counts, repeats. " + _RIGHT_DQ_READ
+            "dependencies, joint_counts, repeats."
         ),
         "input_schema": _obj(
             {
@@ -146,7 +134,7 @@ SPECS: list[dict] = [
         "description": (
             "The constraints the latest succeeded run proposes (not_null, unique, value_set, "
             "range, ordering), the decisions taken (with ids), and the checker tables an "
-            "accepted one can be exported to. " + _RIGHT_DQ_READ
+            "accepted one can be exported to."
         ),
         "input_schema": _obj({"table_id": _TABLE_ID}, ["table_id"]),
     },
@@ -156,7 +144,7 @@ SPECS: list[dict] = [
             "Decide one proposed constraint, named by kind + column (+ other_column for "
             "ordering) as list_profile_constraints shows it. status: accepted (later runs check"
             " it) or dismissed. definition: an edited form to accept ({values:[...]} or "
-            "{min,max}); omitted, the proposed one. " + _RIGHT_DQ_WRITE
+            "{min,max}); omitted, the proposed one."
         ),
         "input_schema": _obj(
             {
@@ -174,7 +162,7 @@ SPECS: list[dict] = [
         "name": "forget_profile_constraint",
         "description": (
             "Withdraw an accept/dismiss decision by its id (from list_profile_constraints); the"
-            " constraint is proposed again. " + _RIGHT_DQ_WRITE
+            " constraint is proposed again."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "constraint_id": {"type": "string"}},
@@ -184,8 +172,7 @@ SPECS: list[dict] = [
     {
         "name": "export_profile_constraint",
         "description": (
-            "Add an accepted constraint to a data-quality checker table that scans the table. "
-            + _RIGHT_DQ_WRITE
+            "Add an accepted constraint to a data-quality checker table that scans the table."
         ),
         "input_schema": _obj(
             {
@@ -200,8 +187,7 @@ SPECS: list[dict] = [
         "name": "list_profile_checks",
         "description": (
             "What a table's drift or expectation check can use: whether its drift result table "
-            "is registered, the checker tables scanning it, and the expectations tables. "
-            + _RIGHT_DQ_READ
+            "is registered, the checker tables scanning it, and the expectations tables."
         ),
         "input_schema": _obj({"table_id": _TABLE_ID}, ["table_id"]),
     },
@@ -209,7 +195,7 @@ SPECS: list[dict] = [
         "name": "create_drift_check",
         "description": (
             "Add a drift check over the table's drift result table (registered on the profiler)"
-            " to a checker. " + _RIGHT_DQ_WRITE
+            " to a checker."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "checker_table_id": _CHECKER_ID}, ["table_id"]
@@ -220,7 +206,7 @@ SPECS: list[dict] = [
         "description": (
             "Add a check comparing the table's drift results (its drift table must be "
             "registered) with an expectations table (from list_profile_checks' "
-            "expectationTables). " + _RIGHT_DQ_WRITE
+            "expectationTables)."
         ),
         "input_schema": _obj(
             {
@@ -235,10 +221,9 @@ SPECS: list[dict] = [
         "name": "list_fake_kinds",
         "description": (
             "The fake kinds and fake methods (email, name, ...) a column can declare, with "
-            "argument names and the column families each fits; pick one that fits the column's "
-            "family (get_table_fakes). A declaration is one call, e.g. categories((shoes, bra),"
-            " (.4, .6)), normal(mean=50, sd=10, min=0), after(created_at, 1 to 10 days). "
-            "syntheticRuleOnly kinds may only be a synthetic rule. " + _RIGHT_HIDING
+            "argument names and the column families each fits. A declaration is one call, e.g. "
+            "categories((shoes, bra), (.4, .6)), normal(mean=50, sd=10, min=0), after(created_at, "
+            "1 to 10 days). syntheticRuleOnly kinds may only be a synthetic rule."
         ),
         "input_schema": _obj({}),
     },
@@ -246,7 +231,7 @@ SPECS: list[dict] = [
         "name": "get_table_fakes",
         "description": (
             "Each column of a table with its fake, stable flag, synthetic rule, pii tag and "
-            "family (a json column's is other). " + _RIGHT_TABLE
+            "family (a json column's is other)."
         ),
         "input_schema": _obj({"table_id": _TABLE_ID}, ["table_id"]),
     },
@@ -258,7 +243,7 @@ SPECS: list[dict] = [
             "rule. column: a table column, never a json column's field. The fake must fit the "
             "column's family (get_table_fakes); an other (json) column takes no fake method but"
             ' a template: {"email": email(), "n": pyint()::integer, "tags": [word()], "kind": '
-            '"x"}. ' + _RIGHT_HIDING
+            '"x"}.'
         ),
         "input_schema": _obj(
             {
@@ -274,15 +259,14 @@ SPECS: list[dict] = [
     {
         "name": "propose_fakes",
         "description": (
-            "Propose a fake for each identifying column and a synthetic rule for the rest, from"
-            " the table's latest succeeded profile run; refused when it has none "
+            "Propose a fake for each identifying column and a synthetic rule for the rest, from "
+            "the table's latest succeeded profile run; refused when it has none "
             "(fakes.no_profile_run). Saves nothing. When the user only asks what you would "
-            "propose, answer with each proposal and its fake, and stop. Ask which to save "
-            "(present_choice, mode='multi') only when the user asked to save fakes, then save "
-            "each with set_column_fake, for which this is not a prerequisite. unmatchedPii: pii "
-            "columns with no confident proposal. columns: only "
-            "these, even if already declared; omitted, every column declaring neither. "
-            + _RIGHT_TABLE
+            "propose, answer with each proposal and its fake, and stop. Ask which to save only "
+            "when the user asked to save fakes, then save each with set_column_fake, for which "
+            "this is not a prerequisite. unmatchedPii: pii columns with no confident proposal. "
+            "columns: only these, even if already declared; omitted, every column declaring "
+            "neither."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "columns": {"type": "array", "items": {"type": "string"}}},
@@ -291,16 +275,14 @@ SPECS: list[dict] = [
     },
     {
         "name": "list_synthetic_datasets",
-        "description": (
-            "This environment's synthetic datasets: id, seed, scale, status, tables. " + _RIGHT_ENV
-        ),
+        "description": ("This environment's synthetic datasets: id, seed, scale, status, tables."),
         "input_schema": _obj({}),
     },
     {
         "name": "list_synthetic_profile_runs",
         "description": (
             "The tables environment env has succeeded profile runs of, newest first: what a "
-            "dataset can be generated from. " + _RIGHT_ENV
+            "dataset can be generated from."
         ),
         "input_schema": _obj({"env": {"type": "string"}}, ["env"]),
     },
@@ -311,7 +293,7 @@ SPECS: list[dict] = [
             "tables; tables from list_synthetic_profile_runs. A fanout count: {fixed} | {low, "
             "high} | {measured: true}. privateEpsilon makes it private; closenessThreshold and "
             "closenessDraws go together. Include every parent a table's relationships need; a "
-            "pii column must have a fake or synthetic rule. " + _RIGHT_ENV
+            "pii column must have a fake or synthetic rule."
         ),
         "input_schema": _obj(
             {
@@ -354,16 +336,14 @@ SPECS: list[dict] = [
     {
         "name": "generate_synthetic_dataset",
         "description": (
-            "Generate a defined dataset's rows into its store schema, replacing earlier ones. "
-            + _RIGHT_ENV
+            "Generate a defined dataset's rows into its store schema, replacing earlier ones."
         ),
         "input_schema": _obj({"dataset_id": {"type": "string"}}, ["dataset_id"]),
     },
     {
         "name": "get_synthetic_report",
         "description": (
-            "A generated dataset compared with its source, per table, column and measure. "
-            + _RIGHT_ENV
+            "A generated dataset compared with its source, per table, column and measure."
         ),
         "input_schema": _obj({"dataset_id": {"type": "string"}}, ["dataset_id"]),
     },
@@ -371,7 +351,7 @@ SPECS: list[dict] = [
         "name": "drop_synthetic_dataset",
         "description": (
             "Drop a synthetic dataset and its generated tables. Irreversible: confirm with the "
-            "user first. " + _RIGHT_ENV
+            "user first."
         ),
         "input_schema": _obj({"dataset_id": {"type": "string"}}, ["dataset_id"]),
     },
@@ -381,7 +361,7 @@ SPECS: list[dict] = [
             "An environment's parent, data mode (inherit, unbound, test_fake, test_synthetic; "
             "none for prod), mutation handling (refused, reversible, direct), each source's "
             "binding (own, inherited, unbound), and test data (sensitive columns with no fake, "
-            "synthetic dataset status). " + _RIGHT_ENV
+            "synthetic dataset status)."
         ),
         "input_schema": _obj({"env": {"type": "string"}}, ["env"]),
     },
@@ -391,8 +371,7 @@ SPECS: list[dict] = [
             "Change an environment's data mode and/or mutation handling. inherit and unbound "
             "set every source's binding; the test modes leave them. A change to or from "
             "test_synthetic discards kept mutations: ask the user first, then pass "
-            "confirmDiscard=true. test_fake is refused while a sensitive column has no fake. "
-            "Needs environment_data."
+            "confirmDiscard=true. test_fake is refused while a sensitive column has no fake."
         ),
         "input_schema": _obj(
             {
@@ -412,7 +391,7 @@ SPECS: list[dict] = [
         "description": (
             "Set one source's binding in an environment: copied (the parent's connection, as "
             "written), unbound (cleared), or own, with connection {host, port, database, "
-            "username, password} or {path}. Needs environment_data."
+            "username, password} or {path}."
         ),
         "input_schema": _obj(
             {
@@ -428,7 +407,7 @@ SPECS: list[dict] = [
         "name": "recopy_environment_sources",
         "description": (
             "Replace the connection of each named source in an environment (every source when "
-            "sources is omitted) with its parent's, as written. Needs environment_data."
+            "sources is omitted) with its parent's, as written."
         ),
         "input_schema": _obj(
             {"env": {"type": "string"}, "sources": {"type": "array", "items": {"type": "string"}}},
@@ -440,20 +419,18 @@ SPECS: list[dict] = [
         "description": (
             "What generating a Test (synthetic) environment's whole model would do: each "
             "table's usable profiles (selected: the parent's latest measured run, else the "
-            "latest declared one), unavailable tables with why, commandsNotDefined, and ready. "
-            + _RIGHT_ENV
+            "latest declared one), unavailable tables with why, commandsNotDefined, and ready."
         ),
         "input_schema": _obj({"env": {"type": "string"}}, ["env"]),
     },
     {
         "name": "generate_environment_model",
         "description": (
-            "Generate a Test (synthetic) environment's whole model in two calls. Without digest"
-            " it generates nothing and returns the Limitations of Synthetic Data warning: show "
-            "it and ask the user; once they confirm, call again with the same runs, seed and "
-            "scale and the warning's digest. It runs in the background (get_environment_detail "
-            "shows progress). runs: {table id: profile run id}; an omitted table takes the "
-            "preselected run. Needs environment_data."
+            "Generate a Test (synthetic) environment's whole model in two calls. Without digest "
+            "it only returns the Limitations of Synthetic Data warning: show it and ask the user; "
+            "once they confirm, call again with the same runs, seed and scale and its digest. It "
+            "runs in the background (get_environment_detail shows progress). runs: {table id: "
+            "profile run id}; an omitted table takes the preselected run."
         ),
         "input_schema": _obj(
             {
@@ -470,15 +447,13 @@ SPECS: list[dict] = [
         "name": "reset_environment_mutations",
         "description": (
             "Drop the mutations a Reversible environment keeps, returning it to its baseline. "
-            "Irreversible: confirm with the user first. Needs environment_data."
+            "Irreversible: confirm with the user first."
         ),
         "input_schema": _obj({"env": {"type": "string"}}, ["env"]),
     },
     {
         "name": "export_model_config",
-        "description": (
-            "Export the acting org's governed model as YAML config. Needs user_management."
-        ),
+        "description": ("Export the acting org's governed model as YAML config."),
         "input_schema": _obj({}),
     },
     # REQ-2147 (amended 2026-11-25): the classification kinds, as Context > Classification edits
@@ -488,8 +463,7 @@ SPECS: list[dict] = [
         "description": (
             "The profiler's classification kinds: id, label, custom (the org's own) or shipped,"
             " test, threshold (the share of sampled values that must pass), sensitive, "
-            "maskPreset, term (the glossary term a confirmed column takes), enabled. "
-            + _RIGHT_SENSITIVE
+            "maskPreset, term (the glossary term a confirmed column takes), enabled."
         ),
         "input_schema": _obj({}),
     },
@@ -501,8 +475,7 @@ SPECS: list[dict] = [
             "shipped check by name, e.g. payment_card (Luhn), iban (mod 97), nl_bsn (eleven "
             "test); ignore: null, or a regex of characters removed before matching; threshold: "
             "0 to 1; maskPreset: a sensitive kind's mask preset id, else null; term: a glossary"
-            " term name. To change a shipped kind's test, copy it into a custom kind. "
-            + _RIGHT_SENSITIVE
+            " term name. To change a shipped kind's test, copy it into a custom kind."
         ),
         "input_schema": _obj(
             {
@@ -532,7 +505,7 @@ SPECS: list[dict] = [
         "description": (
             "Change a classification kind by id; omitted fields are kept. Any kind: enabled, "
             "threshold, sensitive, maskPreset (sensitive kinds only). Custom kinds only: label,"
-            " pattern, check, ignore, term. " + _RIGHT_SENSITIVE
+            " pattern, check, ignore, term."
         ),
         "input_schema": _obj(
             {
@@ -555,7 +528,7 @@ SPECS: list[dict] = [
         "description": (
             "Delete a custom classification kind by id, with the decisions on it; a shipped one"
             " can only be disabled (change_classification_kind enabled=false). Confirm with the"
-            " user (present_choice, mode='yes_no') first. " + _RIGHT_SENSITIVE
+            " user first."
         ),
         "input_schema": _obj({"kind_id": {"type": "string"}}, ["kind_id"]),
     },
@@ -727,14 +700,13 @@ _CITATION = {
     },
     "required": ["document_id"],
 }
-_CONFIRMED = " Over MCP, at once."
 
 TAG_SPECS: list[dict] = [
     {
         "name": "assign_tag",
         "description": (
             "Put a tag on an object or change that assignment: reason, expiry (ISO date) and "
-            "citations, the whole set, where the tag asks for them." + _CONFIRMED
+            "citations, the whole set, where the tag asks for them."
         ),
         "input_schema": _obj(
             {
@@ -748,16 +720,14 @@ TAG_SPECS: list[dict] = [
     },
     {
         "name": "unassign_tag",
-        "description": (
-            "Take a tag off an object; an inherited or derived tag is refused." + _CONFIRMED
-        ),
+        "description": ("Take a tag off an object; an inherited or derived tag is refused."),
         "input_schema": _obj(_OBJECT, ["object_kind", "object_key", "tag_id"]),
     },
     {
         "name": "cite_tag_assignment",
         "description": (
             "Cite a document or section for a tag's assignment; citing again re-records it, "
-            "confirming one that needs review." + _CONFIRMED
+            "confirming one that needs review."
         ),
         "input_schema": _obj(
             {**_OBJECT, "citation": _CITATION},
@@ -766,7 +736,7 @@ TAG_SPECS: list[dict] = [
     },
     {
         "name": "uncite_tag_assignment",
-        "description": ("Take a citation off one assignment of a tag." + _CONFIRMED),
+        "description": ("Take a citation off one assignment of a tag."),
         "input_schema": _obj(
             {**_OBJECT, "citation": _CITATION},
             ["object_kind", "object_key", "tag_id", "citation"],
@@ -776,7 +746,7 @@ TAG_SPECS: list[dict] = [
         "name": "cite_tag_definition",
         "description": (
             "Cite the document or section saying why a tag exists, for its definition; citing "
-            "again re-records it." + _CONFIRMED
+            "again re-records it."
         ),
         "input_schema": _obj(
             {"tag_id": _OBJECT["tag_id"], "citation": _CITATION}, ["tag_id", "citation"]
@@ -784,7 +754,7 @@ TAG_SPECS: list[dict] = [
     },
     {
         "name": "uncite_tag_definition",
-        "description": ("Take a citation off a tag's definition." + _CONFIRMED),
+        "description": ("Take a citation off a tag's definition."),
         "input_schema": _obj(
             {"tag_id": _OBJECT["tag_id"], "citation": _CITATION}, ["tag_id", "citation"]
         ),

@@ -504,9 +504,7 @@ def entity_edge_declarations(
             if e["rel_type"] == "KIND_OF":
                 narrower.setdefault(to_id, set()).add(from_id)
             elif e["rel_type"] in ("PART_OF", "RELATED_TO"):
-                term_edges.append(
-                    edge_derivation.TermEdge(from_id, to_id, e["rel_type"], e.get("alias"))
-                )
+                term_edges.append(edge_derivation.TermEdge(from_id, to_id, e["rel_type"]))
 
     def closure(term_id: int) -> frozenset[int]:
         out, todo = {term_id}, [term_id]

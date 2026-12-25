@@ -53,10 +53,10 @@
     "relationshipsCheck_one_to_one_repeats": "एक-से-एक मान जो एक से अधिक बार हैं: {{count}}",
     "relationshipsCheck_identity_across_terms": "दो अलग-अलग शब्दों की तालिकाओं के बीच पहचान संबंध",
     "relationshipsCheck_identity_names_disagree": "पहचान संबंध जिसके दोनों सिरों के नाम मेल नहीं खाते: {{count}}",
-    "relationshipsUncovered": "तालिका संबंध जिन्हें कोई शब्द किनारा कवर नहीं करता",
+    "relationshipsUncovered": "पदानुक्रमित तालिका संबंध जिन्हें कोई शब्द किनारा कवर नहीं करता",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, संकीर्ण शब्दों सहित",
-    "relationshipsUnstated": "शब्द किनारे जिन्हें कोई तालिका संबंध नहीं बताता",
+    "relationshipsUnstated": "\"का भाग\" शब्द किनारे जिन्हें कोई तालिका संबंध नहीं बताता",
     "relationshipsNoEntityEdges": "एंटिटी किनारों के बिना एंटिटी के बीच शब्द किनारे",
     "relationshipsWaiting": "तालिका संबंध जिनकी तालिकाओं के शब्द अभी भी ड्राफ़्ट हैं",
     "relationshipsProposed": "पुष्टि के लिए प्रस्तावित शब्द किनारे",
@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "सुझाए गए शब्द किनारे स्वीकार करें",
     "bulkAcceptEdge": "शब्द किनारा",
     "bulkAcceptCovers": "संबंध",
-    "crosswalkTitle": "अस्वीकृत क्रॉस-रेफ़रेंस पंक्तियाँ",
-    "crosswalkCount": "न जुड़ी पंक्तियाँ",
-    "crosswalkRow": "{{domain}} में {{entity}}: {{table}}, सिस्टम {{system}}, कुंजी {{key}}",
+    "crosswalkTitle": "लागू न हुई MDM क्रॉसवॉक पंक्तियाँ",
+    "crosswalkCount": "लागू न हुई पंक्तियाँ",
+    "crosswalkRow": "{{domain}} में {{entity}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "कोई गोल्डन आईडी नहीं",
-      "unmapped_system": "कोई मैपिंग इसके स्रोत सिस्टम का नाम नहीं लेती (गोल्डन आईडी {{golden}})",
-      "undecodable_key": "इसका कुंजी टेक्स्ट तालिका की कुंजी में डिकोड नहीं होता (गोल्डन आईडी {{golden}})",
-      "no_source_row": "मैप की गई तालिका की किसी पंक्ति में यह कुंजी नहीं है (गोल्डन आईडी {{golden}})"
+      "no_master_id": "कोई मास्टर आईडी नहीं",
+      "unknown_table": "इस नाम की कोई तालिका एंटिटी को डेटा नहीं देती (मास्टर आईडी {{master}})",
+      "unknown_columns": "तालिका में ऐसे कॉलम नहीं हैं (मास्टर आईडी {{master}})",
+      "bad_keys": "इसकी कुंजियाँ पढ़ी नहीं जा सकतीं (मास्टर आईडी {{master}})",
+      "unknown_key": "किसी पंक्ति में ये कुंजियाँ नहीं हैं (मास्टर आईडी {{master}})",
+      "several_rows": "कई पंक्तियों में ये कुंजियाँ हैं (मास्टर आईडी {{master}})",
+      "mdms_disagree": "इस रिकॉर्ड पर MDM असहमत हैं (मास्टर आईडी {{master}})"
     }
   }
 }

@@ -281,6 +281,16 @@ export interface TechnicalScope {
   removedTableIds: number[];
 }
 
+/** Whether a table is technical by being in a technical domain, no person having taken it off. */
+export const isTechnicalThroughDomain = (
+  scope: TechnicalScope,
+  domainId: string | null | undefined,
+  tableId: number | undefined,
+): boolean =>
+  domainId != null &&
+  scope.domains.includes(domainId) &&
+  !scope.removedTableIds.includes(tableId as number);
+
 /** An assignment a save of the tag's allowed domains left outside them; it stays. */
 export interface TagOutsideAssignment {
   tagId: string;
@@ -651,6 +661,7 @@ export interface RegisteredTable {
   enableAggregates: boolean;
   enableGroupBy: boolean;
   approvalHook: boolean; // REQ-204: the approval hook is asked for it
+  mdmMapping: boolean; // REQ-2281: entity builds read it as the canonical MDM crosswalk table
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;

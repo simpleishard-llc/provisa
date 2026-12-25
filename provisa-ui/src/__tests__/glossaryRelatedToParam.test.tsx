@@ -103,6 +103,7 @@ const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],
@@ -122,6 +123,7 @@ const CHURN_DETAIL: GlossaryTermDetail = {
   ...detailOf(CHURN),
   edges_in: [{ term_id: 1, rel_type: "RELATED_TO", name: "Revenue", domains: [] }],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
 };
 

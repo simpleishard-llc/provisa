@@ -46,6 +46,7 @@ from provisa.entitlements.lists import (
 from provisa.entitlements.mask import EntitlementMask
 from provisa.entitlements.runtime import (
     ListReach,
+    every_agent,
     list_reach,
     owned_of,
     principal_mask,
@@ -110,7 +111,9 @@ def model_index(state: Any) -> ObjectIndex | None:
     version = (state.schema_boot_id, state.schema_version)
     return state.entitlement_masks.index(
         (version, "*"),
-        lambda: build_index(state.names_table, None, tuple(state.data_product_refs)),
+        lambda: build_index(
+            state.names_table, None, tuple(state.data_product_refs), every_agent(state)
+        ),
     )
 
 
@@ -175,6 +178,7 @@ _DATA_PLANE_CHAIN: dict[str, tuple[str, ...]] = {
     "traverse": ("domains", "tables", "relationships"),
     "execute": ("domains", "commands"),
     "consume": ("domains", "data_products"),
+    "use": ("domains", "agents"),
 }
 
 

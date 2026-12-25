@@ -96,7 +96,7 @@
     "withdrawnTitle": "Buiten productie: geen rol leest haar totdat ze wordt teruggezet",
     "sourceWithdrawnTitle": "Haar bron {{source}} is teruggetrokken: geen rol leest haar totdat de bron wordt teruggezet",
     "suggestProduct": "Product voorstellen",
-    "tagFilter": "Afgeleide tag",
+    "tagFilter": "Tag",
     "tagName": {
       "fact": "feit",
       "dimension": "dimensie",

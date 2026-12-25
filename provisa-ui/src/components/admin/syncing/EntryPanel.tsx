@@ -343,6 +343,7 @@ export function EntryPanel({
             {importing && (
               <Button
                 loading={busy === "import"}
+                data-changes="true"
                 data-testid="syncing-run-import"
                 onClick={() => act("import", onRunImport)}
               >

@@ -125,7 +125,12 @@ function SuggestForm({ target, onClose }: { target: SuggestTarget; onClose: () =
         onCancel={onClose}
         problem={error}
         action={
-          <Button onClick={submit} loading={sending} data-testid="suggest-product-send">
+          <Button
+            onClick={submit}
+            loading={sending}
+            data-changes="true"
+            data-testid="suggest-product-send"
+          >
             {sending ? t("suggestProduct.sending") : t("suggestProduct.send")}
           </Button>
         }

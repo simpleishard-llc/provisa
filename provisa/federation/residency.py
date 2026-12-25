@@ -54,18 +54,32 @@ def data_columns(table: Table) -> list[Any]:
     return [c for c in table.columns if getattr(c, "native_filter_type", None) is None]
 
 
-def landed_type(column: Any, platform: str | None) -> str:
-    """The IR type a data column whose type is resolved lands with on ``platform``.
+def landed_type(
+    data_type: str, platform: str | None, *, native_type: str | None, embedding: bool
+) -> str:
+    """The IR type a data column of the resolved type ``data_type`` lands with on ``platform``: the
+    one answer for the build, which records it, and for convergence and the reads, which compare
+    the record with the model (a type two of them named differently would be rebuilt for ever).
     REQ-2171/REQ-2337: landing is total -- every column lands, a subtyped one in its own form
     or, where its reader has none, as its text (``ir_types.landing_form``)."""
     from provisa.core.ir_types import landing_type
 
-    if column.embedding:
+    if embedding:
         # REQ-424: an embedding column lands as a vector where the engine indexes its replica.
         # Elsewhere it lands as it did before REQ-1965 (text, the lowering casting it to the
         # engine's array): never as JSON, which REQ-1965 is for the rest.
         return "vector" if platform in EMBEDDING_INDEX_PLATFORMS else "text"
-    return landing_type(column.data_type, platform, getattr(column, "native_type", None))
+    return landing_type(data_type, platform, native_type)
+
+
+def _landed(column: Any, platform: str | None) -> str:
+    """:func:`landed_type` of a registered column as the model holds it."""
+    return landed_type(
+        column.data_type,
+        platform,
+        native_type=getattr(column, "native_type", None),
+        embedding=column.embedding,
+    )
 
 
 def declared_columns(table: Table, platform: str | None) -> list[tuple[str, str]] | None:
@@ -75,7 +89,7 @@ def declared_columns(table: Table, platform: str | None) -> list[tuple[str, str]
     columns = data_columns(table)
     if any(c.data_type is None for c in columns):
         return None
-    return [(c.name, landed_type(c, platform)) for c in columns]
+    return [(c.name, _landed(c, platform)) for c in columns]
 
 
 def resolve_landing_args(
@@ -119,7 +133,7 @@ def resolve_landing_args(
                 f"cannot land {table.schema_name}.{table.table_name}: column {c.name!r} has no "
                 f"resolved data_type (startup introspection must fill it before materialization)"
             )
-        columns.append((c.name, landed_type(c, platform)))
+        columns.append((c.name, _landed(c, platform)))
     # REQ-982: resolve the effective probe_type (validated against the source's capability class;
     # ttl forces none; unset under a probing cadence defaults per class).
     from provisa.events.probes import resolve_probe_type

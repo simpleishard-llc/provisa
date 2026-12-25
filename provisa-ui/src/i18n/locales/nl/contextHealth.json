@@ -53,10 +53,10 @@
     "relationshipsCheck_one_to_one_repeats": "Één-op-één-waarden die meer dan eens voorkomen: {{count}}",
     "relationshipsCheck_identity_across_terms": "Identiteitsrelatie tussen tabellen van twee verschillende termen",
     "relationshipsCheck_identity_names_disagree": "Identiteitsrelatie waarvan de namen aan beide uiteinden niet overeenkomen: {{count}}",
-    "relationshipsUncovered": "Tabelrelaties die geen termrand dekt",
+    "relationshipsUncovered": "Hiërarchische tabelrelaties die geen termrand dekt",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, met specifiekere termen",
-    "relationshipsUnstated": "Termranden die geen tabelrelatie vastlegt",
+    "relationshipsUnstated": "Termranden 'Onderdeel van' die geen tabelrelatie vastlegt",
     "relationshipsNoEntityEdges": "Termranden tussen entiteiten zonder entiteitsranden",
     "relationshipsWaiting": "Tabelrelaties waarvan de termen van de tabellen nog concepten zijn",
     "relationshipsProposed": "Voorgestelde termranden om te bevestigen",
@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "Voorgestelde termranden accepteren",
     "bulkAcceptEdge": "Termrand",
     "bulkAcceptCovers": "Relaties",
-    "crosswalkTitle": "Geweigerde kruisverwijzingsrijen",
-    "crosswalkCount": "Niet-gekoppelde rijen",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, systeem {{system}}, sleutel {{key}}",
+    "crosswalkTitle": "Niet-toegepaste MDM-crosswalkrijen",
+    "crosswalkCount": "Niet-toegepaste rijen",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Geen gouden ID",
-      "unmapped_system": "Geen toewijzing noemt het bronsysteem (gouden ID {{golden}})",
-      "undecodable_key": "De sleuteltekst laat zich niet decoderen tot de sleutel van de tabel (gouden ID {{golden}})",
-      "no_source_row": "Geen rij van de toegewezen tabel heeft deze sleutel (gouden ID {{golden}})"
+      "no_master_id": "Geen master-ID",
+      "unknown_table": "Geen tabel met die naam voedt de entiteit (master-ID {{master}})",
+      "unknown_columns": "De tabel heeft die kolommen niet (master-ID {{master}})",
+      "bad_keys": "De sleutels zijn niet leesbaar (master-ID {{master}})",
+      "unknown_key": "Geen rij heeft deze sleutels (master-ID {{master}})",
+      "several_rows": "Meerdere rijen hebben deze sleutels (master-ID {{master}})",
+      "mdms_disagree": "MDM's spreken elkaar tegen over dit record (master-ID {{master}})"
     }
   }
 }

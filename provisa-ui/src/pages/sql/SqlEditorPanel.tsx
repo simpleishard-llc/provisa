@@ -16,6 +16,7 @@ import {
   Box,
   Button,
   Group,
+  Input,
   Menu,
   NumberInput,
   Switch,
@@ -48,10 +49,14 @@ import {
   HoverBar,
   HoverBarButton,
 } from "../../components/HoverBar";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { EditorTabStrip } from "../../components/EditorTabStrip";
 import { statementHasOwnLimit, statementLabel } from "./sqlHelpers";
 import type { TimesTaken } from "./timeTravelArgs";
 import { ConvertToApiModal } from "./ConvertToApiModal";
+
+/** The height of the NL strip's box and button (Mantine's xs input). */
+const NL_ROW_HEIGHT = "1.875rem";
 
 interface SqlEditorPanelProps {
   // Tab strip
@@ -181,8 +186,18 @@ export function SqlEditorPanel({
   // REQ-2377: the statement Convert to API was pressed for; null while its answer is closed.
   const [converting, setConverting] = React.useState<string | null>(null);
 
+  // REQ-1968, REQ-2277 rule 2: an empty box never disables an action. The press checks what that
+  // action needs: the statement, or the NL box for Generate.
+  const required = useRequiredFields({ nl: nlText, sql: sqlText });
+  const hasStatement = () => required.validate(["sql"]);
+  const { ref: editorRef, ...editorField } = required.field("sql");
+  // Each tab's boxes start unmarked, as when the page opened.
+  const { reset: unmark } = required;
+  React.useEffect(() => unmark(), [activeTabId, unmark]);
+
   // The NL box's SQL, from Enter or the button. nlToSql answers a failure as its error.
   const generateSql = async () => {
+    if (!required.validate(["nl"])) return;
     setNlLoading(true);
     setNlError("");
     try {
@@ -232,7 +247,8 @@ export function SqlEditorPanel({
       <Group
         gap="sm"
         wrap="nowrap"
-        align="center"
+        // The box's message opens below it, and moves nothing beside it.
+        align="flex-start"
         style={{
           padding: "0.35rem 0.75rem",
           borderBottom: "1px solid var(--border)",
@@ -246,6 +262,7 @@ export function SqlEditorPanel({
             placeholder={t("sqlEditorPanel.nlPlaceholder")}
             value={nlText}
             data-testid="sql-nl-input"
+            {...required.field("nl")}
             style={{ width: "100%" }}
             size="xs"
             rightSection={
@@ -270,7 +287,7 @@ export function SqlEditorPanel({
               setNlError("");
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && nlText.trim() && !nlLoading) void generateSql();
+              if (e.key === "Enter" && !nlLoading) void generateSql();
             }}
           />
         </Box>
@@ -282,11 +299,12 @@ export function SqlEditorPanel({
             onChange={(e) => setNlStrict(e.currentTarget.checked)}
             data-testid="sql-nl-strict-toggle"
             style={{ whiteSpace: "nowrap" }}
+            styles={{ body: { height: NL_ROW_HEIGHT, alignItems: "center" } }}
           />
         </Tip>
         <Button
           size="xs"
-          disabled={nlLoading || !nlText.trim()}
+          disabled={nlLoading}
           data-testid="sql-nl-generate"
           onClick={() => void generateSql()}
           style={{ whiteSpace: "nowrap" }}
@@ -299,6 +317,7 @@ export function SqlEditorPanel({
               role="alert"
               style={{
                 fontSize: "0.75rem",
+                lineHeight: NL_ROW_HEIGHT,
                 color: "var(--error)",
                 maxWidth: "300px",
                 overflow: "hidden",
@@ -357,39 +376,48 @@ export function SqlEditorPanel({
             {t("sqlEditorPanel.generatingSql")}
           </div>
         )}
-        <CodeMirror
-          value={sqlText}
-          height="100%"
-          theme={cmTheme}
-          extensions={sqlExtensions}
-          onChange={(v) => {
-            setSqlText(v);
-          }}
-          onCreateEditor={(view) => {
-            editorViewRef.current = view;
-          }}
-          className="sql-editor-input"
-          style={{ height: "100%" }}
-        />
+        <Input.Wrapper
+          {...editorField}
+          style={{ height: "100%", display: "flex", flexDirection: "column" }}
+          styles={{ error: { padding: "0.25rem 0.75rem", flexShrink: 0 } }}
+        >
+          <CodeMirror
+            value={sqlText}
+            height="100%"
+            theme={cmTheme}
+            extensions={sqlExtensions}
+            onChange={(v) => {
+              setSqlText(v);
+            }}
+            onCreateEditor={(view) => {
+              editorViewRef.current = view;
+              editorRef(view.contentDOM);
+            }}
+            className="sql-editor-input"
+            style={{ flex: "1 1 0", minHeight: 0 }}
+          />
+        </Input.Wrapper>
         <HoverBar testId="sql-editor-canvas-bar" label={t("canvasControls.toolbarLabel")}>
           <HoverBarButton
             label={t("sqlEditorPanel.prettify")}
             icon={<BrushCleaning size={HOVER_BAR_ICON} />}
             onClick={() => {
+              if (!hasStatement()) return;
               try {
                 setSqlText(formatSql(sqlText, { language: "postgresql" }));
               } catch {
                 /* leave SQL unchanged if it can't be parsed */
               }
             }}
-            disabled={!sqlText.trim()}
             testId="sql-prettify"
           />
           <HoverBarButton
             label={t("sqlEditorPanel.copySql")}
             icon={copied ? <Check size={HOVER_BAR_ICON} /> : <Copy size={HOVER_BAR_ICON} />}
             pressed={copied}
-            onClick={handleCopy}
+            onClick={() => {
+              if (hasStatement()) handleCopy();
+            }}
             testId="sql-copy"
           />
           {/* REQ-2377: the statement's equivalent on each other API, or what has none. */}
@@ -397,8 +425,9 @@ export function SqlEditorPanel({
             label={t("sqlEditorPanel.convertToApi")}
             icon={<ArrowRightLeft size={HOVER_BAR_ICON} />}
             pressed={converting !== null}
-            onClick={() => setConverting(sqlText.trim())}
-            disabled={!sqlText.trim()}
+            onClick={() => {
+              if (hasStatement()) setConverting(sqlText.trim());
+            }}
             testId="sql-convert-api"
           />
         </HoverBar>
@@ -431,7 +460,12 @@ export function SqlEditorPanel({
             shortcut="run"
             size="xs"
             leftSection={<Play size={11} />}
-            onClick={handleRun}
+            onClick={() => {
+              // With no statement the run sends nothing, and says so in the results.
+              hasStatement();
+              handleRun();
+            }}
+            data-changes="true"
             data-testid="sql-run"
             style={{ flexShrink: 0 }}
           >
@@ -454,8 +488,11 @@ export function SqlEditorPanel({
                   size="xs"
                   variant="default"
                   leftSection={<GitBranch size={11} />}
-                  onClick={handleAnalyze}
-                  disabled={analyzing || running || !sqlText.trim()}
+                  onClick={() => {
+                    if (hasStatement()) handleAnalyze();
+                  }}
+                  disabled={analyzing || running}
+                  data-changes="true" // planning a statement runs the commands composed in it
                   data-testid="sql-analyze"
                   style={{ flexShrink: 0 }}
                 >
@@ -470,6 +507,7 @@ export function SqlEditorPanel({
               <Menu.Item
                 key={i}
                 onClick={() => chooseAnalyze(statement)}
+                data-changes="true"
                 data-testid={`sql-analyze-choice-${i}`}
               >
                 {statementLabel(statement)}
@@ -581,9 +619,10 @@ export function SqlEditorPanel({
           <Tip text={t("sqlEditorPanel.saveViewTitle", { tableName: viewTable.tableName })}>
             <Button
               size="xs"
-              disabled={viewSaving || !sqlText.trim()}
+              disabled={viewSaving}
               data-testid="sql-update-view"
               onClick={async () => {
+                if (!hasStatement()) return;
                 setViewSaving(true);
                 setViewSaveError("");
                 try {
@@ -631,11 +670,13 @@ export function SqlEditorPanel({
             {viewSaveError}
           </Text>
         )}
-        {(canCreateView || canRequestView) && sqlText.trim() && (
+        {(canCreateView || canRequestView) && (
           <Button
             size="xs"
             variant="default"
-            onClick={onOpenViewModal}
+            onClick={() => {
+              if (hasStatement()) onOpenViewModal();
+            }}
             data-testid="sql-open-view-modal"
           >
             {canCreateView ? t("sqlEditorPanel.createView") : t("sqlEditorPanel.requestView")}
@@ -645,6 +686,7 @@ export function SqlEditorPanel({
         <FavoriteButton
           label={tabs.find((tab) => tab.id === activeTabId)?.title ?? ""}
           target={sqlText.trim() ? { kind: "query", language: "sql", text: sqlText } : null}
+          onMissing={hasStatement}
           data-testid="sql-favorite"
         />
       </Group>

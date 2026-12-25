@@ -45,7 +45,7 @@ needs libgit2 built.
 """
 
 # Requirements: REQ-294, REQ-1487, REQ-1488, REQ-1489, REQ-1496, REQ-1502, REQ-1505, REQ-1524,
-# REQ-1526, REQ-1543, REQ-1555, REQ-2006
+# REQ-1526, REQ-1543, REQ-1555, REQ-2006, REQ-2467
 
 from __future__ import annotations
 
@@ -58,6 +58,9 @@ import tempfile
 import threading
 import time
 import zlib
+from collections.abc import Iterator
+from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -706,21 +709,39 @@ def resolve_sha(org_id: str, ref: str) -> str:
 
 def history(org_id: str, ref: str, limit: int = 100) -> list[dict[str, Any]]:
     """``ref``'s commits, newest first: what BROWSE shows and what LOAD picks from."""
+    return list(islice(_commits(org_id, ref), limit))
+
+
+def _commits(org_id: str, ref: str) -> Iterator[dict[str, Any]]:
+    """``ref``'s commits, newest first, each read as it is asked for."""
     repo = ensure_repo(org_id)
-    out: list[dict[str, Any]] = []
     sha: ObjectID | None = _resolve(repo, ref)
-    while sha is not None and len(out) < limit:
+    while sha is not None:
         commit = _object(repo, sha, Commit)
-        out.append(
-            {
-                "sha": sha.decode(),
-                "author": commit.author.decode(),
-                "message": commit.message.decode(),
-                "committed_at": commit.commit_time,
-            }
-        )
+        yield {
+            "sha": sha.decode(),
+            "author": commit.author.decode(),
+            "message": commit.message.decode(),
+            "committed_at": commit.commit_time,
+        }
         sha = commit.parents[0] if commit.parents else None
-    return out
+
+
+def commits_by(
+    org_id: str, env: str, actor: str | None, since: datetime
+) -> list[dict[str, Any]]:  # REQ-2467
+    """The commits ``actor`` made to ``env``'s branch since ``since``, newest first (None: the
+    system's). A commit is dated to the second, so one made in ``since``'s own second counts."""
+    if not has_branch(ensure_repo(org_id), env):
+        return []
+    author, start = _author(actor).decode(), int(since.timestamp())
+    made: list[dict[str, Any]] = []
+    for commit in _commits(org_id, env):
+        if commit["committed_at"] < start:
+            break
+        if commit["author"] == author:
+            made.append(commit)
+    return made
 
 
 def tip(org_id: str, env: str) -> str | None:

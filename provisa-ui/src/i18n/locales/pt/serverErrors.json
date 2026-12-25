@@ -1073,13 +1073,6 @@
       "product_required": "Informe o produto de dados.",
       "product_not_found": "O domínio {{domain}} não tem o produto de dados {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "O plano de controle não está acessível",
-      "not_found": "Não existe agente com o nome {{name}}",
-      "invalid": "O agente não é válido: {{reason}}",
-      "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
-      "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}"
-    },
     "column_rules": {
       "database_unavailable": "O plano de controle não está acessível",
       "right_not_everywhere": "Uma regra de coluna alcança todos os domínios; ela exige {{right}} em todos os domínios",
@@ -1139,23 +1132,9 @@
       "record_not_found": "Não há registro {{key}} de {{name}}, ou você não pode lê-lo.",
       "library_table_source": "A tabela {{table}} é uma tabela de biblioteca, portanto a coluna {{column}} não pode ser fonte de uma entidade: ela não contém registros do termo.",
       "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros.",
-      "bad_crosswalks": "Um adaptador de referências cruzadas indica sua tabela, suas colunas de ID dourado, sistema de origem e chave de origem, e pelo menos um mapeamento.",
-      "crosswalk_table_not_found": "Nenhuma tabela {{address}} que você possa ler: um adaptador de referências cruzadas nomeia tabelas como domain.table.",
-      "crosswalk_requires_parameters": "A tabela {{table}} é parametrizada (por {{parameters}}), então um adaptador de referências cruzadas não pode lê-la por inteiro.",
-      "crosswalk_column_not_found": "A tabela {{table}} não tem a coluna {{column}}.",
-      "crosswalk_source_table_value": "Um mapeamento indica um valor de tabela de origem exatamente quando o adaptador tem uma coluna de tabela de origem (sistema {{system}}).",
-      "crosswalk_table_without_key": "A tabela {{table}} não tem chave, declarada ou inferida, então nenhum texto de chave pode localizar suas linhas.",
-      "crosswalk_key_columns": "A chave da tabela {{table}} é {{key}}: um mapeamento lista cada uma de suas colunas uma vez, na ordem em que suas partes aparecem no texto da chave.",
-      "crosswalk_bad_separator": "Um separador é um texto que não está vazio.",
-      "crosswalk_separator_needed": "A chave da tabela {{table}} tem mais de uma coluna: seu texto de chave precisa de um separador.",
-      "crosswalk_key_type_unsupported": "A coluna de chave {{column}} de {{table}} é {{dataType}}: um texto de chave só é decodificado em uma coluna inteira ou de texto.",
-      "crosswalk_columns_repeat": "As colunas de ID dourado, sistema de origem, tabela de origem e chave de origem de {{table}} devem ser colunas diferentes.",
-      "crosswalk_mapping_repeated": "O sistema de origem {{system}} está mapeado duas vezes.",
-      "crosswalk_not_held": "A entidade {{entity}} não tem esse adaptador de referências cruzadas; indique um novo pela sua tabela.",
-      "crosswalk_repeated": "A entidade {{entity}} recebe uma tabela de referências cruzadas duas vezes.",
-      "crosswalk_unreadable": "A entidade {{entity}} tem um adaptador de referências cruzadas que lê a tabela {{tableId}}, que uma construção não consegue ler (não mais registrada, retirada ou parametrizada); remova-o.",
-      "crosswalk_table_not_a_source": "A entidade {{entity}} mapeia um sistema de origem para a tabela {{table}}, que não é uma de suas fontes: primeiro vincule um nome ou identificador de suas linhas.",
-      "crosswalk_key_changed": "A chave da tabela {{table}} mudou desde que a entidade {{entity}} mapeou um sistema de origem para ela; mapeie-o novamente."
+      "mdm_mapping_missing_column": "{{table}} não pode ser um mapeamento de MDM: não tem a coluna {{missing}}. A tabela canônica de crosswalk de MDM tem as colunas {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} não pode ser um mapeamento de MDM: para lê-la é preciso informar {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca."
     },
     "channel": {
       "already_invited": "{{invitee}} já tem um convite para #{{channel}}",
@@ -1194,6 +1173,29 @@
     "model": {
       "metric_not_compiled": "Não foi salvo: estas métricas não compilam. {{reasons}}",
       "metric_unread": "Não foi salvo: uma métrica fora das suas permissões usa o que este salvamento altera."
+    },
+    "agents": {
+      "database_unavailable": "O plano de controle não está acessível",
+      "not_found": "Não existe agente com o nome {{name}}",
+      "invalid": "O agente não é válido: {{reason}}",
+      "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
+      "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
+      "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "Entre para pedir uma correção.",
+      "text_required": "Diga o que está errado ou faltando.",
+      "kind_unknown": "{{kind}} não é algo que uma solicitação possa indicar para mudar.",
+      "object_type_unknown": "Uma solicitação não pode ser sobre {{type}}.",
+      "object_not_found": "Não há {{name}} que você possa ver.",
+      "agent_required": "Informe o agente de cujas instruções, skill ou modelo se trata.",
+      "object_required": "Informe o objeto de que se trata, ou o domínio a que os dados pertencem.",
+      "no_steward": "O domínio {{domain}} e os domínios acima dele não têm data steward para decidir a solicitação.",
+      "not_found": "Não há solicitação nº {{id}} sobre a qual você possa agir.",
+      "not_pending": "A solicitação nº {{id}} já foi enviada ou decidida.",
+      "note_required": "Diga em uma nota por que pertence a ele.",
+      "domain_not_found": "Não existe o domínio {{domain}}.",
+      "change_unknown": "{{changes}} não é uma alteração que você fez desde o envio da solicitação."
     }
   }
 }

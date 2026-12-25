@@ -53,10 +53,10 @@
     "relationshipsCheck_one_to_one_repeats": "重複出現的一對一值：{{count}}",
     "relationshipsCheck_identity_across_terms": "兩個不同術語的資料表之間的身分關係",
     "relationshipsCheck_identity_names_disagree": "兩端名稱不一致的身分關係：{{count}}",
-    "relationshipsUncovered": "沒有術語邊覆蓋的表關係",
+    "relationshipsUncovered": "沒有術語邊覆蓋的層級表關係",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具體的術語）",
-    "relationshipsUnstated": "沒有表關係陳述的術語邊",
+    "relationshipsUnstated": "沒有表關係陳述的「是其一部分」術語邊",
     "relationshipsNoEntityEdges": "實體之間沒有實體邊的術語邊",
     "relationshipsWaiting": "表的術語仍為草稿的表關係",
     "relationshipsProposed": "待確認的已提議術語邊",
@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "接受建議的術語邊",
     "bulkAcceptEdge": "術語邊",
     "bulkAcceptCovers": "關係",
-    "crosswalkTitle": "被拒絕的交叉參照列",
-    "crosswalkCount": "未連結的列",
-    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系統 {{system}}，鍵 {{key}}",
+    "crosswalkTitle": "未套用的 MDM 對照列",
+    "crosswalkCount": "未套用的列",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，{{record}}",
     "crosswalkReason": {
-      "no_golden_id": "沒有黃金 ID",
-      "unmapped_system": "沒有對應指定其來源系統（黃金 ID {{golden}}）",
-      "undecodable_key": "其鍵文字無法解碼為該表的鍵（黃金 ID {{golden}}）",
-      "no_source_row": "對應表中沒有列具有此鍵（黃金 ID {{golden}}）"
+      "no_master_id": "沒有主 ID",
+      "unknown_table": "沒有該名稱的資料表為此實體提供資料（主 ID {{master}}）",
+      "unknown_columns": "資料表中沒有這些欄（主 ID {{master}}）",
+      "bad_keys": "無法讀取其鍵（主 ID {{master}}）",
+      "unknown_key": "沒有列具有這些鍵（主 ID {{master}}）",
+      "several_rows": "有多列具有這些鍵（主 ID {{master}}）",
+      "mdms_disagree": "各 MDM 對此記錄意見不一致（主 ID {{master}}）"
     }
   }
 }

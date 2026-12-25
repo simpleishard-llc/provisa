@@ -418,6 +418,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "role_id", "role"),
     _part("tag_assignments", "metric_name", "metric"),
     _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
+    _part("agent_setting_values", "agent_name", "agent"),  # REQ-2465
     # REQ-2185 (GRAPH RETRIEVAL): a term's embedding goes with the term.
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),

@@ -30,7 +30,7 @@ const api = vi.hoisted(() => ({
   tagAssignments: [] as unknown[],
 }));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
-const aliasEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
+const retypeEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
 const move = vi.hoisted(() => vi.fn(async () => ({ source_term_removed: false })));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
@@ -38,7 +38,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
   moveGlossaryRef: move,
-  setGlossaryEdgeAlias: aliasEdge,
+  retypeGlossaryEdge: retypeEdge,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -210,6 +210,7 @@ const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [],
   edges_in: [],
@@ -225,7 +226,7 @@ const renderForm = (
       term={detail}
       otherTermOptions={others.options}
       classTermIds={new Set(others.classes)}
-      relTypeOptions={[]}
+      relTypeOptions={[{ value: "KIND_OF", label: "Kind of" }]}
       kindOptions={[]}
       memberOptions={[]}
       domainOptions={[]}
@@ -646,13 +647,12 @@ describe("Grounded in tables (REQ-2141)", () => {
 // the relationship it was refused over, its edit still in it.
 describe("a Save refused over a relationship on another page", () => {
   it("opens that relationship's page", async () => {
-    aliasEdge.mockRejectedValue(new Error("alias taken"));
+    retypeEdge.mockRejectedValue(new Error("type refused"));
     renderForm({
       ...term([]),
       edges_out: Array.from({ length: 150 }, (_, i) => ({
         term_id: 100 + i,
         rel_type: "PART_OF" as const,
-        alias: null,
         status: "confirmed" as const,
         name: `Term ${i}`,
         domains: [],
@@ -665,16 +665,17 @@ describe("a Save refused over a relationship on another page", () => {
         }),
       );
     await page(3);
-    fireEvent.change(screen.getByTestId("glossary-edge-out-alias-220"), {
-      target: { value: "WITHIN" },
-    });
+    fireEvent.click(screen.getByTestId("glossary-edge-out-rel-220"));
+    fireEvent.click(
+      within(await screen.findByRole("listbox")).getByText("Kind of"),
+    );
     await page(1);
-    expect(screen.queryByTestId("glossary-edge-out-alias-220")).toBeNull();
+    expect(screen.queryByTestId("glossary-edge-out-220-KIND_OF")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-edit-save"));
-    expect(await screen.findByTestId("glossary-edge-out-alias-220")).toHaveValue("WITHIN");
-    expect(aliasEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "WITHIN");
+    expect(await screen.findByTestId("glossary-edge-out-220-KIND_OF")).toBeInTheDocument();
+    expect(retypeEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "KIND_OF");
     expect(screen.getByTestId("glossary-edit-refused-relationships")).toHaveTextContent(
-      "alias taken",
+      "type refused",
     );
   });
 });

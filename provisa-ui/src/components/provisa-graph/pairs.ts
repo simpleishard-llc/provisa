@@ -89,7 +89,10 @@ export function labelMargins(labels: PairLabel[], dir: Pt): Pt[] {
     const blocked: [number, number][] = [];
     for (const j of placed) {
       const other = labelSize(labels[j].label);
-      const c = { x: labels[j].anchor.x + shift[j] * dir.x, y: labels[j].anchor.y + shift[j] * dir.y };
+      const c = {
+        x: labels[j].anchor.x + shift[j] * dir.x,
+        y: labels[j].anchor.y + shift[j] * dir.y,
+      };
       const across = (a1: number, c1: number, d: number, half: number): [number, number] | null => {
         if (Math.abs(d) < 1e-9) return Math.abs(a1 - c1) < half ? [-Infinity, Infinity] : null;
         const lo = (c1 - half - a1) / d;
@@ -126,7 +129,7 @@ function placeLabels(labels: PairLabel[], dir: Pt): void {
 }
 
 /** The slot of the ``k``th of ``n`` lines: its place across the pair, centred on the straight line. */
-const slot = (k: number, n: number) => k - (n - 1) / 2;
+export const slot = (k: number, n: number) => k - (n - 1) / 2;
 
 /** REQ-2277: one pair's ``lines`` (``key`` its two ids) bend by their slots, PAIR_BEND apart, the
  * slots read across the pair's first-to-second line whichever way a line runs, so two lines in
