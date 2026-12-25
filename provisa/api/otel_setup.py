@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -122,6 +123,20 @@ class _SpanExports:
     def by_channel(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._by_channel)
+
+
+def _channel_processor(exporter: Any, export_delay_millis: int) -> Any:  # REQ-2442
+    """A channel's span processor: it batches the spans it is given and exports them through
+    ``exporter`` on its own thread.
+
+    Its queue has no limit. The SDK's default holds 2048 spans and drops one for each span over
+    that, so a burst the exporter is slower than would lose spans. It is filled off the request
+    path, from queues that have no limit either (``_SpanHandoff``, the span recorder's)."""
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    return BatchSpanProcessor(
+        exporter, max_queue_size=sys.maxsize, schedule_delay_millis=export_delay_millis
+    )
 
 
 class _SpanHandoff:  # REQ-2442
@@ -1132,16 +1147,14 @@ def _apply_native_lane() -> None:  # REQ-862, REQ-2442
     if not (_engine_reads_traces or not exporter_settings()[0]):
         _span_exports.set("native", None)
         return
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
     from provisa.core import settings_registry
     from provisa.observability.native_traces import ParquetSpanExporter, traces_dir
 
     _span_exports.set(
         "native",
-        BatchSpanProcessor(
+        _channel_processor(
             _make_filtering_exporter(ParquetSpanExporter(traces_dir()), *_internal_redaction),
-            schedule_delay_millis=settings_registry.value("otel.span_export_delay_millis"),
+            settings_registry.value("otel.span_export_delay_millis"),
         ),
     )
 
@@ -1169,7 +1182,6 @@ def attach_otlp_exporters(
     try:
         from opentelemetry import metrics
         from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
         from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         from opentelemetry._logs import set_logger_provider
@@ -1186,13 +1198,13 @@ def attach_otlp_exporters(
         assert _span_exports is not None  # built with the provider
         _span_exports.set(
             "internal",
-            BatchSpanProcessor(
+            _channel_processor(
                 # The internal channel keeps its filter across an endpoint change, as setup_otel
                 # installs it (it was dropped here, exporting unfiltered after any change).
                 _make_filtering_exporter(
                     _make_span_exporter(endpoint, otlp_protocol), *_internal_redaction
                 ),
-                schedule_delay_millis=settings_registry.value("otel.span_export_delay_millis"),
+                settings_registry.value("otel.span_export_delay_millis"),
             ),
         )
         _export_metrics(_make_metric_exporter(endpoint, otlp_protocol), resource, endpoint)
@@ -1401,8 +1413,6 @@ def setup_otel(
             _span_switch_processor.record_spans(provider.resource)
             use_span_recorder(sample_rate)
         if endpoint:
-            from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
             _internal_exporter = _make_filtering_exporter(
                 _make_span_exporter(endpoint, otlp_protocol),
                 _internal_redact_sql,
@@ -1410,9 +1420,7 @@ def setup_otel(
             )
             _span_exports.set(
                 "internal",
-                BatchSpanProcessor(
-                    _internal_exporter, schedule_delay_millis=span_export_delay_millis
-                ),
+                _channel_processor(_internal_exporter, span_export_delay_millis),
             )
             _log.info(
                 "OTel tracing → %s (service=%s, redact_sql=%s)",
@@ -1421,8 +1429,6 @@ def setup_otel(
                 _internal_redact_sql,
             )
         if support_endpoint:
-            from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
             _support_exporter = _make_filtering_exporter(
                 _make_span_exporter(support_endpoint, otlp_protocol),
                 _support_redact_sql,
@@ -1430,9 +1436,7 @@ def setup_otel(
             )
             _span_exports.set(
                 "support",
-                BatchSpanProcessor(
-                    _support_exporter, schedule_delay_millis=span_export_delay_millis
-                ),
+                _channel_processor(_support_exporter, span_export_delay_millis),
             )
             _log.info(
                 "OTel support tracing → %s (redact_sql=%s)",
