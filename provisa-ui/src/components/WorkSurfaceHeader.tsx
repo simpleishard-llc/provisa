@@ -8,46 +8,38 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 rule 15: the one header of every work surface (lib/workSurfaces.ts). It starts with the
-// same head as every other page, its icon, its name and the (?) help (PageTitle, in div.page-header,
-// styled the same); the surface's status chip follows on that row and its primary action stands at
-// the right. No breadcrumb: the navbar already shows the section. workSurfaceHeaderGuard.test.ts
-// fails a work surface that heads itself another way.
+// REQ-2277 rule 15: the one header of every work surface (lib/workSurfaces.ts). It is the header of
+// every other page (div.page-header): the surface's status chip in the middle, where a list page has
+// its filter and pills, and its primary action at the right. No page title (amended 2026-12-24): the
+// page's (?) help is at the foot of the section's list. No breadcrumb: the navbar already shows the
+// section. workSurfaceHeaderGuard.test.ts fails a work surface that heads itself another way.
 
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import { Badge, Group } from "@mantine/core";
 import type { MantineColor } from "@mantine/core";
-import { PageTitle } from "./PageTitle";
 
 export interface WorkSurfaceStatus {
   label: string;
   color: MantineColor;
 }
 
-/** The page head's three tracks: the title, then the chip beside it, then the action at the right.
- *  A work surface has no list filter, so the chip takes the place the filter takes elsewhere. */
-const TRACKS = { gridTemplateColumns: "auto auto 1fr" } as const;
-
 export function WorkSurfaceHeader({
-  icon,
-  title,
   status,
   action,
 }: {
-  /** The page's icon, the one the page drew in its title. */
-  icon: LucideIcon;
-  /** The page's name. */
-  title: string;
-  /** The surface's state, shown as a chip after the title. */
+  /** The surface's state, shown as a chip in the middle of the row. */
   status: WorkSurfaceStatus;
   /** The primary action, at the right of the row. */
   action: ReactNode;
 }) {
   return (
-    <div className="page-header" style={TRACKS} data-testid="work-surface-header">
-      <PageTitle icon={icon}>{title}</PageTitle>
-      <Badge variant="light" color={status.color} data-testid="work-surface-status">
+    <div className="page-header" data-testid="work-surface-header">
+      <Badge
+        variant="light"
+        color={status.color}
+        style={{ gridColumn: 2, justifySelf: "center" }}
+        data-testid="work-surface-status"
+      >
         {status.label}
       </Badge>
       <Group
@@ -55,6 +47,7 @@ export function WorkSurfaceHeader({
         gap="xs"
         wrap="nowrap"
         justify="flex-end"
+        style={{ gridColumn: 3 }}
         data-testid="work-surface-action"
       >
         {action}
