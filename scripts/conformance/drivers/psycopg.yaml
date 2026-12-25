@@ -37,8 +37,6 @@ reasons:
     defect: assert N == N
   assertionerror-assert-n-execstatus-copy-in-n:
     defect: 'AssertionError: assert N == <ExecStatus.COPY_IN: N>'
-  assertionerror-assert-memory-at-n-b:
-    defect: 'AssertionError: assert <memory at N> == b''…'''
   assertionerror-assert-b-b:
     defect: 'AssertionError: assert b''…'' == b''…'''
   assert-in:
@@ -119,19 +117,11 @@ reasons:
     defect: 'Failed: DID NOT RAISE ProgrammingError'
   psycopg-errors-invalidtextrepresentation-convers:
     defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Type VARCHAR with value ''{#x01,#x02,#x03,#x04,#x05,#x06,#x07'
-  psycopg-programmingerror-cannot-load-sequence-of:
-    defect: 'psycopg.ProgrammingError: cannot load sequence of N items: N loaders registered'
-  assertionerror-assert-memory-at-n-b-xff-xff:
-    defect: 'AssertionError: assert [<memory at N>] == [b''…''\xff\xff'']'
-  typeerror-object-of-type-has-no-len:
-    defect: 'TypeError: object of type ''…'' has no len()'
   psycopg-dataerror-malformed-array-no-after-dimen:
     defect: 'psycopg.DataError: malformed array: no ''…'' after dimension information'
   struct-error-unpack-from-requires-a-buffer-of-at:
     defect: 'struct.error: unpack_from requires a buffer of at least N bytes for unpacking N bytes at
       offset N (actual buffer size is'
-  assertionerror-assert-n-n-n-n-one:
-    defect: 'AssertionError: assert [(N, N, ''…'')] == [(N, N...one, ''…'')]'
   psycopg-errors-internalerror-not-implemented-err:
     defect: 'psycopg.errors.InternalError_: Not implemented Error: Prepared parameters are only supported
       for the last statement, ple'
@@ -422,7 +412,6 @@ expected:
   tests.pq.test_copy::test_copy_out: assertionerror-assert-n-execstatus-copy-in-n
   tests.pq.test_copy::test_copy_out_err: assertionerror-assert-n-execstatus-copy-in-n
   tests.pq.test_copy::test_copy_out_error_end: assertionerror-assert-n-execstatus-copy-in-n
-  tests.pq.test_copy::test_copy_out_read[1]: assertionerror-assert-memory-at-n-b
   tests.pq.test_escaping::test_escape_noconn: assertionerror-assert-n-execstatus-tuples-ok-n
   tests.pq.test_escaping::test_escape_string_1char[off]: assertionerror-assert-b-b
   tests.pq.test_exec::test_describe_portal: assertionerror-b-error-portal-does-not-exist
@@ -620,12 +609,6 @@ expected:
   tests.test_copy::test_copy_in_text_pinned: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_out_allchars[0]: psycopg-errors-invalidtextrepresentation-convers
   tests.test_copy::test_copy_out_allchars[1]: psycopg-errors-invalidtextrepresentation-convers
-  tests.test_copy::test_copy_out_error_with_copy_finished: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_copy_out_error_with_copy_not_finished: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_copy_out_iter[dict_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_iter[namedtuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_iter[tuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_read[1]: assertionerror-assert-memory-at-n-b
   tests.test_copy::test_copy_rowcount: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_table_across[binary]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_table_across[block]: psycopg-errors-featurenotsupported-drop-table-is
@@ -642,9 +625,6 @@ expected:
   tests.test_copy::test_copy_to_leaks[rows-0-False]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_to_leaks[rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_to_leaks[rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy::test_description: typeerror-object-of-type-has-no-len
-  tests.test_copy::test_read_row_notypes[0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_read_row_notypes[1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy::test_read_rows[names-0]: psycopg-dataerror-malformed-array-no-after-dimen
   tests.test_copy::test_read_rows[names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy::test_read_rows[oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
@@ -653,9 +633,6 @@ expected:
   tests.test_copy::test_rowlen_mismatch[False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[True-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[True-1]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy::test_rows[1]: assertionerror-assert-n-n-n-n-one
-  tests.test_copy::test_rows_notypes[0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_rows_notypes[1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy::test_set_types[0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_set_types[1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_subclass_adapter[0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -705,12 +682,6 @@ expected:
   tests.test_copy_async::test_copy_in_text_pinned[asyncio]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_out_allchars[asyncio-0]: psycopg-errors-invalidtextrepresentation-convers
   tests.test_copy_async::test_copy_out_allchars[asyncio-1]: psycopg-errors-invalidtextrepresentation-convers
-  tests.test_copy_async::test_copy_out_error_with_copy_finished[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_copy_out_error_with_copy_not_finished[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_copy_out_iter[asyncio-dict_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_iter[asyncio-namedtuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_iter[asyncio-tuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_read[asyncio-1]: assertionerror-assert-memory-at-n-b
   tests.test_copy_async::test_copy_rowcount[asyncio]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_table_across[asyncio-binary]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_table_across[asyncio-block]: psycopg-errors-featurenotsupported-drop-table-is
@@ -727,9 +698,6 @@ expected:
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-0-False]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy_async::test_description[asyncio]: typeerror-object-of-type-has-no-len
-  tests.test_copy_async::test_read_row_notypes[asyncio-0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_read_row_notypes[asyncio-1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy_async::test_read_rows[asyncio-names-0]: psycopg-dataerror-malformed-array-no-after-dimen
   tests.test_copy_async::test_read_rows[asyncio-names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy_async::test_read_rows[asyncio-oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
@@ -738,9 +706,6 @@ expected:
   tests.test_copy_async::test_rowlen_mismatch[asyncio-False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-True-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-True-1]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy_async::test_rows[asyncio-1]: assertionerror-assert-n-n-n-n-one
-  tests.test_copy_async::test_rows_notypes[asyncio-0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_rows_notypes[asyncio-1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy_async::test_set_types[asyncio-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_set_types[asyncio-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_subclass_adapter[asyncio-0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -1787,9 +1752,7 @@ expected:
   tests.test_transaction_async::test_str[asyncio-pipeline=off]: failed-on-setup-with
   tests.test_transaction_async::test_str[asyncio-pipeline=on]: failed-on-setup-with
   tests.test_transaction_async::test_transaction_status[asyncio]: failed-on-setup-with
-  tests.test_tstring::test_copy: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_tstring::test_server_cursor: psycopg-errors-syntaxerror-invalid-input-error-v
-  tests.test_tstring_async::test_copy[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_tstring_async::test_server_cursor[asyncio]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_typeinfo::test_fetch[latin1-IDLE-name1]: attributeerror-object-has-no-attribute
   tests.test_typeinfo::test_fetch[latin1-INTRANS-name1]: attributeerror-object-has-no-attribute
