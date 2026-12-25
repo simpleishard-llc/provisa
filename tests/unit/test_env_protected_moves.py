@@ -89,7 +89,9 @@ def wired(monkeypatch):
         calls["deploy"].append((env, ref))
         return _report(env, ref)
 
-    async def plan_deploy(db, org_id, env, tree, *, ref, seed=False, base_sha=None):
+    async def plan_deploy(
+        db, org_id, env, tree, *, ref, seed=False, base_sha=None, agent_right=None
+    ):
         calls.setdefault("plan", []).append((env, ref))
         return _report(env, ref)
 

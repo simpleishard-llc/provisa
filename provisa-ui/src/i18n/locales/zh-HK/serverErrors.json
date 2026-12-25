@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "環境正在啟動，大約五分鐘後便會準備就緒。",
-      "coordinator_updating": "環境正在更新，很快就會恢復。"
+      "coordinator_updating": "環境正在更新，很快就會恢復。",
+      "coordinator_out_of_hours": "此環境每日的運行時數有限，今日的時數已用完。預計重新開放時間：{{opens_at, localTime}}。"
     },
     "functions": {
       "approval_denied": "'{{name}}' 的審批被拒絕：{{reason}}",

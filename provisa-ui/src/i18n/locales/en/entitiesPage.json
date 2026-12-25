@@ -211,6 +211,7 @@
     "pickOpenTerm": "Open the term",
     "pickNoTerm": "No term fits? An entity needs a term first.",
     "pickCreate": "Create a term in the glossary",
-    "pickCreateNamed": "Create the term \"{{name}}\" in the glossary"
+    "pickCreateNamed": "Create the term \"{{name}}\" in the glossary",
+    "goldenRelationships": "Relationships made with it:"
   }
 }

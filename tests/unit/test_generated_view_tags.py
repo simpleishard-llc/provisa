@@ -54,6 +54,7 @@ _EXPECTED = {
     "crm_library_sections": "library",
     "party": None,
     "party__values": None,
+    "party__golden": None,
     **dict.fromkeys(_LIKE_NAMED),
 }
 

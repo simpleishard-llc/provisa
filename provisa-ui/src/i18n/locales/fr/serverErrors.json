@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",
-      "coordinator_updating": "L'environnement est en cours de mise à jour. Il sera de retour sous peu."
+      "coordinator_updating": "L'environnement est en cours de mise à jour. Il sera de retour sous peu.",
+      "coordinator_out_of_hours": "Cet environnement fonctionne un nombre limité d'heures par jour, et celles d'aujourd'hui sont épuisées. Il rouvrira vers : {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approbation refusée pour '{{name}}' : {{reason}}",

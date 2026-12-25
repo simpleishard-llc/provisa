@@ -46,6 +46,7 @@ if TYPE_CHECKING:
         LookedUpTable,
     )
     from provisa.entities.references import Link
+    from provisa.entities.served import GoldenView
     from provisa.entities.weights import NameWeight
 
     #: A table whose change signal an entity's or edge view's refresh reads.
@@ -129,6 +130,37 @@ def entity_store(state: Any, reason: str) -> EntityStore:
     return _store(state, reason)
 
 
+async def _adopted(conn: "Connection", tables: list[dict]) -> "list[GoldenView]":
+    """REQ-2281 (amended 2026-12-25, ADOPTING RELATES THE VIEW): the materialized views among the
+    build's ``tables`` that hold an entity's golden records. One whose definition was edited to
+    give no ``hub_key`` has nothing to be related on."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables
+    from provisa.entities.served import GoldenView
+
+    by_id = {t["id"]: t for t in tables}
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.golden_record)
+            .where(registered_tables.c.golden_record.is_not(None))
+            .order_by(registered_tables.c.id)
+        )
+    ).fetchall()
+    return [
+        GoldenView(
+            entity=r.golden_record["entity"],
+            table_id=r.id,
+            domain_id=t["domain_id"],
+            table_name=t["table_name"],
+            name=t["alias"] or t["table_name"],
+        )
+        for r in rows
+        if (t := by_id.get(r.id)) is not None
+        and any(c["column_name"] == "hub_key" for c in t["columns"])
+    ]
+
+
 async def entity_relationships(
     conn: "Connection",
     relationships: list[dict],
@@ -157,6 +189,7 @@ async def entity_relationships(
         # REQ-2281 (amended 2026-11-30): what states each edge view's edges, and the
         # relationships between hubs (below).
         declarations = await stating(conn)
+    adopted = await _adopted(conn, tables)
     rels = served.relationships(
         with_builtin,
         declared,
@@ -164,6 +197,7 @@ async def entity_relationships(
         naming_rules=naming_rules,
         ids=ids,
         tables={t["id"]: t for t in tables},
+        adopted=adopted,
     )
     # REQ-2281 (amended 2026-11-30): the relationships between hubs each edge view's stating
     # relationships yield (amended 2026-12-01: edges follow from the kind), and (rule 13) from

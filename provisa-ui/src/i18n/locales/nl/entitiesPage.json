@@ -211,6 +211,7 @@
     "pickOpenTerm": "De term openen",
     "pickNoTerm": "Past geen enkele term? Een entiteit heeft eerst een term nodig.",
     "pickCreate": "Een term maken in het glossarium",
-    "pickCreateNamed": "De term \"{{name}}\" maken in het glossarium"
+    "pickCreateNamed": "De term \"{{name}}\" maken in het glossarium",
+    "goldenRelationships": "Relaties die ermee zijn gemaakt:"
   }
 }

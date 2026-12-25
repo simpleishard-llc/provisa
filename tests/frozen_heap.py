@@ -52,3 +52,15 @@ def cpu_costs(run: Callable[[int], object], small: int, large: int, times: float
             if least[1] <= times * least[0]:
                 break
     return least
+
+
+def least_cost(measure: Callable[[], float], bound: float) -> float:
+    """What ``measure()`` says a piece of work costs in CPU time, read again while it is not under
+    ``bound``, three times at most, and the least of them: a slowed core adds to one reading or a
+    few, and work that costs too much does so in every one (:func:`cpu_costs`)."""
+    least = measure()
+    for _ in range(2):
+        if least < bound:
+            break
+        least = min(least, measure())
+    return least
