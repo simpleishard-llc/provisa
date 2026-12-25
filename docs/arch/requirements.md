@@ -29621,3 +29621,15 @@ Maintainer 2026-12-25: a PIVOT keyword in semantic SQL. (Lead, the same day, the
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2475 · UI {#REQ-2475}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25: in the standard demo (config/provisa-install.yaml) the entity is party instead of customer, so that it can hold vets, users and employees. (1) ONE ENTITY, party, takes the place of the customer and vet entities. customer, vet and employee stay glossary terms, each KIND_OF party, and feed it. (2) TWO PEOPLE HOLD TWO ROLES, so that something is seen to resolve: Casey Okonkwo, employee 3, also asks about a pet, and Dr. Amara Osei, vet 1, is also a customer. (2a) MORE NATURAL OVERLAPS (maintainer, the same day): an employee who is a vet, and a vet who adopted a pet. (Lead:) One person holds all three roles, employee, vet and adopter, and most people still hold only one, so that an overlap stands out. An adoption is a recorded fact of its own, apart from asking about a pet. (3) MATCHED BY EMAIL, as an identifier, and not only by name; the vets table gains an email column. (4) THE EMPLOYEES ARE READ THROUGH A SMALL VIEW giving full name and email; it leaves the SSN out. (5) pet stays an entity of its own, and its links to people still read as treated by and asked about. (6) ONE NEAR MATCH, for example Bob Martinez and Robert Martinez, shows a pair that is suggested and not merged. (7) The realcustomers demo keeps customer: its customers are companies. (8) THE QUESTION THE DEMO ANSWERS: which of our staff have also asked about adopting a pet? Two more follow from the overlaps: which vets are our own employees, and which vets have treated a pet they adopted? (Lead, the same day:) config/provisa.yaml, the other pet store configuration, follows wherever it declares the same entities, so that the two never tell different stories.
+
+**Code:** —
+
+**Tests:** —
