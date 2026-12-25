@@ -29,7 +29,11 @@ import secrets
 from provisa.security.redaction import note_live_credential
 
 #: What nobody but this process can write in a message: new in each, and in no text that leaves it.
-_SECRET = note_live_credential("error_mark", secrets.token_hex(16), platform=True)
+#: Starts with a letter: ClickHouse raises by casting the message to Int32, and its error leaves out
+#: a text whose leading digits are more than one holds.
+_SECRET = note_live_credential(
+    "error_mark", secrets.choice("abcdef") + secrets.token_hex(16)[1:], platform=True
+)
 #: Starts a message Provisa raises, before its SQLSTATE.
 MARK = f"{_SECRET}postgresql-error"
 #: Ends it: an engine writes its own words after it (a UDF's traceback, the statement), and a value
