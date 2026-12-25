@@ -53,28 +53,10 @@ TERM_EDGE_TYPES = (
     "ANTONYM_OF",
 )
 
-#: REQ-2281 rule 3 (amended 2026-12-03): the term edge types that produce entity edges, and so the
-#: only ones that take an optional alias, the name their entity edges are served under.
-ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
-#: REQ-2281 rule 3: a term edge's alias is a Cypher-convention relationship type, an upper snake
-#: case verb phrase read from its from term to its to term (WORKS_FOR).
-EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
-
-#: REQ-2281 rule 13: the entity edge type of a text mention, which comes from no term edge.
-RESERVED_EDGE_TYPE = "MENTIONS"
-
-
-def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
-    """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
-    if alias is None:
-        return None
-    if rel_type not in ALIASED_EDGE_TYPES:
-        return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
-    if not EDGE_ALIAS.match(alias):
-        return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
-    if alias == RESERVED_EDGE_TYPE:
-        return f"{alias} is reserved for the mentions found in text"
-    return None
+#: REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the term edge types that
+#: add meaning to the table relationships between two entities (PART_OF makes them hierarchical).
+#: They name none: an entity edge has its table relationship's name.
+ENTITY_MEANING_EDGE_TYPES = ("PART_OF", "RELATED_TO")
 
 
 # Fixed, curated expansion table for pervasive enterprise abbreviations. Deliberately

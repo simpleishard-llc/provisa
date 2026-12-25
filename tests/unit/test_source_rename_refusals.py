@@ -47,10 +47,7 @@ async def plane(monkeypatch, control_plane) -> Database:
                 )
             )
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(schema_mutation, "require_capability", lambda _info, _cap: None)
     return db
 

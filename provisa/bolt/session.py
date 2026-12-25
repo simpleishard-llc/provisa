@@ -20,8 +20,6 @@ from enum import Enum, auto
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 import provisa.bolt.messages as msg
 from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
@@ -1935,18 +1933,14 @@ def _sum_known(counts: list[int | None]) -> int | None:
 async def _impute_relationships(
     parameters: dict, ctx: Any, role_id: str, include_ops: bool, app_state: Any
 ) -> tuple[list[str], list[list[Any]]]:
-    """Impute edges among the Browser's visible nodes (REQ-345).
+    """Impute edges among the Browser's visible nodes (REQ-345), the model's and those of the
+    graph session this RUN is bound to (REQ-2176).
 
-    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Read the label of
-    each from node_ids, then for every relationship pair whose endpoints are both visible
-    run MATCH (a)-[r]->(b) WHERE id(a) IN [...] AND id(b) IN [...] RETURN r.
-    Each returned edge carries integer node IDs (re-registered idempotently), so they
-    line up with the nodes already on the Browser canvas.
+    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds; each read
+    ``graph_tools_router.imputed_reads`` names runs as any RUN of the connection does, so an
+    edge's integer node IDs line up with the nodes already on the Browser canvas.
     """
-
-    model_db = getattr(app_state, "model_db", None)
-    if model_db is None:
-        return ["r"], []
+    from provisa.api.rest.graph_tools_router import imputed_reads
 
     raw_ids = list(parameters.get("existingNodeIds") or []) + list(
         parameters.get("newNodeIds") or []
@@ -1957,40 +1951,13 @@ async def _impute_relationships(
             int_ids.append(int(v))
         except (ValueError, TypeError):
             pass
-    if not int_ids:
-        return ["r"], []
 
     label_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
-    nm_by_label = {nm.label: nm for nm in label_map.nodes.values()}
-
-    from provisa.core.schema_org import node_ids
-
-    async with model_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(node_ids.c.id, node_ids.c.label).where(node_ids.c.id.in_(int_ids))
-        )
-        pg_rows = [dict(r._mapping) for r in result.fetchall()]
-
-    by_label: dict[str, list[int]] = {}
-    for r in pg_rows:
-        if r["label"] in nm_by_label:
-            by_label.setdefault(r["label"], []).append(r["id"])
-
-    visible = set(by_label.keys())
+    model, own = await imputed_reads(int_ids, label_map, app_state, "r")
 
     edges: list[list[Any]] = []
     seen: set[Any] = set()
-    for rel in label_map.relationships.values():
-        src_label = label_map.nodes[rel.source_label].label
-        tgt_label = label_map.nodes[rel.target_label].label
-        if src_label not in visible or tgt_label not in visible:
-            continue
-        src_ids = ", ".join(str(i) for i in by_label[src_label])
-        tgt_ids = ", ".join(str(i) for i in by_label[tgt_label])
-        query = (
-            f"MATCH (a:{src_label})-[r:{rel.rel_type}]->(b:{tgt_label})"
-            f" WHERE id(a) IN [{src_ids}] AND id(b) IN [{tgt_ids}] RETURN r"
-        )
+    for _type, query in [*model, *own]:
         try:
             _cols, rrows, _ = await _execute_cypher(query, {}, role_id, include_ops=include_ops)
         except Exception as exc:  # allow-ble: one relationship unread is said below

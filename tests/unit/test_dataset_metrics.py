@@ -130,14 +130,11 @@ async def test_the_read_hides_what_visible_to_hides_and_shows_no_formula(
         async with db.acquire() as conn:
             ids = await _seed(conn)
 
-    async def _pool():
-        return db
-
     def _scope(info):
         role = info.context["request"].state.role
         return CatalogScope(whole=False, reach=None, served={}, governance=False, role=role)
 
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(schema_query, "catalog_scope", _scope)
     monkeypatch.setattr("provisa.security.meta_role.acting_roles", lambda _state, role: [role])
     finance = await Query().table_metrics(_info("finance"), ids["orders"])

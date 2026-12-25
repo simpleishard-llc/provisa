@@ -269,14 +269,6 @@ Les relations sont orientées. L'UI montre à la fois les arêtes sortantes (ce 
 
 Les arêtes résident dans une table associative déclarée comme relation de jonction. Sa colonne de type de relation est le discriminant, si bien que chaque type ci-dessus est un type de relation Cypher distinct entre deux nœuds de terme. Rien de tout cela n'est propre à l'ontologie : elle est déclarée comme vous déclareriez une jonction sur vos propres tables, et le même code la lit.
 
-### Alias d'arête de terme {: #term-edge-alias }
-
-Une arête de terme peut porter un alias facultatif : un nom selon la convention Cypher, lu de son terme d'origine vers son terme cible. Par exemple, une arête `RELATED_TO` de `company` vers `person` peut porter l'alias `EMPLOYS`. Les arêtes d'entité entre les lignes du hub de ces deux termes sont alors servies sous `EMPLOYS` plutôt que `RELATED_TO`.
-
-Le sens et l'inférence viennent du seul type de l'arête. `PART_OF` est hiérarchique, que son alias dise `SUBSIDIARY_OF` ou autre chose. L'alias est un nom présenté aux auteurs de requêtes ; il ne change rien à la façon dont Provisa parcourt le graphe.
-
-Un intendant ajoute un alias depuis le formulaire de modification du terme. La carte des entités affiche chaque arête par son alias quand il est défini.
-
 ## Construire un glossaire qui ancre {: #building-a-glossary-that-grounds }
 
 Un terme n'aide un agent que s'il est ancré, c'est-à-dire si un chemin de relations mène de lui à une colonne ou à une table. Les agents ne voient que les termes situés sur de tels chemins, comme le décrit [Ce que voit un agent](#what-an-agent-sees). Un terme ancré vous dit où vivent ses données. Un terme non ancré nomme une idée et vous laisse trouver les données vous-même.

@@ -112,6 +112,7 @@ export function GraphFavorites({
                       label={t("graphSidebar.run")}
                       icon={<Play size={HOVER_BAR_ICON} aria-hidden />}
                       onClick={() => onRun?.(fav.text as string)}
+                      changes
                     />
                     <HoverBarButton
                       className="graph-fav-rename-btn"

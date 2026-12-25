@@ -198,7 +198,12 @@ export function BidForm({
         onCancel={onCancel}
         problem={error}
         action={
-          <Button onClick={submit} disabled={!ready} data-testid={`${testId}-send`}>
+          <Button
+            onClick={submit}
+            disabled={!ready}
+            data-changes="true"
+            data-testid={`${testId}-send`}
+          >
             {t("dataProductOffers.sendBid")}
           </Button>
         }
