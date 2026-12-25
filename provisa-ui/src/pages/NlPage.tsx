@@ -190,16 +190,18 @@ export function NlPage() {
   const { domainsPending } = useDomainFilter();
   const language = i18n.resolvedLanguage!;
   const [examples, setExamples] = useState<string[]>([]);
+  const [examplesError, setExamplesError] = useState<string | null>(null);
   useEffect(() => {
     if (actingRoleId === null || domainsPending) return;
     let live = true;
     fetchNlExamples(actingRoleId, viewDomains, language).then(
       (written) => live && setExamples(written),
-      (e) => live && setGlobalError(e instanceof Error ? e.message : String(e)),
+      (e) => live && setExamplesError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       live = false;
       setExamples([]);
+      setExamplesError(null);
     };
   }, [actingRoleId, viewDomains, domainsPending, language]);
   // The answers are kept with the question that produced them, and shown only beside it.
@@ -452,6 +454,12 @@ export function NlPage() {
                 </Button>
               ))}
             </Group>
+          )}
+
+          {examplesError && (
+            <Text size="sm" c="dimmed" role="status" data-testid="nl-examples-error">
+              {examplesError}
+            </Text>
           )}
 
           {globalError && (

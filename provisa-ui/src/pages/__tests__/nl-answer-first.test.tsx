@@ -76,6 +76,7 @@ vi.mock("../../api/admin", async (importOriginal) => ({
   },
 }));
 
+import i18n from "../../i18n";
 import { NlPage } from "../NlPage";
 
 const answered = (target: string, result: unknown = null) => ({
@@ -242,10 +243,25 @@ describe("the example questions", () => {
   it("say why when they could not be written", async () => {
     fetchNlExamples.mockRejectedValue(new Error("The language model did not write any"));
     render(<NlPage />);
-    expect(await screen.findByTestId("nl-global-error")).toHaveTextContent(
+    expect(await screen.findByTestId("nl-examples-error")).toHaveTextContent(
       "The language model did not write any",
     );
+    expect(screen.queryByTestId("nl-global-error")).not.toBeInTheDocument();
     expect(shown()).toEqual([]);
+  });
+
+  it("take the failure away with what it was asked for", async () => {
+    fetchNlExamples.mockRejectedValueOnce(new Error("The language model did not write any"));
+    render(<NlPage />);
+    await screen.findByTestId("nl-examples-error");
+    await act(async () => void (await i18n.changeLanguage("de")));
+    try {
+      expect(await screen.findAllByTestId("nl-example")).toHaveLength(3);
+      expect(fetchNlExamples).toHaveBeenLastCalledWith("analyst", checkedDomains, "de");
+      expect(screen.queryByTestId("nl-examples-error")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => void (await i18n.changeLanguage("en")));
+    }
   });
 });
 
