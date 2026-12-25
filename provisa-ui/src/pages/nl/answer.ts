@@ -12,6 +12,7 @@
 // whether that answer is a chart, and each language's state on its tab.
 
 import type { NlHowAnswered } from "../../api/admin";
+import { toPascal } from "../../naming";
 
 export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
 export type Target = (typeof TARGETS)[number];
@@ -112,7 +113,7 @@ const endsInWord = (...words: string[]) => {
   const either = (of: string[]) => of.join("|");
   const apart = new RegExp(`(^|[^a-z])(${either(words)})$`, "i");
   const camel = new RegExp(
-    `[a-z](${either(words.flatMap((w) => [w[0].toUpperCase() + w.slice(1), w.toUpperCase()]))})$`,
+    `[a-z](${either(words.flatMap((w) => [toPascal(w), w.toUpperCase()]))})$`,
   );
   return (column: string) => apart.test(column) || camel.test(column);
 };
