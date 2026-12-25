@@ -22,6 +22,8 @@
     "warehouseHost": "Account o host",
     "warehouseUser": "Nome utente",
     "warehouseCredential": "Credenziale",
-    "adapterUnknown": "L'adattatore {{adapter}} non ha un tipo di origine corrispondente. Registrare prima il suo data warehouse, poi aggiungere questa origine."
+    "adapterUnknown": "L'adattatore {{adapter}} non ha un tipo di origine corrispondente. Registrare prima il suo data warehouse, poi aggiungere questa origine.",
+    "warehousesCreated": "Origini warehouse create con {{source}}",
+    "warehousesCreatedOpen": "Aprirne una per registrare le sue tabelle:"
   }
 }

@@ -22,6 +22,8 @@
     "warehouseHost": "账户或主机",
     "warehouseUser": "用户名",
     "warehouseCredential": "凭据",
-    "adapterUnknown": "{{adapter}} 适配器没有匹配的数据源类型。请先注册其数据仓库，再添加此数据源。"
+    "adapterUnknown": "{{adapter}} 适配器没有匹配的数据源类型。请先注册其数据仓库，再添加此数据源。",
+    "warehousesCreated": "随 {{source}} 创建的数据仓库数据源",
+    "warehousesCreatedOpen": "打开一个以注册其表："
   }
 }

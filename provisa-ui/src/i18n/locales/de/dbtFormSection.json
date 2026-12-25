@@ -22,6 +22,8 @@
     "warehouseHost": "Konto oder Host",
     "warehouseUser": "Benutzername",
     "warehouseCredential": "Anmeldedaten",
-    "adapterUnknown": "Für den Adapter {{adapter}} gibt es keinen passenden Quelltyp. Registrieren Sie zuerst sein Warehouse und fügen Sie dann diese Quelle hinzu."
+    "adapterUnknown": "Für den Adapter {{adapter}} gibt es keinen passenden Quelltyp. Registrieren Sie zuerst sein Warehouse und fügen Sie dann diese Quelle hinzu.",
+    "warehousesCreated": "Mit {{source}} angelegte Warehouse-Quellen",
+    "warehousesCreatedOpen": "Öffnen Sie eine, um ihre Tabellen zu registrieren:"
   }
 }

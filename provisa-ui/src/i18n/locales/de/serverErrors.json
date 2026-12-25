@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",
-      "coordinator_updating": "Die Umgebung wird aktualisiert. Sie ist in Kürze wieder verfügbar."
+      "coordinator_updating": "Die Umgebung wird aktualisiert. Sie ist in Kürze wieder verfügbar.",
+      "coordinator_out_of_hours": "Diese Umgebung läuft täglich nur eine begrenzte Anzahl von Stunden, und die heutigen sind aufgebraucht. Sie ist etwa ab {{opens_at, localTime}} wieder verfügbar."
     },
     "functions": {
       "approval_denied": "Genehmigung für '{{name}}' verweigert: {{reason}}",

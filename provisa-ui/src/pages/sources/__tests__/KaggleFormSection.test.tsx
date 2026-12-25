@@ -37,7 +37,7 @@ describe("KaggleFormSection, a search replaced by a newer one", () => {
       <MantineProvider>
         <MemoryRouter>
           <FormLayout>
-            <KaggleFormSection onSourcesRegistered={vi.fn()} />
+            <KaggleFormSection onSourceCreated={vi.fn()} />
           </FormLayout>
         </MemoryRouter>
       </MantineProvider>,

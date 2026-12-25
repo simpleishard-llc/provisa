@@ -44,6 +44,7 @@ import { OnboardGate } from "./components/OnboardGate";
 import { ServerUnavailableModal } from "./components/ServerUnavailableModal";
 import { OrgSelectionPrompt } from "./components/OrgSelectionPrompt";
 import { EngineWakingBanner } from "./components/EngineWakingBanner";
+import { ServerStartingBanner } from "./components/ServerStartingBanner";
 import { TitleTooltips } from "./components/TitleTooltips";
 import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModal";
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
@@ -308,6 +309,7 @@ function App() {
           {/* REQ-1514: outside every gate below — a server that is not answering is what breaks
             setup, sign-in and the app alike, and the notice must not depend on any of them. */}
           <ServerUnavailableModal />
+          <ServerStartingBanner />
           <DemoOpenRoute>
             {/* REQ-1291: authVersion also reaches AuthProvider, so a sign-in refetches /auth/me.
             Without it the identity resolved at mount (unauthenticated) stood forever, and
