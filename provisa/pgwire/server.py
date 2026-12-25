@@ -70,6 +70,7 @@ from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
 from provisa.core.environments import PROD
 from provisa.core.pg_error import (
+    END,
     MARK,
     PostgresError,
     driver_sqlstate,
@@ -2208,7 +2209,7 @@ class _SessionReads:  # REQ-2167
     def _cursor(self, name: str) -> "_CursorState":
         found = self._session.cursors.get(name)
         if found is None:
-            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist')
+            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist{END}')
         return found
 
     def cursor_rows(self, name: str, count: int) -> tuple[list[xml_mapping.Column], list[Any]]:
