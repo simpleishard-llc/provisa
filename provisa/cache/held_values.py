@@ -8,13 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A row result's values as a response-cache entry holds them where Arrow does not read them back
-(REQ-1867, REQ-1908): an integer past 64 bits, a UUID or an address inside a list, a map's pairs, a
+"""A row's values as text that gives each back as it was: those of a hot table's rows (REQ-230), and
+those a response-cache entry holds where Arrow does not read them back (REQ-1867, REQ-1908): an integer past 64 bits, a UUID or an address inside a list, a map's pairs, a
 JSON document of varying keys, a time with its offset, dates past Python's calendar. Each is one
 JSON text that says what every part of it is, so a hit is given the values its miss was, of the same
 types. JSON's own values are written as they are; every other is ``[kind, ...]``."""
 
-# Requirements: REQ-1867, REQ-1908
+# Requirements: REQ-230, REQ-1867, REQ-1908
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from dateutil.relativedelta import relativedelta
 
+from provisa.core.ir_arrow import StructKey
 from provisa.core.ir_types import (
     CalendarText,
     calendar_text,
@@ -83,14 +84,20 @@ def _said_delta(value: relativedelta) -> list[Any]:
     )
 
 
-def _said(value: Any) -> Any:  # noqa: ANN401 — any value a row holds
-    """``value`` as JSON writes it, or ``[kind, ...]``."""
+def said(value: Any) -> Any:  # noqa: ANN401 — any value a row holds
+    """``value`` as JSON writes it, or ``[kind, ...]``; :class:`NotHeld` for a type with no form."""
     if value is None or type(value) in (bool, int, float, str):
         return value
     if type(value) in (list, tuple):
-        return [type(value).__name__, [_said(v) for v in value]]
+        return [type(value).__name__, [said(v) for v in value]]
     if type(value) is dict:
-        return ["dict", [[_said(k), _said(v)] for k, v in value.items()]]
+        return ["dict", [[said(k), said(v)] for k, v in value.items()]]
+    if type(value) is StructKey:
+        return ["struct key", [[said(k), said(v)] for k, v in value.items()]]
+    if type(value).__name__ == "NamedRowTuple":
+        # Trino's row, its fields' names and types beside its values (trino.types).
+        of = value.__annotations__
+        return ["named row", [said(v) for v in value], of["names"], of["types"]]
     if isinstance(value, CalendarText):
         return ["calendar", str(value)]
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -111,13 +118,21 @@ def _said(value: Any) -> Any:  # noqa: ANN401 — any value a row holds
         return _said_delta(value)
     if type(value).__name__ in _ADDRESSES:
         return [type(value).__name__, str(value)]
-    raise NotHeld(f"the response cache holds no value of {type(value).__name__}")
+    raise NotHeld(f"a value of {type(value).__name__} has no form to be held in")
+
+
+def _named_row(values: list[Any], names: list[Any], types: list[Any]) -> Any:  # noqa: ANN401 — trino's
+    from trino.types import NamedRowTuple
+
+    return NamedRowTuple([read_back(v) for v in values], names, types)
 
 
 _READ: dict[str, Callable[..., Any]] = {
-    "list": lambda items: [_read(v) for v in items],
-    "tuple": lambda items: tuple(_read(v) for v in items),
-    "dict": lambda pairs: {_read(k): _read(v) for k, v in pairs},
+    "list": lambda items: [read_back(v) for v in items],
+    "tuple": lambda items: tuple(read_back(v) for v in items),
+    "dict": lambda pairs: {read_back(k): read_back(v) for k, v in pairs},
+    "struct key": lambda pairs: StructKey({read_back(k): read_back(v) for k, v in pairs}),
+    "named row": _named_row,
     "calendar": calendar_text,
     "bytes": bytes.fromhex,
     "decimal": Decimal,
@@ -134,15 +149,16 @@ _READ: dict[str, Callable[..., Any]] = {
 }
 
 
-def _read(said: Any) -> Any:  # noqa: ANN401 — any value a row holds
-    return _READ[said[0]](*said[1:]) if isinstance(said, list) else said
+def read_back(written: Any) -> Any:  # noqa: ANN401 — any value a row holds
+    """The value :func:`said` was given."""
+    return _READ[written[0]](*written[1:]) if isinstance(written, list) else written
 
 
 def held_texts(values: Sequence[Any]) -> list[str | None]:
     """A column's ``values`` as the texts an entry holds; :class:`NotHeld` where one has none."""
-    return [None if v is None else json.dumps(_said(v)) for v in values]
+    return [None if v is None else json.dumps(said(v)) for v in values]
 
 
 def values_of(texts: Sequence[str | None]) -> list[Any]:
     """The values :func:`held_texts` was given."""
-    return [None if t is None else _read(json.loads(t)) for t in texts]
+    return [None if t is None else read_back(json.loads(t)) for t in texts]

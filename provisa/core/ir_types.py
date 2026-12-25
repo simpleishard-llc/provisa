@@ -746,6 +746,19 @@ def infinity_of(value: object) -> int:  # object-ok: any value a result row hold
     return getattr(value, "pg_infinity", 0)
 
 
+_FRACTION_ZEROS = re.compile(r"(\.\d*?[1-9])0+(?=$|[+-])")
+
+
+def temporal_text(value: date | time) -> str:
+    """A date, time or timestamp as JSON writes it at any depth: PostgreSQL's json, which has the T
+    and no trailing zeros in a fraction. PostgreSQL's infinite date or timestamp is its own text,
+    ``infinity`` or ``-infinity``, as pgwire writes it (REQ-1867)."""
+    sign = infinity_of(value)
+    if sign:
+        return "infinity" if sign > 0 else "-infinity"
+    return _FRACTION_ZEROS.sub(r"\1", value.isoformat())
+
+
 class CalendarText(str):
     """A date or timestamp Python's calendar cannot hold (a BC one, one past year 9999): the text
     PostgreSQL writes of it, which pgwire sends as it is, carrying ``iso_text``, the text

@@ -17,8 +17,7 @@ import itertools
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
-from decimal import Decimal
+from datetime import UTC, datetime
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,6 +28,7 @@ from sqlglot import exp
 from provisa.federation.execution_auth import run_as_system
 
 from provisa.cache import room
+from provisa.cache.held_values import read_back, said
 from provisa.cache.write_marks import RedisMarks, WriteMarks, shared_marks
 from provisa.compiler.naming import lowered_catalog
 from provisa.core import model_epochs
@@ -43,21 +43,15 @@ log = logging.getLogger(__name__)
 # Requirements: REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, REQ-241
 
 
-class _HotEncoder(json.JSONEncoder):
-    """Handle the engine types that aren't natively JSON serializable."""
-
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return float(o)
-        if isinstance(o, (datetime, date)):
-            return o.isoformat()
-        if isinstance(o, bytes):
-            return o.decode("utf-8", errors="replace")
-        return super().default(o)
+def _blob_of(rows: list[dict]) -> str:  # REQ-230
+    """``rows`` as Redis holds them: a JSON list of objects, each value as ``held_values`` writes
+    it, so every type a reader gives is read back as the value it was."""
+    return json.dumps([{name: said(value) for name, value in row.items()} for row in rows])
 
 
-def _dumps(obj):
-    return json.dumps(obj, cls=_HotEncoder)
+def _rows_of(blob: str) -> list[dict]:
+    """The rows :func:`_blob_of` was given."""
+    return [{name: read_back(value) for name, value in row.items()} for row in json.loads(blob)]
 
 
 HOT_PREFIX = "provisa:hot:"
@@ -80,6 +74,9 @@ class HotTableEntry:  # REQ-230, REQ-232
     #: the VALUES CTE casts the column's literals to it (REQ-232), so a jsonb, numeric or date
     #: value is not read as text. Empty for the rows the manager loads itself (``_store_rows``), which declare none.
     column_types: Mapping[str, str] = field(default_factory=dict)
+    #: The type the engine that read the rows gave each column, where it says: PostgreSQL's money
+    #: and json are registered under another type (``values_cte``).
+    engine_types: Mapping[str, str] = field(default_factory=dict)
     is_api: bool = False
     #: The mark of the table's writes taken before the rows were read (REQ-231, ``write_marks``):
     #: a statement is answered from them only while it stands.
@@ -409,6 +406,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         schema: str,
         column_types: Mapping[str, str],
         reading: _Reading,
+        engine_types: Mapping[str, str] | None = None,
     ) -> int:
         """Write rows into Redis, when it has room, and the in-memory cache. Returns row count."""
         await self._connect()
@@ -419,7 +417,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
 
         # REQ-230: measure the serialized blob and skip caching a table that exceeds the byte
         # ceiling, even when its row count is within max_rows (wide rows can still be large).
-        blob = _dumps(rows)
+        blob = _blob_of(rows)
         blob_bytes = len(blob.encode("utf-8"))
         if blob_bytes > self._max_bytes:
             log.warning(
@@ -456,6 +454,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             rows=rows,
             column_names=columns,
             column_types=column_types,
+            engine_types=engine_types or {},
         )
         if self._put(entry, reading):
             log.info(
@@ -499,8 +498,18 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             return row_count
 
         rows = [dict(zip(columns, row)) for row in rows_raw]
+        # A result need not name its columns' types (``ResultStream.column_types``).
+        engine_types = dict(zip(columns, res.column_types)) if res.column_types else None
         return await self._store_rows(
-            table_id, table_name, rows, pk_column, catalog, schema, column_types, reading
+            table_id,
+            table_name,
+            rows,
+            pk_column,
+            catalog,
+            schema,
+            column_types,
+            reading,
+            engine_types,
         )
 
     async def load_table_from_sqlite(  # REQ-544
@@ -601,7 +610,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
             return entry.rows
         # REQ-688: decrypt the at-rest payload (base64-wrapped ciphertext → JSON).
         blob = self._encryption.decrypt(base64.b64decode(data)).decode("utf-8")
-        return json.loads(blob)
+        return _rows_of(blob)
 
     async def invalidate(self, table_id: int) -> None:  # REQ-544
         """Delete a hot table's blob and its rows in the acting org and environment."""

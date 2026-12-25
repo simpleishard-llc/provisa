@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -36,7 +37,7 @@ from dateutil.relativedelta import relativedelta
 from provisa.api.data.materialization import _registered_types, _StatementHot
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HotTableManager
-from provisa.cache.values_cte import with_values_ctes
+from provisa.cache.values_cte import inexact_columns, with_values_ctes
 from provisa.compiler.sql_literals import literal_expr
 from provisa.core.ir_arrow import StructKey
 from provisa.core.ir_types import CalendarText, calendar_text, infinite_date, interval_value
@@ -87,7 +88,7 @@ def pg_engine(embedded_postgres):
 
 @pytest.fixture(scope="module")
 def duckdb_engine():
-    from provisa.executor.drivers.duckdb_arrow import engine_rows
+    from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, engine_rows
     from provisa.executor.result import QueryResult
     from provisa.transpiler.transpile import duckdb_lowered, written
 
@@ -96,7 +97,8 @@ def duckdb_engine():
     con.execute("CREATE SCHEMA src")
 
     def run(statement: BoundStatement) -> QueryResult:
-        table = con.execute(statement.text).to_arrow_table()
+        con.execute(LOSSLESS_ARROW)
+        table = con.sql(statement.text).to_arrow_table()
         return QueryResult(rows=engine_rows(table), column_names=table.schema.names)
 
     yield (
@@ -238,6 +240,7 @@ DUCKDB_TYPES: dict[str, tuple[str, str | None, list[str]]] = {
 #: The types a hot table is not inlined for on DuckDB (REQ-2171): held, and read of the source.
 DUCKDB_READ_OF_THE_SOURCE: dict[str, tuple[str, str | None, list[str]]] = {
     "INTERVAL": ("interval", None, ["'14 months 3 days 04:05:06.5'", "'5 seconds'"]),
+    "TEXT": ("text", None, ["'a' || chr(0)"]),
     "UUID[]": ("uuid[]", None, ["['0d6f3b8a-71c4-4e25-9a5e-c2b84f1e7d93']"]),
     "BLOB[]": ("bytea[]", None, ["[unhex('00ff')]"]),
 }
@@ -272,7 +275,7 @@ def test_duckdb_answers_from_the_rows_held_as_from_the_table(duckdb_engine, acti
 def test_a_struct_is_answered_as_the_json_of_the_table(duckdb_engine, acting):
     """A struct, a map and a fixed array register as JSON: the rows held answer the JSON every
     surface writes of the value, whatever is inside it."""
-    from provisa.api.json_response import ExactJSONResponse
+    from provisa.api.json_response import dumps
 
     engine, con = duckdb_engine
     con.execute(
@@ -283,9 +286,7 @@ def test_a_struct_is_answered_as_the_json_of_the_table(duckdb_engine, acting):
         "'n': 'nan'::DOUBLE, 'f': [1, 2]::INTEGER[2], 'm': MAP {'k': DATE '2026-01-02'}} AS c"
     )
     direct, hot = _answers(engine, _registered("json", None), inlined=True)
-    import json
-
-    said = json.loads(ExactJSONResponse(direct[0][1]).body, parse_float=str)
+    said = json.loads(dumps(direct[0][1]), parse_float=str)
     assert json.loads(hot[0][1], parse_float=str) == said
 
 
@@ -314,9 +315,10 @@ def _pg_samples(embedded_postgres) -> dict[str, list]:
 
 def _duckdb_samples() -> dict[str, list]:
     """What the DuckDB engine reads of every type DuckDB has."""
-    from provisa.executor.drivers.duckdb_arrow import engine_rows
+    from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, engine_rows
 
     with duckdb.connect() as con:
+        con.execute(LOSSLESS_ARROW)
         table = con.execute("SELECT * FROM test_all_types()").to_arrow_table()
         keyed = con.execute("SELECT MAP {{'a': 1}: 'x'} AS struct_keyed").to_arrow_table()
     seen = {
@@ -405,6 +407,13 @@ def _types_in(value: object) -> set[type]:
     return found
 
 
+def _unwritable(value: object) -> bool:
+    """Whether no bare PostgreSQL literal writes ``value``, whose type others of have one."""
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    return isinstance(value, str) and "\0" in value
+
+
 def test_every_type_a_reader_returns_is_held(embedded_postgres, acting):
     """Each value a reader gives is held, read back as it is, and has a form in a statement."""
     from provisa.cache.held_values import read_back, said
@@ -420,19 +429,37 @@ def test_every_type_a_reader_returns_is_held(embedded_postgres, acting):
     assert types - named <= RETURNED, "a reader gives a type this test does not list"
     assert RETURNED <= types, "a type listed that no reader gives"
 
+    # The table is read of its source where a column holds one (``inexact_columns``), or, a NaN in a
+    # PostgreSQL numeric, inlined under the column's type: each has its own test.
     failed: dict[str, str] = {}
     for column, values in seen.items():
         for value in values:
             try:
-                back = read_back(hot_tables.json.loads(hot_tables.json.dumps(said(value))))
+                back = read_back(json.loads(json.dumps(said(value))))
                 if _plain(back) != _plain(
                     value if not isinstance(value, bytearray) else bytes(value)
                 ):
                     failed[column] = f"{value!r} is read back as {back!r}"
-                literal_expr(value)
+                if not _unwritable(value):
+                    literal_expr(value)
             except (TypeError, ValueError) as error:
                 failed[column] = f"{type(value).__name__}: {error}"
     assert failed == {}
+
+
+@pytest.mark.parametrize(
+    ("data_type", "value"),
+    [
+        ("date", infinite_date(1)),
+        ("date", calendar_text("0044-03-15 BC")),
+        ("text", "a\0"),
+        ("numeric(20,5)", Decimal("NaN")),
+    ],
+)
+def test_a_value_with_no_literal_on_an_engine_is_read_of_the_source(data_type, value):
+    columns = _registered(data_type, None)["columns"]
+    assert inexact_columns(columns, [{"id": 1, "c": value}], "trino") == ["c"]
+    assert inexact_columns(columns, [{"id": 1, "c": None}], "trino") == []
 
 
 def test_a_date_past_the_calendar_is_read_back_with_its_json_text():

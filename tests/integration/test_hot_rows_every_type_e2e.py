@@ -1,0 +1,201 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7a1e94c5-2b0d-4f68-8e33-d95c06b7a1f2
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A small table whose columns are a uuid, a bytea, times and an interval is held hot, and a statement
+answers the same over HTTP SQL, GraphQL and pgwire with it held as with the hot tier holding nothing
+(REQ-230, REQ-232). Each table is read joined to one of another source, so the engine runs the read
+(REQ-236)."""
+
+# Requirements: REQ-230, REQ-232, REQ-236
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import psycopg
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.cross_worker_evidence import Worker
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_HOT_WITHIN_S = 30.0
+
+#: Each column of ``typed``: its PostgreSQL type, its registered type and its value.
+_TYPED = {
+    "c_uuid": ("uuid", "uuid", "0d6f3b8a-71c4-4e25-9a5e-c2b84f1e7d93"),
+    "c_bytea": ("bytea", "bytea", "\\x00ff27615c"),
+    "c_time": ("time", "time", "01:02:03.000456"),
+    "c_date": ("date", "date", "2026-12-24"),
+    "c_timestamp": ("timestamp", "timestamp", "2026-12-24 01:02:03.000456"),
+    "c_timestamptz": ("timestamptz", "timestamptz", "2026-12-24 01:02:03+02"),
+    "c_numeric": ("numeric(20,5)", "numeric(20,5)", "1234567890.12345"),
+    "c_jsonb": ("jsonb", "json", '{"a": 1.50, "b": [1, null]}'),
+}
+#: ``spans``: held, and read of its source on DuckDB, which has no interval of PostgreSQL's (REQ-2171).
+_SPANS = {"c_interval": ("interval", "interval", "14 mons 3 days 04:05:06.5")}
+_TABLES = {"typed": _TYPED, "spans": _SPANS}
+
+
+def _column(name: str, data_type: str) -> dict:
+    return {
+        "name": name,
+        "data_type": data_type,
+        "visible_to": ["org_admin"],
+        "is_primary_key": name == "id",
+    }
+
+
+def _registered(source: str, schema: str, table: str, columns: dict[str, str]) -> dict:
+    return {
+        "source_id": source,
+        "domain_id": "sales",
+        "schema": schema,
+        "table": table,
+        "columns": [_column(name, data_type) for name, data_type in columns.items()],
+    }
+
+
+@contextmanager
+def _booted(threshold: int) -> Iterator[WorkerBoot]:
+    boot = WorkerBoot(
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        extra_config={
+            "hot_tables": {"auto_threshold": threshold},
+            "tables": [
+                *(
+                    _registered(
+                        "sales-pg",
+                        "public",
+                        table,
+                        {"id": "integer", **{c: ir for c, (_, ir, _v) in columns.items()}},
+                    )
+                    for table, columns in _TABLES.items()
+                ),
+                _registered("labels-db", "labels", "labels", {"id": "integer", "name": "varchar"}),
+            ],
+            "relationships": [
+                {
+                    "id": f"{table}-labels",
+                    "source_table_id": table,
+                    "target_table_id": "labels",
+                    "source_column": "id",
+                    "target_column": "id",
+                    "cardinality": "many-to-one",
+                    "graphql_alias": "label",
+                }
+                for table in _TABLES
+            ],
+        },
+    )
+    path = os.path.join(boot.data_dir, "labels.db")
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO labels VALUES (1, 'one'), (2, 'two')")
+    conn.close()
+    boot._extra_config["sources"] = [
+        *_config(_PG_HOST, _PG_PORT, boot.database)["sources"],
+        {"id": "labels-db", "type": "sqlite", "path": path},
+    ]
+    boot.create_database()
+    try:
+        for table, columns in _TABLES.items():
+            typed = ", ".join(f"{c} {pg}" for c, (pg, _ir, _v) in columns.items())
+            _at_the_source(boot, f"CREATE TABLE public.{table} (id integer PRIMARY KEY, {typed})")
+            given = {c: v for c, (_pg, _ir, v) in columns.items()}
+            values = ", ".join(f"CAST(:{c} AS {pg})" for c, (pg, _ir, _v) in columns.items())
+            _at_the_source(boot, f"INSERT INTO public.{table} VALUES (1, {values})", given)
+            _at_the_source(boot, f"INSERT INTO public.{table} (id) VALUES (2)")
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+def _at_the_source(boot: WorkerBoot, sql: str, given: dict | None = None) -> None:
+    engine = sa.create_engine(boot.url)
+    with engine.begin() as conn:
+        conn.execute(sa.text(sql), given or {})
+    engine.dispose()
+
+
+def _sql(table: str) -> str:
+    columns = ", ".join(f"t.{c}" for c in ("id", *_TABLES[table]))
+    return (
+        f"SELECT {columns}, l.name FROM sales.{table} t JOIN sales.labels l ON l.id = t.id "
+        "ORDER BY t.id"
+    )
+
+
+def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
+    """What each surface answers of ``table``."""
+    resp, by_http = worker._post("/data/sql", {"sql": _sql(table)}, {"x-provisa-role": "org_admin"})
+    assert resp.status == 200, by_http
+    fields = " ".join(("id", *_TABLES[table]))
+    by_graphql = worker.data(f"{{ s__{table} {{ {fields} label {{ name }} }} }}", role="org_admin")
+    assert "errors" not in by_graphql and "data" in by_graphql, by_graphql
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user="org_admin",
+        password="x",
+        dbname="provisa",
+        autocommit=True,
+    ) as conn:
+        cur = conn.execute(_sql(table))  # pyright: ignore[reportArgumentType]
+        by_pgwire = [(d.name, d.type_code) for d in cur.description or []], cur.fetchall()
+    return {
+        "sql": by_http["data"]["sql"],
+        "graphql": sorted(by_graphql["data"][f"s__{table}"], key=lambda r: r["id"]),
+        "pgwire": by_pgwire,
+    }
+
+
+def _until_hot(boot: WorkerBoot, worker: Worker, table: str) -> None:
+    deadline = time.monotonic() + _HOT_WITHIN_S
+    listed = None
+    while time.monotonic() < deadline:
+        _answers(boot, worker, table)
+        listed = worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"]
+        if {"tableName": table, "kind": "hot"} in listed:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{table} is not hot in {_HOT_WITHIN_S}s: {listed}\n{boot.log_text()}")
+
+
+def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source():
+    with _booted(threshold=0) as boot:
+        worker = Worker(boot.ports["http"])
+        of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
+        assert worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"] == []
+        worker.conn.close()
+
+    with _booted(threshold=1000) as boot:
+        worker = Worker(boot.ports["http"])
+        for table in _TABLES:
+            _until_hot(boot, worker, table)
+        for table in _TABLES:
+            assert _answers(boot, worker, table) == of_the_source[table]
+        # Changed at the source outside Provisa: what is still answered is the rows held.
+        _at_the_source(boot, "DELETE FROM public.typed WHERE id = 1")
+        assert _answers(boot, worker, "typed") == of_the_source["typed"]
+        worker.conn.close()
