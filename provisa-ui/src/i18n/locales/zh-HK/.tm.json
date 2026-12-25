@@ -4047,6 +4047,8 @@
   "zh-HK/graphFrame.json::graphFrame.copyErrorTitle": "Copy error",
   "zh-HK/graphFrame.json::graphFrame.copyQuery": "Copy query",
   "zh-HK/graphFrame.json::graphFrame.cypherDropLabelled": "This result's unlabelled nodes were given their labels from the schema, one MATCH per label pair.",
+  "zh-HK/graphFrame.json::graphFrame.cypherVirtualNoRel": "A virtual node has no relationships in the model: the query made it, and it is stored nowhere. Nothing was added.",
+  "zh-HK/graphFrame.json::graphFrame.cypherDropManyDomains": "{{name}} is a label in several domains: write it with its domain, then drop again. Nothing was added.",
   "zh-HK/graphFrame.json::graphFrame.cypherDropNoLabel": "This result's nodes have no label, and its query has no relationship to give them one: give a node a label, then drop again. Nothing was added.",
   "zh-HK/graphFrame.json::graphFrame.cypherDropNoPair": "No relationship in this result's query joins labels within the selected domains, so its nodes can't be given labels. Nothing was added.",
   "zh-HK/graphFrame.json::graphFrame.cypherPathNoKey": "The paths between {{from}} and {{to}} need each node's key, and one of them has none.",
