@@ -128,9 +128,6 @@ async def plane(monkeypatch, control_plane):
                 insert(user_role_assignments).values(user_id=user, role_id=role_id, domain_id="*")
             )
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
@@ -152,8 +149,6 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "held_entitlements", {}, raising=False)
     monkeypatch.setattr(appmod.state, "role_owner_rows", {}, raising=False)
     monkeypatch.setattr(appmod.state, "data_product_refs", (), raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
     return db

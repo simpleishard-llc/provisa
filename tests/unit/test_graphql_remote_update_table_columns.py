@@ -47,7 +47,7 @@ def _served(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_update_table_propagates_column_resolution_error() -> None:
+async def test_update_table_propagates_column_resolution_error(monkeypatch) -> None:
     """update_table must return the MutationResult error from _build_columns_for_input,
     not silently discard it and proceed with an empty column list."""
     from provisa.api.admin.types import ColumnInput, MutationResult, TableInput
@@ -85,7 +85,7 @@ async def test_update_table_propagates_column_resolution_error() -> None:
     # Patch _build_columns_for_input to simulate failed type resolution (no graphql_remote
     # branch in resolve_available_columns_metadata → engine returns nothing → error).
     # require_capability is imported locally inside update_table; patch at its source module.
-    # _get_pool is imported at module level into schema_mutation from schema_helpers.
+    monkeypatch.setattr("provisa.api.app.state.model_db", _mock_pool)
     with (
         patch(
             "provisa.api.admin.schema_mutation._build_columns_for_input",
@@ -94,10 +94,6 @@ async def test_update_table_propagates_column_resolution_error() -> None:
         patch(
             "provisa.api.admin.capabilities.require_capability",
             return_value=None,
-        ),
-        patch(
-            "provisa.api.admin.schema_mutation._get_pool",
-            new=AsyncMock(return_value=_mock_pool),
         ),
         patch("provisa.core.repositories.table.get_by_name", new=_stored_table),
     ):
@@ -167,6 +163,7 @@ async def test_resolve_available_columns_metadata_handles_graphql_remote() -> No
     )
 
     _mock_state = MagicMock()
+    _mock_state.model_db = _mock_pool
     _mock_state.source_types = {_source_id: "graphql_remote"}
     # Disable the native_store engine path so the function doesn't try to run SQL.
     _mock_state.federation_engine.engine.native_store = None
@@ -176,13 +173,7 @@ async def test_resolve_available_columns_metadata_handles_graphql_remote() -> No
     _mock_state.federation_engine.execute_engine = AsyncMock(return_value=_empty_result)
     _mock_state.catalog_for = MagicMock(return_value="memory")
 
-    with (
-        patch("provisa.api.app.state", _mock_state),
-        patch(
-            "provisa.api.admin.schema_query._get_pool",
-            AsyncMock(return_value=_mock_pool),
-        ),
-    ):
+    with patch("provisa.api.app.state", _mock_state):
         result = await resolve_available_columns_metadata(_source_id, _schema_name, _table_name)
 
     assert result, (

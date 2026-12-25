@@ -20,6 +20,7 @@ is text unless it names a type (``x:bigint``): an argument may be of a type no f
 
 from __future__ import annotations
 
+from provisa.core.pg_error import END, MARK
 from provisa.pgcatalog_core.pg17_acl import NO_PUBLIC_SELECT, PG17_ROLES, REVOKED_FUNCTIONS
 from provisa.pgcatalog_core.pg17_procs import CATALOG_FOREIGN_KEYS, OPCLASSES, SETTING_FLAGS
 from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
@@ -184,15 +185,21 @@ RAISE_DIALECTS = frozenset({"duckdb", "trino", "presto", "athena", "clickhouse"}
 RAISE_FUNCTIONS_SQL = tuple(
     f"CREATE OR REPLACE FUNCTION {SERVER_FORM_RAISE}({params}) RETURNS TEXT "
     "LANGUAGE plpgsql AS $$ BEGIN "
-    "RAISE EXCEPTION USING ERRCODE = sqlstate, MESSAGE = message; END $$"
+    "RAISE EXCEPTION USING ERRCODE = right(sqlstate, 5), MESSAGE = message; END $$"
     for params in ("sqlstate TEXT, message TEXT", "sqlstate TEXT, message TEXT, refused TEXT")
 )
+
+
+def marked_state(sqlstate: str) -> str:
+    """The first argument of ``SERVER_FORM_RAISE`` in a call Provisa writes: ``sqlstate`` after the
+    mark no client can write (``pg_error.MARK``, REQ-2087)."""
+    return f"{MARK} {sqlstate}"
 
 
 def raising(sqlstate: str, message_sql: str) -> str:
     """SQL raising PostgreSQL's error ``sqlstate`` with the text of ``message_sql``."""
     # REQ-913: template a server form authored at import from constants, parsed once (cached)
-    return f"CAST({SERVER_FORM_RAISE}('{sqlstate}', {message_sql}) AS {_ITS_TYPE})"
+    return f"CAST({SERVER_FORM_RAISE}('{marked_state(sqlstate)}', {message_sql}) AS {_ITS_TYPE})"
 
 
 def raising_or_refused(sqlstate: str, message_sql: str, refusal: str) -> str:
@@ -200,7 +207,12 @@ def raising_or_refused(sqlstate: str, message_sql: str, refusal: str) -> str:
     a constant message (ClickHouse 24.3's throwIf) raises 0A000 ``refusal`` there instead, by name
     (REQ-2236, a stated limitation; provisa.transpiler.rows.system's provisa_raise)."""
     # REQ-913: template a server form authored at import from constants, parsed once (cached)
-    return f"CAST({SERVER_FORM_RAISE}('{sqlstate}', {message_sql}, '{refusal}') AS {_ITS_TYPE})"
+    refused = f"{marked_state('0A000')}: {refusal}{END}"
+    # REQ-913: template a server form authored at import from constants, parsed once (cached)
+    return (
+        f"CAST({SERVER_FORM_RAISE}('{marked_state(sqlstate)}', {message_sql}, '{refused}') "
+        f"AS {_ITS_TYPE})"
+    )
 
 
 #: The greatest attnum whose bitmapset member, attnum - FirstLowInvalidHeapAttributeNumber (-7),
