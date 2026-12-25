@@ -1073,6 +1073,13 @@
       "product_required": "请指定数据产品。",
       "product_not_found": "域 {{domain}} 没有数据产品 {{data_product}}。"
     },
+    "agents": {
+      "database_unavailable": "无法连接控制平面",
+      "not_found": "没有名为 {{name}} 的代理",
+      "invalid": "代理无效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
+      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}"
+    },
     "column_rules": {
       "database_unavailable": "无法连接控制平面",
       "right_not_everywhere": "列规则作用于所有域；需要在所有域中拥有 {{right}}",

@@ -982,7 +982,7 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     -- REQ-1467: tag_id with the parameter stripped ('entity:customer' -> 'entity'). Stored
     -- rather than derived at read time because the uniqueness rule below is stated over it.
     base_tag_id     TEXT NOT NULL,
-    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')),
+    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric', 'agent')),
     source_id       TEXT REFERENCES sources(id) ON DELETE CASCADE,
     table_id        INTEGER REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name     TEXT,
@@ -1002,6 +1002,8 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     rls_rule_id     INTEGER REFERENCES rls_rules(id) ON DELETE CASCADE,
     role_id         TEXT REFERENCES roles(id) ON DELETE CASCADE,
     metric_name     TEXT,
+    -- REQ-2465: the agent a tag is on; its reference to agents is declared after that table, below.
+    agent_name      TEXT,
     -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
     domain_id       TEXT REFERENCES domains(id) ON DELETE CASCADE,
     object_key      TEXT NOT NULL,
@@ -1048,7 +1050,7 @@ DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS domain_id TEXT REFERENCES domains(id) ON DELETE CASCADE;
     ALTER TABLE tag_assignments DROP CONSTRAINT IF EXISTS tag_assignments_object_type_check;
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_object_type_check
-        CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
+        CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric', 'agent'));
 END $$;
 
 -- REQ-1467: base_tag_id on a table that predates it. Added nullable and backfilled from the
@@ -1645,6 +1647,30 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
+-- REQ-2394: the key of each hub row, a random v4 UUID held against what the hub row is: its
+-- identity, a digest of its entity and its least name or identifier node. Kept once for the org, so
+-- every region's build and the text scanner give one hub row one key. A row is never removed, and a
+-- key is random, so none is given to a second identity. Read by the build and the scanner alone, and served nowhere.
+CREATE TABLE IF NOT EXISTS entity_hub_keys (
+    entity    TEXT NOT NULL,
+    identity  UUID NOT NULL,            -- an md5, 16 bytes
+    hub_key   UUID NOT NULL,
+    tenant_id UUID,
+    PRIMARY KEY (entity, identity)
+);
+
+-- REQ-2394: the key of each linked source row, a random v4 UUID held against the row's locator, a
+-- digest of its entity, its table and its key's values. Kept once for the org as a hub row's is, so
+-- a link's row_key is the same in every region and in a store built again from nothing. Read by the
+-- build alone, and served nowhere.
+CREATE TABLE IF NOT EXISTS entity_row_keys (
+    entity    TEXT NOT NULL,
+    locator   UUID NOT NULL,            -- an md5, 16 bytes
+    row_key   UUID NOT NULL,
+    tenant_id UUID,
+    PRIMARY KEY (entity, locator)
+);
+
 -- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
 -- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
 -- type's name rules, with its display form, the model's best confidence, how many texts it was
@@ -1845,6 +1871,29 @@ ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS metric_name TEXT;
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_metric_name_fkey
         FOREIGN KEY (metric_name) REFERENCES metrics(name) ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- REQ-2465: an agent, a named setup of the MCP server for one subject, in one domain. It names the
+-- other domains it works within, the roles granted its use, its featured commands and its skills; it
+-- holds no code and no tables. Its text reaches a model, so writing one is a right of its own
+-- (agent_rw). The domain it sits in is not removed while it stands (the reference registry).
+CREATE TABLE IF NOT EXISTS agents (
+    name                TEXT PRIMARY KEY,
+    domain_id           TEXT NOT NULL REFERENCES domains(id),
+    other_domains       JSONB NOT NULL DEFAULT '[]',
+    roles               JSONB NOT NULL,
+    commands            JSONB NOT NULL DEFAULT '[]',
+    instructions        TEXT,
+    skills              JSONB NOT NULL DEFAULT '[]',
+    opening_message     TEXT,
+    suggested_questions JSONB NOT NULL DEFAULT '[]',
+    chat_page           BOOLEAN NOT NULL DEFAULT FALSE
+);
+ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS agent_name TEXT;
+DO $$ BEGIN
+    ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_agent_name_fkey
+        FOREIGN KEY (agent_name) REFERENCES agents(name) ON DELETE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 

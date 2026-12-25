@@ -109,6 +109,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "org_glossary_rw", // REQ-1592
     "data_product_read", // REQ-1634
     "data_product_rw", // REQ-1634
+    "agent_rw", // REQ-2465: inherited from data_steward
     "dq_read", // REQ-2155
     "dq_rw", // REQ-2155
     "lineage_report", // REQ-2229

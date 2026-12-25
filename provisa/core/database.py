@@ -1782,6 +1782,26 @@ class Connection:
         self._commit_if_autocommit()
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
+    async def copy_binary(self, table: Table, columns: list[str], rows: bytes) -> None:
+        """REQ-2394: append ``rows``, already PostgreSQL's binary COPY of ``columns``, to ``table``
+        in the block's transaction: the values are in no statement and no parameter, and no row is
+        a Python object. PostgreSQL alone, and only inside :meth:`transaction`."""
+        if self.capabilities.dialect != "postgresql" or self._tx_depth == 0:
+            raise RuntimeError("a binary COPY runs in a transaction of a PostgreSQL store")
+        qualified = f'"{table.schema}"."{table.name}"' if table.schema else f'"{table.name}"'
+        named = ", ".join(f'"{column}"' for column in columns)
+        dbapi_conn = self._sc.connection.dbapi_connection
+        assert dbapi_conn is not None
+        cur = dbapi_conn.cursor()
+        try:
+            with self._cancellable():
+                with cur.copy(
+                    f"COPY {qualified} ({named}) FROM STDIN WITH (FORMAT binary)"
+                ) as copy:
+                    copy.write(rows)
+        finally:
+            cur.close()
+
     async def bulk_copy(self, table: Table, rows: list[dict[str, Any]]) -> int:
         """Bulk-ingest ``rows`` into ``table`` via the store's fastest columnar / bulk path (REQ-990).
 

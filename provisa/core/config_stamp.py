@@ -102,6 +102,7 @@ TENANT_TABLES: dict[str, str] = {
     "table_columns": MODEL,
     "relationships": MODEL,
     "metrics": MODEL,
+    "agents": MODEL,  # REQ-2465
     "roles": MODEL,
     # REQ-1382: read into the runtime build (state.user_attributes), so every worker reloads.
     "user_attributes": MODEL,
@@ -151,6 +152,8 @@ PLATFORM_TABLES: dict[str, str] = {
     "deployment_settings": SETTINGS,
     "user_org_memberships": ACCESS,
     "user_profiles": ACCESS,
+    # REQ-1263: the lists a personal access token's owner last signed in with.
+    "user_sign_ins": ACCESS,
     "local_users": ACCESS,
     "simple_user_ids": ACCESS,
     "superadmin_bootstrap": ACCESS,
@@ -172,6 +175,7 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
     "user_org_memberships": ("acknowledged_at",),
     "user_profiles": ("last_seen",),
     "personal_access_tokens": ("last_used_at",),
+    "user_sign_ins": ("issued_at",),  # which sign-in is the last; what it said is the rest
     # What an environment holds and where it stands in its history: none decides who is served
     # it, until when, or what owning it confers (org_id, name, created_by, expires_at,
     # idle_ttl_seconds).
@@ -197,7 +201,8 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
 # environment's expiry renewed by its idle TTL (REQ-1600) on every half-TTL of use ends nothing,
 # and a session reads the environment's row at each statement anyway. Moved earlier, or set where
 # there was none, it advances the stamp.
-LATER_ONLY: dict[str, str] = {"environments": "expires_at"}
+# So is the end of a person's last sign-in: the next one, saying the same, only moves it on.
+LATER_ONLY: dict[str, str] = {"environments": "expires_at", "user_sign_ins": "ends_at"}
 
 # The columns of a ``model`` table that nothing a schema build makes depends on: an update of these
 # alone advances ``model`` and not ``build``. A column is named here only once every reader of it
@@ -224,6 +229,18 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "status_by",
         "status_at",
         "successor_id",
+    ),
+    # REQ-2465: an agent is read from the store when it is listed or opened; no build reads one.
+    "agents": (
+        "domain_id",
+        "other_domains",
+        "roles",
+        "commands",
+        "instructions",
+        "skills",
+        "opening_message",
+        "suggested_questions",
+        "chat_page",
     ),
     # REQ-2180: the build reads an offer's product, role and data level (its synthetic masks);
     # the rest of its terms are read from the store when asked.

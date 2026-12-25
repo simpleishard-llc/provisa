@@ -5,7 +5,6 @@
     "addTag": "Тег",
     "closeForm": "Закрыть",
     "scope_source": "Источник",
-    "scope_domain": "Домен",
     "scope_table": "Таблица",
     "scope_column": "Столбец",
     "scope_relationship": "Связь",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Правило строк",
     "scope_role": "Роль",
     "scope_metric": "Метрика",
+    "scope_agent": "Агент",
     "scope_document": "Документ",
     "scope_section": "Раздел документа",
     "idLabel": "ID тега",
@@ -72,6 +72,7 @@
     "outsideBody": "При сохранении эти назначения остались. Снимите тег с объекта, к которому он больше не относится.",
     "outsideItem": "{{kind}} {{name}}, в {{domains}}",
     "templateSection": "Шаблон",
-    "noMatch": "Нет тегов, соответствующих фильтру"
+    "noMatch": "Нет тегов, соответствующих фильтру",
+    "scope_domain": "Домен"
   }
 }

@@ -30,9 +30,10 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 
 class _Conn:
-    """A control-plane connection that keeps each statement it is given."""
+    """A control-plane connection to a ``dialect`` store that keeps each statement it is given."""
 
-    def __init__(self) -> None:
+    def __init__(self, dialect: str) -> None:
+        self.capabilities = SimpleNamespace(dialect=dialect)
         self.statements: list = []
 
     async def execute_core(self, statement):
@@ -49,16 +50,18 @@ def _shapes(statements: list) -> set:
     return {statement._generate_cache_key().key for statement in statements}
 
 
-async def test_rereading_any_number_of_records_is_one_statement():
-    conn = _Conn()
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite"])
+async def test_rereading_any_number_of_records_is_one_statement(dialect):
+    conn = _Conn(dialect)
     for count in (1, 2, 3, 50):
         await replica_state.read_many(conn, _keys(count))
     assert len(conn.statements) == 4
     assert len(_shapes(conn.statements)) == 1
 
 
-async def test_asking_for_any_number_of_refreshes_is_one_statement():
-    conn = _Conn()
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite"])
+async def test_asking_for_any_number_of_refreshes_is_one_statement(dialect):
+    conn = _Conn(dialect)
     for count in (1, 2, 3, 50):
         await replica_state.request_refreshes(
             conn, _keys(count), retry=RetryPolicy(interval=30, ceiling=600)

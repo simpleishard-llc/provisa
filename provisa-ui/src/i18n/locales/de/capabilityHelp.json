@@ -31,6 +31,7 @@
     "org_glossary_rw": "Jeden Glossarbegriff der Organisation bearbeiten.",
     "data_product_read": "Datenprodukte sehen.",
     "data_product_rw": "Datenprodukte erstellen, bearbeiten und löschen.",
+    "agent_rw": "Agenten erstellen, bearbeiten und löschen.",
     "data_product_owner": "Datenprodukte besitzen: ihre Konsumenten sehen, Zugriffsanfragen genehmigen, Lese- und Schreibzugriff gewähren, ihren Status ändern und den Besitz übergeben.",
     "relationship_owner": "Beziehungen besitzen: Zugriffsanfragen darauf genehmigen, Lese- und Schreibzugriff darauf gewähren und den Besitz übergeben.",
     "domain_steward": "Domänen als Steward betreuen: Eine Domäne stellt nur dann governte Daten bereit, solange eine Rolle dies für sie hält.",

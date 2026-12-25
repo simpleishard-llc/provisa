@@ -447,7 +447,7 @@ export function RelationshipsPage() {
         disableCypher: rel.disableCypher ?? false,
         sameEntity: rel.sameEntity,
         // REQ-2371: a suggested kind is not the steward's pick; the form shows it until one is.
-        relationKind: rel.relationKindConfirmed ? rel.relationKind : "",
+        relationKind: (rel.relationKindConfirmed && rel.relationKind) || "",
         viaTable: rel.viaTableId != null ? tableRefById[rel.viaTableId] : "",
         viaSourceColumn: rel.viaSourceColumn ?? "",
         viaTargetColumn: rel.viaTargetColumn ?? "",
@@ -479,7 +479,7 @@ export function RelationshipsPage() {
   }, []);
   const startLinkedEdit = useCallback(
     (rel: Relationship) => {
-      if (!canManage) return;
+      if (!canManage || rel.generated) return;
       setSaveProblem("");
       startEditing(rel);
     },
@@ -639,7 +639,11 @@ export function RelationshipsPage() {
   ];
   const sortGroup = useListSortGroup(filteredRels, relColumns, "relationships", "source");
   // REQ-2240: relationships selected and deleted together; a relationship is named by its tables.
-  const shownRelIds = useMemo(() => filteredRels.map((r) => String(r.id)), [filteredRels]);
+  // REQ-2281: a generated one is stored nowhere, so there is nothing to select it for.
+  const shownRelIds = useMemo(
+    () => filteredRels.filter((r) => !r.generated).map((r) => String(r.id)),
+    [filteredRels],
+  );
   const selection = useListSelection(shownRelIds);
   const deleteRelationships = useDeleteRelationships();
 
@@ -721,8 +725,9 @@ export function RelationshipsPage() {
       rel={selectedRel}
       editingRel={editingRel}
       setEditingRel={setEditingRel}
-      // A line of the system's own (the ERD draws them) is read here, never edited.
-      canManage={canManage && rels.some((r) => r.id === selectedRel.id)}
+      // A line of the system's own (the ERD draws them), and a generated relationship (REQ-2281),
+      // is read here, never edited.
+      canManage={canManage && !selectedRel.generated && rels.some((r) => r.id === selectedRel.id)}
       onStartEdit={() => {
         setSaveProblem("");
         startEditing(selectedRel);

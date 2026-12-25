@@ -31,6 +31,7 @@
     "org_glossary_rw": "Editar cualquier término del glosario de la organización.",
     "data_product_read": "Ver productos de datos.",
     "data_product_rw": "Crear, editar y eliminar productos de datos.",
+    "agent_rw": "Crear, editar y eliminar agentes.",
     "data_product_owner": "Ser propietario de productos de datos: ver sus consumidores, aprobar solicitudes de acceso, conceder lectura y escritura, cambiar su estado y traspasar la propiedad.",
     "relationship_owner": "Ser propietario de relaciones: aprobar solicitudes de acceso a ellas, conceder lectura y escritura sobre ellas y traspasar la propiedad.",
     "domain_steward": "Administrar dominios como steward: un dominio sirve datos gobernados solo mientras un rol tenga esto sobre él.",
