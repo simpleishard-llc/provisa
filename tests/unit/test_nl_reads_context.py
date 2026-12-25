@@ -584,6 +584,26 @@ async def test_the_question_reads_accounts_and_the_answer_names_the_term(org, ge
     json.dumps(sql.how)
 
 
+@pytest.mark.parametrize(
+    ("reads", "used"),
+    [
+        ("accounts.joined_on", True),
+        ("joined_on", True),
+        ("*", True),
+        ("COUNT(*)", False),
+        ("accounts.id", False),
+    ],
+)
+async def test_a_column_s_term_is_used_only_where_the_column_is_read(
+    org, generated, monkeypatch, reads, used
+):
+    await org.term("signup day", "When a party joined.", table="accounts", column="joined_on")
+    monkeypatch.setitem(globals(), "_SQL", f"SELECT {reads} FROM sales.accounts LIMIT 100")
+    sql = (await _ask(org, "accounts by signup day"))["sql"]
+    assert sql.error is None and sql.how["model_input"]["terms"] == 1
+    assert [t["name"] for t in sql.how["terms"]] == (["signup day"] if used else [])
+
+
 @pytest.mark.parametrize("strict", [False, True])
 async def test_every_language_is_given_the_definition(org, generated, strict):
     definition = "A customer with an order in the last 90 days."
@@ -608,9 +628,10 @@ async def test_a_governed_metric_still_answers_first(org, generated):
     org.state.metrics = {
         "revenue": Metric(name="revenue", expression="SUM(orders.id)", visible_to=["analyst"])
     }
-    with patch.object(runner, "_generate_sql_from_nl", side_effect=AssertionError("asked")):
-        sql = (await _ask(org, "revenue"))["sql"]
-    assert "asked" not in (sql.error or "")
+    sql = (await _ask(org, "revenue"))["sql"]
+    assert sql.error is None and "metrics.revenue" in sql.query.replace('"', "")
+    assert not any("PostgreSQL" in p for purpose, p in _Sent.sent if purpose == "sql_generation")
+    assert sql.how["model_input"]["attempts"] == 0
 
 
 async def test_the_tool_and_the_page_share_the_generator(org, generated, monkeypatch):

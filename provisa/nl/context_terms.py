@@ -55,13 +55,22 @@ PASSAGE_CHARS = 1200
 
 @dataclass(frozen=True)
 class TermTable:
-    """A table carrying a term, and its columns that do (none: the table as a whole), as each
-    query language names them: ``names`` and ``columns`` by target."""
+    """A table carrying a term, and its columns that do, as each query language names them:
+    ``names`` and ``columns`` by target. ``whole``: the table itself carries the term."""
 
     table_id: int
     type_name: str
     names: Mapping[str, str]
     columns: Mapping[str, tuple[str, ...]]
+    whole: bool
+
+    def read_by(self, tables: Collection[int], columns: Collection[tuple[int | None, str]]) -> bool:
+        """Whether a statement that read ``tables`` and ``columns`` (:class:`answered.Account`)
+        read what carries the term here: the table when that does, else one of its columns."""
+        if self.table_id not in tables:
+            return False
+        names = {"*", *(c.casefold() for c in self.columns["sql"])}
+        return self.whole or any(t in (self.table_id, None) and c in names for t, c in columns)
 
 
 @dataclass(frozen=True)
@@ -79,10 +88,14 @@ class ReadTerm:
     narrower: tuple[ReadTerm, ...] = ()
     golden: tuple[TermTable, ...] = ()
 
-    def table_ids(self) -> set[int]:
-        """Every table its meaning leads to: its own, its golden records' and its narrower terms'."""
-        own = {t.table_id for t in (*self.tables, *self.golden)}
-        return own.union(*(n.table_ids() for n in self.narrower))
+    def read_by(
+        self, tables: Collection[int], columns: Collection[tuple[int | None, str]]
+    ) -> set[int]:
+        """The tables where a statement read what its meaning leads to: its own data, its golden
+        records' and its narrower terms'."""
+        held = (*self.tables, *self.golden)
+        own = {t.table_id for t in held if t.read_by(tables, columns)}
+        return own.union(*(n.read_by(tables, columns) for n in self.narrower))
 
 
 @dataclass(frozen=True)
@@ -104,16 +117,20 @@ class QuestionContext:
     passages: tuple[CitedPassage, ...] = ()
     by_name_only: bool = False
 
-    def used(self, tables: Mapping[int, str], query: str) -> list[dict]:
+    def used(
+        self, tables: Mapping[int, str], columns: Collection[tuple[int | None, str]], query: str
+    ) -> list[dict]:
         """The terms the answer used, for How this was answered: those whose data ``query`` read
-        (``tables``: the tables it used, by id, as the answer names them) or whose metric it
-        names. A term given to the model and left unread is not one."""
+        (``tables``: the tables it used, by id, as the answer names them; ``columns``: the columns
+        it read of them) or whose metric it names. A term given to the model and left unread is
+        not one."""
         out = []
         for term in self.terms:
-            read = [tables[tid] for tid in tables if tid in term.table_ids()]
+            data = term.read_by(tables, columns)
+            read = [tables[tid] for tid in tables if tid in data]
             if not read and not any(re.search(rf"\b{re.escape(m)}\b", query) for m in term.metrics):
                 continue
-            narrower = [n.name for n in term.narrower if n.table_ids() & set(tables)]
+            narrower = [n.name for n in term.narrower if n.read_by(tables, columns)]
             out.append(
                 {
                     "name": term.name,
@@ -187,7 +204,7 @@ async def _read(
         if embedder is not None:
             try:
                 query, near = await _by_meaning(conn, question, ontology, named, embedder)
-            except (EmbeddingError, httpx.HTTPError, OSError) as exc:
+            except (EmbeddingError, httpx.HTTPError) as exc:
                 # A question is answered without its embedding (run_nl_job's matcher states the
                 # same rule); the answer says terms were matched by name only.
                 log.warning("NL context: terms matched by name only: %s", exc)
@@ -221,6 +238,7 @@ class _Tables:
         is served, each with the bound columns it is served. A table bound only by columns the
         role is not served is left out."""
         columns: dict[int, list[str]] = {}
+        whole = {table_id for table_id, column in bound if column is None}
         for table_id, column in bound:
             if table_id not in self._metas:
                 continue
@@ -230,9 +248,9 @@ class _Tables:
                 held = columns.setdefault(table_id, [])
                 if column not in held:
                     held.append(column)
-        return tuple(self._table(table_id, held) for table_id, held in columns.items())
+        return tuple(self._table(t, held, t in whole) for t, held in columns.items())
 
-    def _table(self, table_id: int, columns: Sequence[str]) -> TermTable:
+    def _table(self, table_id: int, columns: Sequence[str], whole: bool) -> TermTable:
         from provisa.compiler.naming import domain_to_sql_name
         from provisa.compiler.sql_rewrite import semantic_table_name
 
@@ -249,7 +267,7 @@ class _Tables:
             property_of = {alias: prop for prop, alias in node.properties.items()}
             names["cypher"] = node.label
             held["cypher"] = tuple(property_of[c] for c in sql if c in property_of)
-        return TermTable(table_id, meta.type_name, names, held)
+        return TermTable(table_id, meta.type_name, names, held, whole)
 
 
 # -- the terms ----------------------------------------------------------------------------------
