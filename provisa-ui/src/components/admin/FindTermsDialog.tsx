@@ -551,6 +551,7 @@ export function FindTermsDialog({
   domainsEnabled,
   defaultDomains,
   openScan,
+  openDraft = null,
   onOpenScan,
   onClose,
   onGlossaryChanged,
@@ -562,6 +563,8 @@ export function FindTermsDialog({
   /** REQ-2277 rule 4: the scan whose review is shown, as the dialog's deep link names it; null
    *  while the dialog shows the scan form and the scans made so far. */
   openScan: number | null;
+  /** The draft the review opens at, when its link names one. */
+  openDraft?: number | null;
   /** Shows a scan's review, or the list again (null). */
   onOpenScan: (scanId: number | null) => void;
   onClose: () => void;
@@ -630,6 +633,7 @@ export function FindTermsDialog({
       {openScan !== null ? (
         <TermReviewQueue
           scanId={openScan}
+          atDraft={openDraft}
           terms={terms}
           onBack={() => {
             onOpenScan(null);

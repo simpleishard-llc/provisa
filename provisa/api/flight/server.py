@@ -40,6 +40,7 @@ import pyarrow as pa
 import pyarrow.flight as flight
 
 from provisa.auth import bearer
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.api.flight import flightsql, flightsql_catalog, sessions
 from provisa.api.flight.compression import generator_stream, record_batch_stream
 from provisa.api.flight.catalog import (
@@ -826,6 +827,10 @@ class ProvisaFlightServer(
         except bearer.CREDENTIAL_ERRORS as e:
             raise flight.FlightUnauthenticatedError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 bearer.credential_refusal(e)
+            ) from e
+        except DirectoryUnreachable as e:  # REQ-2440: what the caller holds is unknown
+            raise flight.FlightUnavailableError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                DIRECTORY_NOT_ASKED
             ) from e
 
     def _as_catalog_role(

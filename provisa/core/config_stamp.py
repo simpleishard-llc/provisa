@@ -26,8 +26,9 @@ Kinds, and where their row lives:
   audit record of the model commit.
 * ``build`` — the tenant plane: the part of the model the schema build reads. Every write that
   advances ``model`` advances it too, except an update that changes only columns of
-  :data:`NOT_READ_BY_THE_BUILD`. A process whose ``build`` stamp is current takes the new ``model``
-  stamp without building anything (``provisa/api/model_reload.py``).
+  :data:`NOT_READ_BY_THE_BUILD`, or first records those of :data:`FIRST_RECORDED`. A process whose
+  ``build`` stamp is current takes the new ``model`` stamp without building anything
+  (``provisa/api/model_reload.py``).
 * ``settings`` — the tenant plane (``org_settings``) and the platform plane
   (``deployment_settings``), each with its own row.
 * ``replica`` — the tenant plane: which tables are served from a replica because they are busy
@@ -236,6 +237,14 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# The columns of a ``model`` table whose FIRST value the build does nothing with: an update that
+# sets them where the first of them held none advances ``model`` and not ``build``; one that
+# changes or clears a value held advances both. The type a source gives a column (REQ-2320): the
+# build reads it only to mark a column that no longer has it, and one first recorded has not
+# changed. Recorded beside a deployment's first requests, it had every worker build its whole model
+# again (REQ-2403).
+FIRST_RECORDED: dict[str, tuple[str, ...]] = {"table_columns": ("listed_type", "listed_by")}
+
 # Serializes trigger creation across the worker processes of a launch (PostgreSQL). "PROVISA4".
 _INSTALL_LOCK_KEY = 0x50524F5649534134
 
@@ -279,7 +288,7 @@ def trigger_function_body() -> str:
         f"WHEN '{table}' THEN '{column}'" for table, column in sorted(LATER_ONLY.items())
     )
     return (
-        "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; later text; "
+        "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; first text[]; later text; "
         f"{object_version.TRIGGER_DECLARATIONS}"
         "BEGIN "
         f"IF TG_ARGV[0] = '{ACCESS}' AND TG_OP = 'UPDATE' THEN "
@@ -300,6 +309,12 @@ def trigger_function_body() -> str:
         f"IF TG_ARGV[0] = '{MODEL}' THEN "
         f"ignored := CASE TG_TABLE_NAME {ignored(NOT_READ_BY_THE_BUILD)} END; "
         # OLD and NEW are read only for an UPDATE: a statement-level TRUNCATE has neither.
+        "IF TG_OP = 'UPDATE' THEN "
+        f"first := CASE TG_TABLE_NAME {ignored(FIRST_RECORDED)} END; "
+        "IF first IS NOT NULL AND to_jsonb(OLD) ->> first[1] IS NULL THEN "
+        "ignored := COALESCE(ignored, ARRAY[]::text[]) || first; "
+        "END IF; "
+        "END IF; "
         "IF TG_OP <> 'UPDATE' OR ignored IS NULL THEN "
         f"kinds := array_append(kinds, '{BUILD}'); "
         "ELSIF (to_jsonb(OLD) - ignored) IS DISTINCT FROM (to_jsonb(NEW) - ignored) THEN "

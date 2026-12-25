@@ -22,6 +22,8 @@ export type EntityKind =
   | "product"
   | "command"
   | "table"
+  // REQ-1318: a view, on the Views page.
+  | "view"
   | "column"
   | "domain"
   | "source"
@@ -76,6 +78,8 @@ export function entityHref(
       return detailHref("commands", id);
     case "table":
       return detailHref("tables", id);
+    case "view":
+      return detailHref("views", id);
     case "column":
       return detailHref("tables", table ?? "", "columns", { column: String(id) });
     case "checker":
@@ -111,6 +115,16 @@ export function entityHref(
         ? detailHref("library", id, "sections", { at: section })
         : detailHref("library", id, "sections");
   }
+}
+
+/** The parameter naming the draft a link to a scan's review opens at. */
+export const REVIEW_DRAFT_PARAM = "findTermsDraft";
+
+/** The link to the review of what a scan found (REQ-2179): the Find terms dialog on that scan, at
+ * ``draft`` when it names one. */
+export function termReviewHref(scan: number, draft?: number): string {
+  const at = draft === undefined ? "" : `&${REVIEW_DRAFT_PARAM}=${draft}`;
+  return `/context/ontology?findTerms=${scan}${at}`;
 }
 
 /** REQ-2259: the right that opens the page ``href`` leads to -- the gate of its navigation entry,

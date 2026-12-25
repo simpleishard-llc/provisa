@@ -187,13 +187,19 @@ describe("what the invite list reports", () => {
     ];
     renderTeamPage();
     expect(await screen.findByText("Per visitor, 1 hour of disuse")).toBeTruthy();
+    const copy = screen.getByTestId("team-invite-copy-tok-env");
+    expect(copy).toHaveAccessibleName("Copy link");
+    fireEvent.click(copy);
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      expect.stringContaining("/register?invite=tok-env"),
+    );
   });
 
   it("reads an exhausted ceiling as spent, and offers neither copy nor revoke", async () => {
     listed = [invite({ token: "tok-spent", uses: 3, max_uses: 3 })];
     renderTeamPage();
     expect(await screen.findByText("Fully redeemed")).toBeTruthy();
-    expect(screen.queryByText("Copy")).toBeNull();
+    expect(screen.queryByTestId("team-invite-copy-tok-spent")).toBeNull();
     expect(screen.queryByText("Revoke")).toBeNull();
   });
 

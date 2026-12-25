@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# Requirements: REQ-120
+# Requirements: REQ-120, REQ-2440
+
+if TYPE_CHECKING:
+    from provisa.auth.directory_lookup import DirectoryLookup
 
 
 #: What an organization's public visitor is called, before the organization's id. The colon keeps it
@@ -96,7 +99,25 @@ class AuthIdentity:  # REQ-120
     # None where each request asks a directory again. An open pgwire or Bolt connection ends at it
     # (provisa.auth.standing).
     credential_ends: int | None = None
+    # REQ-2440: this identity as its token alone gives it, where a directory's groups were joined to
+    # its claims; None where none was asked. What a later answer is joined to, so a group taken
+    # away in the directory is gone from it.
+    before_directory: AuthIdentity | None = field(default=None, repr=False)
+    # REQ-2404: ``time.monotonic()`` when the directory was asked for the groups joined. An open
+    # connection counts its 5 seconds from here, not from its sign-in (provisa.auth.standing).
+    directory_asked_at: float | None = field(default=None, compare=False, repr=False)
+    # REQ-2440: the claims of the token signed in with, set once the account has been read again
+    # (AuthProvider.reread) and ``raw_claims`` are the account's; None while they are the token's.
+    token_claims: dict | None = field(default=None, compare=False, repr=False)
 
+
+#: The claim a directory's groups are read as: the one the LDAP sign-in gives its own.
+GROUPS_CLAIM = "groups"
+
+#: REQ-2440: where a directory's groups stand when the token's own groups claim is not a list: that
+#: claim stays what the token said. Only the lookup writes it; a token's claim of this name is
+#: dropped, and it is read as groups only of an identity a directory was asked for.
+DIRECTORY_GROUPS_CLAIM = "provisa_directory_groups"
 
 #: REQ-2404: ``proven_until`` of a credential with no end of its own.
 NO_END = 2**62
@@ -123,9 +144,21 @@ class RoleAssignment:  # REQ-120
     expires_at: datetime | None = field(default=None, compare=False)
 
 
+class SignInAgain(ValueError):  # REQ-2440
+    """The credential signed in with says of the account what the account does not hold: only a new
+    sign-in says what the person holds now."""
+
+
 class DirectoryUnreachable(Exception):  # REQ-812
     """An outside directory could not be asked what it holds of an account: unknown, which is
     not a refusal."""
+
+
+#: What a caller refused for a :class:`DirectoryUnreachable` is told, on every transport. The
+#: exception's own text names the deployment's directory and is for the operator's log.
+DIRECTORY_NOT_ASKED = (
+    "the directory that says what this account holds could not be asked; try again"
+)
 
 
 class AuthProvider(ABC):  # REQ-120
@@ -140,6 +173,11 @@ class AuthProvider(ABC):  # REQ-120
     # PAT-shaped credential is simply not a PAT and goes to the provider like any other token.
     pat_store: Any = None
 
+    # REQ-2440: the directory asked for the groups of each validated token's subject
+    # (provisa.auth.directory_lookup), attached by ``build_auth_provider`` when ``auth.directory``
+    # is configured. A personal access token names no subject of the identity provider's.
+    directory: DirectoryLookup | None = None
+
     # REQ-812: whether this provider can say what a signed-in identity holds NOW, without the person
     # signing in again (:meth:`reread`). One that cannot -- an external identity provider's signed
     # token, a SAML assertion -- is trusted only until the sign-in's token expires.
@@ -151,12 +189,35 @@ class AuthProvider(ABC):  # REQ-120
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """``identity`` as the provider holds it now: its roles read again at the source. Raises
-        ValueError, as sign-in does, when the account no longer signs in, and
-        :class:`DirectoryUnreachable` when the source cannot be asked. Only a provider whose
-        :attr:`rereads` is true answers."""
+        ValueError, as sign-in does, when the account no longer signs in, :class:`SignInAgain`
+        when what it holds cannot be told without a new sign-in, and :class:`DirectoryUnreachable`
+        when the source cannot be asked. Only a provider whose :attr:`rereads` is true answers."""
         raise NotImplementedError(
             f"auth provider {self.provider_name!r} cannot re-read a signed-in identity"
         )
+
+    async def ask_again(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812, REQ-2440
+        """``identity`` as the provider, where it :attr:`rereads`, and the configured directory
+        hold it now: what a new sign-in would be given, no more and no less. Raises as
+        :meth:`reread` does."""
+        now = identity.before_directory or identity
+        if self.rereads:
+            # The account is read again, not the credential: what the credential decided (its kind,
+            # its end, the org and environment it names) stands as it was checked.
+            now = replace(
+                await self.reread(now),
+                credential=identity.credential,
+                credential_id=identity.credential_id,
+                credential_ends=identity.credential_ends,
+                active_org_id=identity.active_org_id,
+                credential_env=identity.credential_env,
+            )
+        # The directory is asked of an identity provider's subject, as at sign-in: the break-glass
+        # account is no one's entry in it. Which of them this is, the credential signed in with
+        # says; an account read again says nothing of it.
+        if self.directory is None or identity.credential != "idp":
+            return now
+        return await self.directory.applied(now, ask_again=True)
 
     @abstractmethod
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-486
@@ -183,7 +244,7 @@ class AuthProvider(ABC):  # REQ-120
 
         if self.provider_name in IDP_SIGNED:
             identity.credential = "idp"  # REQ-2076
-        return identity
+        return identity if self.directory is None else await self.directory.applied(identity)
 
     @property
     def token_validators(self) -> dict:
