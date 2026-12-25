@@ -6336,7 +6336,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return MutationResult(success=False, message=str(_det_err))
         elif not input.materialize:
             _remove_view_mv(model.schema_name, input.table_name)
-        await _rebuild_schemas()
+        # REQ-1914: a Save of the table as it is stored changed nothing the build reads.
+        await _rebuild_schemas(if_stale=True)
         # Materialize + wire a (re)materialized view immediately — FRESH now, not STALE-until-restart.
         if input.view_sql and input.materialize and not _stored_withdrawn:
             from provisa.api.admin.schema_common import activate_view_mv

@@ -702,6 +702,34 @@ def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[
     return keys
 
 
+async def _replace_columns(  # REQ-1914, REQ-2248
+    conn: "Connection", table_id: int, rows: list[dict[str, Any]]
+) -> None:
+    """Store ``rows`` as the columns of table ``table_id``, in their order: those in service, then
+    those kept retired. Rows that already are what is stored are left as they are, so a save of a
+    table that changes no column advances no stamp and has no worker build its model again."""
+    held = [
+        row._mapping
+        for row in (
+            await conn.execute_core(
+                select(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .order_by(table_columns.c.id)
+            )
+        ).fetchall()
+    ]
+    # A row in service names no retirement: written, it holds none.
+    wanted = [{"retired": False, **row} for row in rows]
+    if len(held) == len(wanted) and all(
+        all(was[name] == value for name, value in row.items())
+        for was, row in zip(held, wanted, strict=True)
+    ):
+        return
+    await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
+    for row in rows:
+        await conn.execute_core(table_columns.insert().values(**row))
+
+
 async def _upsert(
     conn: "Connection",
     table: Table,
@@ -1106,10 +1134,12 @@ async def _upsert(
         }
         for r in (
             await conn.execute_core(
-                select(table_columns).where(
+                select(table_columns)
+                .where(
                     table_columns.c.table_id == table_id,
                     table_columns.c.column_name.in_(sorted(_retired_columns | set(_dropped))),
                 )
+                .order_by(table_columns.c.id)
             )
         ).fetchall()
     ]
@@ -1177,14 +1207,13 @@ async def _upsert(
     await refuse_unreachable_masks(conn, _stored_masks)  # REQ-2059
     for _name, _masks in _stored_masks.items():  # REQ-2131
         refuse_non_text_constant(_name, _masks, _stored[_name][0])
-    # Replace columns: delete existing, insert new
-    await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
     # REQ-2141 (FIRST REGISTRATION TAGS): each column as this registration writes it, for the tags
     # a first registration applies. A single-column unique constraint's column is a key (REQ-1093).
     _unique = {
         u.columns[0] for u in getattr(table, "unique_constraints", []) if len(u.columns) == 1
     }
     _registered: list[RegisteredColumn] = []
+    _rows: list[dict[str, Any]] = []
     for col in table.columns:
         object_fields_raw = getattr(col, "object_fields", [])
         object_fields = [
@@ -1215,8 +1244,8 @@ async def _upsert(
                     key=_is_pk or _is_fk or _config_fk or _is_ak or col.name in _unique,
                 )
             )
-        await conn.execute_core(
-            table_columns.insert().values(
+        _rows.append(
+            dict(
                 table_id=table_id,
                 domain_id=domain_id,
                 column_name=col.name,
@@ -1265,8 +1294,7 @@ async def _upsert(
                 encrypted=getattr(col, "encrypted", False),  # REQ-1919
             )
         )
-    for _row in _kept_retired:
-        await conn.execute_core(table_columns.insert().values(**_row))
+    await _replace_columns(conn, table_id, [*_rows, *_kept_retired])
     # REQ-2074: the table's write grants are written with it, as its columns are.
     from provisa.core.repositories import write_grant as write_grant_repo
 

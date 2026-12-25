@@ -8,14 +8,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A source's setting saved as it already is builds no model (REQ-1914).
+"""A source's setting, or a table, saved as it already is builds no model (REQ-1914).
 
 The Sources form saves an OpenAPI, GraphQL, gRPC or dbt source by its register route, which stores
 the source and builds the model, and then sends its allowed domains. Those are what the source was
 just stored with, so the model in force is the stored one; building it again cost each such save a
-second whole build (12 s of the openapi case's 180 s in UI e2e run 51781708663)."""
+second whole build (12 s of the openapi case's 180 s in UI e2e run 51781708663).
 
-# Requirements: REQ-1914, REQ-204, REQ-1141
+A table's Save replaced its column rows with the same rows, which moved the ``build`` stamp and built
+the model again: 10 s, and 44 s of work after the answer, in that lane's run 51810984704."""
+
+# Requirements: REQ-1914, REQ-204, REQ-1141, REQ-2248
 
 from __future__ import annotations
 
@@ -23,11 +26,21 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import select
 
+from provisa.api.admin import schema_helpers
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.core import config_stamp
+from provisa.core.schema_org import table_columns
 from tests.unit.gate_identity import grant
+from tests.unit.test_data_steward_domain_scope import plane  # noqa: F401  (fixture)
 from tests.unit.test_landing_ttl_admin import _db, _model_store
+from tests.unit.test_table_update_left_out import (  # noqa: F401  (fixtures)
+    COLUMNS,
+    _saved,
+    _served,
+    editor,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -94,3 +107,70 @@ async def test_the_load_protection_a_source_already_has_builds_nothing(control_p
             assert runtime.builds == built
             await save(False)
             assert runtime.builds == built + 1
+
+
+@pytest.fixture
+async def runtime(editor, monkeypatch):  # noqa: F811
+    """The runtime ``editor``'s store was built into, under the mutations' real pass-through."""
+    held = await _Runtime.built_now(editor.db)
+    monkeypatch.setattr(
+        "provisa.api.admin.schema_mutation._rebuild_schemas", schema_helpers._rebuild_schemas
+    )
+    monkeypatch.setattr("provisa.api.app._rebuild_schemas", held.rebuild)
+    return held
+
+
+async def _columns(editor) -> list[dict[str, Any]]:  # noqa: F811
+    """The table's column rows as stored, ids included, in the order they are read in."""
+    async with editor.db.acquire() as conn:
+        rows = await conn.execute_core(
+            select(table_columns)
+            .where(table_columns.c.table_id == editor.ids["orders"])
+            .order_by(table_columns.c.id)
+        )
+        return [dict(row._mapping) for row in rows.fetchall()]
+
+
+async def test_a_table_saved_as_it_is_builds_nothing(editor, runtime):  # noqa: F811
+    registered = await _columns(editor)
+    await _saved(editor)
+    assert runtime.builds == 0
+    assert await _columns(editor) == registered
+
+
+async def test_a_tables_changed_column_is_stored_and_built(editor, runtime):  # noqa: F811
+    renamed = [{**COLUMNS[0], "alias": "order_id"}, *COLUMNS[1:]]
+    await _saved(editor, columns=renamed)
+    assert runtime.builds == 1
+    assert [c["alias"] for c in await _columns(editor)] == ["order_id", None, None]
+    await _saved(editor, columns=renamed)
+    assert runtime.builds == 1
+
+
+async def test_a_tables_columns_saved_in_another_order_are_stored_in_it(editor, runtime):  # noqa: F811
+    await _saved(editor, columns=COLUMNS[::-1])
+    assert runtime.builds == 1
+    assert [c["column_name"] for c in await _columns(editor)] == ["amount", "email", "id"]
+
+
+async def test_a_retired_column_is_kept_by_a_save_and_restored_by_its_name(editor, runtime):  # noqa: F811
+    async def retired() -> dict[str, bool]:
+        return {c["column_name"]: c["retired"] for c in await _columns(editor)}
+
+    await _saved(editor, columns=COLUMNS[:2])
+    assert runtime.builds == 1
+    dropped = await _columns(editor)
+    assert await retired() == {"id": False, "email": False, "amount": True}
+    await _saved(editor, columns=COLUMNS[:2])
+    assert runtime.builds == 1
+    assert await _columns(editor) == dropped
+    await _saved(editor)
+    assert runtime.builds == 2
+    assert await retired() == {"id": False, "email": False, "amount": False}
+
+
+async def test_a_tables_own_setting_changed_alone_is_built(editor, runtime):  # noqa: F811
+    registered = await _columns(editor)
+    await _saved(editor, description="edited")
+    assert runtime.builds == 1
+    assert await _columns(editor) == registered
