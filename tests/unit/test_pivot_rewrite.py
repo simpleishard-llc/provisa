@@ -33,7 +33,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
 from tests.unit.test_governed_sql_engine_internals import _state
 
-VALUES, PEOPLE, BOOK = 1, 2, 3
+VALUES, PEOPLE, BOOK, SALES = 1, 2, 3, 4
 
 #: Each table with its columns (name, type) and rows. ``ssn`` is served to nobody here.
 _TABLES = {
@@ -57,8 +57,14 @@ _TABLES = {
         ],
         [(1, "a@x", "111", 30, "S1"), (2, "b@x", None, 40, "S2"), (3, None, None, 50, "S3")],
     ),
+    (SALES, "sales"): (
+        [("cust_no", "integer"), ("prod", "varchar"), ("amt", "integer"), ("fee", "integer")],
+        [(1, "tea", 5, 1), (1, "tea", 7, 1), (1, "jam", 2, None), (2, "jam", 3, 4)],
+    ),
 }
 _HIDDEN = {"ssn"}
+#: The names the columns of ``sales`` are served by, which are not the source's.
+_ALIASES = {"cust_no": "customer", "prod": "product", "amt": "amount", "fee": "charge"}
 
 
 def _columns(columns: list[tuple[str, str]]) -> list[dict]:
@@ -66,6 +72,7 @@ def _columns(columns: list[tuple[str, str]]) -> list[dict]:
         {
             "column_name": name,
             "data_type": kind,
+            "alias": _ALIASES.get(name),
             "visible_to": ["owner"] if name in _HIDDEN else ["analyst"],
         }
         for name, kind in columns
@@ -124,6 +131,9 @@ def _model(monkeypatch, rights: str):
     st.view_sql_map = {
         "entities.book": "SELECT hub_key, key_space, value FROM entities.customer__values"
     }
+    st.contexts["analyst"].physical_to_sql = {
+        (SALES, column): served for column, served in _ALIASES.items()
+    }
     st.role_build_inputs = {"withdrawn_tables": []}
     # Held to the relationships of the model, as any role is.
     st.roles["analyst"]["capabilities"] = ["full_results"]
@@ -145,7 +155,7 @@ def _engine() -> duckdb.DuckDBPyConnection:
     con.execute("ATTACH ':memory:' AS pg")
     con.execute("CREATE SCHEMA pg.entities")
     for (_id, name), (columns, rows) in _TABLES.items():
-        listed = ", ".join(f"{column} {kind}" for column, kind in columns)
+        listed = ", ".join(f'"{column}" {kind}' for column, kind in columns)
         con.execute(f"CREATE TABLE pg.entities.{name} ({listed})")
         con.executemany(
             f"INSERT INTO pg.entities.{name} VALUES ({', '.join('?' * len(columns))})", rows
@@ -247,6 +257,25 @@ _SAME = {
         "SELECT * FROM (SELECT id, age, email AS value, 'email' AS kind FROM entities.people UNION "
         "ALL SELECT id, age, phone, 'phone' FROM entities.people) AS u WHERE value IS NOT NULL",
     ),
+    "a pivot of columns served by other names than the source's": (
+        'SELECT * FROM entities.sales PIVOT (SUM(amount) FOR product IN ("tea", "jam")) AS g',
+        "SELECT customer, charge, SUM(CASE WHEN product = 'tea' THEN amount END) AS tea, "
+        "SUM(CASE WHEN product = 'jam' THEN amount END) AS jam "
+        "FROM entities.sales GROUP BY customer, charge",
+    ),
+    "an unpivot of columns served by other names than the source's": (
+        'SELECT * FROM entities.sales UNPIVOT (n FOR what IN ("amount", "charge")) AS u',
+        "SELECT * FROM (SELECT customer, product, amount AS n, 'amount' AS what FROM entities.sales "
+        "UNION ALL SELECT customer, product, charge, 'charge' FROM entities.sales) AS u "
+        "WHERE n IS NOT NULL",
+    ),
+    "a table whose columns its alias names": (
+        "SELECT * FROM entities.sales AS s(who, what, n, extra) "
+        'PIVOT (SUM(extra) FOR n IN ("5", "7")) AS g',
+        'SELECT customer AS who, product AS what, SUM(CASE WHEN amount = 5 THEN charge END) AS "5", '
+        'SUM(CASE WHEN amount = 7 THEN charge END) AS "7" '
+        "FROM entities.sales GROUP BY customer, product",
+    ),
     "a pivot turned back": (
         "SELECT * FROM (SELECT hub_key, key_space, value FROM entities.customer__values) AS v "
         'PIVOT (MAX(value) FOR key_space IN ("email", "phone")) AS g '
@@ -286,7 +315,32 @@ async def test_no_engine_is_sent_a_pivot(model, form, dialect):
     tree = await _routed(_SAME[form][0])
     written = T.transpile(tree, dialect, generated=False)
     assert "PIVOT" not in written.upper()
-    assert "'email'" in written or "2024" in written or "'phone'" in written, written
+    assert any(k in written for k in (" WHEN ", "FILTER", "IFF(")), written  # nor is it left out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "SELECT * FROM (SELECT hub_key, yr FROM entities.customer__values) AS v "
+        'PIVOT (COUNT(*) FOR yr IN ("2024", "2025")) AS g WHERE g.hub_key = {0} LIMIT 5',
+        "SELECT * FROM (SELECT hub_key, yr, value FROM entities.customer__values WHERE yr = {1}) "
+        'AS v PIVOT (MAX(value) FOR yr IN ("2024", "2025")) AS g',
+    ],
+)
+async def test_one_statement_with_other_values_answers_for_its_own(model, shape):
+    """Its values are bound to a kept plan, never those the rewrite wrote."""
+    for hub, year in ((1, 2024), (2, 2025), (3, 2024), (1, 1), (1, 2025)):
+        names, rows = await _answer(shape.format(hub, year))
+        fresh = _engine()
+        fresh.execute("USE pg.entities")
+        native = fresh.execute(
+            shape.format(hub, year)
+            .replace("entities.", "pg.entities.")
+            .replace('"2024", "2025"', "2024, 2025")
+        )
+        assert names == [d[0] for d in native.description]
+        assert rows == sorted(native.fetchall(), key=repr)
 
 
 @pytest.mark.asyncio
@@ -422,13 +476,18 @@ def test_the_text_of_a_statement_keeps_its_pivot():
 # --- what else reads a statement -----------------------------------------------------------------
 
 
-def test_a_metric_is_pivoted_through_a_subquery_and_refused_without_one():
-    from provisa.compiler.metric_expand import expand_metric_query
-    from tests.sql_text import statement_tree
+@pytest.mark.asyncio
+async def test_a_metric_is_pivoted_through_a_subquery_and_refused_without_one(model):
+    from provisa.core.models import Metric
 
-    tree = statement_tree('SELECT * FROM metrics.sold PIVOT (MAX(value) FOR k IN ("a")) AS g')
-    with pytest.raises(ValueError, match="PIVOT"):
-        expand_metric_query(tree, {}, {}, [])
+    model.metrics = {
+        "sold": Metric(name="sold", expression="SUM(sales.amt)", visible_to=["analyst"])
+    }
+    clause = 'PIVOT (MAX(value) FOR prod IN ("tea", "jam")) AS g'
+    short = f"SELECT * FROM (SELECT prod, value FROM metrics.sold) AS s {clause}"
+    assert await _answer(short) == (["tea", "jam"], [(12, 5)])
+    with pytest.raises(ValueError, match="metrics.sold: a PIVOT"):
+        await _routed(f"SELECT * FROM metrics.sold {clause}")
 
 
 @pytest.mark.parametrize(
@@ -539,7 +598,14 @@ def test_a_configured_view_whose_pivot_lists_no_values_is_refused():
 
 
 @pytest.mark.asyncio
-async def test_a_saved_view_holds_the_sql_its_pivot_stands_for(monkeypatch):
+@pytest.mark.parametrize(
+    "defined",
+    [
+        _DEFINED,
+        'SELECT * FROM entities.sales PIVOT (SUM(amount) FOR product IN ("tea", "jam")) AS g',
+    ],
+)
+async def test_a_saved_view_holds_the_sql_its_pivot_stands_for(monkeypatch, defined):
     """The step both a registration and an edit take before any other reads the definition."""
     from types import SimpleNamespace
 
@@ -559,10 +625,10 @@ async def test_a_saved_view_holds_the_sql_its_pivot_stands_for(monkeypatch):
         async def __aexit__(self, *_exc):
             return None
 
-    saved = SimpleNamespace(view_sql=_DEFINED, table_name="contacts")
+    saved = SimpleNamespace(view_sql=defined, table_name="contacts")
     assert await write_out_pivots(_Pool(), saved) is None
     assert "PIVOT" not in saved.view_sql
-    assert await _answer(saved.view_sql) == await _answer(_DEFINED)
+    assert await _answer(saved.view_sql) == await _answer(defined)
 
     refused = SimpleNamespace(view_sql=_DEFINED.replace('"email")', "ANY)"), table_name="contacts")
     result = await write_out_pivots(_Pool(), refused)

@@ -468,9 +468,6 @@ async def register_table(
     if _null is not None:
         return null_refused(_null)
     register_left_out(input)
-    _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
-    if _pivot_refused is not None:
-        return _pivot_refused
     land_transform_view(input)  # REQ-2131
     _stated_refusal = stated_tags_refusal(input)  # REQ-2282
     if _stated_refusal is not None:
@@ -489,6 +486,9 @@ async def register_table(
     if approved and (input.view_sql or input.view_metrics is not None):
         # REQ-1327(5): an approved view request. Its materialized view still publishes only over
         # approved relationships (REQ-1140); one still missing refuses, rather than queueing again.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         gate_result = await _apply_mv_relationship_gate(info, input, approved=True)
         if gate_result is not None:
             return gate_result
@@ -522,6 +522,10 @@ async def register_table(
                     )
         except PermissionError:
             return await _queue_creation_request(info, "view", input)
+        # REQ-2474: once the caller may author the view, and before a step reads what it computes.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)
+        if _pivot_refused is not None:
+            return _pivot_refused
         # REQ-1140: a materialized view publishes only over approved relationships; the gate either
         # auto-creates them (rights) or queues them + the view and blocks (returns a queued result).
         # A metric-composed view (view_metrics) joins ONLY through registered relationships by

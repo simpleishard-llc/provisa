@@ -117,9 +117,12 @@ def served_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:
 
 
 def _with_served(columns: Columns, served: list[_Served]) -> Columns:
+    """``columns`` as a star gives them, in its order: a name published for no registered column
+    (``model_columns`` puts those last) has no place in one."""
     # The first of two equal members is the one a set holds.
-    named = tuple(frozenset((s, *names)) for s, names in zip(served, columns.named, strict=True))
-    return dataclasses.replace(columns, named=named)
+    named = tuple(frozenset((s, *names)) for s, names in zip(served, columns.named))
+    other = columns.other.union(*columns.named[len(served) :])
+    return dataclasses.replace(columns, named=named, other=other)
 
 
 def registered_columns(tables: Iterable[Mapping[str, Any]]) -> RegisteredColumns:
@@ -250,11 +253,9 @@ def _listed(pivot: exp.Pivot) -> tuple[exp.Expr, list[str]]:
     return field.this, names
 
 
-def _grouped(
-    pivot: exp.Pivot, relation: exp.Expr, given: Columns, named: list[str]
-) -> list[_Served | str]:
+def _grouped(pivot: exp.Pivot, relation: exp.Expr, given: Columns, named: list[str]) -> list[str]:
     """The columns of ``relation`` the clause does not name, by the name a star gives each by."""
-    kept: list[_Served | str] = []
+    kept: list[str] = []
     if not given.whole or not all(given.named):
         raise _refused(
             pivot,
@@ -267,11 +268,15 @@ def _grouped(
     return kept
 
 
-def _given_name(names: frozenset[str]) -> _Served | str:
-    served = next((n for n in names if isinstance(n, _Served)), None)
-    if served is None:
-        (served,) = names  # what a statement names has one name
-    return served
+def _served_among(names: frozenset[str]) -> _Served:
+    """The name a star gives a registered table's column by, among those it answers to."""
+    return next(n for n in names if isinstance(n, _Served))
+
+
+def _given_name(names: frozenset[str]) -> str:
+    if len(names) == 1:
+        return next(iter(names))  # what a statement names has one name
+    return _served_among(names)
 
 
 def _said(relation: exp.Expr) -> str:
@@ -377,7 +382,8 @@ def _over_rows(aggregate: exp.Expr, rows: exp.Expr) -> exp.Expr:
     """``aggregate`` over the rows ``rows`` holds of."""
     made = aggregate.copy()
     taken = made.this
-    if type(made) not in _LEAVE_NULL_OUT or not isinstance(taken, exp.Expr) or made.expressions:
+    by_argument = type(made) in _LEAVE_NULL_OUT and not made.expressions
+    if not by_argument or not isinstance(taken, exp.Expr) or isinstance(taken, exp.Order):
         return exp.Filter(this=made, expression=exp.Where(this=rows))
     if isinstance(taken, exp.Distinct):
         if len(taken.expressions) != 1 or taken.args.get("on"):
@@ -507,10 +513,10 @@ def _type_named(
     at = next((i for i, names in enumerate(given.named) if name in names), None)
     if at is None:
         return None
-    served = next((n for n in given.named[at] if isinstance(n, _Served)), None)
-    if served is not None:
-        return _data_type(served.type)
     if isinstance(relation, exp.Table):
+        table = registered(relation)
+        if table is not None:  # by its place: an alias may name the columns otherwise
+            return _data_type(_served_among(table.named[at]).type)
         cte = cte_in_scope(relation) if isinstance(relation.this, exp.Identifier) else None
         if cte is None or id(cte) in read:
             return None

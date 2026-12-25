@@ -55,6 +55,9 @@ from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
 
 
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
+# REQ-2474: semantic SQL has PIVOT and UNPIVOT, which PostgreSQL has not (compiler/pivot.py). SQLGlot's
+# writer leaves one out of the text, and the statement read again would answer without it.
+Postgres.Generator.TRANSFORMS[exp.Pivot] = Generator.pivot_sql
 
 
 def _flagged_regex(self: Generator, expression: exp.RegexpILike) -> str:

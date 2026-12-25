@@ -62,6 +62,12 @@ _ANSWERS: dict[str, tuple[str, list[tuple]]] = {
         'PIVOT (COUNT(DISTINCT value) FOR key_space IN ("email", "fax", "none")) AS g',
         [(3, 1, 0)],
     ),
+    "an aggregate given only the rows of its name": (
+        _VALUES
+        + "SELECT * FROM (SELECT hub_key, key_space, value FROM held WHERE hub_key < 3) AS v "
+        'PIVOT (ARRAY_AGG(value ORDER BY value) FOR key_space IN ("email")) AS g',
+        [(1, ["a@x"]), (2, ["b@x", "c@x"])],
+    ),
     "columns into rows": (
         _PEOPLE + 'SELECT * FROM people UNPIVOT (value FOR kind IN ("email", "phone")) AS u',
         [(1, "111", "phone"), (1, "a@x", "email"), (2, "b@x", "email")],

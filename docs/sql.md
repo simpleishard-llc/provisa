@@ -68,9 +68,9 @@ FROM entities.customer__values
 GROUP BY hub_key
 ```
 
-So rights apply as they do to that statement. Row rules and masks apply to the source first: if `value` is masked for your role, `email` and `phone` hold masked values. A PIVOT groups only by columns your role can see, and naming one it cannot see is refused.
+So rights apply as they do to that statement. Row rules and masks apply to the source first, and where `value` is masked for your role, `email` and `phone` hold masked values. A PIVOT groups only by columns your role can see, and naming one it cannot see is refused.
 
-A view saved with either clause is stored as the SQL it stands for, and its definition reads that way when you open it again.
+A view saved with either clause is stored as the SQL it stands for, and its definition reads that way when you open it again. A PIVOT straight over a table groups by the columns the table has when the view is saved. To group by one added later, save the view again.
 
 A clause Provisa cannot replace is refused with the reason, and is never left out of the statement. Three common reasons:
 
