@@ -13,7 +13,7 @@ its Context pages show from a fresh start: the columns searched by meaning and b
 entities. Loaded as a deployment loads it, into a real control plane (embedded PostgreSQL), twice,
 as a restart reloads it."""
 
-# Requirements: REQ-2281, REQ-2282
+# Requirements: REQ-2281, REQ-2282, REQ-2475
 
 from __future__ import annotations
 
@@ -21,7 +21,12 @@ import pytest
 from sqlalchemy import select
 
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
-from provisa.core.schema_org import glossary_term_refs, glossary_terms, registered_tables
+from provisa.core.schema_org import (
+    glossary_term_edges,
+    glossary_term_refs,
+    glossary_terms,
+    registered_tables,
+)
 from provisa.federation.engine import build_engine
 from tests.unit.test_demo_class_grounding import _REPO, launched, plane  # noqa: F401 - fixtures
 
@@ -54,8 +59,11 @@ async def test_sentence_columns_are_searched_in_two_domains_each_by_a_declared_k
 
 
 async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
+    """REQ-2475: one party, whom users, vets and the view of the employees each name; customer, vet
+    and employee are terms, each a kind of party, and no entities."""
     from provisa.entities import store
 
+    narrower, broader = glossary_terms.alias(), glossary_terms.alias()
     async with loaded.acquire() as conn:
         entities = {e["name"]: e for e in await store.list_entities(conn)}
         refs = (
@@ -69,7 +77,26 @@ async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
                 .join(registered_tables, registered_tables.c.id == glossary_term_refs.c.table_id)
             )
         ).fetchall()
-    assert set(entities) == {"pet", "customer", "vet"}
+        kinds = (
+            await conn.execute_core(
+                select(narrower.c.name, broader.c.name.label("of"))
+                .join(glossary_term_edges, glossary_term_edges.c.from_term_id == narrower.c.id)
+                .join(broader, glossary_term_edges.c.to_term_id == broader.c.id)
+                .where(glossary_term_edges.c.rel_type == "KIND_OF")
+            )
+        ).fetchall()
+    assert set(entities) == {"pet", "party"}
     grounded = {(r.name, r.table_name, r.column_name) for r in refs}
-    for entity, table in (("pet", "pets"), ("customer", "users"), ("vet", "vets")):
-        assert (entity, table, "name") in grounded
+    for term, table, name in (
+        ("pet", "pets", "name"),
+        ("customer", "users", "name"),
+        ("vet", "vets", "name"),
+        ("employee", "employee_directory", "full_name"),
+        ("customer email", "users", "email"),
+        ("vet email", "vets", "email"),
+        ("employee email", "employee_directory", "email"),
+    ):
+        assert (term, table, name) in grounded
+    assert {(r.name, r.of) for r in kinds} >= {
+        (t, "party") for t in ("customer", "vet", "employee")
+    }

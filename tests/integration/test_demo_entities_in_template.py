@@ -20,7 +20,7 @@ A demo started on its own machine, the default one (config/provisa-install.yaml)
 built as it starts. Before, both waited for the entities' first interval, 300 s after the start.
 """
 
-# Requirements: REQ-2006, REQ-2281
+# Requirements: REQ-2006, REQ-2281, REQ-2475
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from tests.integration.test_demo_sandboxes_e2e import (
     _sql,
 )
 from tests.smoke import test_main_is_startable as smoke
-from tests.smoke.test_main_is_startable import REPO, Instance
+from tests.smoke.test_main_is_startable import Instance
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
@@ -173,22 +173,9 @@ def test_a_demo_whose_entity_cannot_be_built_is_failed_by_name(tier):
 
 
 @pytest.fixture
-def default_demo(tmp_path, monkeypatch) -> Iterator[Instance]:
-    """The default demo as shipped, its vet term an entity named by its table's names."""
-    config = yaml.safe_load((REPO / "config" / "provisa-install.yaml").read_text())
-    named = {"table": "vets", "column": "name"}
-    vet = {
-        "name": "vet",
-        "approve": True,
-        "definition": "A veterinarian the store refers a pet to.",
-        "domains": ["pet-store"],
-        "entity": {"groundings": [{**named, "role": "name"}], "canonical": [named]},
-    }
-    others = [t for t in config["glossary_terms"] if t["name"] != "vet"]
-    config["glossary_terms"] = [*others, vet]
-    path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump(config, sort_keys=False))
-    monkeypatch.setattr(smoke, "CONFIG", str(path))
+def default_demo(monkeypatch) -> Iterator[Instance]:
+    """The default demo as shipped."""
+    monkeypatch.setattr(smoke, "CONFIG", "config/provisa-install.yaml")
     yield from smoke._local_instance()
 
 
@@ -198,7 +185,7 @@ def test_a_demo_started_on_its_own_machine_builds_its_entities_as_it_starts(defa
     while True:
         answered = httpx.post(
             f"{default_demo.url}/data/sql",
-            json={"sql": "SELECT display_name FROM entities.vet"},
+            json={"sql": "SELECT display_name FROM entities.party"},
             headers={"X-Provisa-Role": "org_admin"},
             timeout=120,
         )
@@ -209,19 +196,25 @@ def test_a_demo_started_on_its_own_machine_builds_its_entities_as_it_starts(defa
             default_demo.backend_log()[-6000:],
         )
         time.sleep(2)
-    assert answered.json()["data"]["sql"], "the vet hub holds no vet"
+    assert answered.json()["data"]["sql"], "the party hub holds no one"
 
 
 #: Each entity edge the default demo's relationships state, walked by Cypher, and the same pairs
 #: read from the junction table that states it.
 _DEMO_EDGES = {
-    "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Vet) "
-    "RETURN p.displayName AS a, v.displayName AS b": "SELECT p.name AS a, v.name AS b "
+    # A vet the store's customer list holds too is shown by the name there (REQ-2475).
+    "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Party) "
+    "RETURN p.displayName AS a, v.displayName AS b": "SELECT p.name AS a, "
+    "COALESCE(u.name, v.name) AS b "
     "FROM pet_store.pet_visits j JOIN pet_store.pets p ON p.id = j.pet_id "
-    "JOIN pet_store.vets v ON v.id = j.vet_id",
-    "MATCH (c:Entities:Customer)-[:ASKED_ABOUT]->(p:Entities:Pet) "
+    "JOIN pet_store.vets v ON v.id = j.vet_id LEFT JOIN pet_store.users u ON u.email = v.email",
+    "MATCH (c:Entities:Party)-[:ASKED_ABOUT]->(p:Entities:Pet) "
     "RETURN c.displayName AS a, p.displayName AS b": "SELECT u.name AS a, p.name AS b "
     "FROM pet_store.inquiries j JOIN pet_store.users u ON u.id = j.user_id "
+    "JOIN pet_store.pets p ON p.id = j.pet_id",
+    "MATCH (c:Entities:Party)-[:ADOPTED]->(p:Entities:Pet) "
+    "RETURN c.displayName AS a, p.displayName AS b": "SELECT u.name AS a, p.name AS b "
+    "FROM pet_store.adoptions j JOIN pet_store.users u ON u.id = j.user_id "
     "JOIN pet_store.pets p ON p.id = j.pet_id",
 }
 
@@ -254,20 +247,20 @@ def test_cypher_walks_the_default_demos_table_relationships_between_records(defa
             time.sleep(2)
 
 
-#: The query the UI opens from the relationship of ``users`` to the customer's golden record
+#: The query the UI opens from the relationship of ``users`` to the party's golden record
 #: (provisa-ui recordSql).
 _GOLDEN_EMAIL = (
     'select s."id", s."email", j."rung", g."email_address" as "golden_email_address", '
     'h."first_seen" from "pet_store"."users" as s '
     'join "pet_store"."pet_store_entity_links" as j on s."name" = j."raw_value" '
     "and j.\"source_ref\" = 'users.name' "
-    'left join "entities"."customer__golden" as g on j."hub_key" = g."hub_key" '
-    'left join "entities"."customer" as h on j."hub_key" = h."hub_key" limit 25'
+    'left join "entities"."party__golden" as g on j."hub_key" = g."hub_key" '
+    'left join "entities"."party" as h on j."hub_key" = h."hub_key" limit 25'
 )
 
 
 def test_a_customers_email_is_answered_beside_its_golden_email(default_demo):
-    """REQ-2281 (amended 2026-12-25): following users to customer shows the golden values and
+    """REQ-2281 (amended 2026-12-25): following users to party shows the golden values and
     what matched each row."""
 
     def asked(path: str, body: dict) -> httpx.Response:
@@ -286,14 +279,80 @@ def test_a_customers_email_is_answered_beside_its_golden_email(default_demo):
         )
         time.sleep(2)
     rows = answered.json()["data"]["sql"]
-    assert rows, "no user is linked to a customer"
+    assert rows, "no user is linked to a party"
     for row in rows:
         assert row["golden_email_address"] == row["email"].lower(), row
         assert row["rung"] and row["first_seen"], row
     # Cypher follows the same relationship.
-    walk = "MATCH (u)-[:IS_CUSTOMER_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"
+    walk = "MATCH (u)-[:IS_PARTY_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"
     walked = asked("/data/cypher", {"query": walk})
     assert walked.status_code == 200, walked.text
     assert sorted((r["a"].lower(), r["b"]) for r in walked.json()["rows"]) == sorted(
         (r["email"].lower(), r["golden_email_address"]) for r in rows
     )
+
+
+#: Each party's rows, and what matched them, over both domains that hold any.
+_PARTY_ROWS = " UNION ALL ".join(
+    "SELECT h.display_name AS shown, l.source_table AS held, l.rung AS rung, "
+    'l."match" AS how, l.raw_value AS value '
+    f"FROM {domain}.{domain}_entity_links AS l JOIN entities.party AS h ON h.hub_key = l.hub_key"
+    for domain in ("pet_store", "shelter")
+)
+_STAFF = "MATCH (e:Shelter:EmployeeDirectory)-[:IS_PARTY]->(p:Entities:Party)"
+#: The questions the demo answers, each with who it finds.
+_QUESTIONS = {
+    # Which of our staff have also asked about adopting a pet?
+    f"{_STAFF}-[a:ASKED_ABOUT]->(:Entities:Pet) WHERE a.inquiryType = 'adoption' "
+    "RETURN DISTINCT p.displayName AS who": ["Casey Okonkwo"],
+    # Which vets are our own employees?
+    f"{_STAFF}<-[:IS_PARTY]-(:PetStore:Vets) RETURN DISTINCT p.displayName AS who": ["Paulo Reyes"],
+    # Which vets have treated a pet they adopted?
+    "MATCH (p:Entities:Party)-[:ADOPTED]->(:Entities:Pet)-[:TREATED_BY]->(v:Entities:Party) "
+    "WHERE v.hubKey = p.hubKey RETURN DISTINCT p.displayName AS who": ["Paulo Reyes"],
+}
+
+
+def test_one_person_of_several_roles_is_one_party(default_demo):
+    """REQ-2475, on the running demo: its employees are read from its GraphQL server through the
+    view, its customers and vets from two SQLite files, and rows of one email are one party."""
+
+    def asked(path: str, body: dict) -> httpx.Response:
+        return httpx.post(
+            f"{default_demo.url}{path}",
+            json=body,
+            headers={"X-Provisa-Role": "org_admin"},
+            timeout=120,
+        )
+
+    started = time.monotonic()
+    while True:
+        answered = asked("/data/sql", {"sql": _PARTY_ROWS})
+        rows = answered.json()["data"]["sql"] if answered.status_code == 200 else []
+        if {"users", "vets", "employee_directory"} <= {r["held"] for r in rows}:
+            break
+        assert time.monotonic() - started < _AT_START_S, (
+            answered.text,
+            default_demo.backend_log()[-6000:],
+        )
+        time.sleep(2)
+    for name, tables in (
+        ("Casey Okonkwo", {"users", "employee_directory"}),
+        ("Amara Osei", {"users", "vets"}),
+        ("Paulo Reyes", {"users", "vets", "employee_directory"}),
+        ("Bob Martinez", {"users"}),
+        ("Robert Martinez", {"employee_directory"}),
+    ):
+        mine = [r for r in rows if r["shown"] == name and r["how"] != "fuzzy"]
+        assert {r["held"] for r in mine} == tables, (name, mine)
+        if len(tables) > 1:
+            assert {r["rung"] for r in mine} == {"identifier"}, (name, mine)
+    suggested = {frozenset({r["value"], r["shown"]}) for r in rows if r["how"] == "fuzzy"}
+    assert suggested == {frozenset({"Bob Martinez", "Robert Martinez"})}
+    for cypher, who in _QUESTIONS.items():
+        found = asked("/data/cypher", {"query": cypher})
+        assert found.status_code == 200, (cypher, found.text)
+        assert sorted(r["who"] for r in found.json()["rows"]) == who, cypher
+    staff = asked("/data/sql", {"sql": "SELECT * FROM shelter.employee_directory"})
+    assert staff.status_code == 200, staff.text
+    assert {c for r in staff.json()["data"]["sql"] for c in r} == {"id", "full_name", "email"}

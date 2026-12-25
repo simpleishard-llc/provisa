@@ -4678,6 +4678,11 @@ async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]
         await _ground(conn, table_id, term_id)
     for table_id in sorted(resync):
         await resync_table_refs(conn, table_id)
+    # A key grounded before its ref's term became a Class left that ref where a curated Property's
+    # stay (rehome_keys): with every Class now standing, it goes to its own table's.
+    misplaced = {t for term_id in by_term for t, _, _ in await _non_key_columns(conn, term_id)}
+    if misplaced:
+        await rehome_keys(conn, misplaced)
     for term_id in by_term:
         await refuse_class_on_property_held(conn, term_id)
 

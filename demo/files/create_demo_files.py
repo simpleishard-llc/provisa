@@ -273,7 +273,18 @@ def create_inquiries_sqlite() -> None:
             submitted_at TIMESTAMP NOT NULL
         );
 
-        -- 10 prospective adopters
+        -- An adoption is a fact of its own, apart from asking about a pet: each converted inquiry
+        -- ended in one, and Paulo Reyes adopted Cat 2, which he had treated, without asking.
+        CREATE TABLE adoptions (
+            id INTEGER PRIMARY KEY,
+            pet_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            adopted_on TEXT NOT NULL
+        );
+
+        -- 10 prospective adopters the store alone knows, then three the shelter or the vet list
+        -- knows too (REQ-2475), each by the same email there: Casey Okonkwo is an employee, Amara
+        -- Osei a vet, Paulo Reyes both.
         INSERT INTO users VALUES
             (1,  'Alice Nguyen',  'alice@example.com',  '555-0101', '2025-10-01 09:00:00'),
             (2,  'Bob Martinez',  'bob@example.com',    '555-0102', '2025-10-03 10:15:00'),
@@ -284,7 +295,10 @@ def create_inquiries_sqlite() -> None:
             (7,  'Grace Chen',    'grace@example.com',  '555-0107', '2025-10-14 13:10:00'),
             (8,  'Hank Patel',    'hank@example.com',   '555-0108', '2025-10-16 09:55:00'),
             (9,  'Iris Jordan',   'iris@example.com',   '555-0109', '2025-10-18 15:30:00'),
-            (10, 'Jay Singh',     'jay@example.com',    '555-0110', '2025-10-20 10:00:00');
+            (10, 'Jay Singh',     'jay@example.com',    '555-0110', '2025-10-20 10:00:00'),
+            (11, 'Casey Okonkwo', 'c.okonkwo@shelter.example', '555-1003', '2025-10-08 12:10:00'),
+            (12, 'Amara Osei',    'amara.osei@riverside.example', '555-0112', '2025-10-11 17:20:00'),
+            (13, 'Paulo Reyes',   'p.reyes@shelter.example', '555-1011', '2025-10-18 08:40:00');
 
         -- pet_ids 1-7: Cat 1, Cat 2, Dog 1, Lion 1, Lion 2, Lion 3, Rabbit 1
         INSERT INTO inquiries VALUES
@@ -315,7 +329,15 @@ def create_inquiries_sqlite() -> None:
             (25, 6, 7, 'general',  'Lion 3 — estimated weight?',             'new',       '2025-10-16 15:30:00'),
             (26, 7, 2, 'adoption', 'Rabbit 1 — available now?',              'converted', '2025-10-04 14:00:00'),
             (27, 7, 4, 'general',  'Rabbit 1 spayed/neutered?',              'open',      '2025-10-09 10:00:00'),
-            (28, 7, 8, 'adoption', 'Would like info on Rabbit 1.',           'new',       '2025-10-18 12:45:00');
+            (28, 7, 8, 'adoption', 'Would like info on Rabbit 1.',           'new',       '2025-10-18 12:45:00'),
+            (29, 2,11, 'adoption', 'I look after Cat 2 at work. May I adopt her?', 'pending', '2025-10-12 12:30:00'),
+            (30, 3,12, 'general',  'Is Dog 1 walking well on the left forepaw?', 'open',  '2025-10-13 18:05:00');
+
+        INSERT INTO adoptions VALUES
+            (1, 1, 1,  '2025-10-05'),
+            (2, 7, 2,  '2025-10-08'),
+            (3, 3, 5,  '2025-10-14'),
+            (4, 2, 13, '2025-10-19');
     """)
     conn.commit()
     conn.close()
@@ -375,14 +397,15 @@ def create_pet_store_sqlite() -> None:
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
             clinic TEXT NOT NULL,
-            specialty TEXT NOT NULL
+            specialty TEXT NOT NULL,
+            email TEXT NOT NULL
         );
 
-        INSERT INTO vets (id, name, clinic, specialty) VALUES
-            (1, 'Dr. Amara Osei',   'Riverside Animal Hospital', 'small animal'),
-            (2, 'Dr. Ben Halloran', 'Riverside Animal Hospital', 'exotics'),
-            (3, 'Dr. Ingrid Vance', 'Northgate Veterinary',      'large carnivore'),
-            (4, 'Dr. Paulo Reyes',  'Northgate Veterinary',      'dentistry');
+        INSERT INTO vets (id, name, clinic, specialty, email) VALUES
+            (1, 'Dr. Amara Osei',   'Riverside Animal Hospital', 'small animal',    'amara.osei@riverside.example'),
+            (2, 'Dr. Ben Halloran', 'Riverside Animal Hospital', 'exotics',         'ben.halloran@riverside.example'),
+            (3, 'Dr. Ingrid Vance', 'Northgate Veterinary',      'large carnivore', 'i.vance@northgate.example'),
+            (4, 'Dr. Paulo Reyes',  'Northgate Veterinary',      'dentistry',       'p.reyes@shelter.example');
 
         CREATE TABLE pet_visits (
             id INTEGER PRIMARY KEY,

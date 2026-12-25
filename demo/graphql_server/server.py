@@ -178,6 +178,29 @@ _EMPLOYEES: list[dict] = [
         "department": "Small Animals",
         "contact": {"phone": "555-1010", "email": "p.hassan@shelter.example", "ssn": "394-51-6628"},
     },
+    # REQ-2475: also a vet of the pet store's referral list and an adopter, by the same email.
+    {
+        "id": 11,
+        "first_name": "Paulo",
+        "last_name": "Reyes",
+        "hire_date": "2024-09-02",
+        "department": "Domestic Animals",
+        "contact": {"phone": "555-1011", "email": "p.reyes@shelter.example", "ssn": "900-41-7702"},
+    },
+    # REQ-2475: a name near the store's customer Bob Martinez, whose email is another: a pair
+    # suggested for review and not merged.
+    {
+        "id": 12,
+        "first_name": "Robert",
+        "last_name": "Martinez",
+        "hire_date": "2025-02-10",
+        "department": "Domestic Animals",
+        "contact": {
+            "phone": "555-1012",
+            "email": "r.martinez@shelter.example",
+            "ssn": "900-63-1185",
+        },
+    },
 ]
 
 _ASSIGNMENTS: list[dict] = [

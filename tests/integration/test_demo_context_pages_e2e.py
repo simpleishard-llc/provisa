@@ -176,7 +176,7 @@ def test_the_entities_are_built(instance: Instance):
         lambda: {n: e["scan"]["state"] for n, e in _entities(instance).items()},
         lambda s: set(s.values()) == {"built"},
     )
-    assert set(found) == {"pet", "customer", "vet"}
+    assert set(found) == {"pet", "party"}
 
 
 def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instance):

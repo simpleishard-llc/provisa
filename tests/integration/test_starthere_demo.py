@@ -125,4 +125,4 @@ def test_the_org_has_what_each_tour_needs(server, scope):
 def test_the_card_s_statement_joins_the_two_files(server):
     rows = _post(server, "/data/sql", {"sql": ANSWER_SQL})["data"]["sql"]
     assert rows
-    assert sum(r["inquiries"] for r in rows) == 28  # every inquiry in demo/files/inquiries.sqlite
+    assert sum(r["inquiries"] for r in rows) == 30  # every inquiry in demo/files/inquiries.sqlite
