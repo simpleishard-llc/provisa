@@ -32,8 +32,9 @@ What a statement may hold, and what each clause becomes:
   in ``where``); a LEFT join keeps them all. A condition on a joined table is stated within its
   relationship's, and on a list's own ``where``; its ORDER BY keys are the list's ``order_by``, or
   a to-one's within its parent's. A condition of several tables is of the rows each of them is one
-  row of. A junction-backed relationship is written as its two joins, left joined as a pair
-  (``LEFT JOIN (junction JOIN table ON ...) ON ...``), and reads no column of the junction. A
+  row of. A junction-backed relationship is written as its two joins, and to keep every row of
+  one end as a pair (``junction JOIN table ON ... RIGHT JOIN end ON ...``, or the pair within
+  parentheses, which ``/data/sql`` does not run), and reads no column of the junction. A
   join no relationship approves and a FULL join have no form.
 - An aggregate or a GROUP BY over joined rows, where the joins neither drop nor repeat a row of
   the one table it reads (LEFT joins along to-ones): that table's. An aggregate field's ``where``
@@ -1341,7 +1342,8 @@ class _JoinReader:
                 return NoEquivalent(
                     beyond.sql,
                     f"keeps a row of {table.name} with no row beyond it, which the relationship "
-                    "through it does not read; write LEFT JOIN (junction JOIN table ON ...) ON ...",
+                    "through it does not read; join the junction to that table first, and RIGHT JOIN the "
+                    "table whose rows are all wanted",
                 )
         return None
 

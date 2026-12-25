@@ -896,6 +896,12 @@ _JOINS = {
         "join pet_store.vets v on v.id = s.vet_id) on s.pet_id = p.id and s.kind = 'checkup'",
         "{ pets { name checked_by { vet: name } } }",
     ),
+    "a_junction_right_joined": (
+        "select p.name, v.name as vet from pet_store.visits s "
+        "join pet_store.vets v on v.id = s.vet_id and s.kind = 'checkup' "
+        "right join pet_store.pets p on s.pet_id = p.id",
+        "{ pets { name checked_by { vet: name } } }",
+    ),
     "a_junction_left_joined_then_joined": (
         "select p.name, v.name as vet from pet_store.pets p "
         "left join pet_store.visits s on s.pet_id = p.id and s.kind = 'checkup' "
@@ -1271,7 +1277,7 @@ def test_using_a_column_no_relationship_joins_is_refused(joined):
             "on s.pet_id = p.id and s.kind = 'checkup' left join pet_store.vets v "
             "on v.id = s.vet_id",
             "LEFT JOIN pet_store.vets AS v ON v.id = s.vet_id",
-            "write LEFT JOIN (junction JOIN table",
+            "RIGHT JOIN the table whose rows are all wanted",
         ),
         (
             "select a.breed_name, count(*) from shelter.assignments a join shelter.breeds b "

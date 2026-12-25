@@ -148,15 +148,9 @@ _STATEMENTS = {
         "RIGHT JOIN shelter.animal_breeds b ON a.breed_name = b.name",
         False,
     ),
-    "left_joined_parentheses": (
-        "SELECT b.name AS breed, a.id, e.last_name FROM shelter.animal_breeds b "
-        "LEFT JOIN (shelter.assignments a JOIN shelter.employees e "
-        "ON a.employee_id = e.id AND e.id > 1) ON a.breed_name = b.name",
-        False,
-    ),
-    "left_joined_junction": (
-        "SELECT p.id, v.name AS vet FROM pet_store.pets p LEFT JOIN (pet_store.pet_visits s "
-        "JOIN pet_store.vets v ON s.vet_id = v.id) ON s.pet_id = p.id",
+    "right_joined_junction": (
+        "SELECT p.id, v.name AS vet FROM pet_store.pet_visits s "
+        "JOIN pet_store.vets v ON s.vet_id = v.id RIGHT JOIN pet_store.pets p ON s.pet_id = p.id",
         False,
     ),
     # Rows alike in every column selected of the root table: each is a row still.
@@ -192,6 +186,22 @@ def test_a_joins_graphql_equivalent_answers_its_rows(instance, name):
     if not ordered:
         stated, answered = sorted(stated), sorted(answered)
     assert answered == stated, converted["query"]
+
+
+def test_a_left_joined_group_is_the_right_join_of_it(instance):
+    """``/data/sql`` runs no join within parentheses (V006), so its GraphQL is held to that of the
+    same rows spelled as a RIGHT join, which the statements above compare."""
+    spelled, _ = _STATEMENTS["a_later_right_join"]
+    grouped = (
+        "SELECT b.name AS breed, a.id, e.last_name FROM shelter.animal_breeds b "
+        "LEFT JOIN (shelter.assignments a JOIN shelter.employees e "
+        "ON a.employee_id = e.id AND e.id > 1) ON a.breed_name = b.name"
+    )
+    queries = [
+        _post(instance, "/data/sql/convert", {"sql": sql})["graphql"]["query"]
+        for sql in (grouped, spelled)
+    ]
+    assert queries[0] is not None and queries[0] == queries[1]
 
 
 def test_a_condition_of_two_tables_answers_the_rows_of_each_alternative(instance):
