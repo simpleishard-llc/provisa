@@ -427,3 +427,22 @@ def test_a_command_bound_to_a_tools_name_in_mcp_is_refused():
     with pytest.raises(CommandBindingRefused, match="run_sql"):
         tool_groups.check_command_names([clash])
     tool_groups.check_command_names([_command("lookup", ["analyst"])])
+
+
+async def test_an_mcp_client_needs_no_chat_right(bearer, monkeypatch):
+    """REQ-2469 (5): the client brings its own model; a role without chat works as it does."""
+    from provisa.api.data import action_exec
+
+    async def _dispatch(_fn: dict, args: dict, _state: Any, role_id: str) -> list[dict]:
+        return [{"as": role_id, **args}]
+
+    monkeypatch.setattr(action_exec, "dispatch_function", _dispatch)
+    monkeypatch.setattr(action_exec, "_open_call", lambda *_a: None)
+    assert "chat" not in _ROLES["analyst"]["capabilities"]
+    state = _state(top_regions=_command("top_regions", ["analyst"]))
+    async with _serving(state) as (_mcp, connect):
+        async with connect("?tools=full", token="as-analyst") as session:
+            assert {"run_sql", "top_regions"} <= await _names(session)
+            answered = await session.call_tool("top_regions", {"region": "eu"})
+    assert not answered.isError, answered.content
+    assert '"analyst"' in answered.content[0].text

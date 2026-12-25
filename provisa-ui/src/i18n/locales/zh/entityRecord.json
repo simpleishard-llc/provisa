@@ -17,6 +17,9 @@
     "nameWithheld": "此记录的名称来自您无法读取的来源。",
     "noName": "没有来源为此记录提供名称。",
     "adoptedIn": "采用于",
+    "keptValue": "值",
+    "source": "来源",
+    "whyKept": "保留原因",
     "sources": "来源记录",
     "noSources": "您无法读取与此记录匹配的任何来源行。",
     "system": "系统",
@@ -24,6 +27,7 @@
     "key": "键",
     "keyUnavailable": "键对您不可用",
     "matchedBy": "匹配依据",
+    "valuesOf": "{{table}}，{{key}} 的值",
     "rung": {
       "locator": "行定位符",
       "identifier": "标识符",

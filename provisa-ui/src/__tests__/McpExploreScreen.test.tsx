@@ -21,7 +21,7 @@ import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { setStored } from "../lib/browserStorage";
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ actingRoles: "support_west" }),
+  useAuth: () => ({ capabilities: ["chat", "query_development"], actingRoles: "support_west" }),
 }));
 
 import { McpExplorePage, SCREEN_MESSAGES, SCREEN_TEXT_CHARS } from "../pages/McpExplorePage";

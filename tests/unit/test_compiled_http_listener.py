@@ -40,6 +40,7 @@ import uvloop
 
 from provisa.api import http_listener
 from provisa.api.http_listener import WorkerHttpListener
+from tests.launched_server import launch_server
 from tests.python_listener import listener_env
 from provisa.core.port_lease import lease_port
 
@@ -806,7 +807,7 @@ class _Process:
         (folder / "served.py").write_text(textwrap.dedent(_MODULE))
         self.port = port
         self._log = folder / f"{mode}-{time.monotonic_ns()}.log"
-        self.process = subprocess.Popen(
+        self.process = launch_server(
             [sys.executable, "-m", "uvicorn", "served:app", f"--port={port}", *args],
             cwd=folder,
             env={

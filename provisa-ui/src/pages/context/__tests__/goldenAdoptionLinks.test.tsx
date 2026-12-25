@@ -15,7 +15,10 @@
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../../../context/AuthContext", () => ({
-  useAuth: () => ({ capabilities: ["table_registration"], role: { id: "steward" } }),
+  useAuth: () => ({
+    capabilities: ["chat", "query_development", "table_registration"],
+    role: { id: "steward" },
+  }),
 }));
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "../../../test-utils/render";

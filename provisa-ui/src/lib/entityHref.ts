@@ -50,6 +50,14 @@ const q = (v: string | number) => encodeURIComponent(String(v));
 /** REQ-2368: the URL parameter holding the ERD's filter. */
 export const ERD_FILTER_PARAM = "erdFilter";
 
+/** REQ-2281 (amended 2026-12-24): the Ontology page's parameter naming a term to create. */
+export const NEW_TERM_PARAM = "newTerm";
+
+/** The Ontology page with its new-term form open, the name filled in as typed. */
+export function newTermHref(name: string): string {
+  return `/context/ontology?${new URLSearchParams({ panel: "terms", [NEW_TERM_PARAM]: name })}`;
+}
+
 /** The mark naming a section of a library document on its panel: its heading, or its page when it
  * has none; null for the whole document. */
 export function sectionMark(heading: string | null, page: number | null): string | null {

@@ -52,6 +52,7 @@ import httpx
 import pytest
 
 from provisa.core.db import STANDARD_ROLE_RIGHTS
+from tests.launched_server import launch_server
 import yaml
 
 pytestmark = [
@@ -1092,7 +1093,7 @@ def test_with_telemetry_on_every_transport_answers_and_spans_arrive(stack):
     from provisa.core.port_lease import lease_ports
 
     otlp, mcp = lease_ports(2)
-    receiver = subprocess.Popen(  # noqa: S603 - the bench's own receiver
+    receiver = launch_server(
         [sys.executable, str(BENCH / "noop_otlp_receiver.py"), str(otlp), "--tally"],
     )
     server = None

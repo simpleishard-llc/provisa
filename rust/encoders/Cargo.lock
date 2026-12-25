@@ -861,6 +861,7 @@ name = "ops_listener"
 version = "0.1.0"
 dependencies = [
  "ops_http_graphql",
+ "ops_runtime",
  "pyo3",
  "socket2",
  "tokio",

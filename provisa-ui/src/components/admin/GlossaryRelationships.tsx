@@ -41,6 +41,9 @@ import {
 import { RelatedToDialog, ShapeTermForm, type PairTerm } from "./RelatedToDialog";
 import { RelationshipListCount } from "../relationships/RelationshipListCount";
 import { GroundingGuideLink, RelTypeOptionView } from "./relTypeGuide";
+import { ListPager } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
+import { edgeKey } from "./termDraft";
 import { detailHref } from "../list/useDetailParam";
 import { termLabel, type TermOption } from "./termLabel";
 
@@ -106,7 +109,15 @@ interface GlossaryRelationshipsProps {
     domainsEnabled: boolean;
     onCreated: () => void;
   };
+  /** The edge the last Save was refused over (`edgeKey`), a new object per refusal: its page of the
+   * relationships opens (REQ-2367). */
+  refusedEdge?: { edge: string } | null;
 }
+
+/** A row of the relationships table. */
+type ListedEdge =
+  | { side: "out" | "in"; edge: GlossaryEdge }
+  | { side: "uncovered"; u: GlossaryTermDetail["uncovered"][number] };
 
 // Choosing Related to between two terms: the dialog's pair, and what "add anyway" does.
 type Asked = { from: PairTerm; to: PairTerm; anyway: () => Promise<void> };
@@ -136,6 +147,7 @@ export function GlossaryRelationships({
   rejectGlossaryEdge,
   restoreGlossaryEdge,
   newTerm,
+  refusedEdge,
 }: GlossaryRelationshipsProps) {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [started, setStarted] = useState<Started | null>(null);
@@ -163,7 +175,7 @@ export function GlossaryRelationships({
     setAsked({
       from,
       to,
-      anyway: () => act(() => addGlossaryEdge(from.id, to.id, "RELATED_TO")),
+      anyway: () => act(() => add(from.id, to.id, "RELATED_TO")),
     });
   };
   // A shape's term created: its edge to this term joins the form, its edge to the other term is
@@ -171,7 +183,7 @@ export function GlossaryRelationships({
   const placeEdges = async (s: Started, created: PairTerm) => {
     for (const e of shapeEdges(s.shape, s.from, s.to, created)) {
       if (e.from.id === detail.id || e.to.id === detail.id)
-        await addGlossaryEdge(e.from.id, e.to.id, e.rel_type, created.name);
+        await add(e.from.id, e.to.id, e.rel_type, created.name);
       else await postEdge(e.from.id, e.to.id, e.rel_type);
     }
     setStarted(null);
@@ -292,6 +304,38 @@ export function GlossaryRelationships({
   // A PART_OF or RELATED_TO edge from this term to itself (REQ-2281 rule 3) is listed once, as
   // outgoing.
   const edgesIn = detail.edges_in.filter((e) => e.term_id !== detail.id);
+  // REQ-2367: the outgoing edges, the incoming ones and the uncovered terms are one table, drawn a
+  // page at a time; the rejected edges are another.
+  const listed: ListedEdge[] = [
+    ...detail.edges_out.map((edge) => ({ side: "out" as const, edge })),
+    ...edgesIn.map((edge) => ({ side: "in" as const, edge })),
+    ...uncoveredOnly.map((u) => ({ side: "uncovered" as const, u })),
+  ];
+  const page = useListPage(listed, "glossary-relationships", {
+    of: detail.id,
+    open: refusedEdge && {
+      key: refusedEdge,
+      index: listed.findIndex(
+        (r) =>
+          r.side !== "uncovered" &&
+          refusedEdge.edge ===
+            (r.side === "out"
+              ? edgeKey(detail.id, r.edge.term_id, r.edge.rel_type)
+              : edgeKey(r.edge.term_id, detail.id, r.edge.rel_type)),
+      ),
+    },
+  });
+  const outgoing = page.rows.flatMap((r) => (r.side === "out" ? [r.edge] : []));
+  const incoming = page.rows.flatMap((r) => (r.side === "in" ? [r.edge] : []));
+  const uncovered = page.rows.flatMap((r) => (r.side === "uncovered" ? [r.u] : []));
+  const rejected = useListPage(detail.edges_rejected, "glossary-edges-rejected", { of: detail.id });
+  // An edge just added is listed last among those of its direction: its page opens.
+  const add = async (from: number, to: number, rel: GlossaryRelType, name?: string) => {
+    await addGlossaryEdge(from, to, rel, name);
+    page.showRow(
+      from === detail.id ? detail.edges_out.length : detail.edges_out.length + edgesIn.length,
+    );
+  };
   const currentTermNode = (
     <Text size="sm" fw={500} data-testid="glossary-edge-add-current-term">
       {detail.name}
@@ -323,7 +367,7 @@ export function GlossaryRelationships({
         data-testid="glossary-relationships-table"
       >
         <Table.Tbody>
-          {detail.edges_out.map((edge) => (
+          {outgoing.map((edge) => (
             <Table.Tr
               key={`out:${edge.term_id}:${edge.rel_type}`}
               data-testid={`glossary-edge-out-${edge.term_id}-${edge.rel_type}`}
@@ -403,7 +447,7 @@ export function GlossaryRelationships({
               </Table.Td>
             </Table.Tr>
           ))}
-          {edgesIn.map((edge) => (
+          {incoming.map((edge) => (
             <Table.Tr
               key={`in:${edge.term_id}:${edge.rel_type}`}
               data-testid={`glossary-edge-in-${edge.term_id}-${edge.rel_type}`}
@@ -482,7 +526,7 @@ export function GlossaryRelationships({
           ))}
           {/* REQ-2281 rule 8: a term this one has uncovered table relationships with and no term
               edge to yet. */}
-          {uncoveredOnly.map((u) => (
+          {uncovered.map((u) => (
             <Table.Tr
               key={`uncovered:${u.term_id}`}
               data-testid={`glossary-uncovered-${u.term_id}`}
@@ -518,6 +562,7 @@ export function GlossaryRelationships({
           ))}
         </Table.Tbody>
       </Table>
+      <ListPager state={page.state} />
       {detail.edges_out.length === 0 && edgesIn.length === 0 && uncoveredOnly.length === 0 && (
         <Text size="xs" c="dimmed">
           {t("glossaryTab.noEdges")}
@@ -538,7 +583,7 @@ export function GlossaryRelationships({
             style={{ width: "fit-content" }}
           >
             <Table.Tbody>
-              {detail.edges_rejected.map((edge) => {
+              {rejected.rows.map((edge) => {
                 const here = { id: detail.id, name: detail.name, domains: detail.domains };
                 const there = { id: edge.term_id, name: edge.name, domains: edge.domains };
                 const [from, to] = edge.direction === "out" ? [here, there] : [there, here];
@@ -579,6 +624,7 @@ export function GlossaryRelationships({
               })}
             </Table.Tbody>
           </Table>
+          <ListPager state={rejected.state} />
         </Stack>
       )}
       {canEdit && relEditMode && (
@@ -603,7 +649,7 @@ export function GlossaryRelationships({
             disabled={edgeTermId === null || edgeRelType === null}
             onClick={() =>
               void act(() =>
-                addGlossaryEdge(
+                add(
                   edgeFlipped ? Number(edgeTermId) : detail.id,
                   edgeFlipped ? detail.id : Number(edgeTermId),
                   edgeRelType as GlossaryRelType,

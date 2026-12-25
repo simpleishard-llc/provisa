@@ -372,3 +372,5 @@ def distribution(values: list[float], percents: tuple[float, ...]) -> dict[str, 
 #: The percentiles Neo4j answers in a centrality distribution and in a component distribution.
 CENTRALITY_PERCENTILES = (50.0, 75.0, 90.0, 95.0, 99.0, 99.9)
 COMPONENT_PERCENTILES = (1.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 95.0, 99.0, 99.9)
+#: The percentiles Neo4j answers in a similarity distribution, beside its standard deviation.
+SIMILARITY_PERCENTILES = (1.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 95.0, 99.0, 100.0)

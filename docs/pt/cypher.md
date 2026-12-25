@@ -233,12 +233,26 @@ Os algoritmos de grafo rodam com os procedimentos da biblioteca Graph Data Scien
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Conta os triângulos dos quais cada nó faz parte |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Dá a parcela dos vizinhos de um nó que são vizinhos entre si |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Dá a cada nó o seu valor de núcleo: o maior k para o qual ele pertence a um grupo em que cada nó tem k relacionamentos |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | Encontra os nós mais parecidos pelos nós a que levam os seus relacionamentos |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | Encontra os vizinhos mais próximos de cada nó pelos valores das propriedades de nó que você indicar |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | Encontra o caminho mais curto de um nó a um ou mais outros |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | Dá a distância entre cada dois nós ligados por um caminho |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | Visita os nós que um nó de origem alcança, primeiro os mais próximos |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | Visita os nós que um nó de origem alcança, seguindo primeiro cada ramo até o fim |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | Encontra uma árvore que liga o nó de origem a cada nó que ele alcança |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | Dá um caminho a cada nó que um nó inicial alcança, escolhido por tipo de relacionamento, rótulo e profundidade |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | Encontra o caminho mais barato entre dois nós, por uma propriedade de relacionamento que você indicar |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | Dá todos os caminhos entre dois nós que não visitam nenhum nó duas vezes, até o comprimento que você indicar |
 | [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Executa `gds.pageRank` e grava a pontuação de cada nó como propriedade do nó, na sua sessão de grafo |
 | [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Executa `gds.wcc` e grava o componente de cada nó como propriedade do nó, na sua sessão de grafo |
 | `gds.util.asNode` | Retorna o nó que um `nodeId` representa |
 | `gds.util.asNodes` | Retorna os nós que uma lista de valores `nodeId` representa, na ordem da lista |
 
-Cada algoritmo tem estes três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.pageRank` e `gds.wcc` têm um quarto: `gds.pageRank.write` e `gds.wcc.write` gravam o resultado como propriedade nos próprios nós, na sua [sessão de grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` e `gds.kcore` funcionam apenas com relacionamentos não direcionados, como no Neo4j: projete-os com `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Um procedimento GDS que não está na tabela é recusado pelo nome.
+Cada algoritmo tem estes três modos. `gds.pageRank.stream` retorna uma linha por nó, `gds.pageRank.stats` retorna um resumo da execução e `gds.pageRank.mutate` grava o resultado como propriedade no grafo projetado. `gds.pageRank` e `gds.wcc` têm um quarto: `gds.pageRank.write` e `gds.wcc.write` gravam o resultado como propriedade nos próprios nós, na sua [sessão de grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` e `gds.spanningTree` funcionam apenas com relacionamentos não direcionados, como no Neo4j: projete-os com `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Um procedimento GDS que não está na tabela é recusado pelo nome.
+
+Os procedimentos de similaridade e de caminhos diferem disso em quatro pontos. `gds.shortestPath.dijkstra` e `gds.dfs` não têm o modo `stats`, e `gds.allShortestPaths` tem apenas `stream`. O `mutate` deles acrescenta relacionamentos ao grafo projetado, do tipo que `mutateRelationshipType` indica. `gds.knn` compara propriedades de nó que um `mutate` anterior gravou, porque uma projeção não contém outras. Cada relacionamento conta como uma distância de 1. Os três procedimentos `apoc` não precisam de projeção: seguem os relacionamentos que o seu papel pode ver.
+
+Um argumento de nó, como `sourceNode`, `targetNodes` ou o nó inicial de um procedimento `apoc`, aceita um nó que a sua instrução encontrou ou um id de nó. Uma coluna `path` é um caminho: um driver Bolt a lê como tal, a página Graph a desenha, e `nodes(path)`, `relationships(path)` e `length(path)` a leem.
 
 Este exemplo classifica os pets da demo por seus companheiros. Envie cada instrução separadamente. Primeiro, projete o grafo:
 

@@ -27,6 +27,7 @@
     "selectColumnRequired": "יש לבחור לפחות עמודה אחת עם שם",
     "domainTableRequired": "מזהה דומיין ושם טבלה הם שדות חובה",
     "selectAllColumns": "בחירת כל העמודות",
+    "selectedOfAll": "נבחרו {{selected}} מתוך {{total}} עמודות, בכל הדפים",
     "selectColumn": "בחירת עמודה {{name}}",
     "colName": "שם",
     "colType": "סוג",

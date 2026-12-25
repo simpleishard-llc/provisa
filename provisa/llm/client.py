@@ -15,6 +15,7 @@ from __future__ import annotations
 import concurrent.futures
 import contextvars
 import logging
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -73,7 +74,28 @@ _REASONING_OFF_OPERATIONS = frozenset(
     }
 )
 
+#: OpenAI's models that reason by default and call function tools in Chat Completions only with
+#: reasoning off. Source: OpenAI's model pages (developers.openai.com/api/docs/models/<id>) and its
+#: Responses migration guide ("Starting with GPT-5.4, Chat Completions does not support tool
+#: calling with reasoning_effort values other than none"), read 2026-12-24. Not here: the gpt-5.4
+#: family, whose default is already none, and GPT-6 Astra and GPT-6.1 on, which call tools only
+#: through the Responses API and answer a Chat Completions call with their own refusal.
+_OPENAI_TOOLS_NEED_REASONING_OFF = frozenset(
+    {"gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna"}
+)
+#: A dated snapshot of an OpenAI model id: gpt-5.5-2026-04-23.
+_OPENAI_SNAPSHOT = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+
 _T = TypeVar("_T")
+
+
+def openai_tool_reasoning(model: str) -> dict[str, str]:
+    """The reasoning setting a call with function tools to OpenAI's own ``model`` must carry:
+    ``reasoning_effort: none`` for a model that refuses tools without it, else nothing (models
+    before them refuse the setting or the value)."""
+    if _OPENAI_SNAPSHOT.sub("", model) in _OPENAI_TOOLS_NEED_REASONING_OFF:
+        return {"reasoning_effort": "none"}
+    return {}
 
 
 @dataclass(frozen=True)
@@ -332,6 +354,15 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         # This is the documented design, not a fallback.
         return {}
 
+    def _output_limit(self, vendor: str, max_tokens: int) -> dict[str, int]:
+        """The output limit under the name ``vendor`` takes it by. OpenAI's own API takes
+        ``max_completion_tokens`` for every model: it deprecates ``max_tokens``, which its
+        reasoning models refuse with a 400. Every other wire takes ``max_tokens``, a custom
+        endpoint speaking OpenAI's (OpenRouter, vLLM, LiteLLM) among them."""
+        if vendor == "openai" and vendor not in self._endpoints:
+            return {"max_completion_tokens": max_tokens}
+        return {"max_tokens": max_tokens}
+
     def _json_answer(self, vendor: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
         """The request arguments that hold ``vendor``'s answer to one JSON value following
         ``schema`` (an object schema, every property required and no other allowed), on its wire:
@@ -422,7 +453,7 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
             response = client.chat.completions.create(
                 model=model_id,
                 messages=messages,
-                max_tokens=max_tokens,
+                **self._output_limit(vendor, max_tokens),
                 **asked,
             )
         choice = response.choices[0]

@@ -2857,6 +2857,838 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_node_similarity_stream
+  description: 'How alike each two nodes are, by the nodes they both lead to: one row per pair, each way.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_node_similarity_stream
+  returns: ''
+  output_columns:
+  - name: node1
+    type: bigint
+  - name: node2
+    type: bigint
+  - name: similarity
+    type: double
+  binding:
+    callable: gds.nodeSimilarity.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.nodeSimilarity.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_node_similarity_stats
+  description: 'A summary of node similarity over a projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_node_similarity_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: nodesCompared
+    type: bigint
+  - name: similarityPairs
+    type: bigint
+  - name: similarityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.nodeSimilarity.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.nodeSimilarity.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_node_similarity_mutate
+  description: 'Node similarity, each pair added to the projected graph as a relationship.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_node_similarity_mutate
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: relationshipsWritten
+    type: bigint
+  - name: nodesCompared
+    type: bigint
+  - name: similarityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.nodeSimilarity.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.nodeSimilarity.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_knn_stream
+  description: 'The nodes most alike to each node, by the properties named: one row per pair.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_knn_stream
+  returns: ''
+  output_columns:
+  - name: node1
+    type: bigint
+  - name: node2
+    type: bigint
+  - name: similarity
+    type: double
+  binding:
+    callable: gds.knn.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.knn.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_knn_stats
+  description: 'A summary of the k-nearest neighbours of a projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_knn_stats
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePairsConsidered
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: nodesCompared
+    type: bigint
+  - name: similarityPairs
+    type: bigint
+  - name: similarityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.knn.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.knn.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_knn_mutate
+  description: 'The k-nearest neighbours, each pair added to the projected graph as a relationship.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_knn_mutate
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePairsConsidered
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: relationshipsWritten
+    type: bigint
+  - name: nodesCompared
+    type: bigint
+  - name: similarityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.knn.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.knn.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_shortest_path_dijkstra_stream
+  description: 'The shortest path from a node to each target it reaches in a projected graph, a relationship costing 1.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_shortest_path_dijkstra_stream
+  returns: ''
+  output_columns:
+  - name: index
+    type: bigint
+  - name: sourceNode
+    type: bigint
+  - name: targetNode
+    type: bigint
+  - name: totalCost
+    type: double
+  - name: nodeIds
+    type: json
+  - name: costs
+    type: json
+  - name: path
+    type: json
+  binding:
+    callable: gds.shortestPath.dijkstra.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.shortestPath.dijkstra.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_shortest_path_dijkstra_mutate
+  description: 'The shortest paths, each added to the projected graph as a relationship with its totalCost.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_shortest_path_dijkstra_mutate
+  returns: ''
+  output_columns:
+  - name: relationshipsWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.shortestPath.dijkstra.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.shortestPath.dijkstra.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_all_shortest_paths_stream
+  description: 'The distance from every node to each other node it reaches in a projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_all_shortest_paths_stream
+  returns: ''
+  output_columns:
+  - name: sourceNodeId
+    type: bigint
+  - name: targetNodeId
+    type: bigint
+  - name: distance
+    type: double
+  binding:
+    callable: gds.allShortestPaths.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.allShortestPaths.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_bfs_stream
+  description: 'Breadth-first search of a projected graph from a node: the nodes in the order they are visited, and the path through them.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_bfs_stream
+  returns: ''
+  output_columns:
+  - name: sourceNode
+    type: bigint
+  - name: nodeIds
+    type: json
+  - name: path
+    type: json
+  binding:
+    callable: gds.bfs.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.bfs.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_bfs_stats
+  description: 'A summary of a breadth-first search of a projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_bfs_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.bfs.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.bfs.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_bfs_mutate
+  description: 'Breadth-first search, each step added to the projected graph as a relationship.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_bfs_mutate
+  returns: ''
+  output_columns:
+  - name: relationshipsWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.bfs.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.bfs.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_dfs_stream
+  description: 'Depth-first search of a projected graph from a node: the nodes in the order they are visited, and the path through them.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_dfs_stream
+  returns: ''
+  output_columns:
+  - name: sourceNode
+    type: bigint
+  - name: nodeIds
+    type: json
+  - name: path
+    type: json
+  binding:
+    callable: gds.dfs.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.dfs.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_dfs_mutate
+  description: 'Depth-first search, each step added to the projected graph as a relationship.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_dfs_mutate
+  returns: ''
+  output_columns:
+  - name: relationshipsWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.dfs.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.dfs.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_spanning_tree_stream
+  description: 'A spanning tree of the nodes a node reaches in a projected graph: one row per node, its parent and the weight between them.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_spanning_tree_stream
+  returns: ''
+  output_columns:
+  - name: nodeId
+    type: bigint
+  - name: parentId
+    type: bigint
+  - name: weight
+    type: double
+  binding:
+    callable: gds.spanningTree.stream
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.spanningTree.stream
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_spanning_tree_stats
+  description: 'A summary of a spanning tree of a projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_spanning_tree_stats
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: effectiveNodeCount
+    type: bigint
+  - name: totalWeight
+    type: double
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.spanningTree.stats
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.spanningTree.stats
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_spanning_tree_mutate
+  description: 'A spanning tree, each of its relationships added to the projected graph.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_spanning_tree_mutate
+  returns: ''
+  output_columns:
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: mutateMillis
+    type: bigint
+  - name: effectiveNodeCount
+    type: bigint
+  - name: totalWeight
+    type: double
+  - name: relationshipsWritten
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.spanningTree.mutate
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.spanningTree.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+# REQ-2448: APOC's path procedures over the caller's own graph (provisa/graph_analytics/apoc_paths.py),
+# each read as the caller, so they are caller_scoped.
+- name: apoc_path_spanning_tree
+  description: 'The path to each node a node reaches through the relationships and labels allowed, each node once, as APOC walks it.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: apoc_path_spanning_tree
+  returns: ''
+  output_columns:
+  - name: path
+    type: json
+  binding:
+    callable: apoc.path.spanningTree
+  arguments:
+  - name: startNode
+    type: json
+  - name: config
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: apoc.path.spanningTree
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: apoc_algo_dijkstra
+  description: 'The paths of least cost between two nodes, a relationship costing what the property named holds.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: apoc_algo_dijkstra
+  returns: ''
+  output_columns:
+  - name: path
+    type: json
+  - name: weight
+    type: double
+  binding:
+    callable: apoc.algo.dijkstra
+  arguments:
+  - name: startNode
+    type: json
+  - name: endNode
+    type: json
+  - name: relTypesAndDirections
+    type: text
+  - name: weightPropertyName
+    type: text
+  - name: defaultWeight
+    type: double
+    default: null
+  - name: numberOfWantedPaths
+    type: bigint
+    default: 1
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: apoc.algo.dijkstra
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: apoc_algo_all_simple_paths
+  description: 'Every path between two nodes of at most maxNodes relationships that goes through no node twice, the shortest first.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: apoc_algo_all_simple_paths
+  returns: ''
+  output_columns:
+  - name: path
+    type: json
+  binding:
+    callable: apoc.algo.allSimplePaths
+  arguments:
+  - name: startNode
+    type: json
+  - name: endNode
+    type: json
+  - name: relTypesAndDirections
+    type: text
+  - name: maxNodes
+    type: bigint
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: apoc.algo.allSimplePaths
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: db_index_fulltext_query_nodes
   description: 'Neo4j''s full-text query of a node index, answered by Provisa''s text search over the columns the model indexes for text: one row per node found (node, score), best first; options skip and limit.'
   domain_id: meta

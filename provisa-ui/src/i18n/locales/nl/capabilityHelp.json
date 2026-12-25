@@ -4,6 +4,7 @@
     "table_registration": "Tabellen uit een bron registreren, wijzigen of verwijderen.",
     "create_relationship": "Relaties tussen tabellen definiëren.",
     "access_config": "Rijregels en andere toegangsinstellingen configureren.",
+    "chat": "De chats van Provisa gebruiken, die het AI-model van de organisatie verbruiken. Andere AI-clients hebben dit niet nodig.",
     "query_development": "De functies voor queryontwikkeling gebruiken. Niet nodig om gegevens te lezen.",
     "approve_view": "Views goedkeuren.",
     "full_results": "Volledige resultaten krijgen in plaats van een steekproef.",

@@ -17,6 +17,9 @@
     "nameWithheld": "Le nom de cet enregistrement provient d'une source que vous ne pouvez pas lire.",
     "noName": "Aucune source ne donne de nom à cet enregistrement.",
     "adoptedIn": "Adopté dans",
+    "keptValue": "Valeur",
+    "source": "Source",
+    "whyKept": "Raison de la conservation",
     "sources": "Enregistrements sources",
     "noSources": "Vous ne pouvez lire aucune des lignes sources rattachées à cet enregistrement.",
     "system": "Système",
@@ -24,6 +27,7 @@
     "key": "Clé",
     "keyUnavailable": "Clé non disponible pour vous",
     "matchedBy": "Rattaché par",
+    "valuesOf": "Valeurs de {{table}}, {{key}}",
     "rung": {
       "locator": "Localisateur de ligne",
       "identifier": "Identifiant",

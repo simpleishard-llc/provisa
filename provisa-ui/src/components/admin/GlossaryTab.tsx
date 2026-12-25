@@ -80,6 +80,7 @@ import {
 } from "../../api/glossary";
 import { useCapability } from "../../hooks/useCapability";
 import { useDomainFilter } from "../../context/DomainFilterContext";
+import { NEW_TERM_PARAM } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
 import type {
   GlossaryTermDetail,
@@ -101,6 +102,7 @@ import { STATUS_COLOUR } from "../../types/lifecycle";
 import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
 import { SplitPane } from "../list/SplitPane";
 import { usePanelLeave } from "../list/panelLeave";
+import { useDetailParam } from "../list/useDetailParam";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
 import { useTermTrail } from "./useTermTrail";
@@ -162,7 +164,7 @@ export function GlossaryTab() {
     writeStored("glossary.search", value);
   };
   // REQ-2144: the list filtered by a term's status and, apart, by its grounding (REQ-1387). No
-  // status picked shows every status; the choice is remembered as a comma-separated list.
+  // status shows every status; a link or a kept choice names one or, comma-separated, several.
   const [statusFilter, setStatusFilterState] = useState<TermStatus[]>(() =>
     linked
       ? linked.status
@@ -526,6 +528,21 @@ export function GlossaryTab() {
 
   // "+ New term" opens the form empty, whatever term is open or was duplicated and cancelled.
   const openNewTerm = () => setNewTerm({ name: "", definition: "", domains: [] });
+  // REQ-2281 (amended 2026-12-24): a link names a term to create (NEW_TERM_PARAM): the same form,
+  // its name filled in. The address keeps it until the form is closed.
+  const linkedTerm = useDialogParam(NEW_TERM_PARAM);
+  // Dropped through the page's own address writes: a created term opens right after, and an open
+  // written before the address moved on would put the name back and the form with it.
+  const { setParam: setAddressParam } = useDetailParam("ontology");
+  const newTermSeed =
+    newTerm ??
+    (canEdit && linkedTerm.value !== null
+      ? { name: linkedTerm.value, definition: "", domains: [] }
+      : null);
+  const closeNewTerm = () => {
+    setNewTerm(null);
+    setAddressParam(NEW_TERM_PARAM, null);
+  };
   // Duplicate, from a term's panel: the same form filled with the term's definition and domains
   // under "<name>-copy" (editable; a name that exists is refused on save by the create). Not
   // copied: its links (columns, tables, relationships) and its reviews.
@@ -625,7 +642,7 @@ export function GlossaryTab() {
           which move into the (...) menu when the header is too narrow for them (PageActions). */}
       <div className="page-header">
         <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
-        {/* REQ-2277: the status strip drives the Status filter (amended 2026-12-20) and sits on
+        {/* REQ-2277: the pills choose the status and To review (amended 2026-12-24) and sit on
             the filter's line (amended 2026-12-22), shown with the term list only. */}
         <FilterLine
           filter={
@@ -641,8 +658,8 @@ export function GlossaryTab() {
             !(imports && canEdit) &&
             !ontology && (
               // REQ-2277 (amended 2026-12-20, A LIST'S STATUS COUNTS): the terms under the search
-              // and every filter but Status, and a chip is the Status filter. Several statuses
-              // picked in the filter check no chip.
+              // and every filter but the status. A pill is where a status is chosen, one at a time
+              // (amended 2026-12-24); a link or a choice kept from before may name several.
               <CountStrip
                 items={searchedTerms.filter((term) =>
                   matchesTermFilters(term, { ...filters, status: [] }),
@@ -654,8 +671,17 @@ export function GlossaryTab() {
                     label: t(`glossaryTab.status_${st}`),
                     color: STATUS_COLOUR[st],
                   })),
-                  active: filters.status.join(","),
+                  active: filters.status,
                   onSelect: (status) => setStatusFilter(status ? [status as TermStatus] : []),
+                }}
+                flag={{
+                  name: "to-review",
+                  label: t("glossaryTab.toReview"),
+                  count: searchedTerms.filter((term) =>
+                    matchesTermFilters(term, { ...filters, toReview: true }),
+                  ).length,
+                  on: filters.toReview,
+                  onChange: setToReviewOnly,
                 }}
                 testId="glossary-counts"
               />
@@ -763,9 +789,7 @@ export function GlossaryTab() {
           {/* REQ-2277 (amended 2026-12-23): the filters on one line above the list and its panel. */}
           <TermFilterControls
             filters={filters}
-            onStatus={setStatusFilter}
             onGrounding={setGroundingFilter}
-            onToReview={setToReviewOnly}
             onAgentVisible={setAgentVisibleOnly}
             onRelatedTo={setRelatedToOnly}
           />
@@ -1023,14 +1047,14 @@ export function GlossaryTab() {
         </>
       )}
 
-      {newTerm !== null && (
+      {newTermSeed !== null && (
         <NewTermDialog
-          from={newTerm}
+          from={newTermSeed}
           domainOptions={addDomainOptions}
           domainsEnabled={domainsEnabled}
-          onClose={() => setNewTerm(null)}
+          onClose={closeNewTerm}
           onCreated={async (id) => {
-            setNewTerm(null);
+            closeNewTerm();
             await refreshList();
             setSelectedId(id);
           }}

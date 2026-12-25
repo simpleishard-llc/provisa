@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep_until, timeout_at};
 
 use crate::core::out::{Frame, Out};
-use crate::core::run::{cut_off, Client, Given, Limits, Running};
+use crate::core::run::{cut_off, on_the_pool, Client, Given, Limits, Running};
 
 /// An aggregate of more rows is computed off the event loop.
 const MANY: u64 = 1024;
@@ -535,17 +535,17 @@ async fn finish<F: Frame>(mut writer: Box<dyn Writing>, read: u64, out: &mut Out
     Ok(said)
 }
 
-/// `write` on a thread that may take as long as it needs.
+/// `write` on a thread of the module's shared pool.
 async fn off_the_loop<T: Send + 'static, F: Frame>(
     mut writer: Box<dyn Writing>,
     out: &mut Out<F>,
     write: impl FnOnce(&mut dyn Writing, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
 ) -> Result<(Box<dyn Writing>, T), Unwritten> {
-    let written = tokio::task::spawn_blocking(move || {
+    let written = on_the_pool(move || {
         let mut text = Vec::new();
         write(&mut *writer, &mut text).map(|said| (writer, said, text))
     });
-    let (writer, said, mut text) = written.await.map_err(|_| Unwritten::Python)??;
+    let (writer, said, mut text) = written.await.ok_or(Unwritten::Python)??;
     out.text.append(&mut text);
     Ok((writer, said))
 }
@@ -553,6 +553,45 @@ async fn off_the_loop<T: Send + 'static, F: Frame>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes the name of the thread it writes on.
+    struct NamesItsThread;
+
+    impl Writing for NamesItsThread {
+        fn push(&mut self, _rows: &Arc<RawResult>, _out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            unreachable!("no rows are pushed here")
+        }
+
+        fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            out.extend_from_slice(std::thread::current().name().expect("named").as_bytes());
+            Ok(Said::default())
+        }
+
+        fn is_long(&self, _rows: &RawResult) -> bool {
+            true
+        }
+
+        fn count(&self, _rows: &RawResult) -> u64 {
+            0
+        }
+    }
+
+    struct Bare;
+
+    impl Frame for Bare {
+        fn head(&self, _out: &mut Vec<u8>) {}
+        fn part(&self, _text: &[u8], _out: &mut Vec<u8>) {}
+        fn end(&self, _out: &mut Vec<u8>) {}
+    }
+
+    #[tokio::test]
+    async fn a_long_answers_end_is_written_on_the_modules_shared_pool() {
+        let mut out = Out::new(Bare);
+        out.text.extend_from_slice(b"on ");
+        assert!(finish(Box::new(NamesItsThread), MANY + 1, &mut out).await.is_ok());
+        let text = String::from_utf8(out.text).unwrap();
+        assert!(text.starts_with("on provisa-pool"), "{text}");
+    }
 
     #[test]
     fn a_failure_is_worded_as_psycopg_words_it() {

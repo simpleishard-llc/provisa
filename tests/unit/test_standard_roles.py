@@ -75,7 +75,12 @@ class TestWhatEachHolds:
     def test_viewer_reads_the_glossary_and_data_products_and_switches_environments(self):
         """REQ-2155 (amended 2026-11-20): environment_switch is viewer's, since which environments
         a person sees is decided by the roles assigned in each."""
-        assert _rights("viewer") == {"glossary_read", "data_product_read", "environment_switch"}
+        assert _rights("viewer") == {
+            "glossary_read",
+            "data_product_read",
+            "environment_switch",
+            "chat",  # REQ-2469
+        }
 
     def test_analyst_queries_and_reads_quality_results(self):
         """REQ-2155 (amended 2026-11-20): dq_reader is folded into analyst."""
@@ -174,6 +179,7 @@ class TestWhatEachHolds:
             "approve_view",
             "assign_entitlements",
             "catalog_read",
+            "chat",  # REQ-2469, through viewer
             "column_grant",
             "command_execution",
             "create_relationship",

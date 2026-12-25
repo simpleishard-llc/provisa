@@ -25,6 +25,11 @@ import type { ServedCommand } from "../../../components/commands/commandQueries"
 import type { QueryLink } from "../../../components/relationships/relationshipQueries";
 import { MetricQueryLinks } from "../MetricQueryLinks";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 const QUERY_METRIC: ServedCommand = {
   command: "provisa.query_metric",
   domain_id: "meta",
