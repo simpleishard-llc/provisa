@@ -109,6 +109,8 @@ class _Node:
         engine=ENGINE,
         retry=60.0,
         kept=frozenset(),
+        model_stamp=None,
+        converge=None,
     ):
         self.tasks: list[asyncio.Task] = []
         self.locks = BuildLocks(url)
@@ -128,6 +130,8 @@ class _Node:
             builds_per_node=lambda: per_node,
             engine_jobs=lambda: engine_jobs,
             spawn=lambda coro, name: self.tasks.append(asyncio.ensure_future(coro)),
+            model_stamp=model_stamp,
+            converge=converge,
         )
 
     async def drain(self):
@@ -145,6 +149,102 @@ async def _request(db, *keys):
 async def _records(db):
     async with db.acquire() as conn:
         return {r.key: r for r in await build_state.read_all(conn)}
+
+
+async def _request_under(db, key, stamp):
+    async with db.acquire() as conn:
+        await build_state.request_build(conn, key, build_state.REASON_DEFINITION, model_stamp=stamp)
+
+
+async def test_a_build_asked_for_under_a_newer_model_waits_for_a_node_that_has_loaded_it(
+    plane, tmp_path
+):
+    """A node behind would land the columns the asker already found wanting."""
+    url, connect = plane
+    db, key = connect(), _key(0)
+    built: list[str] = []
+
+    def build_as(name):
+        async def build(key, progress):
+            built.append(name)
+            return BuildOutcome(rows_copied=1, method="stream_batches")
+
+        return build
+
+    loaded = {"behind": 10, "level": 11}
+    nodes = {
+        name: _Node(
+            name,
+            url,
+            db,
+            tmp_path,
+            build=build_as(name),
+            permits=_Permits(),
+            model_stamp=lambda name=name: loaded[name],
+        )
+        for name in loaded
+    }
+    await _request_under(db, key, 11)
+    assert await nodes["behind"].runner.run_pass() == 0
+    assert await nodes["level"].runner.run_pass() == 1
+    await nodes["level"].drain()
+    await _request_under(db, key, 12)
+    assert await nodes["level"].runner.run_pass() == 0
+    loaded["behind"] = 12  # it loads that model, and builds
+    assert await nodes["behind"].runner.run_pass() == 1
+    await nodes["behind"].drain()
+    assert built == ["level", "behind"]
+
+
+async def test_a_completed_build_is_recorded_as_of_the_model_it_was_made_under(plane, tmp_path):
+    """A refresh asked for under no newer model, made by a node ahead of the asker: the copy is
+    of that node's model, and the workers behind it judge it so."""
+    url, connect = plane
+    db, key = connect(), _key(0)
+
+    async def build(key, progress):
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    node = _Node("a", url, db, tmp_path, build=build, permits=_Permits(), model_stamp=lambda: 12)
+    await _request_under(db, key, 10)
+    await node.runner.run_pass()
+    await node.drain()
+    assert (await _records(db))[key].model_stamp == 12
+
+
+async def test_a_model_loaded_while_a_build_runs_is_converged_to_once_the_build_is_recorded(
+    plane, tmp_path
+):
+    """The new model's own convergence found the build running, so it could ask for none; with a
+    table that never expires nobody would ask again."""
+    url, connect = plane
+    db, keys = connect(), [_key(0), _key(1)]
+    loaded = [10]
+    recorded: list[str] = []
+
+    async def build(key, progress):
+        if key == keys[0]:
+            loaded[0] = 11
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    async def converge():
+        recorded.extend(r.build_state for k, r in (await _records(db)).items() if k == keys[0])
+
+    node = _Node(
+        "a",
+        url,
+        db,
+        tmp_path,
+        build=build,
+        permits=_Permits(),
+        model_stamp=lambda: loaded[0],
+        converge=converge,
+    )
+    for key in keys:
+        await _request_under(db, key, 10)
+        await node.runner.run_pass()
+        await node.drain()
+    assert recorded == [build_state.IDLE]  # after the first build; the second saw no change
 
 
 async def test_two_runners_build_each_requested_replica_once_and_both_build(plane, tmp_path):

@@ -410,12 +410,20 @@ async def test_a_pass_that_wrote_nothing_says_so(in_place, monkeypatch):
 async def test_a_replica_built_from_another_definition_is_copied_whole_again(in_place):
     """Changed columns are not something a part at a time can bring about."""
     in_place["record"] = SimpleNamespace(
-        content_hash=None, definition_hash="another", exists_in=lambda store: True
+        content_hash=None,
+        definition_hash="another",
+        built_columns=[["another", "text"]],
+        exists_in=lambda store: True,
     )
     state = _in_place_state(in_place)
     await replica_builds.build_group(state, KEYS, _noop)
     assert in_place["applied"] == [] and in_place["reads"] == 1
-    assert len(state.federation_engine.engine.backend.targets) == 3
+    backend = state.federation_engine.engine.backend
+    assert len(backend.targets) == 3
+    # What the store publishes over each follows its columns.
+    assert sorted(e for e in backend.log if e.startswith("republished")) == [
+        f"republished {name}" for name in sorted(NAMES)
+    ]
 
 
 async def test_answers_cached_from_a_table_are_dropped_when_parts_land_in_it(in_place):
