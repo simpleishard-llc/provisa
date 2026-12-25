@@ -429,7 +429,7 @@ On the DuckDB engine, `files` is read natively, with a `read_csv_auto` scanner v
 A log is read into a table, one row per record. There are two places to set one up:
 
 - **The log of a registered source** is switched on at that source, and is one more of its tables. PostgreSQL and Snowflake sources have the switch.
-- **A `logs` source** reads one log from files on the Provisa server. Use it for the log of an application or a web server, or of a database that is not registered.
+- **A `logs` source** reads one log from files on the Provisa server. Use it for a log that belongs to no registered source: that of an application, a web server or a system.
 
 **The log of a registered source.** In the Sources form, open the source's Settings tab and switch on **Read this source's statement log**. The tab then shows the log's table, how many rows it has, when it was last read, and why the last read failed if it did. In a configuration file the log is under `log` in the source's `mapping`:
 
@@ -465,7 +465,7 @@ The table is registered in the `ops` domain as `<source>_query_log`, with the hy
 
 Switched off, the log is not read, and the table keeps the rows it has. Switched on again, it is read on from where it stopped. The table cannot be deleted on its own; it goes when its source is deleted.
 
-`line_prefix` is the server's `log_line_prefix`, for its plain log files. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `.
+`line_prefix` is the server's `log_line_prefix`, for its plain log files; the form asks for it only where the files are plain, by the format chosen or by their name. Each part of the prefix that names something, such as `%u` for the user, becomes a column. Leave it out when the server uses PostgreSQL's default, `%m [%p] `.
 
 Snowflake's history is read over the source's own connection, with the source's login. That login needs access to the `SNOWFLAKE` database's `ACCOUNT_USAGE` schema. A `credential` gives the log a login of its own, with its own `warehouse` and `role` if you name them. It is used to read that log and for nothing else, so the source's login can go without the privilege. The password must be a reference to a secret.
 
@@ -496,7 +496,7 @@ A log of files takes `glob` and `format`, and `pattern` and `record_start`, whic
 
 A `logs` source holds one log. A list of logs (`logs`) and a log read by way of another source (`via`) are refused by name, with a pointer to the source that holds the log.
 
-**The log of a database that is not registered.** Set `preset: postgresql` in place of a format, and name the database in `describes`. The preset says which columns hold the statement, when it ran, and who ran it. It takes `format` and `line_prefix` as above.
+**The log of a database that is not registered.** This is set up in a configuration file only. Set `preset: postgresql` in place of a format, and name the database in `describes`. The preset says which columns hold the statement, when it ran, and who ran it. It takes `format` and `line_prefix` as above.
 
 ```yaml
     mapping:
@@ -505,7 +505,7 @@ A `logs` source holds one log. A list of logs (`logs`) and a log read by way of 
       describes: billing        # the id the database would be registered under
 ```
 
-When a source is registered under that id, its panel offers, above its tabs, to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
+In the Sources form such a source shows its log, the database it describes and its line prefix, and saves them unchanged; its files and format can be edited there. When a source is registered under that id, its panel offers, above its tabs, to attach the log. **Attach the log** makes it that source's own: the table keeps its name, its settings and its rows, the log is read on from where it had reached, and the `logs` source is deleted.
 
 **A log that already lies in a table.** `kind`, `describes` and the column mapping belong to the table, so a table of any source can carry them, under `log` in the configuration file:
 
@@ -521,7 +521,9 @@ tables:
         executed_at: ran_at
 ```
 
-In the Sources form, a Logs source is "Log files" under File. The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. A PostgreSQL source's log has the same button.
+In the Sources form, a Logs source is "Log files" under File. The form asks for the files and their format, and links to each registered PostgreSQL or Snowflake source, where that source's own log is switched on. If you choose a PostgreSQL format, the form says that this is the log of a database, and links to the registered PostgreSQL sources and to a new one. You can still save it: the log is then a plain table of its records, which describes no database.
+
+The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. A PostgreSQL source's log has the same button.
 
 **The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
 
