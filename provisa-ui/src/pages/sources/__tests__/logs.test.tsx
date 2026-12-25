@@ -337,7 +337,7 @@ describe("a Logs source's one log (REQ-2451)", () => {
     expect(screen.queryByTestId("logs-database-note")).not.toBeInTheDocument();
     await chooseFormat("PostgreSQL csvlog");
     expect(screen.getByTestId("logs-database-note")).toHaveTextContent(
-      "This is the log of a database: it is switched on at the source of that database.",
+      "This is the log of a database. Saved here, it is a plain table of its records. It is switched on at the source of that database: orders-pg, New PostgreSQL source",
     );
     // A Snowflake source holds no PostgreSQL log.
     expect(linksOf("logs-database-note")).toEqual([

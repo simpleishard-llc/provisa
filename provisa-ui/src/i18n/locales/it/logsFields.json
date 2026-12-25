@@ -89,7 +89,7 @@
     "describes": "Descrive",
     "describesHelp": "L'id del database a cui appartiene il log. Quando un'origine viene registrata con questo id, il log le viene proposto con le sue righe.",
     "heldNote": "Un'origine di log serve principalmente per un log che non appartiene a nessuna origine registrata. Un'origine registrata può raggiungere il proprio log una volta che questo è configurato su di essa.",
-    "databaseNote": "Questo è il log di un database: si attiva sull'origine di quel database. Salvato qui, è una semplice tabella delle sue voci.",
+    "databaseNote": "Questo è il log di un database. Salvato qui, è una semplice tabella delle sue voci. Si attiva sull'origine di quel database:",
     "newDatabaseSource": "Nuova origine {{type}}",
     "ownLog": "Leggi il log delle istruzioni di questa origine",
     "ownLogHelp": "Che cosa è stato eseguito su questa origine, quando e da chi, in una tabella a sé. Disattivandolo, le righe già lette restano.",

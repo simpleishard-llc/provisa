@@ -89,7 +89,7 @@
     "describes": "Beschreibt",
     "describesHelp": "Die ID der Datenbank, zu der das Log gehört. Wird eine Quelle unter dieser ID registriert, wird ihr das Log mit seinen Zeilen angeboten.",
     "heldNote": "Eine Log-Quelle ist hauptsächlich für ein Log gedacht, das zu keiner registrierten Quelle gehört. Eine registrierte Quelle kann ihr eigenes Log erreichen, sobald dies an ihr konfiguriert ist.",
-    "databaseNote": "Dies ist das Log einer Datenbank: Es wird an der Quelle dieser Datenbank eingeschaltet. Hier gespeichert, ist es eine einfache Tabelle seiner Einträge.",
+    "databaseNote": "Dies ist das Log einer Datenbank. Hier gespeichert, ist es eine einfache Tabelle seiner Einträge. Eingeschaltet wird es an der Quelle dieser Datenbank:",
     "newDatabaseSource": "Neue {{type}}-Quelle",
     "ownLog": "Anweisungslog dieser Quelle lesen",
     "ownLogHelp": "Was auf dieser Quelle ausgeführt wurde, wann und von wem, als eigene Tabelle. Nach dem Ausschalten bleiben die bisher gelesenen Zeilen erhalten.",

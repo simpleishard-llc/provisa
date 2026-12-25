@@ -89,7 +89,7 @@
     "describes": "Décrit",
     "describesHelp": "L'identifiant de la base de données dont c'est le journal. Quand une source est enregistrée sous cet identifiant, le journal lui est proposé avec ses lignes.",
     "heldNote": "Une source de journal sert principalement à un journal qui n'appartient à aucune source enregistrée. Une source enregistrée peut accéder à son propre journal une fois que cela est configuré sur elle.",
-    "databaseNote": "Ceci est le journal d'une base de données : il s'active sur la source de cette base de données. Enregistré ici, c'est une simple table de ses entrées.",
+    "databaseNote": "Ceci est le journal d'une base de données. Enregistré ici, c'est une simple table de ses entrées. Il s'active sur la source de cette base de données :",
     "newDatabaseSource": "Nouvelle source {{type}}",
     "ownLog": "Lire le journal des requêtes de cette source",
     "ownLogHelp": "Ce qui a été exécuté sur cette source, quand et par qui, dans une table à part. Une fois désactivé, les lignes déjà lues restent.",

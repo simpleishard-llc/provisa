@@ -89,7 +89,7 @@
     "describes": "Describe",
     "describesHelp": "El id de la base de datos a la que pertenece el registro. Cuando se registre una fuente con este id, se le ofrecerá el registro con sus filas.",
     "heldNote": "Una fuente de registro es principalmente para un registro que no pertenece a ninguna fuente registrada. Una fuente registrada puede acceder a su propio registro una vez que se configura en ella.",
-    "databaseNote": "Este es el registro de una base de datos: se activa en la fuente de esa base de datos. Guardado aquí, es una simple tabla de sus entradas.",
+    "databaseNote": "Este es el registro de una base de datos. Guardado aquí, es una simple tabla de sus entradas. Se activa en la fuente de esa base de datos:",
     "newDatabaseSource": "Nueva fuente {{type}}",
     "ownLog": "Leer el registro de sentencias de esta fuente",
     "ownLogHelp": "Qué se ejecutó en esta fuente, cuándo y quién lo hizo, como una tabla propia. Al desactivarlo, las filas ya leídas se conservan.",

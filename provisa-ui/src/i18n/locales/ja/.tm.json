@@ -13086,6 +13086,6 @@
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
   "ja/yourData.json::yourData.title": "Your data",
-  "ja/logsFields.json::logsFields.databaseNote": "This is the log of a database: it is switched on at the source of that database. Saved here, it is a plain table of its records.",
+  "ja/logsFields.json::logsFields.databaseNote": "This is the log of a database. Saved here, it is a plain table of its records. It is switched on at the source of that database:",
   "ja/logsFields.json::logsFields.newDatabaseSource": "New {{type}} source"
 }

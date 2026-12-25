@@ -89,7 +89,7 @@
     "describes": "Descreve",
     "describesHelp": "O id do banco de dados a que o log pertence. Quando uma fonte for registrada com este id, o log será oferecido a ela com suas linhas.",
     "heldNote": "Uma fonte de log serve principalmente para um log que não pertence a nenhuma fonte registrada. Uma fonte registrada pode acessar o próprio log depois que isso é configurado nela.",
-    "databaseNote": "Este é o log de um banco de dados: ele é ativado na fonte desse banco de dados. Salvo aqui, é uma tabela simples dos seus registros.",
+    "databaseNote": "Este é o log de um banco de dados. Salvo aqui, é uma tabela simples dos seus registros. Ele é ativado na fonte desse banco de dados:",
     "newDatabaseSource": "Nova fonte {{type}}",
     "ownLog": "Ler o log de instruções desta fonte",
     "ownLogHelp": "O que foi executado nesta fonte, quando e por quem, em uma tabela própria. Ao desativar, as linhas já lidas permanecem.",
