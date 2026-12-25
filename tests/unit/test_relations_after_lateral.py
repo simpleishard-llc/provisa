@@ -442,6 +442,50 @@ async def test_a_compiled_statement_is_judged_by_the_same_rule(source, sdl_joins
         assert sorted(map(str, await ask(_RULED, sql))) == sorted(map(str, ruled))
 
 
+@pytest.mark.parametrize("before", ["CROSS JOIN", "CROSS JOIN LATERAL"], ids=["plain", "lateral"])
+@pytest.mark.parametrize(
+    ("relation", "refused"),
+    [("query('SELECT 1 AS v')", True), ("generate_series(1, 2)", False)],
+    ids=["not_governed", "generator"],
+)
+async def test_a_read_of_a_view_judges_the_relations_of_its_definition(
+    monkeypatch, before, relation, refused
+):
+    """The view as its reader names it, expanded and judged by the pipeline."""
+    from tests.unit.test_view_inputs_in_service import _build, _read_the_view, _view
+
+    body = f'SELECT o.id FROM "sales"."orders" o {before} {relation} AS t(v)'
+    state = _build(monkeypatch, view=_view(body), withdrawn=[])
+    if refused:
+        with pytest.raises(GovernanceRefused, match="V006"):
+            await _read_the_view(state)
+    else:
+        assert '"orders"' in await _read_the_view(state)
+
+
+#: Bolt's message tags: a record, and a refusal.
+_RECORD, _FAILURE = 0x71, 0x7F
+
+
+async def _bolt(cypher: str) -> dict[int, list[Any]]:
+    """What the ruled role is sent for ``cypher``, by message tag."""
+    from unittest.mock import patch
+
+    from tests.unit.test_bolt_show_databases import _make_session
+    from tests.unit.test_bolt_tx_results_by_qid import _said
+
+    session, writer = _make_session([_RULED])
+    with patch.object(session, "_resolve_db", return_value=(_RULED, False)):
+        await session.handle_run([cypher, {}, {}])
+        pulled = session.handle_pull([{"n": -1}])
+        if asyncio.iscoroutine(pulled):
+            await pulled
+    said: dict[int, list[Any]] = {}
+    for tag, fields in await _said(writer):
+        said.setdefault(tag, []).append(fields)
+    return said
+
+
 @pytest.mark.parametrize(
     "cypher",
     [
@@ -454,16 +498,10 @@ async def test_a_compiled_statement_is_judged_by_the_same_rule(source, sdl_joins
     ids=["0", "1", "2", "3"],
 )
 async def test_cypher_reads_no_function_as_a_relation(source, cypher):
-    from unittest.mock import patch
-
-    from tests.unit.test_bolt_show_databases import _make_session
-
-    session, writer = _make_session([_RULED])
-    with patch.object(session, "_resolve_db", return_value=(_RULED, False)):
-        await session.handle_run([cypher, {}, {}])
-        pulled = session.handle_pull([{"n": -1}])
-        if asyncio.iscoroutine(pulled):
-            await pulled
-    said = writer.getvalue()
-    assert _HIDDEN.encode() not in said
-    assert b"\x7f" in said  # Bolt's FAILURE
+    """Cypher has no way to write one: the call is refused as it is read. The same session
+    answers the role's own rows."""
+    assert (await _bolt("MATCH (p:People) RETURN p.id"))[_RECORD] == [[[1]]]
+    said = await _bolt(cypher)
+    assert _RECORD not in said
+    ((failure,),) = said[_FAILURE]
+    assert "'query'" in failure["message"]  # unknown to Cypher, by its name
