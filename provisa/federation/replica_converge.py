@@ -166,23 +166,24 @@ def still_answers(built_columns: list | None, columns: list[tuple[str, str]]) ->
 
 
 def needs_build(
-    record: replica_state.ReplicaRecord,
+    built_from: str | None,
+    built_columns: list | None,
     wanted: str,
     columns: list[tuple[str, str]],
     *,
     kept_for_good: bool,
 ) -> bool:
-    """Whether the copy ``record`` describes, standing in this engine's store, is to be built again
-    for the model that gives it the definition ``wanted`` and ``columns``: when it was built from
-    another definition. A table that never expires (``kept_for_good``, REQ-2031) lands once, and its
+    """Whether a copy standing in its engine's store, recorded as built from the definition
+    ``built_from`` with ``built_columns``, is to be built again for the model that gives it the
+    definition ``wanted`` and ``columns``: when it was built from another definition. A table that never expires (``kept_for_good``, REQ-2031) lands once, and its
     source is asked again only for what the model cannot be answered without: a copy that lacks what
     the model declares (:func:`still_answers`), or one of a source that has moved (REQ-1914)."""
-    if record.definition_hash == wanted:
+    if built_from == wanted:
         return False
     return not (
         kept_for_good
-        and still_answers(record.built_columns, columns)
-        and built_at_place(record.definition_hash) == built_at_place(wanted)
+        and still_answers(built_columns, columns)
+        and built_at_place(built_from) == built_at_place(wanted)
     )
 
 
@@ -374,7 +375,8 @@ async def converge_replicas(state: Any) -> Converged:
             if built and not serving:
                 done.not_serving.append(key)
             if built and not needs_build(
-                record,  # type: ignore[arg-type]
+                record.definition_hash,  # type: ignore[union-attr]
+                record.built_columns,  # type: ignore[union-attr]
                 wanted_hash,
                 columns,
                 kept_for_good=key in kept_for_good,

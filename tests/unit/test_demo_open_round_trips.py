@@ -117,6 +117,46 @@ async def test_a_store_with_replicas_built_is_copied_and_recorded_as_built_for_t
     ]
 
 
+@pytest.mark.parametrize(
+    ("built_columns", "never_expires", "opens"),
+    [
+        ([["id", "bigint"], ["removed", "text"]], True, True),
+        ([["id", "bigint"], ["removed", "text"]], False, False),  # it is being built again
+        ([["removed", "text"]], True, False),  # id was added: its rebuild has not landed
+    ],
+)
+async def test_a_kept_replica_the_model_changed_under_is_a_sandboxs_while_it_answers(
+    monkeypatch, built_columns, never_expires, opens
+):
+    """REQ-2031: a table that never expires is not built again for a change its copy still answers,
+    so its record keeps the definition of before. Held to that, no sandbox of the demo opened."""
+    from provisa.federation import replica_converge, replica_routing
+
+    key = ("catalog", "public", "products")
+    row = {
+        **{field: None for field in demo_replicas._SEED_FIELDS},
+        **dict(zip(("source_id", "schema_name", "table_name"), key, strict=True)),
+        "definition_hash": "place:before",
+        "built_columns": built_columns,
+    }
+    _copied, asked = _copy(monkeypatch, rows=[row])
+
+    async def _shapes(_state, _keys, *, address_org):
+        return {key: ("place:now", [("id", "bigint")])}
+
+    async def _kept(_state):
+        return frozenset({key} if never_expires else ())
+
+    monkeypatch.setattr(replica_converge, "wanted_shapes", _shapes)
+    monkeypatch.setattr(replica_routing, "kept_replicas", _kept)
+    if opens:
+        await demo_replicas.copy_to_sandbox("sbxtplstorefront", "sbx1234")
+        assert asked[-1] == "recorded 1"
+    else:
+        with pytest.raises(RuntimeError, match="catalog.public.products was not built from"):
+            await demo_replicas.copy_to_sandbox("sbxtplstorefront", "sbx1234")
+
+
 class _RolesConn:
     """A connection to an org's schema: what reached it, a statement or a transaction."""
 
