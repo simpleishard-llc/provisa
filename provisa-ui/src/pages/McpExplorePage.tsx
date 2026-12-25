@@ -28,6 +28,7 @@ import {
 import "@chatscope/chat-ui-kit-styles/dist/default/styles.min.css";
 import ReactMarkdown from "react-markdown";
 import { MarkdownLink } from "../components/DocsLink";
+import { useCapability } from "../hooks/useCapability";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Trash2 } from "lucide-react";
 import { HelpBubble } from "../components/HelpBubble";
@@ -282,6 +283,8 @@ function ToolExplain({
 export function McpExplorePage() {
   const { t } = useTranslation();
   const { actingRoles } = useAuth();
+  // REQ-2469: what a call ran is a query developer's to read, as /data/sql/explain asks.
+  const explains = useCapability("query_development");
   // REQ-1620: the ACTIVE roles — one, or under "Role: All" the set served as their meta-role.
   const roleId = actingRoles ?? "";
   const viewDomains = useViewDomains();
@@ -480,7 +483,7 @@ export function McpExplorePage() {
         {tools.length > 0 && (
           <Group gap={6} mb="xs" wrap="wrap">
             {tools.map((tl, i) => {
-              const sql = toolSql(tl);
+              const sql = explains ? toolSql(tl) : null;
               return (
                 <Tip
                   text={
@@ -499,7 +502,7 @@ export function McpExplorePage() {
                     variant={tl.running ? "outline" : "light"}
                     color={tl.error ? "red" : "grape"}
                     data-testid="mcp-chat-tool"
-                    data-mcp-explain-last={i === lastSqlTool ? "" : undefined}
+                    data-mcp-explain-last={explains && i === lastSqlTool ? "" : undefined}
                     {...(sql !== null
                       ? {
                           component: "button" as const,

@@ -119,12 +119,13 @@ const SECURITY = "Security";
 const EXPLORE = "Explore";
 
 const EVERY_ENTRY = [DATA, CONTEXT, PRODUCTS, EXPLORE, SECURITY];
-const READER = [CONTEXT, PRODUCTS];
+// REQ-2469: every role built on viewer holds chat, whose page stands under Explore.
+const READER = [CONTEXT, PRODUCTS, EXPLORE];
 // REQ-1327 (amended 2026-11-14): a holder of command_execution or create_view is shown the
 // derived pages, now Data's sub-tabs.
 const COMMAND_READER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
 const BUILDER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
-const GOVERNOR = [DATA, CONTEXT, PRODUCTS, SECURITY];
+const GOVERNOR = EVERY_ENTRY;
 
 // role → [the bar's entries in order, whether the user menu offers Admin, the landing page]
 const EXPECTED: Record<string, [string[], boolean, string]> = {
@@ -137,8 +138,8 @@ const EXPECTED: Record<string, [string[], boolean, string]> = {
   security_admin: [GOVERNOR, true, "/tables"],
   data_steward: [EVERY_ENTRY, true, "/tables"],
   dq_steward: [READER, true, "/context/health"],
-  source_admin: [[DATA, CONTEXT, PRODUCTS], true, "/sources"],
-  member_admin: [[CONTEXT, PRODUCTS, SECURITY], true, "/context/health"],
+  source_admin: [BUILDER, true, "/sources"],
+  member_admin: [[CONTEXT, PRODUCTS, EXPLORE, SECURITY], true, "/context/health"],
   org_operator: [READER, true, "/context/health"],
   org_admin: [EVERY_ENTRY, true, "/sources"],
   sandbox: [EVERY_ENTRY, true, "/sources"],

@@ -598,7 +598,7 @@ function App() {
                                           path="/explore"
                                           element={
                                             <CapabilityGate
-                                              capability="query_development"
+                                              capability="chat"
                                               fallback={<NotAuthorized />}
                                             >
                                               <McpExplorePage />
@@ -980,7 +980,10 @@ function App() {
                                     <DataScienceHost />
                                   </Suspense>
                                 </main>
-                                <ChatPanel />
+                                {/* REQ-2469: Polly's panel, for who holds the chat right. */}
+                                <CapabilityGate capability="chat">
+                                  <ChatPanel />
+                                </CapabilityGate>
                               </div>
                               <TraceDetailsHost />
                               {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
