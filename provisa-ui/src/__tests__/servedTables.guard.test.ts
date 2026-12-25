@@ -153,6 +153,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.
   "lib/sandboxClosing.ts": ["installSandboxClosing"],
+  // Tells a read from a write by its method, and sends nothing itself.
+  "lib/serverStarting.ts": ["isRead"],
   // A sign-in for a source not saved yet.
   "lib/sourceSignIn.ts": ["call"],
   // Queries.
