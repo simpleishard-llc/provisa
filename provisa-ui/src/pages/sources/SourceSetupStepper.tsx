@@ -31,7 +31,7 @@
 // setup again; it never reopens on its own, but tables registered since, related to nothing, show
 // as a one-line hint on that line.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
@@ -162,20 +162,22 @@ export function SourceSetupStepper({
   // line's hint) those registered since setup was decided. Null while no review is open.
   const [reviewing, setReviewing] = useState<number[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The writes made so far: the next one starts when they are answered.
+  const writing = useRef<Promise<void>>(Promise.resolve());
 
   const loading = tablesLoading || relationshipsLoading;
   const own = tables.filter((tbl) => tbl.sourceId === sourceId);
+  // The source's tables, with those the registration here just made: they count before the list is
+  // read again, since the steps after Register tables can be decided by then.
+  const justMade = registered?.tableIds ?? [];
+  const ownIds = [...new Set([...own.map((tbl) => tbl.id), ...justMade])];
+  const modelSize = new Set([...tables.map((tbl) => tbl.id), ...justMade]).size;
 
-  // Register tables' outcome: recorded, or produced by its object -- the source's tables, or those
-  // the registration here just made, before the list is read again.
-  const tablesOutcome =
-    outcomes.tables ??
-    (own.length > 0 || (registered !== null && registered.tableIds.length > 0)
-      ? "registered"
-      : null);
+  // Register tables' outcome: recorded, or produced by its object, the source's tables.
+  const tablesOutcome = outcomes.tables ?? (ownIds.length > 0 ? "registered" : null);
   // With no table of its own, or no other table in the model, there is nothing to relate; without
   // the create relationship right this person cannot. Either way the step is passed, not decided.
-  const nothingToRelate = own.length === 0 || tables.length < 2;
+  const nothingToRelate = ownIds.length === 0 || modelSize < 2;
   const relationshipsOutcome = outcomes.relationships;
   const relatePassed = relationshipsOutcome !== null || nothingToRelate || !mayRelate;
   // What Discover relationships is recorded as when a later decision closes it undecided.
@@ -197,9 +199,13 @@ export function SourceSetupStepper({
 
   if (loading) return null;
 
+  // Each write replaces the whole record, so they go one at a time, in the order decided: two in
+  // flight can reach the server in either order, and the older would undo the newer.
   const record = (next: SetupOutcomesWrite, then?: () => void) => {
     setError(null);
-    setOutcomes(sourceId, next).then(then, (e: Error) => setError(e.message));
+    writing.current = writing.current
+      .then(() => setOutcomes(sourceId, next))
+      .then(then, (e: Error) => setError(e.message));
   };
   /** Review samples decided: the steps it passes are recorded as they show. Discover relationships,
    * passed without a decision (nothing to relate, or not permitted), is closed with it. */
@@ -217,18 +223,14 @@ export function SourceSetupStepper({
   const onRegistered = (answers: TableRegistrationOutcome[]) => {
     setRegistered(registeredOf(answers));
     setViewing(null);
-    // The source's tables are read again before the step is recorded, so the steps after it
-    // count the tables just registered.
-    setError(null);
-    Promise.resolve(refetchTables()).then(
-      () =>
-        record({
-          tables: "registered",
-          relationships: outcomes.relationships,
-          query: outcomes.query,
-        }),
-      (e: Error) => setError(e.message),
-    );
+    // Recorded at once, ahead of any later step's decision: Review samples is already current, and
+    // this write, made after its decision, would clear it.
+    record({
+      tables: "registered",
+      relationships: outcomes.relationships,
+      query: outcomes.query,
+    });
+    Promise.resolve(refetchTables()).catch((e: Error) => setError(e.message));
   };
   const review = reviewing !== null && (
     <RelationshipReview
@@ -351,10 +353,7 @@ export function SourceSetupStepper({
       )}
       {current && shown === RELATE && (
         <>
-          <Button
-            onClick={() => setReviewing(own.map((tbl) => tbl.id))}
-            data-testid="source-setup-relate"
-          >
+          <Button onClick={() => setReviewing(ownIds)} data-testid="source-setup-relate">
             {t("sourceSetup.createRelationships")}
           </Button>
           <Button

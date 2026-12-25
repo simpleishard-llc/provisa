@@ -194,7 +194,6 @@
     "groundingThroughMetrics_other": "मेट्रिक्स {{metrics}} के माध्यम से",
     "pendingOn": "{{terms}} को स्वीकृत करने से यह आधारित हो जाता है।",
     "filterStatus": "स्थिति",
-    "filterStatusHint": "केवल ये स्थितियाँ दिखाएँ",
     "filterGrounding": "आधार",
     "approve": "स्वीकृत करें",
     "approveHint": "इस शब्द को स्वीकृत करें। एजेंट और कैटलॉग स्वीकृत, आधारित शब्दों के ज़रिए डेटा खोजते और उद्धृत करते हैं।",

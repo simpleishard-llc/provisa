@@ -1043,7 +1043,9 @@ Two refusals, both 403:
 
 ### Remembered approvals
 
-You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, or set `remember_s` in the hook's block. Turned on in the page, it starts at 5 seconds; it can be set from 1 to 60. The setting takes effect after a restart.
+You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, where it starts at 5 seconds.
+
+The time is the setting `auth.approval_hook.remember_s`, in whole seconds. At 0 it is off; it can be set from 1 to 60. It is also on the settings page's Security card. For a deployment that has no saved value, set the environment variable `PROVISA_APPROVAL_HOOK_REMEMBER_S` or put `remember_s` in the hook's block. A saved value wins over the environment variable, which wins over the config file.
 
 ```yaml
 auth:
@@ -1052,6 +1054,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+A saved change needs no restart. The server process that saves it uses it from the next query, and the others pick it up within a few seconds.
 
 With it on, your approval service no longer sees every query, and a change you make at the service takes up to `remember_s` seconds to take effect. The page says so beside the setting.
 
@@ -1062,7 +1066,7 @@ What is remembered, and for what:
 - A denial is remembered for the same time as an approval.
 - An approval's `additional_filter` is remembered with it and applied each time the approval is used.
 - An answer the service did not give is never remembered: the `fallback` answer for a service that is down, too slow, or behind an open circuit breaker is used for that request only.
-- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered.
+- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered, and so does a change to `remember_s`.
 
 The query audit log says when a statement was let through, or refused, on a remembered answer: its `enforced` column has `"approval": "remembered"`.
 
