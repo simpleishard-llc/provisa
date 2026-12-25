@@ -432,6 +432,7 @@ export function SqlEditorPanel({
             size="xs"
             leftSection={<Play size={11} />}
             onClick={handleRun}
+            data-changes="true"
             data-testid="sql-run"
             style={{ flexShrink: 0 }}
           >
@@ -456,6 +457,7 @@ export function SqlEditorPanel({
                   leftSection={<GitBranch size={11} />}
                   onClick={handleAnalyze}
                   disabled={analyzing || running || !sqlText.trim()}
+                  data-changes="true" // planning a statement runs the commands composed in it
                   data-testid="sql-analyze"
                   style={{ flexShrink: 0 }}
                 >
@@ -470,6 +472,7 @@ export function SqlEditorPanel({
               <Menu.Item
                 key={i}
                 onClick={() => chooseAnalyze(statement)}
+                data-changes="true"
                 data-testid={`sql-analyze-choice-${i}`}
               >
                 {statementLabel(statement)}

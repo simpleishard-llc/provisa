@@ -30,7 +30,7 @@ from typing import Any
 import pytest
 from sqlalchemy import event, insert, update
 
-from provisa.api.admin import _table_ops, schema_helpers, schema_query
+from provisa.api.admin import schema_query
 from provisa.api.admin.schema import admin_schema
 from provisa.compiler.sql_types import TableMeta
 from provisa.core.schema_org import domains, registered_tables, sources, table_columns
@@ -166,11 +166,6 @@ async def _plane(control_plane: Any, monkeypatch: pytest.MonkeyPatch, count: int
             ],
         )
 
-    async def _pool() -> Any:
-        return database
-
-    for module in (schema_query, schema_helpers, _table_ops):
-        monkeypatch.setattr(module, "_get_pool", _pool)
     context = SimpleNamespace(
         tables=metas,
         physical_to_sql={(m.table_id, name): name for m in metas.values() for name, _t in _COLUMNS},

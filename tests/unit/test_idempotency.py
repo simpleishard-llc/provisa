@@ -128,7 +128,7 @@ async def _twice(call) -> tuple:
 async def test_creation_request_approve_and_reject_apply_once(monkeypatch, db):
     import provisa.api.admin.creation_requests_router as mod
 
-    monkeypatch.setattr(mod, "_get_pool", lambda: db)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     approve = AsyncMock(side_effect=[{"id": 1, "status": "executed"}, {"id": 1, "status": "x"}])
     reject = AsyncMock(side_effect=[{"id": 2, "status": "rejected"}, {"id": 2, "status": "x"}])
     monkeypatch.setattr(mod, "approve", approve)

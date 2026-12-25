@@ -40,7 +40,6 @@ import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Trash2 } from "lucide-react";
 import {
-  ALIASED_EDGE_TYPES,
   generateGlossaryDefinition,
   listClassTables,
   listTermTables,
@@ -267,9 +266,11 @@ export function TermEditForm({
   // column of a declared many-to-one relationship, whatever it is named, follow from their table's
   // class: no term claims them, and none moves them. Each is shown by its kind.
   const keys: Map<string, IdentifierKind> = tableIdentifiers(allTables, tagAssignments);
-  for (const r of relationships)
-    if (r.cardinality === "many-to-one" && r.viaTableId === null)
+  for (const r of relationships) {
+    // A generated one (REQ-2281) is declared by nobody, and the server reads no key from it.
+    if (!r.generated && r.cardinality === "many-to-one" && r.viaTableId === null)
       keys.set(columnKey(r.sourceTableId, r.sourceColumn), "key");
+  }
   // What the term would be after Save: a class (tables), a property (columns) or a concept.
   const keepsColumns =
     term.refs.some(
@@ -486,23 +487,10 @@ export function TermEditForm({
     setDraft((d) => {
       if (d === null) return d;
       const swap = (other: number) => (e: GlossaryEdge) =>
-        e.term_id === other && e.rel_type === rel
-          ? // REQ-2281 rule 3: the alias stays only while the new type takes one.
-            { ...e, rel_type: next, alias: ALIASED_EDGE_TYPES.includes(next) ? e.alias : null }
-          : e;
+        e.term_id === other && e.rel_type === rel ? { ...e, rel_type: next } : e;
       return from === term.id
         ? { ...d, edgesOut: d.edgesOut.map(swap(to)) }
         : { ...d, edgesIn: d.edgesIn.map(swap(from)) };
-    });
-  // REQ-2281 rule 3: a PART_OF or RELATED_TO edge's alias, drafted like its type.
-  const aliasEdge = async (from: number, to: number, rel: GlossaryRelType, alias: string | null) =>
-    setDraft((d) => {
-      if (d === null) return d;
-      const named = (other: number) => (e: GlossaryEdge) =>
-        e.term_id === other && e.rel_type === rel ? { ...e, alias } : e;
-      return from === term.id
-        ? { ...d, edgesOut: d.edgesOut.map(named(to)) }
-        : { ...d, edgesIn: d.edgesIn.map(named(from)) };
     });
 
   return (
@@ -839,7 +827,6 @@ export function TermEditForm({
         retypeGlossaryEdge={retypeEdge}
         removeGlossaryEdge={removeEdge}
         addGlossaryEdge={addEdge}
-        setGlossaryEdgeAlias={aliasEdge}
         refusedEdge={refusedEdge}
         newTerm={{ domainOptions, domainsEnabled, onCreated: onTermCreated }}
       />

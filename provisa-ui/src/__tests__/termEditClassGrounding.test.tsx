@@ -30,7 +30,7 @@ const api = vi.hoisted(() => ({
   tagAssignments: [] as unknown[],
 }));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
-const aliasEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
+const retypeEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
 const move = vi.hoisted(() => vi.fn(async () => ({ source_term_removed: false })));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
@@ -38,7 +38,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
   moveGlossaryRef: move,
-  setGlossaryEdgeAlias: aliasEdge,
+  retypeGlossaryEdge: retypeEdge,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -150,6 +150,15 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         cardinality: "many-to-one",
         viaTableId: null,
       },
+      // Made by the schema build (REQ-2281): it declares no key.
+      {
+        sourceTableId: 12,
+        sourceColumn: "note",
+        targetTableId: 11,
+        cardinality: "many-to-one",
+        viaTableId: null,
+        generated: true,
+      },
     ],
     loading: false,
   }),
@@ -216,7 +225,7 @@ const renderForm = (
       term={detail}
       otherTermOptions={others.options}
       classTermIds={new Set(others.classes)}
-      relTypeOptions={[]}
+      relTypeOptions={[{ value: "KIND_OF", label: "Kind of" }]}
       kindOptions={[]}
       memberOptions={[]}
       domainOptions={[]}
@@ -313,6 +322,17 @@ describe("Grounded in tables (REQ-2141)", () => {
     expect(within(listbox).queryByText("sales.get_inventory")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-claim-columns"));
     expect(await screen.findByText("sales.inventory.sku")).toBeInTheDocument();
+  });
+
+  it("offers to claim the column of a generated relationship: only a declared one makes it a key", async () => {
+    api.classTables = [keyed(11), keyed(12)];
+    renderForm(term([]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect("glossary-claim-columns");
+    const option = (label: string) =>
+      within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+    expect(option("sales.alerts.note")).not.toHaveAttribute("data-combobox-disabled");
+    expect(option("sales.alerts.event_ref")).toHaveAttribute("data-combobox-disabled");
   });
 
   it("offers a table the server says a term's refs allow, though no loaded column marks them keys (#383)", async () => {
@@ -626,13 +646,12 @@ describe("Grounded in tables (REQ-2141)", () => {
 // the relationship it was refused over, its edit still in it.
 describe("a Save refused over a relationship on another page", () => {
   it("opens that relationship's page", async () => {
-    aliasEdge.mockRejectedValue(new Error("alias taken"));
+    retypeEdge.mockRejectedValue(new Error("type refused"));
     renderForm({
       ...term([]),
       edges_out: Array.from({ length: 150 }, (_, i) => ({
         term_id: 100 + i,
         rel_type: "PART_OF" as const,
-        alias: null,
         status: "confirmed" as const,
         name: `Term ${i}`,
         domains: [],
@@ -645,16 +664,17 @@ describe("a Save refused over a relationship on another page", () => {
         }),
       );
     await page(3);
-    fireEvent.change(screen.getByTestId("glossary-edge-out-alias-220"), {
-      target: { value: "WITHIN" },
-    });
+    fireEvent.click(screen.getByTestId("glossary-edge-out-rel-220"));
+    fireEvent.click(
+      within(await screen.findByRole("listbox")).getByText("Kind of"),
+    );
     await page(1);
-    expect(screen.queryByTestId("glossary-edge-out-alias-220")).toBeNull();
+    expect(screen.queryByTestId("glossary-edge-out-220-KIND_OF")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-edit-save"));
-    expect(await screen.findByTestId("glossary-edge-out-alias-220")).toHaveValue("WITHIN");
-    expect(aliasEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "WITHIN");
+    expect(await screen.findByTestId("glossary-edge-out-220-KIND_OF")).toBeInTheDocument();
+    expect(retypeEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "KIND_OF");
     expect(screen.getByTestId("glossary-edit-refused-relationships")).toHaveTextContent(
-      "alias taken",
+      "type refused",
     );
   });
 });

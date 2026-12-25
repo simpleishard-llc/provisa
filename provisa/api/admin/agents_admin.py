@@ -1,0 +1,266 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: b7a781f5-26bd-4f7c-8757-c866db89f262
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Admin routes of agents (REQ-2465).
+
+What a person may use:
+
+* ``GET /admin/agents`` -- the agents granted to the acting role, each as it is offered to them.
+* ``GET /admin/agents/{name}`` -- one of them. An agent that does not exist and one not granted to
+  the caller are refused alike.
+
+What their owners define, for a holder of ``agent_rw`` in the agent's domain:
+
+* ``GET    /admin/agent-definitions`` -- the definitions in the caller's domains, in full.
+* ``GET    /admin/agent-definitions/{name}``
+* ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition.
+* ``DELETE /admin/agent-definitions/{name}``
+
+An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
+visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
+
+A grant to use an agent gives no right to data, and the right to define one gives no use of it.
+An environment deploy, merge or undo that changes an agent asks for ``agent_rw`` too
+(:func:`agent_change_right`).
+"""
+
+# Requirements: REQ-2465
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic.alias_generators import to_camel
+
+from provisa.agents.offer import Reach, offered
+from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin.capabilities import (
+    acting_role_of_request,
+    allowed_domains_request,
+    require_capability_request,
+    require_person,
+    require_right_in_domains_request,
+    right_domain_refusal,
+    right_reach,
+)
+from provisa.api.errors import ApiError
+from provisa.core.model_uri import agent_uri
+from provisa.security.rights import Capability
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.core.env_deploy import AgentChangeRight
+    from provisa.core.models import ProvisaConfig
+
+router = APIRouter(prefix="/admin", tags=["admin", "agents"])
+
+AGENT_RW = Capability.AGENT_RW.value
+
+
+class AgentBody(BaseModel):
+    """An agent's definition, all but its name; what is left out is empty, or off."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+
+    domain_id: str
+    roles: list[str]
+    other_domains: list[str] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+    instructions: str | None = None
+    skills: list[str] = Field(default_factory=list)
+    opening_message: str | None = None
+    suggested_questions: list[str] = Field(default_factory=list)
+    chat_page: bool = False
+
+
+def _db() -> Any:
+    from provisa.api.app import state
+
+    if state.model_db is None:
+        raise ApiError(503, "agents.database_unavailable", "The control plane is not reachable")
+    return state.model_db
+
+
+def _not_found(name: str) -> ApiError:
+    return ApiError(404, "agents.not_found", f"No agent named {name!r}", name=name)
+
+
+def _answer(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
+    """An agent under its semantic address (REQ-1385)."""
+    uri = agent_uri(require_active_org_id(request), agent["domain_id"], agent["name"])
+    return {**{to_camel(k): v for k, v in agent.items()}, "uri": uri}
+
+
+def _reach(request: Request) -> Reach:
+    """What the caller may use, by the rules every other surface asks (REQ-870, REQ-1591)."""
+    from provisa.api.app import state
+    from provisa.security.meta_role import acting_roles, reader_chain
+    from provisa.security.mutation_authz import command_reachable
+
+    role = acting_role_of_request(request)
+    roles = acting_roles(state, role)
+    domains = allowed_domains_request(request)
+    commands = {**state.tracked_functions, **state.tracked_webhooks}
+
+    def _command(name: str) -> bool:
+        # A command the running model does not serve is offered to nobody.
+        return name in commands and any(
+            command_reachable(commands[name], {"id": r, **state.roles[r]}) for r in roles
+        )
+
+    return Reach(
+        tuple(reader_chain(state, role)),
+        lambda domain_id: domains is None or domain_id in domains,
+        _command,
+    )
+
+
+def _require_user(request: Request) -> None:
+    """An agent is offered to a person. ``anonymous`` is the one caller of a deployment with no
+    sign-in; the auth middleware binds it nowhere else."""
+    require_person(request, "auth.required", "Authentication required", unsecured="anonymous")
+
+
+@router.get("/agents")
+async def list_agents(request: Request) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    _require_user(request)
+    reach = _reach(request)
+    async with _db().acquire() as conn:
+        held = await agent_repo.list_all(conn)
+    return {"agents": [_answer(request, o) for a in held if (o := offered(a, reach)) is not None]}
+
+
+@router.get("/agents/{name}")
+async def get_agent(request: Request, name: str) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    _require_user(request)
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    offer = None if held is None else offered(held, _reach(request))
+    if offer is None:
+        raise _not_found(name)
+    return _answer(request, offer)
+
+
+@router.get("/agent-definitions")
+async def list_definitions(request: Request) -> dict:
+    from provisa.api.app import state
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    within = right_reach(getattr(request.state, "identity", None), state, AGENT_RW)
+    async with _db().acquire() as conn:
+        held = await agent_repo.list_all(conn)
+    return {
+        "agents": [_answer(request, a) for a in held if within is None or a["domain_id"] in within]
+    }
+
+
+@router.get("/agent-definitions/{name}")
+async def get_definition(request: Request, name: str) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    if held is None:
+        raise _not_found(name)
+    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    return _answer(request, held)
+
+
+@router.put("/agent-definitions/{name}")
+async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+    from provisa.core.models import Agent
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    try:
+        agent = Agent(name=name, **body.model_dump())
+    except ValidationError as exc:
+        reason = "; ".join(e["msg"] for e in exc.errors())
+        raise ApiError(422, "agents.invalid", reason, reason=reason) from exc
+    async with _db().acquire() as conn:
+        async with conn.transaction():
+            held = await agent_repo.get(conn, name)
+            # Moving an agent changes both domains: the one it leaves and the one it joins.
+            stored = set() if held is None else {held["domain_id"]}
+            require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
+            try:
+                await agent_repo.upsert(conn, agent)
+            except agent_repo.AgentReferenceUnknown as exc:
+                raise ApiError(
+                    422,
+                    "agents.unknown_reference",
+                    str(exc),
+                    kind=exc.kind,
+                    names=", ".join(exc.unknown),
+                ) from exc
+    return _answer(request, agent.model_dump())
+
+
+@router.delete("/agent-definitions/{name}")
+async def delete_definition(request: Request, name: str) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    async with _db().acquire() as conn:
+        async with conn.transaction():
+            held = await agent_repo.get(conn, name)
+            if held is None:
+                raise _not_found(name)
+            require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+            await agent_repo.delete(conn, name)
+    return {"deleted": name}
+
+
+async def require_agents_importable(
+    conn: "Connection", request: Request, config: "ProvisaConfig"
+) -> None:
+    """Refuse an import that creates or changes an agent in a domain where the caller does not
+    hold ``agent_rw``: its text reaches a model whichever way it arrives. An agent the import
+    states as it already stands asks nothing."""
+    from provisa.core.repositories import agent as agent_repo
+
+    touched: set[str] = set()
+    for agent in config.agents:
+        held = await agent_repo.get(conn, agent.name)
+        if held != agent.model_dump():
+            touched |= {agent.domain_id} | (set() if held is None else {held["domain_id"]})
+    if touched:
+        require_right_in_domains_request(request, AGENT_RW, touched)
+
+
+def agent_change_right(request: Request) -> "AgentChangeRight":
+    """What a load into an environment asks of ``request``'s caller for each agent it creates,
+    changes or removes: ``agent_rw`` in the agent's domain, as saving it does. Refused naming it."""
+    from provisa.api.app import state
+
+    identity = getattr(request.state, "identity", None)
+
+    def _ask(name: str, domains: frozenset[str]) -> None:
+        refusal = right_domain_refusal(identity, state, AGENT_RW, domains)
+        if refusal is not None:
+            raise ApiError(
+                403,
+                "agents.change_not_permitted",
+                f"This would change the agent {name!r}: {refusal}",
+                name=name,
+                right=AGENT_RW,
+                domains=", ".join(sorted(domains)),
+            )
+
+    return _ask

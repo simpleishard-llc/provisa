@@ -109,9 +109,6 @@ def unstaged_bundle_on_duckdb(monkeypatch):
         async def acquire(self):
             yield None
 
-    async def _pool():
-        return _Pool()
-
     def _seam_refused(src, schema):
         raise _bundle_not_staged()
 
@@ -125,7 +122,7 @@ def unstaged_bundle_on_duckdb(monkeypatch):
     monkeypatch.setattr(introspect, "_adapter_source", _source)
     monkeypatch.setattr(introspect, "_adapter_bound", _bound)
     monkeypatch.setattr(pgwire_replica, "adapter_tables", _refused)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(schema_query, "_require_live_attach", _no_floor)
     monkeypatch.setattr(schema_query, "_source_for_introspection", _src)
     monkeypatch.setattr(app_module.state, "source_types", {"test3": "files"}, raising=False)

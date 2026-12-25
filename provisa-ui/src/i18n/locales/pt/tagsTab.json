@@ -5,7 +5,6 @@
     "addTag": "Tag",
     "closeForm": "Fechar",
     "scope_source": "Fonte",
-    "scope_domain": "Domínio",
     "scope_table": "Tabela",
     "scope_column": "Coluna",
     "scope_relationship": "Relacionamento",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Regra de linha",
     "scope_role": "Função",
     "scope_metric": "Métrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Seção do documento",
     "idLabel": "ID da tag",
@@ -72,6 +72,7 @@
     "outsideBody": "Ao salvar, estas atribuições foram mantidas. Retire a tag de um objeto ao qual ela já não pertence.",
     "outsideItem": "{{kind}} {{name}}, em {{domains}}",
     "templateSection": "Modelo",
-    "noMatch": "Nenhuma tag corresponde ao filtro"
+    "noMatch": "Nenhuma tag corresponde ao filtro",
+    "scope_domain": "Domínio"
   }
 }

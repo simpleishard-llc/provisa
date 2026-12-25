@@ -11,7 +11,12 @@
 import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { useEffect, useRef, useState } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
-import { artifactFromEvent, type ChatMsg as ChatMsgBase } from "../hooks/useMcpChat";
+import {
+  artifactFromEvent,
+  withToolEnded,
+  type ChatMsg as ChatMsgBase,
+  type ToolEvent,
+} from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
@@ -191,13 +196,6 @@ function ConnectClaudeDesktop({ roleId, reveal }: { roleId: string; reveal: stri
 }
 
 type ChatMsg = ChatMsgBase;
-
-interface ToolEvent {
-  name: string;
-  input?: unknown;
-  running?: boolean;
-  error?: boolean;
-}
 
 /** The statement a run_sql call sent, or null for any other call. */
 function toolSql(tool: ToolEvent): string | null {
@@ -414,20 +412,10 @@ export function McpExplorePage() {
           if (ev.type === "text") appendAssistant(ev.text);
           else if (ev.type === "artifact") appendArtifact(ev);
           else if (ev.type === "tool_use")
-            setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
+            setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
           else if (ev.type === "tool_result")
-            // Resolve the matching in-flight badge (last running of this name) rather than
-            // appending a second chip — one call = one badge, running → done/error.
-            setTools((p) => {
-              const next = [...p];
-              for (let i = next.length - 1; i >= 0; i--) {
-                if (next[i].name === ev.name && next[i].running) {
-                  next[i] = { ...next[i], running: false, error: ev.is_error };
-                  break;
-                }
-              }
-              return next;
-            });
+            // One call = one badge, running → done/error.
+            setTools((p) => withToolEnded(p, ev.id, ev.is_error));
           else if (ev.type === "error") setError(ev.error);
         }
       }
@@ -438,10 +426,10 @@ export function McpExplorePage() {
     }
   };
 
-  // A question handed to the page (NL "MCP Chat ›", Polly) is sent once, whether the page was just
+  // A question handed to the page (NL "MCP Chat ›", a link) is sent once, whether the page was just
   // opened or already open. The hand-off is removed from the history entry once handled, so a
   // refresh does not send it again.
-  // A request handed as a draft (a command that writes, REQ-1159) waits in the input for Send.
+  // A request handed as a draft (a command that writes, REQ-1159; any question of Polly's) waits in the input for Send.
   useNavPayload<{ mcpQuestion?: string; mcpDraft?: string; mcpConnect?: boolean }>((payload) => {
     if (payload.mcpConnect) setRevealConnect("setup");
     if (payload.mcpDraft) setDraft(payload.mcpDraft);

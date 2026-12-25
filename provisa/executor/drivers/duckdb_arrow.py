@@ -56,6 +56,7 @@ from provisa.codehost.duckdb_sql import engine_error
 from provisa.core.ir_arrow import column_values, map_key, reals_as_written
 from provisa.core.pg_error import from_engine
 from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
+from provisa.security.source_errors import DatabasePostgresError
 
 # Requirements: REQ-2194
 
@@ -94,7 +95,12 @@ def answered_batches(reader: Any) -> Iterator[pa.RecordBatch]:  # noqa: ANN401 â
             return
         except OSError as error:
             answered = from_engine(error)
-            raised = engine_error(error) if answered is None else answered
+            # Its words are the engine's, a value of a row among them (REQ-2087).
+            raised = (
+                engine_error(error)
+                if answered is None
+                else DatabasePostgresError(answered.sqlstate, str(answered))
+            )
             if raised is error:
                 raise  # DuckDB has no exception for it: raised as it is, never as its own cause
             raise raised from error

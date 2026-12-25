@@ -100,10 +100,8 @@ async def _read_sources(monkeypatch, info):
     async def _named(conn, scope):  # noqa: ARG001
         return {"pg"}
 
-    with (
-        patch("provisa.api.admin.schema_query._get_pool", return_value=_Pool([_SOURCE])),
-        patch("provisa.api.admin.schema_query._listed_sources", _named),
-    ):
+    monkeypatch.setattr(appmod.state, "model_db", _Pool([_SOURCE]))
+    with patch("provisa.api.admin.schema_query._listed_sources", _named):
         return (await Query().sources(info))[0], await Query().source(info, "pg")
 
 
@@ -178,16 +176,15 @@ def _roles_info(monkeypatch, *capabilities, held=()):
 
 async def test_graphql_roles_full_for_user_management_else_own_role_only(monkeypatch):
     info, _ = _roles_info(monkeypatch, "user_management")
-    with patch("provisa.api.admin.schema_query._get_pool", return_value=_Pool(_ROLE_ROWS)):
-        seen = await Query().roles(info)
+    monkeypatch.setattr(appmod.state, "model_db", _Pool(_ROLE_ROWS))
+    seen = await Query().roles(info)
     assert [(r.id, r.capabilities) for r in seen] == [
         ("analyst", ["usage"]),
         ("org_admin", ["user_management"]),
     ]
 
     info, _ = _roles_info(monkeypatch, "query_development", held=("analyst",))
-    with patch("provisa.api.admin.schema_query._get_pool", return_value=_Pool(_ROLE_ROWS)):
-        seen = {r.id: r for r in await Query().roles(info)}
+    seen = {r.id: r for r in await Query().roles(info)}
     assert seen["analyst"].capabilities == ["usage"]  # the caller's own role: the client needs it
     assert seen["org_admin"].capabilities is None
     assert seen["org_admin"].domain_access is None

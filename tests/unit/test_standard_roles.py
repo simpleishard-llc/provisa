@@ -139,6 +139,7 @@ class TestWhatEachHolds:
         assert STANDARD_ROLES["data_steward"].parents == ("security_admin", "analyst")
         assert _rights("security_admin") | _rights("analyst") <= _rights("data_steward")
         assert {"glossary_rw", "create_relationship", "full_results"} <= _rights("data_steward")
+        assert "agent_rw" in _rights("data_steward")  # REQ-2465: a domain's stewards own its agents
         assert "data_product_rw" not in _rights("data_steward")
 
     def test_data_quality_needs_no_table_registration(self):
@@ -175,6 +176,7 @@ class TestWhatEachHolds:
         right an org admin holds."""
         assert _rights("org_admin") == {
             "access_config",
+            "agent_rw",  # REQ-2465, through data_steward
             "approve_relationship",
             "approve_view",
             "assign_entitlements",

@@ -1073,6 +1073,13 @@
       "product_required": "Name the data product.",
       "product_not_found": "Domain {{domain}} has no data product {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "The control plane is not reachable",
+      "not_found": "No agent named {{name}}",
+      "invalid": "The agent is not valid: {{reason}}",
+      "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
+      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}"
+    },
     "column_rules": {
       "database_unavailable": "The control plane is not reachable",
       "right_not_everywhere": "A column rule reaches every domain; it needs {{right}} in every domain",

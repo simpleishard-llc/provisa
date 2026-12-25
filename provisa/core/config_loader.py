@@ -2041,8 +2041,10 @@ async def _load_after_tables(  # REQ-1919
 
     # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
     for ta in config.tag_assignments:
-        if ta.object_type in ("column", "term", "rls_rule"):
-            continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
+        if ta.object_type in ("column", "term", "rls_rule", "agent"):
+            # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are; REQ-2465:
+            # once agents are.
+            continue
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
     # 7. RLS rules (tables + roles must exist first)
@@ -2083,6 +2085,15 @@ async def _load_after_tables(  # REQ-1919
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
 
+    # 9.5 Agents (REQ-2465), once the domains, roles and commands they name exist, and their tags.
+    from provisa.core.repositories import agent as agent_repo
+
+    for agent in config.agents:
+        await agent_repo.upsert(conn, agent)
+    for ta in config.tag_assignments:
+        if ta.object_type == "agent":
+            await tag_repo.assign(conn, ta)
+
     # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
     await _check_row_predicates(conn, config)
 
@@ -2119,7 +2130,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).
@@ -3098,6 +3109,7 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
     from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAG_IDS, SYSTEM_TAG_IDS
     from provisa.core.repositories.integrity import ObjectRef, discard
     from provisa.core.schema_org import (
+        agents,
         calendars,
         column_rules,
         connectors,
@@ -3188,6 +3200,7 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
             ),
         ),
         ("metric", await _ids(select(metrics.c.name).where(metrics.c.from_fact.is_(None)))),
+        ("agent", await _ids(select(agents.c.name))),  # REQ-2465: it names domains and roles
         (
             "command",
             await _ids(

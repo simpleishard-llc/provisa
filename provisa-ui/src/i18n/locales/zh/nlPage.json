@@ -35,7 +35,9 @@
     "chart": "图表",
     "table": "表格",
     "chartOf": "按 {{category}} 的 {{measure}}",
-    "chartNeeds": "图表需要一个类别列和一个数值列",
+    "chartMeasure": "数值",
+    "chartCategory": "依据",
+    "chartNeeds": "无图表：需要一个非键的数值列，以及另一个作为依据的列",
     "answering": "正在回答…",
     "noAnswer": "没有答案：未为此问题生成查询",
     "routeDirect": "直接",
@@ -67,6 +69,16 @@
     "howSecurity": "行级安全",
     "howNoRules": "此处没有适用于 {{role}} 的行规则",
     "howRules": "此处应用了 {{role}} 的行规则",
-    "howRulesOn": "{{tables}} 应用了 {{role}} 的行规则"
+    "howRulesOn": "{{tables}} 应用了 {{role}} 的行规则",
+    "howTerms": "使用的术语",
+    "howTermProposed": "已提议，尚未批准",
+    "howTermSame": "等同于 {{names}}",
+    "howTermNarrower": "包括 {{names}}",
+    "howTermTables": "读取自 {{tables}}",
+    "howTermsByName": "仅按名称匹配术语：嵌入模型没有响应。",
+    "howSentTerms_one": "{{count}} 个术语的定义",
+    "howSentTerms_other": "{{count}} 个术语的定义",
+    "howSentPassages_one": "参考资料库的 {{count}} 个段落",
+    "howSentPassages_other": "参考资料库的 {{count}} 个段落"
   }
 }

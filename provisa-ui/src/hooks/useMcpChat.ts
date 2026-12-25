@@ -69,11 +69,24 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
 }
 
 /** One step of Polly's plan (REQ-2455), in her words. `result` is what an ended step gave, or why
- *  it failed. */
+ *  it failed. A part of the request worked on beside others (REQ-2470) is timed by the server:
+ *  `seconds` is 0 while it runs and what it took once it ended, and `rows` how many a lookup read. */
 export interface ChatPlanStep {
   text: string;
   status: "pending" | "running" | "done" | "failed";
   result?: string;
+  seconds?: number;
+  rows?: number;
+}
+
+/** `steps`, restated after the turn went through the browser, with what the server measured of each
+ *  ended one before it did: it keeps no plan between requests. */
+function withMeasures(steps: ChatPlanStep[], before: ChatPlanStep[]): ChatPlanStep[] {
+  return steps.map((step) => {
+    const was = before.find((s) => s.text === step.text);
+    if (step.status !== "done" && step.status !== "failed") return step;
+    return { seconds: was?.seconds, rows: was?.rows, ...step };
+  });
 }
 
 /** The plan Polly states and updates herself (the server's `plan` event). `live` while the turn
@@ -169,10 +182,19 @@ interface AssistantTurn {
 }
 
 export interface ToolEvent {
+  /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
+  id: string;
   name: string;
   input?: unknown;
   running?: boolean;
   error?: boolean;
+}
+
+/** `tools` with the running call `id` ended. */
+export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+  return tools.map((tool) =>
+    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+  );
 }
 
 export interface ChatError {
@@ -210,18 +232,8 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (name: string, isError: boolean) => {
-    setTools((prev) => {
-      const next = [...prev];
-      for (let i = next.length - 1; i >= 0; i--) {
-        if (next[i].name === name && next[i].running) {
-          next[i] = { ...next[i], running: false, error: isError };
-          break;
-        }
-      }
-      return next;
-    });
-  };
+  const markToolResolved = (id: string, isError: boolean) =>
+    setTools((prev) => withToolEnded(prev, id, isError));
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -282,9 +294,9 @@ export function useMcpChat(
         }
         else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
-          setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
+          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
         else if (ev.type === "tool_result") {
-          markToolResolved(ev.name, ev.is_error);
+          markToolResolved(ev.id, ev.is_error);
           onServerToolResult?.(ev.name, ev.is_error);
         }
         else if (ev.type === "awaiting_client_tools") awaiting = ev;
@@ -362,13 +374,16 @@ export function useMcpChat(
     // round the turn takes (each has a message of its own, above).
     let endPlan = () => {};
     let planHolder: AssistantTurn | null = null;
+    let planSteps: ChatPlanStep[] = [];
 
     try {
       for (;;) {
         // Read for each request: the person may switch while a client tool waits for them.
         const acting = actingNow(roleId);
         const turn = beginAssistantTurn(acting);
-        const showPlan = (steps: ChatPlanStep[]) => {
+        const showPlan = (stated: ChatPlanStep[]) => {
+          const steps = withMeasures(stated, planSteps);
+          planSteps = steps;
           const holder = (planHolder ??= turn);
           holder.plan({ steps, live: true });
           endPlan = () => holder.plan({ steps, live: false });
@@ -404,7 +419,7 @@ export function useMcpChat(
           if (result.success && p.confirmation) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
-          markToolResolved(p.name, !result.success);
+          markToolResolved(p.id, !result.success);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,

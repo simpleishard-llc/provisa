@@ -165,6 +165,7 @@ export function SourceDetailPanel({
             <Tip text={t("sourceDetailPanel.runProfilerTitle")} named>
               <ActionIcon
                 aria-label={t("sourceDetailPanel.runProfilerTitle")}
+                data-changes="true"
                 data-testid="source-detail-run-profiler"
                 loading={profiling}
                 onClick={(e) => {

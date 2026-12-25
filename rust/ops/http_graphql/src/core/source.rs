@@ -13,6 +13,7 @@ use tokio::time::{sleep_until, timeout_at};
 
 use crate::core::out::{Frame, Out};
 use crate::core::run::{cut_off, on_the_pool, Client, Given, Limits, Running};
+use crate::core::why::Why;
 
 /// An aggregate of more rows is computed off the event loop.
 const MANY: u64 = 1024;
@@ -43,8 +44,8 @@ impl Drop for Connection {
     }
 }
 
-/// Waits its turn for a connection; None when Python is to open one, or the pool is closed.
-pub type Lending = Pin<Box<dyn Future<Output = Option<Connection>>>>;
+/// Waits its turn for a connection; why none is lent when one could not be opened, or the pool is closed.
+pub type Lending = Pin<Box<dyn Future<Output = Result<Connection, Stopped>>>>;
 
 /// One pool's connections, as its one lender lends them.
 pub trait Connections: Send + Sync {
@@ -197,7 +198,7 @@ pub enum Fault {
 
 /// Why a kept read gave no answer.
 pub enum Short {
-    Python,
+    Python(Why),
     /// The statement so numbered failed, from 0 in the order its front begins them.
     Failed(usize, Fault),
 }
@@ -205,7 +206,7 @@ pub enum Short {
 /// Why a statement's rows ended early.
 pub enum Stopped {
     /// Something of it is Python's.
-    Python,
+    Python(Why),
     Source(Failure),
     /// The encoder refuses them, as Python's would.
     Refused(String),
@@ -219,7 +220,9 @@ impl Stopped {
         match self {
             // Python's server sees the same: the request ends there as it ends for any client
             // that leaves.
-            Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
+            Self::Source(Failure::ClientGone) => Short::Python(Why::Left),
+            Self::Python(why) => Short::Python(why),
+            Self::Refused(_) => Short::Python(Why::Rows),
             Self::Source(failure) => Short::Failed(at, Fault::Statement(failure)),
             Self::Raised(_, error) => Short::Failed(at, Fault::Raised(error)),
         }
@@ -242,7 +245,7 @@ impl Stopped {
                 Some((step, said)) => format!("{step} failed: {}", without_severity(said)),
                 None => said.into(),
             }),
-            Self::Python | Self::Source(_) => None,
+            Self::Python(_) | Self::Source(_) => None,
         }
     }
 }
@@ -259,7 +262,7 @@ fn without_severity(message: &str) -> &str {
 impl From<Unwritten> for Stopped {
     fn from(why: Unwritten) -> Self {
         match why {
-            Unwritten::Python => Self::Python,
+            Unwritten::Python => Self::Python(Why::Rows),
             Unwritten::Refused(said) => Self::Refused(said),
         }
     }
@@ -285,13 +288,21 @@ pub fn bind(template: &Template, run: &Run, inputs: &impl Inputs) -> Option<Read
     Some(Ready::Pg(Statement { text: text.into(), types, zone: None }, values))
 }
 
-/// A connection in its turn; None when the request ended first, or Python is to open one.
-async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Option<Connection> {
+/// A connection in its turn; why there is none when the request ended first, or none could be opened.
+async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Result<Connection, Stopped> {
     let (until, over) = (limits.until, limits.over);
     tokio::select! {
         biased;
-        lent = timeout_at(until.into(), connections.clone().lend()) => lent.ok().flatten(),
-        _ = limits.ended(), if !over => None,
+        lent = timeout_at(until.into(), connections.clone().lend()) => match lent {
+            Ok(lent) => lent,
+            // Its time went waiting its turn: Python's would go again.
+            Err(_) => Err(Stopped::Source(Failure::Deadline)),
+        },
+        why = limits.ended(), if !over => Err(match why {
+            Cancelled::ClientGone => Stopped::Python(Why::Left),
+            // The server is stopping, which ends Python's requests too.
+            Cancelled::Deadline => Stopped::Python(Why::Unpublished),
+        }),
     }
 }
 
@@ -356,20 +367,15 @@ impl Source {
     ) -> Result<(Said, u64), Stopped> {
         let connection = match self.connection.take() {
             Some(connection) => connection,
-            None => match lent(connections, limits).await {
-                Some(connection) => connection,
-                // Its time went waiting its turn: Python's would go again.
-                None if Instant::now() >= limits.until => return Err(Stopped::Source(Failure::Deadline)),
-                None => return Err(Stopped::Python),
-            },
+            None => lent(connections, limits).await?,
         };
         // The encoder reads no other session's text, and the values were written for UTF-8.
         if !connection.session.facts.raw_readable {
             connection.give_back(After::Keep);
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Session));
         }
         if !connection.session.begin() {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Session));
         }
         let writer = encoder.open(connection.session.facts.zone.as_deref());
         let stop = Stop::new();
@@ -386,12 +392,12 @@ impl Source {
         let (writer, read) = read?;
         // Python looks for the row after the last one, and says so when there is one (REQ-1949).
         if cut_at.is_some_and(|limit| read >= limit) {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Cut));
         }
         let said = finish(writer, read, out).await?;
         // What it warns of is said in the answer's head too.
         if !said.warnings.is_empty() && !out.begun {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Warned));
         }
         Ok((said, read))
     }
@@ -437,7 +443,7 @@ impl Source {
         out: &mut Out<F>,
     ) -> Result<(Said, u64), Stopped> {
         let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Closed));
         };
         let mut waiting = true;
         loop {
@@ -475,11 +481,11 @@ impl Source {
                     // Python looks for the row after the last one, and says so when there is one
                     // (REQ-1949).
                     if cut_at.is_some_and(|limit| read >= limit) {
-                        return Err(Stopped::Python);
+                        return Err(Stopped::Python(Why::Cut));
                     }
                     // What it warns of is said in the answer's head too.
                     if !warnings.is_empty() && !out.begun {
-                        return Err(Stopped::Python);
+                        return Err(Stopped::Python(Why::Warned));
                     }
                     out.text.extend_from_slice(&text);
                     return Ok((Said { rows, warnings, joined }, read));
@@ -488,7 +494,7 @@ impl Source {
                 Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
                 Some(Part::Raised { said, error }) => return Err(Stopped::Raised(said, error)),
                 // No thread of Python's took it: the source was opened again, or closed.
-                None => return Err(Stopped::Python),
+                None => return Err(Stopped::Python(Why::Closed)),
             }
         }
     }

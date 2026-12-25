@@ -581,6 +581,24 @@ metrics = Table(
     *_retirement(),
 )
 
+# REQ-2465: an agent, a named setup of the MCP server for one subject. It names what it uses and holds
+# no code and no tables; what it names is checked by the writer (repositories.agent) and by the
+# reference registry (repositories.integrity).
+agents = Table(
+    "agents",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("domain_id", Text, ForeignKey("domains.id"), nullable=False),
+    Column("other_domains", JSON, nullable=False, default=list, server_default="[]"),
+    Column("roles", JSON, nullable=False),
+    Column("commands", JSON, nullable=False, default=list, server_default="[]"),
+    Column("instructions", Text),
+    Column("skills", JSON, nullable=False, default=list, server_default="[]"),
+    Column("opening_message", Text),
+    Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
+    Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
+)
+
 roles = Table(
     "roles",
     metadata,
@@ -830,6 +848,7 @@ tag_assignments = Table(
     Column("rls_rule_id", Integer, ForeignKey("rls_rules.id", ondelete="CASCADE")),
     Column("role_id", Text, ForeignKey("roles.id", ondelete="CASCADE")),
     Column("metric_name", Text, ForeignKey("metrics.name", ondelete="CASCADE", onupdate="CASCADE")),
+    Column("agent_name", Text, ForeignKey("agents.name", ondelete="CASCADE")),  # REQ-2465
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
     Column("domain_id", Text, ForeignKey("domains.id", ondelete="CASCADE")),
     Column("object_key", Text, nullable=False),
@@ -853,7 +872,7 @@ tag_assignments = Table(
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', "
-        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
+        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric', 'agent')",
         name="tag_assignments_object_type_check",
     ),
     CheckConstraint(
@@ -1068,8 +1087,6 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
-    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
-    Column("alias", Text),
     # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
     # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),

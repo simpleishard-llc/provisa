@@ -236,7 +236,7 @@ _OPS_OWN = (
 _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "id": "Identity of the row: how the tag got there, the tag, the object and the assignment",
     "object_kind": "Kind of object: source, domain, table, column, relationship, command, product, "
-    "term, rls_rule, role, metric, document or section",
+    "term, rls_rule, role, metric, agent, document or section",
     "object_key": "The object's identity across kinds (kind:id)",
     "object_id": "The object's identity within its kind",
     "object_name": "How the names table of the last model build names the object; empty for a kind "
@@ -274,7 +274,7 @@ _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "source's allowed domains)",
     "read_term_domains": "The domains the row is read in as a glossary term is (a term's, or a "
     "library document's)",
-    "read_roles": "The roles a metric is granted to, whose tags they read",
+    "read_roles": "The roles a metric or an agent is granted to, whose tags they read",
 }
 
 # REQ-2208 (decision 2026-11-13): the library views. What each says of the object it names is
@@ -939,7 +939,6 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "from_term_id": "Term the edge starts at",
         "to_term_id": "Term the edge ends at",
         "rel_type": "How the two relate (KIND_OF, RELATED_TO, PART_OF, SYNONYM_OF, …)",
-        "alias": "A PART_OF or RELATED_TO edge's optional name for its entity edges (upper snake case)",
         "from_term": "Name of the starting term",
         "to_term": "Name of the ending term",
         "tenant_id": _TENANT,

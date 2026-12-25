@@ -5,7 +5,6 @@
     "addTag": "टैग",
     "closeForm": "बंद करें",
     "scope_source": "स्रोत",
-    "scope_domain": "डोमेन",
     "scope_table": "टेबल",
     "scope_column": "कॉलम",
     "scope_relationship": "रिलेशनशिप",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "पंक्ति नियम",
     "scope_role": "भूमिका",
     "scope_metric": "मेट्रिक",
+    "scope_agent": "एजेंट",
     "scope_document": "दस्तावेज़",
     "scope_section": "दस्तावेज़ अनुभाग",
     "idLabel": "टैग ID",
@@ -72,6 +72,7 @@
     "outsideBody": "सहेजने पर ये असाइनमेंट बने रहे। जिस वस्तु पर टैग अब लागू नहीं होता, वहाँ से इसे हटाएँ।",
     "outsideItem": "{{kind}} {{name}}, {{domains}} में",
     "templateSection": "टेम्पलेट",
-    "noMatch": "फ़िल्टर से मेल खाता कोई टैग नहीं"
+    "noMatch": "फ़िल्टर से मेल खाता कोई टैग नहीं",
+    "scope_domain": "डोमेन"
   }
 }

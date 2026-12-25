@@ -15,7 +15,7 @@ which provisa.transpiler.rows collects into provisa.transpiler.function_macros.M
 
 from __future__ import annotations
 
-from provisa.core.pg_error import MARK, raising
+from provisa.core.pg_error import END, raising
 from provisa.transpiler import pg_forms, pg_forms_system, pg_forms_types, pg_zones
 from provisa.transpiler.metadata_functions import VALUE_FORMS
 from provisa.transpiler.rows.base import (
@@ -213,16 +213,18 @@ VALUE_FUNCTIONS_OF_THE_SERVER = (
             "CASE WHEN x < 3 THEN 2147483647 ELSE CAST(txid_current() - x AS INTEGER) END",
         ),
     ),
-    # REQ-2190: a catalog form's PostgreSQL error, where its statement reads no table. The control
+    # REQ-2190: a catalog form's PostgreSQL error, where its statement reads no table. Its SQLSTATE
+    # comes with the mark (metadata_server_forms.marked_state): a client's own call of it has none,
+    # so what that raises is told as any error of the engine's (REQ-2087). The control
     # plane's own provisa_raise is a function of that database (provisa.api.startup_seed).
     _macro(
         "provisa_raise",
         "sqlstate, message",
-        f"error('{MARK} ' || sqlstate || ': ' || message)",
+        f"error(sqlstate || ': ' || message || '{END}')",
         others={
-            _TRINO: f"fail('{MARK} ' || sqlstate || ': ' || message)",
+            _TRINO: f"fail(sqlstate || ': ' || message || '{END}')",
             frozenset({"clickhouse"}): (
-                f"toString(throwIf(1, '{MARK} ' || sqlstate || ': ' || message))"
+                f"toString(throwIf(1, sqlstate || ': ' || message || '{END}'))"
             ),
         },
     ),
@@ -232,10 +234,10 @@ VALUE_FUNCTIONS_OF_THE_SERVER = (
     _macro(
         "provisa_raise",
         "sqlstate, message, refused",
-        f"error('{MARK} ' || sqlstate || ': ' || message)",
+        f"error(sqlstate || ': ' || message || '{END}')",
         others={
-            _TRINO: f"fail('{MARK} ' || sqlstate || ': ' || message)",
-            frozenset({"clickhouse"}): f"toString(throwIf(1, '{MARK} 0A000: ' || refused))",
+            _TRINO: f"fail(sqlstate || ': ' || message || '{END}')",
+            frozenset({"clickhouse"}): "toString(throwIf(1, refused))",
         },
     ),
 )

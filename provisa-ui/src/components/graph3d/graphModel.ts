@@ -180,8 +180,6 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
-  /** A term edge's optional name in the glossary. */
-  alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see
