@@ -16,6 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import type { GraphData } from "../graphModel";
+import type { ListedTable } from "../../../types/admin";
 
 type Calls = Record<string, ReturnType<typeof vi.fn>>;
 const made = vi.hoisted(() => ({ scenes: [] as Calls[] }));
@@ -178,10 +179,17 @@ describe("REQ-2174: graphs and parameterized tables", () => {
   // Maintainer 2026-12-21: the choice is kept per graph surface: the ERD's is not the ontology
   // graph's, either way round.
   it("is the surface's own: the ERD and the ontology graph each keep their own", async () => {
+    const lookup = {
+      id: 11,
+      tableName: "t11",
+      domainId: "sales",
+      sourceId: "src",
+      columns: [{ columnName: "_nf_city", nativeFilterType: "query_param" }],
+    } as unknown as ListedTable;
     const erd = () =>
       render(
         <ErdPanel
-          tables={[]}
+          tables={[lookup]}
           relationships={[]}
           domains={[]}
           checkedDomains={null}

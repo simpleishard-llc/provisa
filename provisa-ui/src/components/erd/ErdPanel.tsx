@@ -76,6 +76,12 @@ export function ErdPanel({
     [listed, includeParameterized, highlightTableIds],
   );
   const hiddenParameterized = listed.length - tables.length;
+  // REQ-2174 (amended 2026-12-24): the option is drawn only where the diagram has one, its box on or
+  // off; a table of a domain the page's filter leaves out is not in the diagram.
+  const heldParameterized = useMemo(
+    () => listed.some((tb) => isParameterized(tb) && (checkedDomains?.has(tb.domainId) ?? true)),
+    [listed, checkedDomains],
+  );
   const [options, changeOptions] = useErdOptions();
   const { columnDetail, edgeRouting, gridSnap, showOrphans } = options;
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(new Set());
@@ -243,6 +249,7 @@ export function ErdPanel({
                 {layoutMenu}
                 <ParameterizedToggle
                   testId="erd"
+                  held={heldParameterized}
                   include={includeParameterized}
                   onChange={setIncludeParameterized}
                   hidden={hiddenParameterized}

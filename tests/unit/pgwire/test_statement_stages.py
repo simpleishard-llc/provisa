@@ -44,7 +44,7 @@ def _governed(stamp: str, generation=("boot", 3)):
         role_id="r",
         role=None,
         ctx=None,
-        gov_ctx=None,
+        gov_ctx=SimpleNamespace(entitlement_mask=None),  # nothing narrows the role
         comment_params=None,
         parsed=None,
         metric_semantic_sql=None,
