@@ -140,7 +140,7 @@ export function ChatConversation({
     if (stops === stopsSeen.current) return;
     stopsSeen.current = stops;
     textareaRef.current?.focus();
-     
+
     setFlashPrompt(true);
     const timer = window.setTimeout(() => setFlashPrompt(false), 650);
     return () => window.clearTimeout(timer);

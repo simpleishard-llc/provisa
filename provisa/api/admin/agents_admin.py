@@ -90,7 +90,7 @@ from provisa.security.rights import Capability
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.env_deploy import AgentChangeRight
-    from provisa.core.models import ProvisaConfig
+    from provisa.core.models import Agent, ProvisaConfig
 
 router = APIRouter(prefix="/admin", tags=["admin", "agents"])
 
@@ -284,19 +284,25 @@ async def get_definition(request: Request, name: str) -> dict:
     return _answer(request, held)
 
 
-@router.put("/agent-definitions/{name}")
-async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+def _checked(name: str, body: AgentBody) -> "Agent":
+    """The agent ``body`` defines, refused with its reason when it cannot be one."""
     from provisa.core.models import Agent
-    from provisa.core.repositories import agent as agent_repo
 
-    require_capability_request(request, AGENT_RW)
     try:
-        agent = Agent(name=name, **body.model_dump())
+        return Agent(name=name, **body.model_dump())
     except ValidationError as exc:
         reason = "; ".join(
             ": ".join(filter(None, (".".join(map(str, e["loc"])), e["msg"]))) for e in exc.errors()
         )
         raise ApiError(422, "agents.invalid", reason, reason=reason) from exc
+
+
+@router.put("/agent-definitions/{name}")
+async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    agent = _checked(name, body)
     async with _db().acquire() as conn:
         async with conn.transaction():
             held = await agent_repo.get(conn, name)
@@ -315,6 +321,22 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                 ) from exc
     await _serve_agents_as_stored()
     return _answer(request, agent.model_dump())
+
+
+@router.post("/agent-definitions/{name}/page")
+async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
+    """The page the definition would draw, for the live view beside its form; nothing is kept."""
+    require_capability_request(request, AGENT_RW)
+    agent = _checked(name, body)
+    require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
+    held = agent.model_dump()
+    domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
+    layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
+    parts = _Offered(contract_of(held), settings_of(held), layout, held["views"], domains)
+    return {
+        "page": parts.page({}),
+        "contract": describe(parts.contract, parts.settings, domains, {}),
+    }
 
 
 @router.delete("/agent-definitions/{name}")

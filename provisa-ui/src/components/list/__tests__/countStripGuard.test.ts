@@ -43,7 +43,6 @@ const NOT_YET_CONVERTED: ReadonlySet<string> = new Set([
   "components/admin/TagsTab.tsx",
   "components/admin/syncing/SyncingTab.tsx",
   "components/entitlements/EntitlementGrants.tsx",
-  "pages/CommandsPage.tsx",
   "pages/RelationshipsPage.tsx",
   "pages/RequestsPage.tsx",
   "pages/SecurityPage.tsx",

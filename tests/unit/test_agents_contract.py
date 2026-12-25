@@ -554,6 +554,29 @@ async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(or
     await _save("sales_steward", **{**PARTS, "layout": page["layout"]})
 
 
+async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_kept(org):  # noqa: F811
+    async def _seen(role="sales_steward", **changed):
+        body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **{**PARTS, **changed})
+        return await agents_admin.preview_page(_request(role), "sales_desk", body)
+
+    for changed in ({}, {"layout": []}, {"views": ["chat"]}):
+        seen = await _seen(**changed)
+        if not changed:
+            assert await _held(org) is None  # asked before anything is saved
+        await _save("sales_steward", **{**PARTS, **changed})
+        page = await _page(_request("seller"))
+        assert seen["page"]["layout"] == page["layout"]
+        assert (seen["page"]["views"], seen["page"]["page"]) == (page["views"], page["page"])
+        assert [v["name"] for v in seen["contract"]["ask"]] == [
+            v["name"] for v in (await _told())["ask"]
+        ]
+    with pytest.raises(ApiError) as refused:
+        await _seen(layout=[{"widget": "table", "parameters": {"result": "profit"}}])
+    assert (refused.value.code, "profit" in str(refused.value)) == ("agents.invalid", True)
+    with pytest.raises(ApiError):
+        await _seen(role="seller")
+
+
 async def test_a_caller_is_told_what_a_call_takes_and_its_results_and_nothing_else(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
     await _set("u1", strict=False)

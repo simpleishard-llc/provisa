@@ -22,7 +22,6 @@ import {
   ChartColumn,
   Code2,
   Combine,
-  Compass,
   Container,
   Database,
   DatabaseZap,
@@ -206,6 +205,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Terminal,
         capability: "table_registration",
         orCapability: "command_execution",
+        anyOf: ["agent_rw"], // REQ-2478: an agent is defined there.
       },
       // REQ-1160/1161: gated with the rest of the derived pages. `admin` is the platform wildcard, so
       // naming it here hid Lineage from every org role while the endpoint required nothing.
@@ -313,13 +313,6 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Globe,
         cluster: APIS,
         capability: "query_development",
-      },
-      {
-        to: "/explore",
-        labelKey: "navBar.itemExplore",
-        icon: Compass,
-        cluster: APIS,
-        capability: "chat", // REQ-2469: the chat's own page.
       },
       // REQ-2071: Python over the role's governed data, as a script and as a Jupyter notebook.
       {
@@ -752,6 +745,16 @@ export interface NavBarLink extends CapabilityRequirement {
   tour: string;
   // REQ-2259 (amended 2026-12-19): drawn after a vertical divider, shown and hidden with the link.
   apart?: boolean;
+  /** Pages the link's page opens, each at its own address and gated as its route is. */
+  pages?: readonly NavBarPage[];
+  /** The right with which the app may open on this page, where the page itself asks for less. */
+  landing?: CapabilityRequirement;
+}
+
+/** A page opened from a link's own page. */
+export interface NavBarPage extends CapabilityRequirement {
+  to: string;
+  labelKey: string;
 }
 
 /** A group of the navigation bar. `apart`: drawn set apart at the bar's far right, after a
@@ -795,16 +798,35 @@ export const NAV_BAR: NavBarEntry[] = [
     apart: true,
   },
   { kind: "group", group: group("explore") },
+  // REQ-2465: Agents, a peer of Products and Explore. The page asks no right: an agent is reached at
+  // its MCP address by whoever may use it, chat or not. Without the chat right it may hold nothing,
+  // so the app opens on it only with it. The general chat is its first entry.
+  {
+    kind: "link",
+    to: "/agents",
+    labelKey: "navBar.itemAgents",
+    tour: "nav-agents",
+    capability: EVERY_MEMBER,
+    landing: { capability: "chat" },
+    pages: [{ to: "/explore", labelKey: "agents.generalTitle", capability: "chat" }], // REQ-2469
+  },
   { kind: "group", group: group("security"), apart: true },
 ];
+
+/** The bar's link to the page at `path`, or the page it opens there. */
+export function barPage(path: string): NavBarLink | NavBarPage | undefined {
+  return NAV_BAR.flatMap((e) => (e.kind === "link" ? [e, ...(e.pages ?? [])] : [])).find(
+    (e) => e.to === path,
+  );
+}
 
 /** REQ-2469: the right the page at ``path`` (its query string aside) asks, as the navigation's
  * entry for it states; `undefined` for a page no entry names. */
 export function pageRequirement(path: string): CapabilityRequirement | undefined {
   const trimmed = `/${path.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "")}`;
   const page = trimmed === "/science" ? "/python" : trimmed; // its old address, redirected (App.tsx)
-  const link = NAV_BAR.find((e) => e.kind === "link" && e.to === page);
-  if (link !== undefined && link.kind === "link") return link;
+  const link = barPage(page);
+  if (link !== undefined) return link;
   return NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === page);
 }
 
@@ -830,6 +852,8 @@ export function landingPath(capabilities: string[], commercial = true): string {
   // Sources to opens on it; any other role opens on its first page in bar order. The first page
   // the rights open, never a remembered page, so Sources is always the page opened on.
   for (const entry of NAV_BAR) {
+    if (entry.kind === "link" && entry.landing && !meetsRequirement(capabilities, entry.landing))
+      continue;
     const target =
       entry.kind === "link"
         ? barEntryTarget(entry, capabilities, commercial)
