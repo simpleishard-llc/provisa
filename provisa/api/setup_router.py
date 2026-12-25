@@ -31,6 +31,8 @@ from provisa.security.redaction import note_live_credential
 from provisa.core.demo import is_demo as _is_demo
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from provisa.core.database import Database
 
 router = APIRouter(prefix="/setup", tags=["setup"])
@@ -251,7 +253,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     """Write auth config for provider from env vars — no wizard required — and rebuild on it.
     For a running server (``/setup/status``); the boot writes it before its one build instead
     (``configure_idp_before_build``)."""
-    from provisa.api.admin._config_io import config_path, write_config
+    from provisa.api.admin._config_io import config_path
 
     update = _idp_config_update(provider)
     if update is None:
@@ -259,11 +261,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     cfg, fresh = update
     if fresh:
         await _seed_idp_accounts(provider, pool)
-    cfg_path = config_path()
-    write_config(cfg_path, cfg)
-    from provisa.api.app import _load_and_build
-
-    await _load_and_build(str(cfg_path))
+    await _build_configured(config_path(), cfg)
 
 
 def configure_idp_before_build(provider: str) -> bool:
@@ -449,11 +447,35 @@ async def _store_domain_choice(
     await write_org_overrides(model_db, {"naming": naming}, updated_by="platform")
 
 
+async def _build_configured(cfg_path: "Path", cfg: dict) -> None:  # REQ-120, REQ-539
+    """Write ``cfg``, whose auth section is what says the deployment is set up, and build on it.
+    A build that fails leaves the deployment still to be set up: the config file and the auth in
+    force are put back as they were and the failure is raised, so setup can be run again."""
+    from provisa.api.admin._config_io import write_config
+    from provisa.api.app import _load_and_build, state
+    from provisa.auth.wiring import bind_auth_config
+    from provisa.core.config_location import note_config_changed
+
+    before = cfg_path.read_bytes() if cfg_path.exists() else None
+    auth_before = state.auth_config
+    write_config(cfg_path, cfg)
+    try:
+        await _load_and_build(str(cfg_path))
+    except BaseException:
+        if before is None:
+            cfg_path.unlink()
+        else:
+            cfg_path.write_bytes(before)
+        note_config_changed()
+        bind_auth_config(state, auth_before)
+        raise
+
+
 @router.post("/")
 async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, REQ-471, REQ-472
     import uuid
-    from provisa.api.app import state, _load_and_build
-    from provisa.api.admin._config_io import config_path, read_config_for_setup, write_config
+    from provisa.api.app import state
+    from provisa.api.admin._config_io import config_path, read_config_for_setup
 
     if body.provider not in ("basic", "firebase", "none"):
         raise ApiError(
@@ -497,12 +519,11 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         cfg = read_config_for_setup()
         cfg["auth"] = {"provider": "none"}
         _apply_naming(cfg)
-        write_config(cfg_path, cfg)
         if body.mode == "single":
             assert state.admin_db is not None
             await _seat_local_admin(state.admin_db)
         await _store_chosen_mode()
-        await _load_and_build(str(cfg_path))
+        await _build_configured(cfg_path, cfg)
         return {"success": True, "provider": "none"}
 
     auth_section: dict = {
@@ -523,22 +544,29 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         )
         admin_db = state.admin_db
         assert admin_db is not None
-        admin_id = str(uuid.uuid4())
         async with admin_db.acquire() as conn:
             existing_result = await conn.execute_core(
-                select(local_users.c.id).where(local_users.c.username == body.admin_username)
-            )
-            if existing_result.fetchone() is not None:
-                raise ApiError(409, "auth.username_exists", "Username already exists")
-            await conn.execute_core(
-                insert(local_users).values(
-                    id=admin_id,
-                    username=body.admin_username,
-                    password_hash=pw_hash,
-                    display_name="Admin",
-                    is_active=True,
+                select(local_users.c.id, local_users.c.password_hash).where(
+                    local_users.c.username == body.admin_username
                 )
             )
+            existing = existing_result.fetchone()
+            if existing is None:
+                admin_id = str(uuid.uuid4())
+                await conn.execute_core(
+                    insert(local_users).values(
+                        id=admin_id,
+                        username=body.admin_username,
+                        password_hash=pw_hash,
+                        display_name="Admin",
+                        is_active=True,
+                    )
+                )
+            elif bcrypt.checkpw(body.admin_password.encode("utf-8"), existing[1].encode("utf-8")):
+                # The account a setup whose build failed made: the same person runs it again.
+                admin_id = existing[0]
+            else:
+                raise ApiError(409, "auth.username_exists", "Username already exists")
         # REQ-1394: the wizard is one of the moments a plaintext password exists, so the account
         # setup creates can negotiate SCRAM over pgwire without first changing its password.
         await write_verifier(admin_db, admin_id, body.admin_username, body.admin_password)
@@ -568,8 +596,7 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
     cfg = read_config_for_setup()
     cfg["auth"] = auth_section
     _apply_naming(cfg)
-    write_config(cfg_path, cfg)
     await _store_chosen_mode()
-    await _load_and_build(str(cfg_path))
+    await _build_configured(cfg_path, cfg)
 
     return {"success": True, "provider": body.provider}

@@ -1041,7 +1041,9 @@ Duas recusas, ambas 403:
 
 ### Aprovações lembradas {: #remembered-approvals }
 
-Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, ou defina `remember_s` no bloco do hook. Ativado pela página, começa em 5 segundos; pode ser definido de 1 a 60. A configuração tem efeito após uma reinicialização.
+Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, onde começa em 5 segundos.
+
+O tempo é a configuração `auth.approval_hook.remember_s`, em segundos inteiros. Em 0 está desativado; pode ser definido de 1 a 60. Ela também está no cartão Segurança da página de configurações. Para uma implantação sem valor salvo, defina a variável de ambiente `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou coloque `remember_s` no bloco do hook. Um valor salvo prevalece sobre a variável de ambiente, que prevalece sobre o arquivo de configuração.
 
 ```yaml
 auth:
@@ -1050,6 +1052,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Uma alteração salva não exige reinicialização. O processo do servidor que a salva passa a usá-la na consulta seguinte, e os outros a recebem em poucos segundos.
 
 Com isto ativado, o seu serviço de aprovação deixa de ver cada consulta, e uma alteração que você fizer no serviço leva até `remember_s` segundos para ter efeito. A página diz isso ao lado da configuração.
 
@@ -1060,7 +1064,7 @@ O que é lembrado, e para quê:
 - Uma negação é lembrada pelo mesmo tempo que uma aprovação.
 - O `additional_filter` de uma aprovação é lembrado com ela e aplicado sempre que a aprovação é usada.
 - Uma resposta que o serviço não deu nunca é lembrada: a resposta de `fallback` para um serviço fora do ar, lento demais ou atrás de um circuit breaker aberto vale só para aquela solicitação.
-- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada.
+- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada, assim como uma alteração em `remember_s`.
 
 O log de auditoria de consultas diz quando uma instrução foi liberada, ou recusada, com base numa resposta lembrada: a sua coluna `enforced` tem `"approval": "remembered"`.
 
