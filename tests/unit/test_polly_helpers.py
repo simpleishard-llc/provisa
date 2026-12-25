@@ -22,6 +22,7 @@ import pytest
 
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import polly_helpers, polly_lookups
+from provisa.api.mcp.polly_usage import Usage
 from provisa.core import request_deadline
 from provisa.core.connection_loop import run_on_own_thread
 from provisa.security import llm_budget, selected_domains
@@ -521,6 +522,55 @@ async def test_what_they_use_is_the_turn_s(ask, tools):
     assert used["input_tokens"] + used["output_tokens"] == 6 * A_CALL
     if ask.vendor == "openai":
         assert used["provider_cost_usd"] == pytest.approx(0.06)
+
+
+def test_of_two_calls_that_end_together_one_passes_the_limit():
+    """Each sees what had been used as its own was counted, not what the other added since."""
+    seen, both = [], threading.Barrier(2)
+
+    class _Guard:
+        def over_cap(self, usage, _model):
+            seen.append(usage.input_tokens)
+
+    def _end(helper):
+        both.wait(SOON)
+        spent.budget(helper).over_cap(Usage(input_tokens=10), "m")
+
+    for _ in range(200):
+        seen.clear()
+        spent = polly_helpers.Spent(_Guard(), Usage(input_tokens=1))
+        threads = [threading.Thread(target=_end, args=(h,)) for h in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(SOON)
+        assert sorted(seen) == [11, 21]
+
+
+async def test_all_a_helper_showed_comes_before_its_end(ask, tools):
+    """However slowly the browser reads, and whichever helper ended first."""
+    tools(lambda _n, a: {**rows(1), "artifact": {"kind": "file", "name": a["sql"].split(".")[-1]}})
+    turn, _ = ask(
+        {
+            QUESTION: [("", [helpers("Sales", "Returns")]), DONE],
+            "find Sales": found("Sales", "sales"),
+            "find Returns": found("Returns", "returns"),
+        }
+    )
+    events = []
+    async for event in turn:
+        events.append(event)
+        await asyncio.sleep(0.1)
+    for name in ("Sales", "Returns"):
+        file = next(i for i, e in enumerate(events) if e.get("name") == name.lower())
+        end = next(
+            i
+            for i, e in enumerate(events)
+            if e["type"] == "plan"
+            and {"text": name, "status": "done"}.items()
+            <= next(s for s in e["steps"] if s["text"] == name).items()
+        )
+        assert file < end
 
 
 async def test_they_are_held_to_the_role_s_limit_together(ask, tools, monkeypatch):

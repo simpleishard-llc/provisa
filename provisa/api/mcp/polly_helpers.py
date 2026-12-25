@@ -96,12 +96,13 @@ SPEC: dict[str, Any] = {
 }
 
 SYSTEM_SECTION = (
-    "HELPERS: run_helpers is for investigations: two or more parts that do not need each other's "
-    "results, each of which takes several statements, a later one built on what an earlier one "
-    "returned. A helper finds everything out anew, so for anything less it is slower: a part that "
-    "one statement answers, joined or grouped as it may be, is yours, as a run_sql with its "
-    "`part`, however many parts there are. Nothing that changes something, asks the user or moves "
-    "the page goes to a helper: that you do yourself, in order. Answer from what the helpers "
+    "HELPERS: when two or more independent parts are investigations, each taking several "
+    "statements, a later one built on what an earlier one returned (who asked about our cheapest "
+    "pet, and which vet last saw it: find the pet, then its inquiries and its visits), give them "
+    "all to run_helpers, in one call, as soon as you see it; do not work through them yourself in "
+    "turn. A helper finds everything out anew, so for parts one statement answers it is slower: "
+    "those are PARTS AT ONCE. Nothing that changes something, asks the user or moves the page "
+    "goes to a helper: that you do yourself, in order. Answer from what the helpers "
     "return, one section for each part headed with its name, and say of a part that failed that "
     "it did and why. Do not run their queries again."
 )
@@ -176,7 +177,9 @@ class Spent:
     def over_cap(self, helper: int, usage: Usage, model: str) -> str | None:
         with self._lock:
             self._used[helper] = usage
-        return self._guard.over_cap(self._before + self.total(), model)
+            # Summed as it is counted: of two that end a call together, one passes the limit first.
+            now = sum(self._used.values(), self._before)
+        return self._guard.over_cap(now, model)
 
 
 class _HelperBudget:
@@ -216,7 +219,7 @@ class _Helper(polly_lookups.OnOwnThread):
         task: str,
         converse: Converse,
         spent: Spent,
-        events: "asyncio.Queue[dict | None]",
+        events: "asyncio.Queue[dict | int]",
     ) -> None:
         self._number = number
         self._task_text = task
@@ -226,7 +229,8 @@ class _Helper(polly_lookups.OnOwnThread):
         self._turn = asyncio.get_running_loop()
         self.began = time.monotonic()
         super().__init__(self._work_through, name="polly-helper")
-        self.ended.add_done_callback(lambda _: events.put_nowait(None))  # wakes who reads them
+        # Its number, after all it showed, says it ended.
+        self.ended.add_done_callback(lambda _: events.put_nowait(number))
 
     def _show(self, event: dict) -> None:
         with self._lock:
@@ -316,31 +320,31 @@ async def _help(
     waiting = list(enumerate(parts))
     working: dict[int, _Helper] = {}
     outcomes: dict[int, dict] = {}
-    events: asyncio.Queue[dict | None] = asyncio.Queue()
+    events: asyncio.Queue[dict | int] = asyncio.Queue()
     try:
         while waiting or working:
             while waiting and len(working) < AT_ONCE:
                 number, (name, task) = waiting.pop(0)
                 working[number] = _Helper(number, task, converse, spent, events)
                 yield board.running(name)
-            if (event := await events.get()) is not None:
-                yield event
+            shown = await events.get()
+            if isinstance(shown, dict):
+                yield shown
                 continue
-            # One of them ended: what it showed came before this, in the order it was put.
-            for number in [n for n, h in working.items() if h.ended.done()]:
-                reply, seconds = working.pop(number).ended.result()
-                name, why = parts[number][0], _failure(reply)
-                outcomes[number] = (
-                    {"part": name, "result": reply.text.strip(), "queries": reply.queries}
-                    if why is None
-                    else {"part": name, "failed": why}
-                )
-                yield board.ended(
-                    name,
-                    failed=why is not None,
-                    seconds=seconds,
-                    result=_finding(reply.text) if why is None else why,
-                )
+            number = shown
+            reply, seconds = working.pop(number).ended.result()
+            name, why = parts[number][0], _failure(reply)
+            outcomes[number] = (
+                {"part": name, "result": reply.text.strip(), "queries": reply.queries}
+                if why is None
+                else {"part": name, "failed": why}
+            )
+            yield board.ended(
+                name,
+                failed=why is not None,
+                seconds=seconds,
+                result=_finding(reply.text) if why is None else why,
+            )
     finally:
         for helper in working.values():
             helper.stop()
