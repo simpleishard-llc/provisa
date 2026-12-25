@@ -107,4 +107,9 @@ export const i18nReady = i18n
     },
   });
 
+// A server's time (ISO, UTC) as the reader's clock shows it: `{{opens_at, localTime}}`.
+i18n.services.formatter!.add("localTime", (value: string, lng) =>
+  new Intl.DateTimeFormat(lng, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)),
+);
+
 export default i18n;

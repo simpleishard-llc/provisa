@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "הסביבה מופעלת. היא תהיה מוכנה בעוד כחמש דקות.",
-      "coordinator_updating": "הסביבה מתעדכנת. היא תחזור בקרוב."
+      "coordinator_updating": "הסביבה מתעדכנת. היא תחזור בקרוב.",
+      "coordinator_out_of_hours": "הסביבה פועלת מספר מוגבל של שעות ביום, והשעות של היום נוצלו. היא תיפתח שוב בערך במועד: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "האישור נדחה עבור '{{name}}': {{reason}}",
