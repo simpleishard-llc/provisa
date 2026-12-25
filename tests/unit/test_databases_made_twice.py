@@ -155,3 +155,121 @@ def test_no_unit_test_makes_a_database_of_a_fixed_name():
         "make the database with tests/embedded_pg.py own_database (or tests/governed_pg.py "
         f"governed_database), which names each one anew: {fixed}"
     )
+
+
+# -- ports and files: one of a fixed name is every worker's at once --------------------------------
+
+#: Holds a lock of the machine's for each of its tests (``_span_is_exclusive``).
+_LOCKED_PORTS = "tests/unit/test_port_lease.py"
+_WRITES = {"write_text", "write_bytes", "mkdir", "touch"}
+
+
+def _number(node: ast.expr, numbers: dict[str, int]) -> int:
+    """The port ``node`` always is, 0 (the kernel's choice) when it is none or not always one."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return node.value
+    return numbers.get(node.id, 0) if isinstance(node, ast.Name) else 0
+
+
+def _fixed_ports(source: str) -> list[int]:
+    """The lines of ``source`` that listen on the same port each time."""
+    tree = ast.parse(source)
+    numbers = {
+        target.id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, int)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    return [
+        call.lineno
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and re.search(r"(\.bind|HTTPServer|TCPServer)$", ast.unparse(call.func))
+        and call.args
+        and isinstance(address := call.args[0], ast.Tuple)
+        and len(address.elts) == 2
+        and _number(address.elts[1], numbers)
+    ]
+
+
+def _fixed_path(node: ast.AST) -> bool:
+    """Whether ``node`` is a path outside every test's own directory, the same each time."""
+    return any(
+        (isinstance(part, ast.Constant) and str(part.value).startswith("/tmp/"))
+        or (
+            isinstance(part, ast.Call)
+            and ast.unparse(part.func).rpartition(".")[2] in ("gettempdir", "home", "expanduser")
+        )
+        for part in ast.walk(node)
+    )
+
+
+def _fixed_files(source: str) -> list[int]:
+    """The lines of ``source`` that write a file or directory of a fixed path."""
+    found = []
+    for call in ast.walk(ast.parse(source)):
+        if not isinstance(call, ast.Call):
+            continue
+        if isinstance(call.func, ast.Attribute) and call.func.attr in _WRITES:
+            written: ast.AST = call.func.value
+        elif ast.unparse(call.func) == "open" and re.search(
+            r"['\"][^'\"]*[wax+]",
+            " ".join(ast.unparse(a) for a in [*call.args[1:2], *call.keywords]),
+        ):
+            written = call.args[0]
+        elif ast.unparse(call.func) == "os.makedirs":
+            written = call.args[0]
+        else:
+            continue
+        if _fixed_path(written):
+            found.append(call.lineno)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("statement", "refused"),
+    [
+        ('sock.bind(("127.0.0.1", 8815))', True),
+        ('sock.bind(("127.0.0.1", _PORT))', True),
+        ('ThreadingHTTPServer(("127.0.0.1", 9000), Handler)', True),
+        ('sock.bind(("127.0.0.1", 0))', False),
+        ('sock.bind(("127.0.0.1", port))', False),
+        ("deployment_settings.bind(control_plane)", False),
+    ],
+)
+def test_the_guard_refuses_a_fixed_port_and_no_other(statement, refused):
+    source = f"_PORT = 8815\ndef listens(sock, port):\n    {statement}\n"
+    assert _fixed_ports(source) == ([3] if refused else [])
+
+
+@pytest.mark.parametrize(
+    ("statement", "refused"),
+    [
+        ("Path('/tmp/state.json').write_text('{}')", True),
+        ("(Path(tempfile.gettempdir()) / 'state').mkdir()", True),
+        ("(Path.home() / '.state').touch()", True),
+        ("open('/tmp/state.json', 'w')", True),
+        ("open('/tmp/state.json', mode='a')", True),
+        ("open('/tmp/state.json')", False),
+        ("(tmp_path / 'state.json').write_text('/tmp/named')", False),
+        ("open(tmp_path / 'state.json', 'w')", False),
+    ],
+)
+def test_the_guard_refuses_a_fixed_file_and_no_other(statement, refused):
+    source = f"def writes(tmp_path):\n    {statement}\n"
+    assert _fixed_files(source) == ([2] if refused else [])
+
+
+def test_no_unit_test_listens_on_a_fixed_port_or_writes_a_fixed_file():
+    """Two workers run one file's tests at once, and the second finds the port or the file taken."""
+    ports, files = [], []
+    for path in sorted(_UNIT.rglob("*.py")):
+        name, source = str(path.relative_to(_UNIT.parents[1])), path.read_text()
+        if name != _LOCKED_PORTS:
+            ports += [f"{name}:{line}" for line in _fixed_ports(source)]
+        files += [f"{name}:{line}" for line in _fixed_files(source)]
+    assert not ports, f"listen on port 0, or lease one (provisa/core/port_lease.py): {ports}"
+    assert not files, f"write under tmp_path: {files}"
