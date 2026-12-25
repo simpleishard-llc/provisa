@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
+from provisa.core.assignments_source import CLAIMS
 from provisa.core.secrets import resolve_secrets
 from provisa.entitlements.lists import nested_claim_name
 
@@ -44,9 +45,14 @@ def build_auth_provider(
 
     provider = _construct_provider(auth_config, admin_pool)
     if admin_pool is not None:
+        from provisa.auth.owner_sign_ins import OwnerSignIns
         from provisa.auth.pat import PersonalAccessTokenStore
 
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
+        provider.pat_store.owners = provider
+        provider.sign_ins = OwnerSignIns(admin_pool)
+        provider.superuser = auth_config.get("superuser")
+        provider.supplies_roles = auth_config.get("assignments_source", CLAIMS) == CLAIMS
     if auth_config.get("directory") is not None:
         _attach_directory(provider, auth_config["directory"])
     return provider

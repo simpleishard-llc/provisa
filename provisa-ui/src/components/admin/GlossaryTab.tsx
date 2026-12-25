@@ -13,14 +13,13 @@
 // this tab carries the human curation — rename, definitions, ref moves,
 // experts, abstract terms and their typed edges.
 
-import { PageTitle } from "../PageTitle";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Stack, Table } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { ArrowLeft, BadgeCheck, BookOpen, Sparkles } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -638,10 +637,10 @@ export function GlossaryTab() {
 
   return (
     <>
-      {/* The standard page header: title (with the page's one (?) help), filter, and the commands,
-          which move into the (...) menu when the header is too narrow for them (PageActions). */}
+      {/* The standard page header: the filter and the commands, which move into the (...) menu when
+          the header is too narrow for them (PageActions). No page title (REQ-2277, amended
+          2026-12-24): the page's (?) help is at the foot of the section's list. */}
       <div className="page-header">
-        <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
         {/* REQ-2277: the pills choose the status and To review (amended 2026-12-24) and sit on
             the filter's line (amended 2026-12-22), shown with the term list only. */}
         <FilterLine
