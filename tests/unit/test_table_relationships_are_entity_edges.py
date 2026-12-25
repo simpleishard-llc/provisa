@@ -144,7 +144,10 @@ async def built(demo) -> SimpleNamespace:
         edge_plan = await load_edge_plan(conn, table_ref)
         rows = await edge_derivation.stating_relationships(conn)
     con = _loaded()
-    store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
+    runtime = FakeRuntime(con)
+    # DuckDB scores the similar names a party's threshold asks for (REQ-2475).
+    runtime.engine = SimpleNamespace(backend=SimpleNamespace(matches_fuzzy=True))
+    store = EngineStore(runtime, catalog=None, reason="test")
     book, at = ScanBook(), "2026-12-23 10:00:00"
     for plan in plans:
         await refresh_plan(plan, store, book=book, now=at, signals=Signals(), keys=KEYRING)

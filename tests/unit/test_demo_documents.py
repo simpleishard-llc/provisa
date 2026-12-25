@@ -184,7 +184,7 @@ async def test_a_manifest_tag_cites_a_table_a_term_or_an_entity(starthere, tmp_p
     tags = [
         {"tag": "identifier", "table": "users", "section": "Customer Records"},
         {"tag": "defined", "term": "referral", "section": "Referral Records"},
-        {"tag": "defined", "entity": "customer", "section": "Customer Records"},
+        {"tag": "defined", "entity": "party", "section": "Customer Records"},
     ]
     manifest = {
         "documents": [{"file": "data-requirements.md", "domains": ["pet-store"], "tags": tags}]
