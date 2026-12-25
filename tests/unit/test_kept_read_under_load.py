@@ -16,6 +16,8 @@ from __future__ import annotations
 import collections
 import concurrent.futures
 import time
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -119,3 +121,38 @@ def test_a_caller_whose_access_was_not_read_in_time_is_counted_so(postgres):  # 
         time.sleep(5.5)
         assert _ask(secured, _READ, **who).status == 200
         assert _passed(secured, before) == {"its caller's access was not read in time": 1}
+
+
+def test_a_source_that_goes_quiet_ends_its_own_kept_reads_and_no_others(postgres):  # noqa: F811
+    """What is known of a source nobody queries is dropped on a schedule, and read again at its next
+    query (``core.source_indexes``). Each decides that source's reads anew; one of another source,
+    asked for all along, is the adapter's every time."""
+    env = {"PROVISA_SOURCE_INDEXES_MINUTES": "0.1"}
+    quiet = "SELECT id, zone FROM sales.trips ORDER BY id"  # of another source than _READ
+    with _launched(postgres, "provisa_kept_quiet", setup=_SETUP, tables=_TABLES, env=env) as boot:
+        rows = _kept(boot, quiet)
+        _stays_kept(boot, _READ)
+        # In use until now: it is read at the next look, and dropped at the one after.
+        assert _kept(boot, quiet) == rows
+        before = _state(boot)
+        asked = 0
+
+        def asked_until(done: Callable[[dict[str, Any]], bool]) -> None:
+            nonlocal asked
+            deadline = time.monotonic() + 60
+            while not done(_state(boot)):
+                assert time.monotonic() < deadline, _state(boot)
+                assert _ask(boot, _READ).status == 200
+                asked += 1
+
+        asked_until(lambda now: now["kept"] < before["kept"])
+        assert _passed(boot, before["passed"]) == {}
+        assert _state(boot)["served"] == before["served"] + asked
+
+        # Its next read is decided anew, and what is known of it is read again beside it.
+        assert _ask(boot, quiet) == rows
+        assert _passed(boot, before["passed"]) == {"no read of it is kept": 1}
+        until = time.monotonic() + 15  # two looks more
+        asked_until(lambda _now: time.monotonic() > until)
+        assert _passed(boot, before["passed"]) == {"no read of it is kept": 1}
+        assert _state(boot)["served"] == before["served"] + asked
