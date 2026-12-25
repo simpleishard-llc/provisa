@@ -45178,7 +45178,7 @@
   - admin.md
   - api-reference.md
 - id: REQ-1322
-  status: complete
+  status: in-progress
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Semantic Metrics
@@ -45210,7 +45210,7 @@
     - that query is the only copy of what the author wrote, so detaching over it would destroy it to produce
     something that can never be turned back. The expansion is machine-written SQL, so it is prettified
     on the way into the editor. Since the original survives, detach takes no confirmation step: there
-    is nothing to warn about and nothing to lose, so the button acts immediately.'
+    is nothing to warn about and nothing to lose, so the button acts immediately. (Amended 2026-12-25, maintainer: A TEXT FILTER ABOVE METRICS. The SQL Explorer''s left list, in both sql and canvas, opens with one filter box above Metrics. It is the product''s own filter box, with the same search syntax as every list, and narrows Metrics, Facts, Dimensions and Schema together: a domain, table, column or metric whose name matches is shown under its parents, opened, and a group with nothing left is hidden. Clearing it gives back the groups as they were open before. Where nothing matches the list says so.)'
   use_case: The JoinCanvas already generates SELECT/JOIN SQL from dragged tables and registered relationships,
     but it can only express structure - nothing tells it which tables are facts, which columns are measures,
     or which groupings are valid. With roles and metrics in the model, the guided field-well experience
