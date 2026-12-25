@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """A row's values as text that gives each back as it was: those of a hot table's rows (REQ-230), and
-those a response-cache entry holds where Arrow does not read them back (REQ-1867, REQ-1908): an integer past 64 bits, a UUID or an address inside a list, a map's pairs, a
-JSON document of varying keys, a time with its offset, dates past Python's calendar. Each is one
-JSON text that says what every part of it is, so a hit is given the values its miss was, of the same
+those a response-cache entry holds where Arrow does not read them back (REQ-1867, REQ-1908): an
+integer past 64 bits, a UUID or an address inside a list, a map's pairs, a JSON document of
+varying keys, a time with its offset, dates past Python's calendar. Each is one JSON text that says
+what every part of it is, so a hit is given the values its miss was, of the same
 types. JSON's own values are written as they are; every other is ``[kind, ...]``."""
 
 # Requirements: REQ-230, REQ-1867, REQ-1908
@@ -122,9 +123,9 @@ def said(value: Any) -> Any:  # noqa: ANN401 — any value a row holds
 
 
 def _named_row(values: list[Any], names: list[Any], types: list[Any]) -> Any:  # noqa: ANN401 — trino's
-    from trino.types import NamedRowTuple
+    from provisa.federation.trino_types import TrinoRow
 
-    return NamedRowTuple([read_back(v) for v in values], names, types)
+    return TrinoRow([read_back(v) for v in values], names, types)
 
 
 _READ: dict[str, Callable[..., Any]] = {

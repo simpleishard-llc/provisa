@@ -235,13 +235,13 @@ def test_a_class_named_as_its_table_leaves_the_bare_name_the_tables():
 
 def test_a_kept_tables_rows_are_under_a_name_the_statement_does_not_use():
     """A table answered from its kept rows is read from a CTE the pipeline adds."""
-    from provisa.cache.values_cte import with_values_ctes
+    from provisa.cache.values_cte import InlineRows, with_values_ctes
     from tests.sql_text import statement_tree
 
     tree = statement_tree(
         "SELECT id FROM (WITH _hot_payments AS (SELECT 2 AS id) SELECT id FROM sales.payments) AS x"
     )
-    kept = SimpleNamespace(rows=[{"id": 1}], column_names=["id"], column_types={"id": "integer"})
+    kept = InlineRows(rows=[{"id": 1}], column_names=["id"], column_types={"id": "integer"})
     written = with_values_ctes(tree, {"payments": kept}).sql(dialect="sqlite")
     with sqlite3.connect(":memory:") as db:
         assert db.execute(written).fetchall() == [(1,)]
