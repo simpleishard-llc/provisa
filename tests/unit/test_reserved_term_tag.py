@@ -36,10 +36,7 @@ pytestmark = pytest.mark.asyncio
 async def plane(monkeypatch, control_plane) -> Database:
     db = control_plane.org()
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     from provisa.api.admin import capabilities
 
     monkeypatch.setattr(capabilities, "require_capability", lambda _info, _cap: None)

@@ -375,7 +375,6 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-                glossary_term_edges.c.alias,
             )
             # REQ-2281 rule 2: a proposed edge is not configuration; the kinds propose it again.
             .where(glossary_term_edges.c.status == "confirmed")
@@ -383,7 +382,7 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
         )
     ).fetchall():
         edges.setdefault(r.from_term_id, []).append(
-            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type, alias=r.alias)
+            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type)
         )
     rows = (
         await conn.execute_core(

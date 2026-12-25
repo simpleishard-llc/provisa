@@ -450,6 +450,7 @@ class OrgRuntime:
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
     idp_entitlements = ModelPart[dict[str, dict[str, dict[str, tuple[str, ...]]]]]()
     data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
+    agent_refs = ModelPart[tuple[tuple[str, str, tuple[str, ...]], ...]]()
     glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
     judgment_basis_ids = ModelPart[tuple[str, ...]]()
 

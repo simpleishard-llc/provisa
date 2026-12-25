@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(открыть корневое поле _aggregate в GraphQL)",
     "enableGroupByLabel": "Включить группировку",
     "enableGroupByDesc": "(открыть корневое поле _group_by в GraphQL)",
+    "mdmMappingLabel": "Сопоставление MDM",
+    "mdmMappingDesc": "Интегрировать внешнюю MDM-систему значит перевести её таблицы crosswalk в каноническую таблицу crosswalk Provisa. По ней Provisa строит таблицы связей, которые соединяют каждую исходную запись с её записью в хабе. Так вы получаете одну связанную модель для всех источников. Provisa может помочь написать перевод, но не всегда. Включите это для канонической таблицы crosswalk MDM. Её столбцы: entity, master_id, source, table, columns и keys; при сохранении называются недостающие.",
     "apiEndpointLabel": "Конечная точка API",
     "apiEndpointUnread": "Не удалось прочитать документ API её источника",
     "changeSignalLabel": "Сигнал изменений",

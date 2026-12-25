@@ -1073,13 +1073,6 @@
       "product_required": "ציינו את מוצר הנתונים.",
       "product_not_found": "לתחום {{domain}} אין מוצר נתונים {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "מישור הבקרה אינו זמין",
-      "not_found": "אין סוכן בשם {{name}}",
-      "invalid": "הסוכן אינו תקין: {{reason}}",
-      "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
-      "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}"
-    },
     "column_rules": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "right_not_everywhere": "כלל עמודה חל על כל הדומיינים; הוא דורש {{right}} בכל הדומיינים",
@@ -1139,23 +1132,9 @@
       "record_not_found": "אין רשומת {{name}} {{key}}, או שאינכם רשאים לקרוא אותה.",
       "library_table_source": "הטבלה {{table}} היא טבלת ספרייה, ולכן העמודה {{column}} אינה יכולה להיות מקור של ישות: אין בה רשומות של המונח.",
       "library_grounding_only": "המונח {{term}} מעוגן רק בטבלאות ספרייה ({{tables}}): אין בהן רשומות שלו, ולכן הוא אינו יכול להיות ישות. תחילה יש לעגן אותו בטבלה שמכילה את הרשומות שלו.",
-      "bad_crosswalks": "מתאם הפניות צולבות מציין את הטבלה שלו, את עמודות מזהה הזהב, מערכת המקור ומפתח המקור, ולפחות מיפוי אחד.",
-      "crosswalk_table_not_found": "אין טבלה {{address}} שאתה יכול לקרוא: מתאם הפניות צולבות מציין טבלאות בתור domain.table.",
-      "crosswalk_requires_parameters": "הטבלה {{table}} מקבלת פרמטרים ({{parameters}}), ולכן מתאם הפניות צולבות אינו יכול לקרוא אותה במלואה.",
-      "crosswalk_column_not_found": "לטבלה {{table}} אין עמודה {{column}}.",
-      "crosswalk_source_table_value": "מיפוי מציין ערך של טבלת מקור בדיוק כאשר למתאם יש עמודת טבלת מקור (מערכת {{system}}).",
-      "crosswalk_table_without_key": "לטבלה {{table}} אין מפתח, מוצהר או מוסק, ולכן שום טקסט מפתח אינו יכול לאתר את השורות שלה.",
-      "crosswalk_key_columns": "המפתח של הטבלה {{table}} הוא {{key}}: מיפוי מפרט כל אחת מעמודותיו פעם אחת, בסדר שבו חלקיהן מופיעים בטקסט המפתח.",
-      "crosswalk_bad_separator": "מפריד הוא טקסט שאינו ריק.",
-      "crosswalk_separator_needed": "למפתח של הטבלה {{table}} יש יותר מעמודה אחת: טקסט המפתח שלו צריך מפריד.",
-      "crosswalk_key_type_unsupported": "עמודת המפתח {{column}} של {{table}} היא מסוג {{dataType}}: טקסט מפתח מפוענח רק לעמודה של מספר שלם או של טקסט.",
-      "crosswalk_columns_repeat": "עמודות מזהה הזהב, מערכת המקור, טבלת המקור ומפתח המקור של {{table}} חייבות להיות עמודות שונות.",
-      "crosswalk_mapping_repeated": "מערכת המקור {{system}} ממופה פעמיים.",
-      "crosswalk_not_held": "לישות {{entity}} אין מתאם הפניות צולבות כזה; ציין מתאם חדש לפי הטבלה שלו.",
-      "crosswalk_repeated": "הישות {{entity}} מקבלת טבלת הפניות צולבות אחת פעמיים.",
-      "crosswalk_unreadable": "לישות {{entity}} יש מתאם הפניות צולבות שקורא את הטבלה {{tableId}}, שבנייה אינה יכולה לקרוא (כבר לא רשומה, נמשכה או מקבלת פרמטרים); הסר אותו.",
-      "crosswalk_table_not_a_source": "הישות {{entity}} ממפה מערכת מקור לטבלה {{table}}, שאינה מקור שלה: עגן תחילה שם או מזהה של השורות שלה.",
-      "crosswalk_key_changed": "המפתח של הטבלה {{table}} השתנה מאז שהישות {{entity}} מיפתה אליה מערכת מקור; מפה אותה שוב."
+      "mdm_mapping_missing_column": "{{table}} לא יכולה להיות מיפוי MDM: חסרה העמודה {{missing}}. בטבלת ה-crosswalk הקנונית של MDM יש העמודות {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} לא יכולה להיות מיפוי MDM: כדי לקרוא אותה יש לציין {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
@@ -1194,6 +1173,14 @@
     "model": {
       "metric_not_compiled": "לא נשמר: המדדים האלה אינם עוברים הידור. {{reasons}}",
       "metric_unread": "לא נשמר: מדד שמחוץ להרשאות שלכם משתמש במה שהשמירה הזו משנה."
+    },
+    "agents": {
+      "database_unavailable": "מישור הבקרה אינו זמין",
+      "not_found": "אין סוכן בשם {{name}}",
+      "invalid": "הסוכן אינו תקין: {{reason}}",
+      "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
+      "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
+      "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}"
     }
   }
 }

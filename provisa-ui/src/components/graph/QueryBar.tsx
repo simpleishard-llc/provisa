@@ -260,6 +260,7 @@ export function QueryBar({
         ) : (
           <Tip text={t("queryBar.run", { keys: shortcutLabel("run") })} named>
             <ActionIcon
+              data-changes="true"
               className="graph-run-btn"
               aria-label={t("queryBar.run", { keys: shortcutLabel("run") })}
               aria-keyshortcuts={shortcutAriaKeys("run")}

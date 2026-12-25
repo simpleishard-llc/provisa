@@ -1073,13 +1073,6 @@
       "product_required": "Indica il prodotto dati.",
       "product_not_found": "Il dominio {{domain}} non ha il prodotto dati {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "Il control plane non è raggiungibile",
-      "not_found": "Nessun agente di nome {{name}}",
-      "invalid": "L'agente non è valido: {{reason}}",
-      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
-      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}"
-    },
     "column_rules": {
       "database_unavailable": "Il control plane non è raggiungibile",
       "right_not_everywhere": "Una regola di colonna si applica a ogni dominio; richiede {{right}} in ogni dominio",
@@ -1139,23 +1132,9 @@
       "record_not_found": "Non esiste alcun record {{key}} di {{name}}, oppure non potete leggerlo.",
       "library_table_source": "La tabella {{table}} è una tabella di libreria, quindi la colonna {{column}} non può essere fonte di un'entità: non contiene record del termine.",
       "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record.",
-      "bad_crosswalks": "Un adattatore di riferimenti incrociati indica la sua tabella, le colonne di ID golden, sistema di origine e chiave di origine, e almeno una mappatura.",
-      "crosswalk_table_not_found": "Nessuna tabella {{address}} che puoi leggere: un adattatore di riferimenti incrociati indica le tabelle come domain.table.",
-      "crosswalk_requires_parameters": "La tabella {{table}} è parametrizzata (da {{parameters}}), quindi un adattatore di riferimenti incrociati non può leggerla per intero.",
-      "crosswalk_column_not_found": "La tabella {{table}} non ha la colonna {{column}}.",
-      "crosswalk_source_table_value": "Una mappatura indica un valore di tabella di origine esattamente quando l'adattatore ha una colonna di tabella di origine (sistema {{system}}).",
-      "crosswalk_table_without_key": "La tabella {{table}} non ha una chiave, dichiarata o dedotta, quindi nessun testo di chiave può individuarne le righe.",
-      "crosswalk_key_columns": "La chiave della tabella {{table}} è {{key}}: una mappatura elenca ciascuna delle sue colonne una volta, nell'ordine in cui le loro parti compaiono nel testo di chiave.",
-      "crosswalk_bad_separator": "Un separatore è un testo non vuoto.",
-      "crosswalk_separator_needed": "La chiave della tabella {{table}} ha più di una colonna: il suo testo di chiave richiede un separatore.",
-      "crosswalk_key_type_unsupported": "La colonna di chiave {{column}} di {{table}} è {{dataType}}: un testo di chiave si decodifica solo in una colonna intera o di testo.",
-      "crosswalk_columns_repeat": "Le colonne di ID golden, sistema di origine, tabella di origine e chiave di origine di {{table}} devono essere colonne diverse.",
-      "crosswalk_mapping_repeated": "Il sistema di origine {{system}} è mappato due volte.",
-      "crosswalk_not_held": "L'entità {{entity}} non ha questo adattatore di riferimenti incrociati; indicane uno nuovo tramite la sua tabella.",
-      "crosswalk_repeated": "All'entità {{entity}} viene data due volte la stessa tabella di riferimenti incrociati.",
-      "crosswalk_unreadable": "L'entità {{entity}} ha un adattatore di riferimenti incrociati che legge la tabella {{tableId}}, che una build non può leggere (non più registrata, ritirata o parametrizzata); rimuovilo.",
-      "crosswalk_table_not_a_source": "L'entità {{entity}} mappa un sistema di origine alla tabella {{table}}, che non è una sua fonte: associa prima un nome o un identificatore delle sue righe.",
-      "crosswalk_key_changed": "La chiave della tabella {{table}} è cambiata da quando l'entità {{entity}} vi ha mappato un sistema di origine; mappalo di nuovo."
+      "mdm_mapping_missing_column": "{{table}} non può essere una mappatura MDM: manca la colonna {{missing}}. La tabella canonica di crosswalk MDM ha le colonne {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} non può essere una mappatura MDM: per leggerla occorre indicare {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
@@ -1194,6 +1173,14 @@
     "model": {
       "metric_not_compiled": "Non salvato: queste metriche non si compilano. {{reasons}}",
       "metric_unread": "Non salvato: una metrica al di fuori delle autorizzazioni concesse usa ciò che questo salvataggio modifica."
+    },
+    "agents": {
+      "database_unavailable": "Il control plane non è raggiungibile",
+      "not_found": "Nessun agente di nome {{name}}",
+      "invalid": "L'agente non è valido: {{reason}}",
+      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
+      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
+      "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}"
     }
   }
 }

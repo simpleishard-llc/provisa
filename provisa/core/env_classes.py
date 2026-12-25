@@ -213,6 +213,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "access_review_rows",
         # REQ-2425: each person's favorites in this environment, naming its own tables and metrics.
         "favorites",
+        # REQ-2465: each person's own values for the settings of this environment's agents.
+        "agent_setting_values",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",

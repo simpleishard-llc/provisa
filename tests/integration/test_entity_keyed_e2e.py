@@ -23,9 +23,9 @@ name, made a keyed entity as the Make-entity dialog makes it.
 * the inquiries table is related to the hub through its key, so Cypher walks from each inquiry row
   to its own hub row under ``IS_INQUIRY``, as a resolved entity's sources reach their hub, and
   the hub's values table reaches it under ``VALUE_OF``, so no values row walks ``IS_INQUIRY``;
-* a confirmed RELATED_TO term edge from ``inquiry`` to a resolved entity's term (``animal``, the
-  pets by name), stated by the relationship ``inquiries.pet_id -> pets.id``, yields one entity edge
-  per inquiry, from its hub row to its pet's, which Cypher walks under the term edge's alias.
+* the relationship ``inquiries.pet_id -> pets.id``, between the keyed entity's table and one that
+  feeds a resolved entity (``animal``, the pets by name), yields one entity edge per inquiry, from
+  its hub row to its pet's, which Cypher walks under the relationship's name.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -319,9 +319,8 @@ def test_the_values_table_reaches_the_hub_under_value_of(inquiry):
 
 @pytest.fixture(scope="module")
 def connected(inquiry):
-    """A resolved entity, animal, fed by the pets' names; the steward's confirmed RELATED_TO term
-    edge from inquiry to animal, aliased ABOUT, over the related relationship inquiries.pet_id ->
-    pets.id; hubs and edges built."""
+    """A resolved entity, animal, fed by the pets' names, over the related relationship
+    inquiries.pet_id -> pets.id; hubs and edges built."""
     animal = _steward(
         inquiry,
         "POST",
