@@ -44,6 +44,7 @@ from provisa.core.env_authority import owns_environment
 from provisa.core.env_data import environment_statuses
 from provisa.core.env_merge import MergeSelectionError, merge_model, plan_merge
 from provisa.core.env_deploy import (
+    AgentChangeRight,
     DeployError,
     deploy_tree,
     plan_deploy,
@@ -74,7 +75,7 @@ from provisa.core.env_store import (
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
 from provisa.api.admin._platform_guard import require_deployment_settings
-from provisa.api.admin.agents_admin import agent_change_right
+from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
 
 log = logging.getLogger(__name__)
 
@@ -909,6 +910,7 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
     protected = await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         if protected and not body.dry_run:
             merge_request = await env_approvals.request_merge(
@@ -946,7 +948,13 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         # deploy goes through; a row new to the target arrives unbound (REQ-1942).
         if body.dry_run:
             report = await plan_merge(
-                db, org_id, body.from_env, name, removals=body.removals, selection=body.selection
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=note_agent,
             )
         else:
             report = await merge_model(
@@ -975,10 +983,41 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "retired": retired,
         "refreshed": refreshed,
         "squashed": squashed,
     }
+
+
+def _agent_notes(
+    request: Request, protected: bool
+) -> tuple[AgentChangeRight, list[dict]]:  # REQ-2465
+    """What a preview says of the agents it would change, refusing nothing: the right to hand the
+    plan, and the notes it fills. The caller applies the change to an open environment, so an agent
+    they may not change is noted in the words the apply refuses them with. Another person approves
+    one to a protected environment and is the one asked, so every changed agent is noted."""
+    notes: list[dict] = []
+    apply_right = agent_change_right(request)
+
+    def _note(name: str, domains: frozenset[str]) -> None:
+        if protected:
+            within = ", ".join(sorted(domains))
+            message = (
+                f"This would change the agent {name!r}: "
+                f"the person who approves it needs {AGENT_RW!r} in {within}"
+            )
+            params = {"name": name, "right": AGENT_RW, "domains": within}
+            notes.append({"needed_by": "approver", "message": message, "params": params})
+            return
+        try:
+            apply_right(name, domains)
+        except ApiError as refusal:
+            notes.append(
+                {"needed_by": "caller", "message": refusal.detail, "params": refusal.params}
+            )
+
+    return _note, notes
 
 
 def _unmergeable(org_id: str, name: str, source: str, exc: Exception) -> ApiError:
@@ -1234,6 +1273,7 @@ async def deploy_into_environment(
     protected = body.dry_run and await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         if not body.dry_run:
             proposed = await _proposed_load(
@@ -1242,7 +1282,7 @@ async def deploy_into_environment(
             if proposed is not None:
                 return proposed
         if body.dry_run:
-            report = await plan_deploy(db, org_id, name, tree, ref=sha)
+            report = await plan_deploy(db, org_id, name, tree, ref=sha, agent_right=note_agent)
         else:
             report = await deploy_tree(
                 db, org_id, name, tree, ref=sha, agent_right=agent_change_right(request)
@@ -1274,6 +1314,7 @@ async def deploy_into_environment(
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "refreshed": refreshed,
     }
 
@@ -1364,15 +1405,18 @@ async def _move(
         if dry_run:
             # REQ-1496: the removals a revert would perform are named BEFORE it applies. A dry
             # run plans the step, writes nothing and moves no cursor.
-            planned = await plan_deploy(db, org_id, name, tree, ref=target)
+            protected = await env_approvals.is_protected(
+                _admin_pool(), org_id, name, await _member_count(org_id)
+            )
+            note_agent, agent_notes = _agent_notes(request, protected)
+            planned = await plan_deploy(db, org_id, name, tree, ref=target, agent_right=note_agent)
             return {
                 "report": planned.as_dict(),
                 "applied": False,
                 "deployed_sha": here,
                 "would_deploy": target,
-                "requires_approval": await env_approvals.is_protected(
-                    _admin_pool(), org_id, name, await _member_count(org_id)
-                ),
+                "requires_approval": protected,
+                "agent_rights_needed": agent_notes,
             }
         # REQ-1496/REQ-1504: a step along the history is a load, so a protected environment is
         # proposed to exactly as a deploy proposes to it.
@@ -1635,17 +1679,28 @@ async def preview_merge(
             env=name,
         )
     db = await _org_model_db(org_id)
+    protected = await env_approvals.is_protected(
+        _admin_pool(), org_id, name, await _member_count(org_id)
+    )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         # REQ-1506: ``select`` repeats, one path per object the merge is scoped to.
-        report = await plan_merge(db, org_id, from_env, name, removals=removals, selection=select)
+        report = await plan_merge(
+            db,
+            org_id,
+            from_env,
+            name,
+            removals=removals,
+            selection=select,
+            agent_right=note_agent,
+        )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, from_env, exc) from exc
     return {
         "report": report.as_dict(),
         "applied": False,
-        "requires_approval": await env_approvals.is_protected(
-            _admin_pool(), org_id, name, await _member_count(org_id)
-        ),
+        "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
     }
 
 
