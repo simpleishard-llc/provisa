@@ -4000,6 +4000,33 @@ async def read_build_stamps(model_db: Database) -> dict[str, int]:  # REQ-1914, 
     return stamps
 
 
+async def _log_last_written(model_db: Database) -> None:
+    """TEMPORARY (run 51781708663), removed by the next commit: the model rows written last, which
+    are what a watcher's build follows. A source's row is never written out."""
+    from sqlalchemy import text
+
+    from provisa.core import config_stamp
+
+    last = []
+    async with model_db.acquire() as conn:
+        for table, kind in config_stamp.TENANT_TABLES.items():
+            if kind != config_stamp.MODEL:
+                continue
+            shown = "''" if "source" in table else "left(jsonb_strip_nulls(to_jsonb(t))::text, 700)"
+            row = (
+                await conn.execute_core(
+                    text(
+                        f"SELECT t.xmin::text::bigint AS tx, {shown} AS shown FROM {table} t "  # noqa: S608  # nosec B608
+                        "ORDER BY t.xmin::text::bigint DESC LIMIT 1"
+                    )
+                )
+            ).fetchone()
+            if row is not None:
+                last.append((row.tx, table, row.shown))
+    for tx, table, shown in sorted(last, reverse=True)[:4]:
+        logging.getLogger(__name__).warning("DIAG last written tx=%s %s %s", tx, table, shown)
+
+
 async def _rebuild_schemas_impl(
     raw_config: dict | None = None, *, announce: bool = True, converge: bool = True
 ) -> None:
@@ -4071,6 +4098,8 @@ async def _rebuild_schemas_impl(
         },
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
+    if _build.cause == rebuild_trace.WATCHER:
+        await _log_last_written(state.model_db)
     _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
     _stamped_runtime.sources_at = _stamps[_config_stamp.MODEL]
 
