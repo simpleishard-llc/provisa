@@ -35,11 +35,15 @@ def _reads_nothing() -> FavoriteReader:
     async def _no_relationship(_conn, _relationship_id: str) -> bool:
         return False
 
+    async def _no_entities() -> set[str]:
+        return set()
+
     return FavoriteReader(
         table=lambda _table_id: False,
         metric=lambda _row: False,
         domain=lambda _domain_id: False,
         relationship=_no_relationship,
+        entities=_no_entities,
     )
 
 

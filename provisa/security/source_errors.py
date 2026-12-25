@@ -443,7 +443,12 @@ def _told_class(cls: type[Exception]) -> type[Exception]:
     hidden = {name: None for name in (*_HIDDEN, *_CODES, "message") if hasattr(cls, name)}
     states = {name: None for name in ("sqlstate", "pgcode") if hasattr(cls, name)}
     body = {"__module__": cls.__module__, "__qualname__": cls.__qualname__, **hidden, **states}
-    return type(cls.__name__, (_Told, cls), body)
+    # A JDBC driver's is a Java class, which Python cannot extend: the nearest Python class it is
+    # of stands for it (DB-API's Error for a java.sql.SQLException).
+    base = next(
+        of for of in cls.__mro__ if issubclass(of, Exception) and type(of).__module__ != "_jpype"
+    )
+    return type(cls.__name__, (_Told, base), body)
 
 
 def _made(of: Exception, said: str, sqlstate: str | None) -> Exception:

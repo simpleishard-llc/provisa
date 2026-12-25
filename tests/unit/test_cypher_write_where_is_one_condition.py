@@ -99,3 +99,18 @@ def test_a_parameter_in_a_where_stays_a_parameter():
     (statement,) = sqlglot.parse(sql, read="postgres")
     (param,) = statement.find_all(exp.Parameter)
     assert param.this.name == "who"
+
+
+@pytest.mark.parametrize(
+    ("call", "named"),
+    [
+        ("apoc.create.vRelationship(n, 'KNOWS', {}, n)", "a virtual node or relationship"),
+        ("apoc.create.virtual.fromNode(n, ['name'])", "a virtual node or relationship"),
+        ("apoc.path.elements(n)", "a path"),
+    ],
+)
+@pytest.mark.parametrize("tail", ["DELETE n", "SET n.name = 'x'"])
+def test_a_graph_element_made_in_a_where_is_refused_by_name(call, named, tail):
+    """What APOC makes of a node or a path (REQ-2168) is no property of the matched row."""
+    with pytest.raises(CypherWriteParseError, match=f"{named} is not supported there"):
+        _translated(f"MATCH (n:Person) WHERE {call} IS NOT NULL {tail}")

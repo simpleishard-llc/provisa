@@ -61,6 +61,8 @@
     "cypherPathNoKey": "De paden tussen {{from}} en {{to}} hebben de sleutel van elk knooppunt nodig, en een van beide heeft er geen.",
     "cypherDropNoLabel": "De knooppunten van dit resultaat hebben geen label, en de query heeft geen relatie die ze er een geeft: geef een knooppunt een label en zet opnieuw neer. Er is niets toegevoegd.",
     "cypherDropNoPair": "Geen relatie in de query van dit resultaat verbindt labels binnen de geselecteerde domeinen, dus de knooppunten kunnen geen labels krijgen. Er is niets toegevoegd.",
-    "cypherDropLabelled": "De knooppunten zonder label van dit resultaat hebben hun labels uit het schema gekregen, één MATCH per labelpaar."
+    "cypherDropLabelled": "De knooppunten zonder label van dit resultaat hebben hun labels uit het schema gekregen, één MATCH per labelpaar.",
+    "cypherVirtualNoRel": "Een virtueel knooppunt heeft geen relaties in het model: de query heeft het gemaakt en het is nergens opgeslagen. Er is niets toegevoegd.",
+    "cypherDropManyDomains": "{{name}} is een label in meerdere domeinen: schrijf het met zijn domein en zet opnieuw neer. Er is niets toegevoegd."
   }
 }

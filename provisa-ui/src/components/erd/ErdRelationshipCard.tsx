@@ -14,6 +14,7 @@
 import { useTranslation } from "react-i18next";
 import type { ListedTable, Relationship } from "../../types/admin";
 import { keyColumns, kindReading } from "../relationships/relationship-types";
+import { relationshipEnds } from "./erd-relationship-ends";
 import "./erdRelationshipCard.css";
 
 /** The server's cardinalities (core/models.py Cardinality), in words. */
@@ -32,6 +33,27 @@ function sqlEnd(tables: ListedTable[], tableId: number | null, stored: string | 
     (key) => table.columns.find((c) => c.columnName === key)?.computedSqlAlias,
   );
   return names.every(Boolean) ? names.map((name) => `${table.sqlName}.${name}`).join(", ") : null;
+}
+
+/** As the line and the Relationships page name it: a junction's by the type it is served as. */
+const nameOf = (r: Relationship) =>
+  r.viaTableName ? r.cypherType : r.alias || r.computedCypherAlias;
+
+/** REQ-2459: the card of a line drawing several relationships of one name: what each joins. */
+export function ErdLineCard({ relationships }: { relationships: Relationship[] }) {
+  const { t } = useTranslation();
+  const name = nameOf(relationships[0]);
+  return (
+    <div data-testid="erd-line-card">
+      {name && <b>{name}</b>}
+      <div>{t("erdModal.lineChoice", { count: relationships.length })}</div>
+      {relationships.map((r) => (
+        <div key={r.id}>
+          <code dir="ltr">{relationshipEnds(r)}</code>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function ErdRelationshipCard({
@@ -85,8 +107,7 @@ export function ErdRelationshipCard({
       value: r.disableCypher ? null : code(r.cypherType),
     },
   ].filter((row) => row.value);
-  // As the line and the Relationships page name it: a junction's by the type it is served as.
-  const name = r.viaTableName ? r.cypherType : r.alias || r.computedCypherAlias;
+  const name = nameOf(r);
   return (
     <div data-testid="erd-relationship-card">
       {name && <b>{name}</b>}

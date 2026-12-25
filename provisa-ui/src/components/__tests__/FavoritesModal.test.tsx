@@ -143,6 +143,7 @@ describe("Favorites", () => {
     ["relationships", "/relationships?view=erd&favorite=5"],
     ["views", "/views?view=erd&favorite=5"],
     ["schema", "/schema?favorite=5"],
+    ["entities", "/context/entities?view=erd&favorite=5"],
   ])("opens a diagram, listed under Diagrams, on the ERD of %s", async (objectId, href) => {
     fetchFavorites.mockResolvedValue({
       favorites: [

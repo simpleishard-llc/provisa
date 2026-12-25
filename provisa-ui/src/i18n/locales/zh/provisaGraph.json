@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "图例",
+    "expandBox": "将 {{name}} 展开为其表",
+    "collapseBox": "折叠 {{name}}",
     "hint": "拖动以平移 · 滚动以移动 · Ctrl/⌘ + 滚动以缩放",
     "layingOut": "正在布局…",
     "type": {
       "product": "数据产品",
+      "entity": "实体",
       "source": "数据源",
       "domain": "域",
       "group": "组",

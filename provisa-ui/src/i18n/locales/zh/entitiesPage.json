@@ -56,8 +56,7 @@
     "edit": "编辑",
     "definitionLabel": "定义",
     "referencesTitle": "引用",
-    "referencedByTitle": "被引用于",
-    "referencedVia": "通过 {{relationship}}（{{table_name}}.{{column_name}}）",
+    "refersTo": "通过 {{relationship}} 引用 {{table_name}}.{{column_name}}",
     "noReferences": "暂无引用。",
     "aliasesTitle": "别名",
     "noAliases": "没有别名。",
@@ -106,10 +105,11 @@
     "tabs": "实体页面的分区",
     "tab": {
       "entities": "实体",
-      "map": "图",
       "aliases": "别名审核",
       "settings": "设置"
     },
+    "viewErd": "查看 ERD",
+    "erdHelp": "以图表代替列表，显示您的实体及其之间的关系。每个实体是一个方框，代表包含该实体的表，可展开为这些表。仅引用某个实体的表仍作为表显示在其旁边。打开某个实体时，图表显示该实体及与其相关的内容。",
     "panelTabs": "实体分区",
     "panelTab": {
       "records": "记录",
@@ -122,7 +122,6 @@
     "closedYes": "是：只有规范来源会生成中心表行",
     "closedNo": "否",
     "closedHelp": "只有规范来源会生成中心表行；其他来源的行链接到其中之一，或被列为未匹配。",
-    "groundingsTitle": "锚定",
     "noGroundings": "该术语未锚定到您可读取的任何列。",
     "keySpaceOf": "键空间 {{keySpace}}",
     "notASource": "不是来源：角色未确认（建议：{{suggested}}）",
@@ -212,6 +211,7 @@
     "pickOpenTerm": "打开术语",
     "pickNoTerm": "没有合适的术语？实体需要先有术语。",
     "pickCreate": "在术语表中创建术语",
-    "pickCreateNamed": "在术语表中创建术语“{{name}}”"
+    "pickCreateNamed": "在术语表中创建术语“{{name}}”",
+    "goldenRelationships": "随之创建的关系："
   }
 }

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 665" role="img" aria-labelledby="t d" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2937">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 795" role="img" aria-labelledby="t d" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2937">
   <title id="t">The tables behind a company entity</title>
-  <desc id="d">Two source domains, crm and erp, each hold a source table and a link table. Both link tables join on hub_key to the company hub in the Entities domain and, by the same key, to the golden record view in the sales domain. The values table joins to the hub on hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills both link tables.</desc>
+  <desc id="d">Two source domains, crm and erp, each hold a source table and a link table. Both link tables join on hub_key to the company hub in the Entities domain and, by the same key, to the golden record in the Entities domain and to the view of it the sales domain adopted. The values table joins to the hub on hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills both link tables.</desc>
   <defs>
     <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#3949ab"/></marker>
     <marker id="g" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#6b7280"/></marker>
@@ -19,7 +19,7 @@
       .read { fill: none; stroke: #6b7280; stroke-width: 1.4; }
     </style>
   </defs>
-  <rect x="0" y="0" width="760" height="665" rx="8" fill="#ffffff"/>
+  <rect x="0" y="0" width="760" height="795" rx="8" fill="#ffffff"/>
 
   <rect class="band" x="10" y="10" width="435" height="155" rx="6"/>
   <text class="h" x="24" y="31">Domain crm</text>
@@ -49,7 +49,7 @@
   <path class="read" d="M174 266H244" marker-end="url(#g)"/>
   <text class="c" x="209" y="259" text-anchor="middle">value</text>
 
-  <rect class="band" x="510" y="10" width="240" height="325" rx="6"/>
+  <rect class="band" x="510" y="10" width="240" height="455" rx="6"/>
   <text class="h" x="524" y="31">Entities domain</text>
   <rect class="gen" x="524" y="42" width="212" height="108" rx="4"/>
   <text class="n" x="536" y="64">company</text>
@@ -65,21 +65,28 @@
   <path class="join" d="M630 212V153" marker-end="url(#a)"/>
   <text class="c" x="638" y="186">hub_key</text>
 
+  <rect class="gen" x="524" y="342" width="212" height="108" rx="4"/>
+  <text class="n" x="536" y="364">company__golden</text>
+  <text class="c" x="536" y="388">hub_key</text>
+  <text class="c" x="536" y="408">display_name, aliases</text>
+  <text class="c" x="536" y="428">identifiers, attributes</text>
+
   <path class="join" d="M430 70H522" marker-end="url(#a)"/>
   <text class="c" x="453" y="62">hub_key</text>
   <path class="join" d="M430 240H494V110H522" marker-end="url(#a)"/>
 
-  <rect class="band" x="510" y="370" width="240" height="170" rx="6"/>
-  <text class="h" x="524" y="391">Domain sales, which adopted them</text>
-  <rect class="opt" x="524" y="402" width="212" height="123" rx="4"/>
-  <text class="n" x="536" y="424">company_golden</text>
-  <text class="c" x="536" y="448">hub_key</text>
-  <text class="c" x="536" y="468">display_name, aliases</text>
-  <text class="c" x="536" y="488">identifiers, attributes</text>
-  <text class="c" x="536" y="508">one row per record</text>
-  <path class="same" d="M430 128H470V452H522" marker-end="url(#a)"/>
+  <rect class="band" x="510" y="495" width="240" height="170" rx="6"/>
+  <text class="h" x="524" y="516">Domain sales, which adopted them</text>
+  <rect class="opt" x="524" y="527" width="212" height="123" rx="4"/>
+  <text class="n" x="536" y="549">company_golden</text>
+  <text class="c" x="536" y="573">hub_key</text>
+  <text class="c" x="536" y="593">display_name, aliases</text>
+  <text class="c" x="536" y="613">identifiers, attributes</text>
+  <text class="c" x="536" y="633">one row per record</text>
+  <path class="same" d="M430 128H470V577H522" marker-end="url(#a)"/>
+  <path class="same" d="M470 392H522" marker-end="url(#a)"/>
   <path class="same" d="M430 298H470"/>
-  <text class="c" x="478" y="357">the same hub_key</text>
+  <text class="c" x="478" y="484">the same hub_key</text>
 
   <rect class="band" x="10" y="370" width="435" height="152" rx="6"/>
   <text class="h" x="24" y="391">With an external MDM</text>
@@ -92,18 +99,18 @@
   <path class="fill" d="M210 402V352H184V172H280V152" marker-end="url(#g)"/>
   <text class="c" x="290" y="360">fills the links</text>
 
-  <rect class="src" x="24" y="548" width="26" height="16" rx="3"/>
-  <text class="c" x="60" y="561">Your table, never changed</text>
-  <rect class="gen" x="24" y="576" width="26" height="16" rx="3"/>
-  <text class="c" x="60" y="589">Built and refreshed by Provisa</text>
-  <rect class="opt" x="24" y="604" width="26" height="16" rx="3"/>
-  <text class="c" x="60" y="617">Built when a domain adopts golden records</text>
-  <rect class="map" x="24" y="632" width="26" height="16" rx="3"/>
-  <text class="c" x="60" y="645">Yours, only with an external MDM</text>
-  <path class="join" d="M390 556H414" marker-end="url(#a)"/>
-  <text class="c" x="426" y="561">Joins on hub_key</text>
-  <path class="same" d="M390 584H414" marker-end="url(#a)"/>
-  <text class="c" x="426" y="589">Joins the golden record by the same key</text>
-  <path class="fill" d="M390 612H414" marker-end="url(#g)"/>
-  <text class="c" x="426" y="617">Says which records are the same</text>
+  <rect class="src" x="24" y="678" width="26" height="16" rx="3"/>
+  <text class="c" x="60" y="691">Your table, never changed</text>
+  <rect class="gen" x="24" y="706" width="26" height="16" rx="3"/>
+  <text class="c" x="60" y="719">Built and refreshed by Provisa</text>
+  <rect class="opt" x="24" y="734" width="26" height="16" rx="3"/>
+  <text class="c" x="60" y="747">Built when a domain adopts golden records</text>
+  <rect class="map" x="24" y="762" width="26" height="16" rx="3"/>
+  <text class="c" x="60" y="775">Yours, only with an external MDM</text>
+  <path class="join" d="M390 686H414" marker-end="url(#a)"/>
+  <text class="c" x="426" y="691">Joins on hub_key</text>
+  <path class="same" d="M390 714H414" marker-end="url(#a)"/>
+  <text class="c" x="426" y="719">Joins the golden record by the same key</text>
+  <path class="fill" d="M390 742H414" marker-end="url(#g)"/>
+  <text class="c" x="426" y="747">Says which records are the same</text>
 </svg>

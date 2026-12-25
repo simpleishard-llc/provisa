@@ -113,9 +113,13 @@ Por mais relacionamentos de tabela que expressem o mesmo par, os dois termos com
 
 #### Mapa de entidades {: #entity-map }
 
-A página Entidades começa com um mapa dos termos marcados como entidades, unidos pelas arestas `PART_OF` e `RELATED_TO` entre eles. Cada aresta mostra o seu alias quando há um definido. Expandir uma entidade aprofunda nos seus termos ancorados e, depois, nas colunas e tabelas deles.
+O mapa de entidades é o ERD na sua vista **Entidades**. **Ver ERD**, na página Entidades, abre-o, limitado à entidade aberta se houver uma. O ERD das páginas Tabelas, Relacionamentos e Esquema tem o mesmo seletor **Tabelas** e **Entidades**, e cada página lembra a sua própria escolha.
 
-O mapa é o esquema de entidades. Os registros de entidade abrem a partir do painel de uma linha do hub ou de uma consulta Cypher sob o rótulo `Entity`.
+Cada entidade é uma caixa que representa todas as tabelas cujas linhas são essa entidade, seja qual for a fonte ou o domínio. O botão na caixa expande-a para as suas tabelas e volta a recolhê-la. Uma tabela que apenas faz referência a uma entidade, como um pedido com a chave de um cliente, continua a ser uma tabela, desenhada só com contorno e ligada à caixa por uma linha tracejada. Uma tabela que não pertence a nenhuma entidade é desenhada como sempre.
+
+As linhas são os relacionamentos entre tabelas, desenhados a partir da caixa e com o nome do relacionamento. Vários com o mesmo nome entre as mesmas duas caixas são uma só linha com a sua contagem. Uma tabela de junção é recolhida na sua linha, e escolher a linha mostra a tabela de junção e as suas colunas. Uma aresta entre termos, por si só, não desenha nenhuma linha. Você vê apenas as tabelas que pode ler.
+
+O mapa é o esquema de entidades. Para ver um registro, escolha uma entidade e use **Encontrar um registro** no painel dela.
 
 ## Como os termos são derivados {: #how-terms-are-derived }
 

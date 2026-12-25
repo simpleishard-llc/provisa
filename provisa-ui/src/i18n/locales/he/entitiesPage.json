@@ -56,8 +56,7 @@
     "edit": "עריכה",
     "definitionLabel": "הגדרה",
     "referencesTitle": "הפניות",
-    "referencedByTitle": "מופנה על ידי",
-    "referencedVia": "דרך {{relationship}} ({{table_name}}.{{column_name}})",
+    "refersTo": "מפנה אל {{table_name}}.{{column_name}}, לפי {{relationship}}",
     "noReferences": "עדיין אין הפניות.",
     "aliasesTitle": "כינויים",
     "noAliases": "אין כינויים.",
@@ -106,10 +105,11 @@
     "tabs": "מקטעי דף הישויות",
     "tab": {
       "entities": "ישויות",
-      "map": "מפה",
       "aliases": "סקירת כינויים",
       "settings": "הגדרות"
     },
+    "viewErd": "הצגת ERD",
+    "erdHelp": "מציג את הישויות ואת הקשרים ביניהן כתרשים, במקום הרשימה. כל ישות היא תיבה אחת עבור הטבלאות שמכילות אותה, וניתן להרחיב אותה אליהן. טבלה שרק מפנה לישות נשארת טבלה לצידה. כשישות פתוחה, התרשים מציג אותה ואת מה שקשור אליה.",
     "panelTabs": "מקטעי הישות",
     "panelTab": {
       "records": "רשומות",
@@ -122,7 +122,6 @@
     "closedYes": "כן: רק מקורות קנוניים יוצרים שורות מרכז",
     "closedNo": "לא",
     "closedHelp": "רק המקורות הקנוניים יוצרים שורות מרכז; השורות של כל מקור אחר מקושרות לאחת מהן או מופיעות כלא מותאמות.",
-    "groundingsTitle": "עיגונים",
     "noGroundings": "המונח אינו מעוגן באף עמודה שיש לך הרשאת קריאה בה.",
     "keySpaceOf": "מרחב מפתחות {{keySpace}}",
     "notASource": "לא מקור: התפקיד לא אושר (מוצע: {{suggested}})",
@@ -204,8 +203,6 @@
       }
     },
     "definedTitle": "מוגדר ב",
-    "linkCount_two": "{{count}} קישורים",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
     "newTitle": "ישות חדשה",
     "emptyReadOnly": "תפקיד עם ההרשאה table_registration בתחום Entities יוצר ישויות.",
     "pickIntro": "ישות נוצרת ממונח במילון. בחרו את המונח; העיגונים שלו יהיו המקורות של הישות.",
@@ -214,6 +211,9 @@
     "pickOpenTerm": "פתיחת המונח",
     "pickNoTerm": "אין מונח מתאים? ישות צריכה קודם מונח.",
     "pickCreate": "יצירת מונח במילון",
-    "pickCreateNamed": "יצירת המונח \"{{name}}\" במילון"
+    "pickCreateNamed": "יצירת המונח \"{{name}}\" במילון",
+    "linkCount_two": "{{count}} קישורים",
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
+    "goldenRelationships": "קשרים שנוצרו איתה:"
   }
 }
