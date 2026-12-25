@@ -634,7 +634,9 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
         # A value can be of any size, and a database's words are around it.
         text = text[:_READ_OF_A_MESSAGE] + text[-_READ_OF_A_MESSAGE:]
     sqlstate = driver_sqlstate(exc)
-    failed = None if _of_the_client(exc, text) else _failed(text, sqlstate)
+    failed = _failed(text, sqlstate)
+    if failed is not None and _of_the_client(exc, text):
+        failed = _Failed(failed.kind, type=failed.type)  # a name in it can be a value
     if failed is not None:
         return _said(_served(failed, names))
     first = _SAID_FIRST.match(text)
