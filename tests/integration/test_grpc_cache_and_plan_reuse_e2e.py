@@ -48,6 +48,7 @@ import yaml
 from tests import source_login
 from tests.integration.test_grpc_native_read_mask_e2e import _pg
 from tests.integration.test_raw_sql_response_cache_e2e import _entry_keys
+from tests.integration.worker_boot_harness import model_settled
 
 pytestmark = [pytest.mark.integration]
 
@@ -257,6 +258,10 @@ def server(tmp_path_factory):
     server = None
     try:
         srv.start(timeout=240)
+        # The types the sources give the columns, first recorded just after a start, are a change of
+        # the model, whose stamp every cached entry is kept under (REQ-1914): recorded between two
+        # requests, they make the second a miss.
+        model_settled(srv.base_url)
         server = _Server(srv, tap)
         yield server
     finally:
@@ -299,16 +304,11 @@ def test_hinted_request_is_a_cache_hit_the_second_time(server, table):
     miss = server.rows(table, limit, metadata=_HINT)
     assert len(server.statements(seen, limit)) == 1  # ran at the source
     assert len(_entry_keys(_ORG) - entries) == 1  # and wrote exactly one entry
-    if table == "Events":  # WIP, removed by the next commit: the types are recorded now
-        import time
-
-        Path(f"{server.tap}.go").touch()
-        time.sleep(8)
 
     entries = _entry_keys(_ORG)
     seen = len(server.records())
     hit = server.rows(table, limit, metadata=_HINT)
-    assert server.statements(seen, limit) == [], _entry_keys(_ORG)
+    assert server.statements(seen, limit) == []  # nothing reached the source or the engine
     assert server.sqlglot_calls(seen) == Counter()  # answered before routing: no SQL derived
     assert _entry_keys(_ORG) == entries
     assert [(r.id, r.region, r.status) for r in hit] == [(r.id, r.region, r.status) for r in miss]
