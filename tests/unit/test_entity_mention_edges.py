@@ -23,7 +23,6 @@ import duckdb
 import pytest
 from sqlglot import exp
 
-from provisa.core.glossary import edge_alias_refusal
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.governance import edge_inputs, with_link_masks
 from provisa.entities.graph import EDGE_COLUMNS, MENTIONS, EdgeExclusion, MentionSource
@@ -292,8 +291,3 @@ def test_a_mask_on_the_text_masks_the_mention_s_spelling():
     masked = out[(301, "r")]
     assert set(masked) == {"source_row", "spelling"}
     assert masked["spelling"] == masked["source_row"]
-
-
-def test_no_term_edge_takes_the_reserved_type_as_its_alias():
-    assert "reserved" in (edge_alias_refusal("RELATED_TO", "MENTIONS") or "")
-    assert edge_alias_refusal("RELATED_TO", "MENTIONED_WITH") is None

@@ -1370,10 +1370,6 @@ DO $$ BEGIN
         'TRANSLATION_OF', 'ANTONYM_OF'));
 END $$;
 
--- REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO term edge's optional alias, the
--- Cypher-convention name its entity edges are served under and the entity map labels it by.
-ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
-
 -- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
 -- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
 -- person states is confirmed, so an edge that predates the column is confirmed. A steward may

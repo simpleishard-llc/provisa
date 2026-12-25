@@ -2119,7 +2119,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).

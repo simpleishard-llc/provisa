@@ -1068,8 +1068,6 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
-    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
-    Column("alias", Text),
     # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
     # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),
