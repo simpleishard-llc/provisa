@@ -69,36 +69,36 @@ export function CommandBindingsRead({
   const { t } = useTranslation();
   return (
     <>
-    <Table data-testid="command-bindings-read">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>{t("commandBindings.language")}</Table.Th>
-          <Table.Th>{t("commandBindings.name")}</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {BINDING_LANGUAGES.map((language) => {
-          const binding = bindings[language];
-          return (
-            <Table.Tr key={language} data-testid={`command-binding-read-${language}`}>
-              <Table.Td>{t(`commandBindings.lang_${language}`)}</Table.Td>
-              <Table.Td>
-                {binding?.exclude ? (
-                  <Text size="sm" c="dimmed">
-                    {t("commandBindings.notOffered")}
-                  </Text>
-                ) : (
-                  <Text size="sm" ff="monospace">
-                    {binding?.name || name}
-                  </Text>
-                )}
-              </Table.Td>
-            </Table.Tr>
-          );
-        })}
-      </Table.Tbody>
-    </Table>
-    <TemplateRead template={bindings.mcp?.template} />
+      <Table data-testid="command-bindings-read">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{t("commandBindings.language")}</Table.Th>
+            <Table.Th>{t("commandBindings.name")}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {BINDING_LANGUAGES.map((language) => {
+            const binding = bindings[language];
+            return (
+              <Table.Tr key={language} data-testid={`command-binding-read-${language}`}>
+                <Table.Td>{t(`commandBindings.lang_${language}`)}</Table.Td>
+                <Table.Td>
+                  {binding?.exclude ? (
+                    <Text size="sm" c="dimmed">
+                      {t("commandBindings.notOffered")}
+                    </Text>
+                  ) : (
+                    <Text size="sm" ff="monospace">
+                      {binding?.name || name}
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+      <TemplateRead template={bindings.mcp?.template} />
     </>
   );
 }
@@ -233,7 +233,7 @@ export function CommandBindingsFields({
                     value={binding.name ?? ""}
                     placeholder={name}
                     disabled={!!binding.exclude}
-                    onChange={(e) => 
+                    onChange={(e) =>
                       set(language, { ...binding, name: e.currentTarget.value || undefined })
                     }
                     data-testid={`command-binding-name-${language}`}

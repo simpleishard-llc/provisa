@@ -9,7 +9,11 @@
 // permission from the copyright holder.
 
 import { useRef, useState } from "react";
-import { executeClientTool, type ClientToolContext, type ClientToolResult } from "../mcp/clientTools";
+import {
+  executeClientTool,
+  type ClientToolContext,
+  type ClientToolResult,
+} from "../mcp/clientTools";
 import { useViewDomainsRead } from "../lib/viewDomains";
 import { selectedEnv } from "../lib/authFetch";
 import { getStored } from "../lib/browserStorage";
@@ -272,9 +276,7 @@ export function useMcpChat(
         resp.headers.get("content-type")?.includes("application/json") === true
           ? ((await resp.json()) as { detail?: unknown }).detail
           : undefined;
-      throw new Error(
-        typeof refusal === "string" ? refusal : `chat failed: ${resp.status}`,
-      );
+      throw new Error(typeof refusal === "string" ? refusal : `chat failed: ${resp.status}`);
     }
     if (!resp.body) throw new Error(`chat failed: ${resp.status}`);
 
@@ -302,15 +304,13 @@ export function useMcpChat(
         if (ev.type === "text") turn.text(ev.text);
         else if (ev.type === "artifact") {
           turn.artifact(artifactFromEvent(ev));
-        }
-        else if (ev.type === "plan") showPlan(ev.steps);
+        } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
           setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
         else if (ev.type === "tool_result") {
           markToolResolved(ev.id, ev.is_error);
           onServerToolResult?.(ev.name, ev.is_error);
-        }
-        else if (ev.type === "awaiting_client_tools") awaiting = ev;
+        } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
       }
     }
@@ -354,7 +354,8 @@ export function useMcpChat(
       artifact: (artifact: ChatArtifact) =>
         update((msg) => {
           // An updater may run twice (React StrictMode): the artifact is added once.
-          if (!msg.artifacts?.includes(artifact)) msg.artifacts = [...(msg.artifacts ?? []), artifact];
+          if (!msg.artifacts?.includes(artifact))
+            msg.artifacts = [...(msg.artifacts ?? []), artifact];
         }),
       plan: (plan: ChatPlan) =>
         update((msg) => {
