@@ -137,7 +137,7 @@ async def test_a_statement_that_fails_leaves_the_session_as_it_was(server):
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         for write in (
             "MATCH (o:Orders) CREATE (n:Fresh {t: 'x'})",
-            "MATCH (n:Note) SET n.k = 1.5, n.more = 'm', n:Extra",
+            "MATCH (n:Note) SET n.k = 1.5, n.more = 'm' SET n:Extra",
             "MATCH (n:Note)-[r:NEXT]->(:Note) SET r.w = 'text'",
             "MATCH (n:Note) CREATE (n)-[:NEXT {w: 9}]->(:Note {k: 7, t: 'c'})",
             "MATCH (n:Note)-[r:NEXT]->(:Note) DELETE r",

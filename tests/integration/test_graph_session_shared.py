@@ -321,7 +321,7 @@ def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(s
         # On a session that holds something, a statement that fails leaves that and no more.
         fails(
             server,
-            "MATCH (c:Carer) SET c.n = 1, c:Seen WITH c MATCH (p:People)-[r:CARED_FOR_BY]->(c) "
+            "MATCH (c:Carer) SET c.n = 1 SET c:Seen WITH c MATCH (p:People)-[r:CARED_FOR_BY]->(c) "
             "DELETE r RETURN date(c.name) AS day",
         )
         status, held = _call(server, "GET", "/data/cypher/session")

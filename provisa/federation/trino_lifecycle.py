@@ -599,11 +599,15 @@ def classify_error(exc: Exception) -> str | None:
 
     Returns ``"connection"`` (→ 503), ``"query"`` (→ 400), or ``None`` (not an engine error the
     Trino backend recognizes — the caller picks a default)."""
+    from provisa.executor.errors import FederationError, SystemCatalogUnavailable
     from provisa.executor.trino_flight import EngineUnreachable
 
     # REQ-2194: a read through the Zaychik proxy that reached no coordinator.
     if isinstance(exc, (trino.exceptions.TrinoConnectionError, EngineUnreachable)):
         return "connection"
-    if isinstance(exc, trino.exceptions.TrinoQueryError):
+    if isinstance(exc, SystemCatalogUnavailable):
+        return None  # the deployment's state, not the statement's mistake
+    # A statement Trino failed: the driver's own error, or what a read through the proxy raises.
+    if isinstance(exc, (trino.exceptions.TrinoQueryError, FederationError)):
         return "query"
     return None

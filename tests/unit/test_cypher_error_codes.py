@@ -291,6 +291,27 @@ def test_each_native_engine_says_which_errors_are_the_statement_s(engine, error,
     assert _backend(engine).classify_error(error) == kind
 
 
+def test_a_statement_trino_refused_is_the_statement_s_however_its_read_was_made():
+    # REQ-778: a read through the Flight proxy raises Trino's error as a FederationError.
+    from provisa.executor.errors import FederationError
+    from provisa.federation.trino_lifecycle import classify_error
+
+    refused = {
+        "error_type": "USER_ERROR",
+        "error_name": "INVALID_CAST_ARGUMENT",
+        "message": "Value cannot be cast to date: x",
+        "query_id": "q",
+    }
+    assert classify_error(FederationError.from_engine_error(SimpleNamespace(**refused))) == "query"
+    # Provisa's own catalog between its drop and its create is no mistake of the statement's.
+    absent = {
+        **refused,
+        "error_name": "CATALOG_NOT_FOUND",
+        "message": "line 1:22: Catalog 'provisa_admin' not found",
+    }
+    assert classify_error(FederationError.from_engine_error(SimpleNamespace(**absent))) is None
+
+
 def test_an_error_no_engine_raises_is_none_of_its_kinds():
     assert _backend("duckdb").classify_error(ValueError("not the engine's")) is None
 
