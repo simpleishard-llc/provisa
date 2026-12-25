@@ -56,7 +56,6 @@ const DETAIL = {
   aliases: [],
   // REQ-2281 (amended 2026-12-08): the entity's alias lists, an answer field the panel reads.
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 

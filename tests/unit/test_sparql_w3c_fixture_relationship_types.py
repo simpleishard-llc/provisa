@@ -15,7 +15,7 @@ source table, so the config the fixture writes loads, or the dataset is refused 
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import sys
 from pathlib import Path
 
@@ -29,12 +29,9 @@ sys.path.insert(0, str(CONFORMANCE))  # the scripts' sibling imports
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, CONFORMANCE / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # a dataclass resolves its module by name
-    spec.loader.exec_module(module)
-    return module
+    """A conformance script, imported once: a fresh copy put in ``sys.modules`` would part a module
+    another test file already imported (function_support's catalog) from the one a later file patches."""
+    return importlib.import_module(name)
 
 
 catalog = _load("pgwire_catalog_types")

@@ -58,7 +58,7 @@ pub const RAW_OIDS: &[u32] = &[
 ];
 
 /// The kind of a column psycopg reads as its text: the value is that text.
-pub const TEXT_KIND: i64 = 25;
+const TEXT_KIND: i64 = 25;
 
 /// box[]'s type oid.
 const BOX_ARRAY: u32 = 1020;
@@ -333,7 +333,7 @@ fn cell(oid: i64, text: &'static [u8], tz: Aware, arena: &mut Arena, element: bo
         1083 => time(text)?,
         1266 => timetz(text)?,
         1186 => interval(text)?,
-        18 | 19 | 25 | 114 | 1042 | 1043 | 3802 => {
+        18 | 19 | TEXT_KIND | 114 | 1042 | 1043 | 3802 => {
             ascii(text)?; // psycopg decodes the text; text that is not UTF-8 is refused there too
             P::Str(Cow::Borrowed(text))
         }

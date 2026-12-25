@@ -1073,13 +1073,6 @@
       "product_required": "Nennen Sie das Datenprodukt.",
       "product_not_found": "Domäne {{domain}} hat kein Datenprodukt {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
-      "not_found": "Kein Agent namens {{name}}",
-      "invalid": "Der Agent ist ungültig: {{reason}}",
-      "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
-      "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich"
-    },
     "column_rules": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "right_not_everywhere": "Eine Spaltenregel gilt in jeder Domäne; sie erfordert {{right}} in jeder Domäne",
@@ -1139,23 +1132,9 @@
       "record_not_found": "Es gibt keinen {{name}}-Datensatz {{key}}, oder Sie dürfen ihn nicht lesen.",
       "library_table_source": "Tabelle {{table}} ist eine Bibliothekstabelle, daher kann Spalte {{column}} keine Entitätsquelle sein: Sie enthält keine Datensätze des Begriffs.",
       "library_grounding_only": "Begriff {{term}} ist nur in Bibliothekstabellen verankert ({{tables}}): Sie enthalten keine Datensätze davon, daher kann er keine Entität sein. Verankern Sie ihn zuerst in einer Tabelle, die seine Datensätze enthält.",
-      "bad_crosswalks": "Ein Querverweis-Adapter nennt seine Tabelle, seine Golden-ID-, Quellsystem- und Quellschlüsselspalten und mindestens eine Zuordnung.",
-      "crosswalk_table_not_found": "Keine Tabelle {{address}}, die Sie lesen können: Ein Querverweis-Adapter nennt Tabellen als domain.table.",
-      "crosswalk_requires_parameters": "Tabelle {{table}} ist parametrisiert (durch {{parameters}}), daher kann ein Querverweis-Adapter sie nicht vollständig lesen.",
-      "crosswalk_column_not_found": "Tabelle {{table}} hat keine Spalte {{column}}.",
-      "crosswalk_source_table_value": "Eine Zuordnung nennt genau dann einen Quelltabellenwert, wenn der Adapter eine Quelltabellenspalte hat (System {{system}}).",
-      "crosswalk_table_without_key": "Tabelle {{table}} hat keinen Schlüssel, weder deklariert noch abgeleitet, daher kann kein Schlüsseltext ihre Zeilen finden.",
-      "crosswalk_key_columns": "Der Schlüssel von Tabelle {{table}} ist {{key}}: Eine Zuordnung listet jede seiner Spalten einmal, in der Reihenfolge, in der ihre Teile im Schlüsseltext stehen.",
-      "crosswalk_bad_separator": "Ein Trennzeichen ist ein Text, der nicht leer ist.",
-      "crosswalk_separator_needed": "Der Schlüssel von Tabelle {{table}} hat mehr als eine Spalte: Sein Schlüsseltext braucht ein Trennzeichen.",
-      "crosswalk_key_type_unsupported": "Schlüsselspalte {{column}} von {{table}} ist {{dataType}}: Ein Schlüsseltext lässt sich nur in eine Ganzzahl- oder Textspalte decodieren.",
-      "crosswalk_columns_repeat": "Die Golden-ID-, Quellsystem-, Quelltabellen- und Quellschlüsselspalten von {{table}} müssen verschiedene Spalten sein.",
-      "crosswalk_mapping_repeated": "Quellsystem {{system}} ist zweimal zugeordnet.",
-      "crosswalk_not_held": "Entität {{entity}} hat keinen solchen Querverweis-Adapter; nennen Sie einen neuen über seine Tabelle.",
-      "crosswalk_repeated": "Entität {{entity}} wird eine Querverweistabelle zweimal übergeben.",
-      "crosswalk_unreadable": "Entität {{entity}} hat einen Querverweis-Adapter, der Tabelle {{tableId}} liest, die ein Build nicht lesen kann (nicht mehr registriert, zurückgezogen oder parametrisiert); entfernen Sie ihn.",
-      "crosswalk_table_not_a_source": "Entität {{entity}} ordnet ein Quellsystem Tabelle {{table}} zu, die keine ihrer Quellen ist: Verankern Sie zuerst einen Namen oder Bezeichner ihrer Zeilen.",
-      "crosswalk_key_changed": "Der Schlüssel von Tabelle {{table}} hat sich geändert, seit Entität {{entity}} ihr ein Quellsystem zugeordnet hat; ordnen Sie es erneut zu."
+      "mdm_mapping_missing_column": "{{table}} kann keine MDM-Zuordnung sein: Es fehlt die Spalte {{missing}}. Die kanonische MDM-Crosswalk-Tabelle hat die Spalten {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} kann keine MDM-Zuordnung sein: Zum Lesen muss {{parameters}} angegeben werden.",
+      "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",
@@ -1194,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Nicht gespeichert: Diese Metriken lassen sich nicht kompilieren. {{reasons}}",
       "metric_unread": "Nicht gespeichert: Eine Metrik außerhalb Ihrer Berechtigungen verwendet, was diese Speicherung ändert."
+    },
+    "agents": {
+      "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
+      "not_found": "Kein Agent namens {{name}}",
+      "invalid": "Der Agent ist ungültig: {{reason}}",
+      "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
+      "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

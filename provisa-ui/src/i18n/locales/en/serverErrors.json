@@ -1073,13 +1073,6 @@
       "product_required": "Name the data product.",
       "product_not_found": "Domain {{domain}} has no data product {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "The control plane is not reachable",
-      "not_found": "No agent named {{name}}",
-      "invalid": "The agent is not valid: {{reason}}",
-      "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
-      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}"
-    },
     "column_rules": {
       "database_unavailable": "The control plane is not reachable",
       "right_not_everywhere": "A column rule reaches every domain; it needs {{right}} in every domain",
@@ -1139,23 +1132,9 @@
       "record_not_found": "There is no {{name}} record {{key}}, or you may not read it.",
       "library_table_source": "Table {{table}} is a library table, so column {{column}} cannot be an entity source: it holds no records of the term.",
       "library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first.",
-      "bad_crosswalks": "A cross-reference adapter names its table, its golden-id, source-system and source-key columns, and at least one mapping.",
-      "crosswalk_table_not_found": "No table {{address}} you can read: a cross-reference adapter names tables as domain.table.",
-      "crosswalk_requires_parameters": "Table {{table}} is parameterized (by {{parameters}}), so a cross-reference adapter cannot read it whole.",
-      "crosswalk_column_not_found": "Table {{table}} has no column {{column}}.",
-      "crosswalk_source_table_value": "A mapping names a source-table value exactly when the adapter has a source-table column (system {{system}}).",
-      "crosswalk_table_without_key": "Table {{table}} has no key, declared or inferred, so no key text can locate its rows.",
-      "crosswalk_key_columns": "The key of table {{table}} is {{key}}: a mapping lists each of its columns once, in the order their pieces appear in the key text.",
-      "crosswalk_bad_separator": "A separator is text that is not empty.",
-      "crosswalk_separator_needed": "The key of table {{table}} has more than one column: its key text needs a separator.",
-      "crosswalk_key_type_unsupported": "Key column {{column}} of {{table}} is {{dataType}}: a key text decodes only into an integer or a text column.",
-      "crosswalk_columns_repeat": "The golden-id, source-system, source-table and source-key columns of {{table}} must be different columns.",
-      "crosswalk_mapping_repeated": "Source system {{system}} is mapped twice.",
-      "crosswalk_not_held": "Entity {{entity}} holds no such cross-reference adapter; name a new one by its table.",
-      "crosswalk_repeated": "Entity {{entity}} is given one cross-reference table twice.",
-      "crosswalk_unreadable": "Entity {{entity}} has a cross-reference adapter reading table {{tableId}} that a build cannot read (no longer registered, withdrawn or parameterized); remove it.",
-      "crosswalk_table_not_a_source": "Entity {{entity}} maps a source system to table {{table}}, which is no source of it: ground a name or identifier of its rows first.",
-      "crosswalk_key_changed": "The key of table {{table}} changed since entity {{entity}} mapped a source system to it; map it again."
+      "mdm_mapping_missing_column": "{{table}} cannot be an MDM mapping: it has no column {{missing}}. The canonical MDM crosswalk table has the columns {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} cannot be an MDM mapping: it needs {{parameters}} given to be read.",
+      "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",
@@ -1194,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
       "metric_unread": "Not saved: a metric outside your grants uses what this save changes."
+    },
+    "agents": {
+      "database_unavailable": "The control plane is not reachable",
+      "not_found": "No agent named {{name}}",
+      "invalid": "The agent is not valid: {{reason}}",
+      "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
+      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

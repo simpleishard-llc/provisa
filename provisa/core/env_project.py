@@ -449,22 +449,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             {"table": paths[int(a["table_id"])], **{k: v for k, v in a.items() if k != "table_id"}}
             for a in row["alias_lists"]
         ]
-        # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): a cross-reference
-        # adapter names its table and each mapped table by its path.
-        block["crosswalks"] = [
-            {
-                "table": paths[int(w["table_id"])],
-                **{k: v for k, v in w.items() if k not in ("table_id", "mappings")},
-                "mappings": [
-                    {
-                        "table": paths[int(m["table_id"])],
-                        **{k: v for k, v in m.items() if k != "table_id"},
-                    }
-                    for m in w["mappings"]
-                ],
-            }
-            for w in row["crosswalks"]
-        ]
         block["aliases"] = [
             {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
             for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])

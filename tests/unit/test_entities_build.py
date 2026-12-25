@@ -38,6 +38,7 @@ from provisa.entities.build import (
     transpiled,
     vocabulary_aliases,
 )
+from provisa.entities.crosswalk import named_sets, resolved
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
@@ -134,22 +135,34 @@ def _refresh(
     crosswalks=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
-    one), then the resolution of every feeding domain's. A domain holding an alias list or a
-    cross-reference table feeds it."""
+    one), then the resolution of every feeding domain's. A domain holding an alias list or an
+    MDM crosswalk table feeds it."""
     listed = list(groundings)
     lists = list(alias_lists)
     feeding = sorted({x.domain_id for x in (*listed, *lists, *crosswalks)})
+    named = [
+        resolved(w, con.execute(transpiled([named_sets(entity, w)], "duckdb")[0]).fetchall())
+        for w in crosswalks
+    ]
     for d in feeding if domains is None else sorted(domains):
         _run(
             con,
             observation_store_statements(
                 entity,
                 exp.table_(f"obs_{d}", quoted=True),
-                observation_select(entity, listed, d, lists, crosswalks),
+                observation_select(entity, listed, d, lists, named),
             ),
         )
     resolution = Resolution(
-        entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found, untold=untold
+        entity,
+        listed,
+        list(exclusions),
+        TARGETS,
+        feeding,
+        now=at,
+        found=found,
+        untold=untold,
+        crosswalks=crosswalks,
     )
     resolve_in_duckdb(con, resolution)
 

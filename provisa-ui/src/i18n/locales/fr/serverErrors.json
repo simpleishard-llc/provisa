@@ -1073,13 +1073,6 @@
       "product_required": "Indiquez le produit de données.",
       "product_not_found": "Le domaine {{domain}} n'a pas de produit de données {{data_product}}."
     },
-    "agents": {
-      "database_unavailable": "Le plan de contrôle est injoignable",
-      "not_found": "Aucun agent nommé {{name}}",
-      "invalid": "L'agent n'est pas valide : {{reason}}",
-      "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
-      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}"
-    },
     "column_rules": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "right_not_everywhere": "Une règle de colonne s'applique à tous les domaines ; elle exige {{right}} dans tous les domaines",
@@ -1139,23 +1132,9 @@
       "record_not_found": "Il n'existe pas d'enregistrement {{key}} de {{name}}, ou vous ne pouvez pas le lire.",
       "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
       "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements.",
-      "bad_crosswalks": "Un adaptateur de références croisées indique sa table, ses colonnes d'ID de référence, de système source et de clé source, et au moins un mappage.",
-      "crosswalk_table_not_found": "Aucune table {{address}} que vous pouvez lire : un adaptateur de références croisées désigne les tables sous la forme domain.table.",
-      "crosswalk_requires_parameters": "La table {{table}} est paramétrée (par {{parameters}}), donc un adaptateur de références croisées ne peut pas la lire entièrement.",
-      "crosswalk_column_not_found": "La table {{table}} n'a pas de colonne {{column}}.",
-      "crosswalk_source_table_value": "Un mappage indique une valeur de table source exactement lorsque l'adaptateur a une colonne de table source (système {{system}}).",
-      "crosswalk_table_without_key": "La table {{table}} n'a pas de clé, déclarée ou déduite, donc aucun texte de clé ne peut localiser ses lignes.",
-      "crosswalk_key_columns": "La clé de la table {{table}} est {{key}} : un mappage liste chacune de ses colonnes une fois, dans l'ordre où leurs parties apparaissent dans le texte de clé.",
-      "crosswalk_bad_separator": "Un séparateur est un texte non vide.",
-      "crosswalk_separator_needed": "La clé de la table {{table}} a plus d'une colonne : son texte de clé nécessite un séparateur.",
-      "crosswalk_key_type_unsupported": "La colonne de clé {{column}} de {{table}} est de type {{dataType}} : un texte de clé ne se décode que dans une colonne entière ou texte.",
-      "crosswalk_columns_repeat": "Les colonnes d'ID de référence, de système source, de table source et de clé source de {{table}} doivent être des colonnes différentes.",
-      "crosswalk_mapping_repeated": "Le système source {{system}} est mappé deux fois.",
-      "crosswalk_not_held": "L'entité {{entity}} n'a pas cet adaptateur de références croisées ; désignez-en un nouveau par sa table.",
-      "crosswalk_repeated": "L'entité {{entity}} reçoit deux fois la même table de références croisées.",
-      "crosswalk_unreadable": "L'entité {{entity}} a un adaptateur de références croisées lisant la table {{tableId}}, qu'une construction ne peut pas lire (plus enregistrée, retirée ou paramétrée) ; supprimez-le.",
-      "crosswalk_table_not_a_source": "L'entité {{entity}} mappe un système source à la table {{table}}, qui n'est pas l'une de ses sources : ancrez d'abord un nom ou un identifiant de ses lignes.",
-      "crosswalk_key_changed": "La clé de la table {{table}} a changé depuis que l'entité {{entity}} lui a mappé un système source ; mappez-le à nouveau."
+      "mdm_mapping_missing_column": "{{table}} ne peut pas être une correspondance MDM : il lui manque la colonne {{missing}}. La table canonique de crosswalk MDM a les colonnes {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} ne peut pas être une correspondance MDM : sa lecture exige {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1194,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Non enregistré : ces métriques ne se compilent pas. {{reasons}}",
       "metric_unread": "Non enregistré : une métrique hors de vos autorisations utilise ce que cet enregistrement modifie."
+    },
+    "agents": {
+      "database_unavailable": "Le plan de contrôle est injoignable",
+      "not_found": "Aucun agent nommé {{name}}",
+      "invalid": "L'agent n'est pas valide : {{reason}}",
+      "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
+      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",
