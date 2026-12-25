@@ -63,6 +63,7 @@ from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
     LayoutBlock,
+    View,
     contract_of,
     describe,
     describe_page,
@@ -103,6 +104,7 @@ class AgentBody(BaseModel):
 
     domain_id: str
     roles: list[str]
+    purpose: str | None = None
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
@@ -115,6 +117,8 @@ class AgentBody(BaseModel):
     contract: dict[str, Any] | None = None
     settings: list[Any] = Field(default_factory=list)
     layout: list[Any] = Field(default_factory=list)
+    update_when: str | None = None
+    views: list[Any] = Field(default_factory=list)
 
 
 class SettingValuesBody(BaseModel):
@@ -190,12 +194,17 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
 async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
     """The agent ``name`` as its MCP address serves it to the caller: the entitlement alone is
     asked, and what it names is offered as far as the caller's own rights reach."""
-    from provisa.api.app import state
-    from provisa.security.rights import SYSTEM_DOMAINS
-    from provisa.core.repositories import agent as agent_repo
+    _agent_user(request)
+    return await _served(request, await agent_to_use(acting_role_of_request(request), name))
 
-    person = _agent_user(request)
-    held = await agent_to_use(acting_role_of_request(request), name)
+
+async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
+    """The stored agent ``held``, found to be the caller's to use, as the caller is served it."""
+    from provisa.api.app import state
+    from provisa.core.repositories import agent as agent_repo
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    person, name = _agent_user(request), held["name"]
     offer = offered(held, _reach(request))
     assert offer is not None  # agent_to_use refused whoever is not entitled to it
     # A command of a domain it does not work within is refused there (action_exec), so not named.
@@ -212,12 +221,20 @@ async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
     )
 
 
-async def agent_to_chat_with(request: Request, name: str) -> dict[str, Any]:
-    """The agent ``name`` as it is stored, for a caller who chats with it: the chat right and the
-    entitlement, each refused by name."""
+async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
+    """The agent ``name`` for a caller who chats with it: the chat right and the entitlement, each
+    refused by name, and so is an agent that has no chat page."""
     _require_user(request)
     require_capability_request(request, Capability.CHAT.value)
-    return await agent_to_use(acting_role_of_request(request), name)
+    held = await agent_to_use(acting_role_of_request(request), name)
+    if not held["chat_page"]:
+        raise ApiError(
+            404,
+            "agents.no_chat_page",
+            f"The agent {name!r} has no chat page; it is reached at its MCP address",
+            name=name,
+        )
+    return await _served(request, held)
 
 
 @router.get("/agents")
@@ -380,10 +397,13 @@ class _Offered:
     contract: AgentContract
     settings: list[AgentSetting]
     layout: list[LayoutBlock]
+    views: list[View]
     domains: list[str]
 
     def page(self, kept: Mapping[str, Any]) -> dict[str, Any]:
-        return describe_page(self.contract, self.settings, self.layout, self.domains, kept)
+        return describe_page(
+            self.contract, self.settings, self.layout, self.views, self.domains, kept
+        )
 
 
 async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Offered:
@@ -395,7 +415,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
     if held is None or offer is None:
         raise _not_found(name)
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
-    return _Offered(contract_of(held), settings_of(held), layout, offer["domains"])
+    return _Offered(contract_of(held), settings_of(held), layout, held["views"], offer["domains"])
 
 
 async def _offered_and_kept(request: Request, name: str) -> tuple[_Offered, dict[str, Any]]:

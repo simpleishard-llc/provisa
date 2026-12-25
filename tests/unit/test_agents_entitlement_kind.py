@@ -80,7 +80,7 @@ async def org(api, monkeypatch):  # noqa: F811
             await conn.execute_core(insert(domains).values(id=domain))
         for name, (domain, granted_to) in AGENTS.items():
             await conn.execute_core(
-                insert(agents).values(name=name, domain_id=domain, roles=granted_to)
+                insert(agents).values(name=name, domain_id=domain, roles=granted_to, chat_page=True)
             )
         state.agent_refs = await agent_repo.refs(conn)
     return api
@@ -244,7 +244,7 @@ async def test_a_list_is_set_with_an_expiry_and_the_preview_says_what_it_ends(or
 async def _chats(user: str, role: str, name: str) -> str:
     identity = _identity(user, role)
     with runtime.entitlements_scope(identity):
-        return (await agents_admin.agent_to_chat_with(_request(identity), name))["name"]
+        return (await agents_admin.agent_to_chat_with(_request(identity), name)).name
 
 
 async def _uses(user: str, role: str, name: str) -> str:

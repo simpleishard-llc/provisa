@@ -192,12 +192,20 @@ async def test_only_its_name_domain_and_roles_are_required(org):
         "contract": None,
         "settings": [],
         "layout": [],
+        "purpose": None,
+        "update_when": None,
+        "views": [],
+        # An agent that reasons is a plan of one step done by the model (REQ-2479).
+        "plan": [{"name": "answer", "does": "model"}],
     }
 
 
 @pytest.mark.parametrize(
     "wrong",
     [
+        {"plan": []},
+        {"plan": [{"name": "sales", "does": "command"}]},
+        {"plan": [{"name": "a", "does": "model"}, {"name": "b", "does": "model"}]},
         {"roles": []},
         {"domain_id": ""},
         {"name": "Sales Desk"},
@@ -845,7 +853,9 @@ async def test_an_import_shows_its_text_before_it_is_saved(
     assert shown.model_dump() == {
         "name": "sales_desk",
         "domain_id": "sales",
+        "purpose": None,
         "instructions": "Answer in euros.",
+        "update_when": None,
         "skills": [QUARTER_CLOSE],
         "opening_message": "Ask me about sales.",
         "suggested_questions": ["What sold best?"],

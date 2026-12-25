@@ -27,7 +27,7 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import AsyncGenerator
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -36,6 +36,9 @@ from starlette.types import Receive, Scope, Send
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.command_tools import CONFIRMED_PATH
+
+if TYPE_CHECKING:
+    from provisa.agents.chat_page import AgentTurn
 
 router = APIRouter()
 
@@ -285,6 +288,23 @@ def _selected_domains(body: dict) -> list[str] | None:
     return domains
 
 
+async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
+    """The agent the chat of ``body`` is with (REQ-2465), None for Polly's. ``agent`` names it, and
+    whether the caller may chat with it is asked with every message; ``showing`` is what its results
+    show now, as the last version of them said."""
+    from provisa.agents.chat_page import AgentTurn
+    from provisa.api.admin.agents_admin import agent_to_chat_with
+
+    name, showing = body.get("agent"), body.get("showing")
+    if name is None:
+        return None
+    if not isinstance(name, str) or not (showing is None or isinstance(showing, dict)):
+        raise HTTPException(
+            status_code=400, detail="agent is an agent's name, and showing an object"
+        )
+    return AgentTurn(await agent_to_chat_with(request, name), showing)
+
+
 class _ChatStream(StreamingResponse):  # REQ-2470
     """The chat's events, closed whenever the response ends. A client that leaves while an event is
     being sent leaves the generator waiting at that event, where nothing else would end it: closing
@@ -322,6 +342,10 @@ async def mcp_chat(request: Request):  # REQ-1008
     messages = body.get("messages") or []
     current_route = body.get("current_route") or None  # REQ-1800
     domains = _selected_domains(body)
+    agent = await _agent_of(request, body)
+    if agent is not None:  # REQ-2465: within the agent's domains, narrowed by any chosen
+        chosen = agent.served.scope()
+        domains = sorted(chosen if domains is None else chosen & set(domains))
     # REQ-2114: the files the person attached in the chat, held in this request only, never at a
     # path; one over the stated size limit is refused here, before any model call.
     from provisa.api.mcp import polly_files
@@ -343,6 +367,7 @@ async def mcp_chat(request: Request):  # REQ-1008
                 current_route=current_route,
                 domains=domains,
                 attachments=attachments,
+                agent=agent,
             )
             async with contextlib.aclosing(turn) as events:
                 async for event in events:
