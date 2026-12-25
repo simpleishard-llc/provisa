@@ -810,8 +810,7 @@ def build_mcp_server(state: Any):
     @_tool
     async def search_catalog(query: str, role: str | None = None, k: int = 5) -> list[dict]:
         """Semantic search for the k tables best matching a natural-language query, each with its
-        columns, foreign keys and schema. Use when you don't know which table holds the data; for
-        business vocabulary use search_terms."""
+        columns, foreign keys and schema. For business vocabulary use search_terms."""
         # REQ-1008: the system command provisa.search_catalog, called as the caller.
         return search_commands.catalog_from_rows(
             await tool_commands.call(state, _role(role), "search_catalog", {"query": query, "k": k})
@@ -819,10 +818,10 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
-        """Look up business-glossary terms by name or definition, each with its status, grounding,
-        definition, physical refs, experts and paths to data. Use to find which physical fields
-        mean a business concept before writing SQL, and cite it. links_not_grounding: related terms
-        (ANTONYM_OF, REPLACES, ...) with their own grounding: a lead, never a binding."""
+        """Look up business-glossary terms by name or definition, each with its status, definition,
+        physical refs, experts and paths to data. Use before writing SQL to find which fields mean
+        a business concept, and cite it. links_not_grounding: related terms (ANTONYM_OF, ...) with
+        their own grounding: a lead, never a binding."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
@@ -882,7 +881,7 @@ def build_mcp_server(state: Any):
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI), datatype,
-        dimensions (what it may be grouped by, as table.column). Evaluate one with query_metric."""
+        dimensions (what it may be grouped by, as table.column)."""
         # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
         return await tool_commands.call(state, _role(role), "list_metrics", {})
 
@@ -907,7 +906,7 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def propose_source(source: dict, reason: str, role: str | None = None) -> dict:
-        """Queue a newly found data source for a person to review and register; never creates it.
+        """Queue a newly found data source for a person to review and register.
         source: at least {id, type}, plus any of host, port, database, username, password, path,
         description, allowed_domains."""
         # REQ-1792: always the REQ-434 pending-request queue (the admin UI's Requests page),
@@ -918,9 +917,9 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def propose_table(table: dict, reason: str, role: str | None = None) -> dict:
-        """Queue a table of a registered source for a person to review and register; never
-        registers it. table: at least {source_id, domain_id, schema_name, table_name, columns},
-        each column at least {name, visible_to}."""
+        """Queue a table of a registered source for a person to review and register. table: at
+        least {source_id, domain_id, schema_name, table_name, columns}, each column at least
+        {name, visible_to}."""
         # REQ-1792: the same pending-request queue as propose_source.
         return await tools.propose_table(
             state, _role(role), table, reason, requested_by=_proposer(_role(role))
@@ -1074,9 +1073,8 @@ def build_mcp_server(state: Any):
         question: str, role: str | None = None, domains: list[str] | None = None
     ) -> dict:
         """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from a
-        natural-language question. Use for aggregation, grouping, a business-term filter, or a
-        question spanning several tables. domains: only these domain ids; omit for every one the
-        role reaches."""
+        natural-language question, as for aggregation, a business-term filter or several tables.
+        domains: only these domain ids; omitted, every one the role reaches."""
         # The pipeline the NL Explore page runs, as the system command
         # provisa.generate_explore_queries.
         return search_commands.explore_from_rows(
@@ -1359,7 +1357,7 @@ def build_mcp_server(state: Any):
         role: str | None = None,
     ) -> dict:
         """Ask the entity's stewards to exclude a link (domain_id, table_name, column_name,
-        raw_value) or, naming none, the whole hub row. Never excludes it."""
+        raw_value) or, naming none, the whole hub row."""
         resolved = _role(role)
         return await entity_tools.request_entity_exclusion(
             state,

@@ -81,6 +81,11 @@ async def org(db, acme, tmp_path):  # noqa: F811
                 visible_to=["data_buyer"],
             )
         )
+        await conn.execute_core(
+            insert(metrics).values(
+                name="payroll", expression="SUM(orders.amount)", visible_to=["people"]
+            )
+        )
         term = await conn.insert_returning(
             glossary_terms, {"name": "Technology group"}, returning="id"
         )
@@ -197,6 +202,10 @@ async def test_a_metric_a_statement_reads_and_a_table_not_served_are_told_apart(
         # Not granted to her, or in no catalog: refused alike.
         ({"agent": "secret"}, "improvement_request.object_not_found"),
         ({"agent": "nobody"}, "improvement_request.object_not_found"),
+        (
+            {"object": {"type": "metric", "name": "payroll"}},
+            "improvement_request.object_not_found",
+        ),
         (
             {"object": {"type": "column", "name": "sales.orders.margin"}},
             "improvement_request.object_not_found",

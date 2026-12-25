@@ -182,21 +182,26 @@ class Catalog:
     async def metric(self, name: str) -> dict[str, Any] | None:
         """A metric granted to the viewer, of the domains it reads (REQ-1319)."""
         from provisa.api.admin.domain_guard import derived_metric_domains
+        from provisa.api.flight.catalog import role_sees_metric
         from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
         from provisa.core.repositories import table as table_repo
-        from provisa.security.meta_role import acting_roles
 
         rows = await metric_repo.list_all(self._conn)
         found = next((r for r in rows if _same(name, r["name"])), None)
-        if found is None or set(found["visible_to"]).isdisjoint(
-            acting_roles(self._state, self._viewer.role)
-        ):
+        if found is None:
             return None
         models = {
-            r["name"]: Metric(name=r["name"], expression=r["expression"], from_fact=r["from_fact"])
+            r["name"]: Metric(
+                name=r["name"],
+                expression=r["expression"],
+                from_fact=r["from_fact"],
+                visible_to=r["visible_to"],
+            )
             for r in rows
         }
+        if not role_sees_metric(self._state, self._viewer.role, models[found["name"]]):
+            return None
         # Every table, not only those the viewer sees: whose stewards own the metric does not
         # depend on who asks.
         table_domains = {
