@@ -114,6 +114,7 @@ async function stub(page: Page) {
         edges_out: [],
         edges_in: [],
         uncovered: [],
+        table_relationships: [],
         edges_rejected: [],
         experts: [],
         tags: saves.map((s) => ({ tag_id: s.input.tagId, reason: s.input.reason })),

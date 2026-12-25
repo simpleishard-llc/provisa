@@ -1600,10 +1600,10 @@
   "fr/contextHealth.json::contextHealth.relationshipsScheduled": "Findings at the scheduled run of {{when}}",
   "fr/contextHealth.json::contextHealth.relationshipsScheduledNone": "The scheduled checks have not run yet",
   "fr/contextHealth.json::contextHealth.relationshipsTitle": "Suspicious relationships",
-  "fr/contextHealth.json::contextHealth.relationshipsUncovered": "Table relationships no term edge covers",
+  "fr/contextHealth.json::contextHealth.relationshipsUncovered": "Hierarchical table relationships no term edge covers",
   "fr/contextHealth.json::contextHealth.relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
   "fr/contextHealth.json::contextHealth.relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
-  "fr/contextHealth.json::contextHealth.relationshipsUnstated": "Term edges no table relationship states",
+  "fr/contextHealth.json::contextHealth.relationshipsUnstated": "Part of term edges no table relationship states",
   "fr/contextHealth.json::contextHealth.relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
   "fr/contextHealth.json::contextHealth.syncNoRun": "Not synced since this server started",
   "fr/contextHealth.json::contextHealth.syncNone": "No outside systems sync with Provisa.",
@@ -3826,7 +3826,7 @@
   "fr/glossaryTab.json::glossaryTab.tagsLabel": "Tags",
   "fr/glossaryTab.json::glossaryTab.termGraphTitle": "Graph",
   "fr/glossaryTab.json::glossaryTab.toReview": "To review",
-  "fr/glossaryTab.json::glossaryTab.uncoveredLabel": "Table relationships between these terms that no term edge covers",
+  "fr/glossaryTab.json::glossaryTab.uncoveredLabel": "Hierarchical table relationships between these terms that no term edge covers",
   "fr/glossaryTab.json::glossaryTab.uncoveredShort": "Uncovered",
   "fr/glossaryTab.json::glossaryTab.unretire": "Restore",
   "fr/glossaryTab.json::glossaryTab.unretireDone": "Term restored.",
@@ -13118,5 +13118,8 @@
   "fr/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "fr/yourData.json::yourData.rest": "REST",
   "fr/yourData.json::yourData.sql": "SQL",
-  "fr/yourData.json::yourData.title": "Your data"
+  "fr/yourData.json::yourData.title": "Your data",
+  "fr/glossaryTab.json::glossaryTab.tableRelationshipsTitle": "From the data",
+  "fr/glossaryTab.json::glossaryTab.tableRelationshipsHint": "How this term's tables connect. Nothing to approve.",
+  "fr/glossaryTab.json::glossaryTab.tableRelationshipFrom": "from"
 }

@@ -424,6 +424,9 @@ async def get_term(request: Request, term_id: int) -> dict:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
         grounds = await glossary_repo.term_tables(_conn, term_id)
+        # REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what its tables' relationships say.
+        table_relationships = await glossary_repo.table_relationships(_conn, term_id)
+        scopes = await glossary_repo.term_domains(_conn)
         # REQ-1327: whether every curation route would accept this caller on this term, so the UI
         # offers edit and delete only where they would succeed.
         term["curatable"] = (
@@ -456,7 +459,27 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
+    term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
+
+
+def _table_relationships_read(
+    rows: list[dict], scopes: dict[int, set[str]], reader: "DependentsReader"
+) -> list[dict]:
+    """REQ-2281 (THE TABLES SAY HOW THEY CONNECT): the ``rows`` (``glossary_repo.
+    table_relationships``) whose every table the caller reads, both ends and the junction; an end
+    grounding a term the caller does not read is named by its table alone."""
+
+    def end(e: dict) -> dict:
+        term = e["term"]
+        shown = term is not None and reader.term(scopes.get(term["id"], set()))
+        return e | {"term": term if shown else None}
+
+    return [
+        r | {"source": end(r["source"]), "target": end(r["target"])}
+        for r in rows
+        if all(reader.column(r[t]["table_id"], None) for t in ("source", "target", "from"))
+    ]
 
 
 def _uncovered_rows(

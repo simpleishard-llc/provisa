@@ -1600,10 +1600,10 @@
   "zh-HK/contextHealth.json::contextHealth.relationshipsScheduled": "Findings at the scheduled run of {{when}}",
   "zh-HK/contextHealth.json::contextHealth.relationshipsScheduledNone": "The scheduled checks have not run yet",
   "zh-HK/contextHealth.json::contextHealth.relationshipsTitle": "Suspicious relationships",
-  "zh-HK/contextHealth.json::contextHealth.relationshipsUncovered": "Table relationships no term edge covers",
+  "zh-HK/contextHealth.json::contextHealth.relationshipsUncovered": "Hierarchical table relationships no term edge covers",
   "zh-HK/contextHealth.json::contextHealth.relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
   "zh-HK/contextHealth.json::contextHealth.relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
-  "zh-HK/contextHealth.json::contextHealth.relationshipsUnstated": "Term edges no table relationship states",
+  "zh-HK/contextHealth.json::contextHealth.relationshipsUnstated": "Part of term edges no table relationship states",
   "zh-HK/contextHealth.json::contextHealth.relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
   "zh-HK/contextHealth.json::contextHealth.syncNoRun": "Not synced since this server started",
   "zh-HK/contextHealth.json::contextHealth.syncNone": "No outside systems sync with Provisa.",
@@ -3826,7 +3826,7 @@
   "zh-HK/glossaryTab.json::glossaryTab.tagsLabel": "Tags",
   "zh-HK/glossaryTab.json::glossaryTab.termGraphTitle": "Graph",
   "zh-HK/glossaryTab.json::glossaryTab.toReview": "To review",
-  "zh-HK/glossaryTab.json::glossaryTab.uncoveredLabel": "Table relationships between these terms that no term edge covers",
+  "zh-HK/glossaryTab.json::glossaryTab.uncoveredLabel": "Hierarchical table relationships between these terms that no term edge covers",
   "zh-HK/glossaryTab.json::glossaryTab.uncoveredShort": "Uncovered",
   "zh-HK/glossaryTab.json::glossaryTab.unretire": "Restore",
   "zh-HK/glossaryTab.json::glossaryTab.unretireDone": "Term restored.",
@@ -13118,5 +13118,8 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/glossaryTab.json::glossaryTab.tableRelationshipsTitle": "From the data",
+  "zh-HK/glossaryTab.json::glossaryTab.tableRelationshipsHint": "How this term's tables connect. Nothing to approve.",
+  "zh-HK/glossaryTab.json::glossaryTab.tableRelationshipFrom": "from"
 }

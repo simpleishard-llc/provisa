@@ -47,7 +47,13 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
 
-from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, REJECTED, proposals
+from provisa.core.term_edge_proposals import (
+    CONFIRMED,
+    PROPOSED,
+    PROPOSED_TYPES,
+    REJECTED,
+    proposals,
+)
 
 from provisa.core.glossary import (
     EQUIVALENCE_EDGE_TYPES,
@@ -2108,13 +2114,21 @@ async def named_bindings(conn: "Connection") -> list[dict]:
     return out
 
 
+#: REQ-2281 (THE GLOSSARY SAYS WHAT THINGS MEAN, THE TABLES SAY HOW THEY CONNECT): a stored proposal
+#: of a type no relationship kind proposes, which nobody confirmed or rejected. The next derivation
+#: removes it (:func:`propose_term_edges`); until then nothing counts it.
+_NO_LONGER_PROPOSED = (glossary_term_edges.c.status == PROPOSED) & (
+    glossary_term_edges.c.rel_type.not_in(sorted(PROPOSED_TYPES))
+)
+
+
 async def relationship_counts(conn: "Connection") -> dict[int, int]:
     """REQ-2277 (amended 2026-12-23): how many relationships each term is on, either end, as its
     detail lists them: proposed and confirmed, never rejected (REQ-2281 rule 2)."""
     rows = (
         await conn.execute_core(
             select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
-                glossary_term_edges.c.status != REJECTED
+                glossary_term_edges.c.status != REJECTED, ~_NO_LONGER_PROPOSED
             )
         )
     ).fetchall()
@@ -3606,7 +3620,8 @@ async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
     """REQ-2281 rule 2 (amended 2026-12-03): write the term edges the table relationships' kinds
     propose (:func:`provisa.core.term_edge_proposals.proposals`) that no edge states yet, as
     proposed, and return them. A rejected edge is an edge stated, so its pair and type are never
-    proposed again. Current with the model: run whenever the term edges are read for
+    proposed again. A proposal of a type no kind proposes (RELATED_TO, once proposed by the kind
+    related) is removed; a confirmed or a rejected edge of it stays. Current with the model: run whenever the term edges are read for
     a steward, so a new relationship, kind, class term or approval shows its proposal."""
     rels = [
         dict(r._mapping)
@@ -3637,18 +3652,21 @@ async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
         for r in (await conn.execute_core(select(glossary_terms))).fetchall()
         if term_status(r._mapping) == "approved"
     }
-    existing = [
-        (r.from_term_id, r.to_term_id, r.rel_type)
-        for r in (
-            await conn.execute_core(
-                select(
-                    glossary_term_edges.c.from_term_id,
-                    glossary_term_edges.c.to_term_id,
-                    glossary_term_edges.c.rel_type,
-                )
+    edges = (
+        await conn.execute_core(
+            select(
+                glossary_term_edges.c.from_term_id,
+                glossary_term_edges.c.to_term_id,
+                glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.status,
             )
-        ).fetchall()
-    ]
+        )
+    ).fetchall()
+    # A read proposes, so nothing is written where there is nothing to remove; the statement states
+    # the status again, so an edge a steward confirms meanwhile stays.
+    if any(r.status == PROPOSED and r.rel_type not in PROPOSED_TYPES for r in edges):
+        await conn.execute_core(_delete(glossary_term_edges).where(_NO_LONGER_PROPOSED))
+    existing = [(r.from_term_id, r.to_term_id, r.rel_type) for r in edges]
     found = proposals(rels, class_terms, approved, existing)
     for a, b, rel_type in found:
         await conn.upsert(
@@ -4478,6 +4496,72 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
         )
     ).fetchall()
     return [dict(r._mapping) for r in rows]
+
+
+async def table_relationships(conn: "Connection", term_id: int) -> list[dict]:
+    """REQ-2281 (THE TABLES SAY HOW THEY CONNECT): the table relationships in service that a table
+    ``term_id`` grounds takes part in, as the source, the target or the junction, each by its own
+    name (its stored Cypher type, REQ-351). ``source`` and ``target``: each end's table and the term
+    it grounds, if any. ``from``: the table whose rows state the relationship -- the junction, else
+    the one holding the reference, on the many side."""
+    source = registered_tables.alias("source_table")
+    target = registered_tables.alias("target_table")
+    via = registered_tables.alias("via_table")
+    ends = {"source": source, "target": target, "via": via}
+    fields = ("id", "table_name", "alias", "domain_id", "class_term_id")
+    terms = {end: glossary_terms.alias(f"{end}_term") for end in ("source", "target")}
+    rows = (
+        await conn.execute_core(
+            select(
+                relationships.c.id,
+                relationships.c.cypher_type,
+                relationships.c.cardinality,
+                *(t.c[f].label(f"{end}_{f}") for end, t in ends.items() for f in fields),
+                *(t.c.name.label(f"{end}_term_name") for end, t in terms.items()),
+            )
+            .select_from(
+                relationships.join(source, source.c.id == relationships.c.source_table_id)
+                .join(target, target.c.id == relationships.c.target_table_id)
+                .outerjoin(via, via.c.id == relationships.c.via_table_id)
+                .outerjoin(terms["source"], terms["source"].c.id == source.c.class_term_id)
+                .outerjoin(terms["target"], terms["target"].c.id == target.c.class_term_id)
+            )
+            .where(
+                relationships.c.retired.is_(False),
+                or_(*(t.c.class_term_id == term_id for t in ends.values())),
+            )
+            .order_by(relationships.c.cypher_type, relationships.c.id)
+        )
+    ).fetchall()
+
+    def table(row: Any, end: str) -> dict:
+        return {
+            "table_id": row[f"{end}_id"],
+            "table_name": row[f"{end}_table_name"],
+            "alias": row[f"{end}_alias"],
+            "domain_id": row[f"{end}_domain_id"],
+        }
+
+    def grounded(row: Any, end: str) -> dict:
+        held = row[f"{end}_class_term_id"]
+        return table(row, end) | {
+            "term": None if held is None else {"id": held, "name": row[f"{end}_term_name"]}
+        }
+
+    out = []
+    for r in (row._mapping for row in rows):
+        junction = r["via_id"] is not None
+        holder = "target" if r["cardinality"] == "one-to-many" else "source"
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["cypher_type"],
+                "source": grounded(r, "source"),
+                "target": grounded(r, "target"),
+                "from": table(r, "via" if junction else holder),
+            }
+        )
+    return out
 
 
 async def _keyed_table(conn: "Connection", table_id: int) -> str:
