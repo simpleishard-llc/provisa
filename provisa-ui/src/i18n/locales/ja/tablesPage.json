@@ -96,7 +96,7 @@
     "withdrawnTitle": "本番外：戻すまで、どのロールも読み取れません",
     "sourceWithdrawnTitle": "ソース {{source}} が取り下げ中です：ソースを戻すまで、どのロールも読み取れません",
     "suggestProduct": "プロダクトを提案",
-    "tagFilter": "派生タグ",
+    "tagFilter": "タグ",
     "tagName": {
       "fact": "ファクト",
       "dimension": "ディメンション",

@@ -11370,7 +11370,7 @@
   "nl/tablesPage.json::tablesPage.sortNone": "not sorted",
   "nl/tablesPage.json::tablesPage.sourceWithdrawnTitle": "Its source {{source}} is withdrawn: no role reads it until the source is put back",
   "nl/tablesPage.json::tablesPage.suggestProduct": "Suggest a product",
-  "nl/tablesPage.json::tablesPage.tagFilter": "Derived tag",
+  "nl/tablesPage.json::tablesPage.tagFilter": "Tag",
   "nl/tablesPage.json::tablesPage.tagName.data_quality": "data quality",
   "nl/tablesPage.json::tablesPage.tagName.dimension": "dimension",
   "nl/tablesPage.json::tablesPage.tagName.entity_links": "entity links",

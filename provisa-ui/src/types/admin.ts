@@ -281,6 +281,16 @@ export interface TechnicalScope {
   removedTableIds: number[];
 }
 
+/** Whether a table is technical by being in a technical domain, no person having taken it off. */
+export const isTechnicalThroughDomain = (
+  scope: TechnicalScope,
+  domainId: string | null | undefined,
+  tableId: number | undefined,
+): boolean =>
+  domainId != null &&
+  scope.domains.includes(domainId) &&
+  !scope.removedTableIds.includes(tableId as number);
+
 /** An assignment a save of the tag's allowed domains left outside them; it stays. */
 export interface TagOutsideAssignment {
   tagId: string;
