@@ -106,6 +106,7 @@ export const INPUT_ROUTES: ReadonlySet<string> = new Set([
   "/relationships",
   "/data-products",
   "/context/ontology",
+  "/context/entities",
   "/explore",
 ]);
 

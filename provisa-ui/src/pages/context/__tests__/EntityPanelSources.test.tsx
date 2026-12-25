@@ -5,7 +5,7 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 // REQ-2281, maintainer 2026-12-09: the entity panel's Sources tab states facts. Its groundings
-// section is titled "Groundings" with no description; it draws no Attributes section when the
+// section is titled "Sources" (REQ-2459, amended 2026-12-24: the first of the two groups) with no description; it draws no Attributes section when the
 // entity has no attributes, and read only no Canonical sources section when none are set (the edit
 // form keeps the field so a steward can add them).
 
@@ -71,13 +71,8 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
-// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
-// for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => ({
-  EntityMap: ({ focus }: { focus: string | null }) => (
-    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
-  ),
-}));
+// REQ-2459: the ERD, drawn in the list's place, stood in for by what it is opened on.
+vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -180,10 +175,10 @@ async function sourcesTab(entity: EntityDetail, canCreate = false) {
 }
 
 describe("EntityPanel Sources tab", () => {
-  it("titles the groundings section Groundings, with no description", async () => {
+  it("titles the groundings section Sources, with no description", async () => {
     const { panel } = await sourcesTab(PARTY);
     const section = within(panel).getByTestId("entity-groundings");
-    expect(within(section).getByText("Groundings", { exact: true })).toBeInTheDocument();
+    expect(within(section).getByText("Sources", { exact: true })).toBeInTheDocument();
     expect(section.textContent).not.toContain("and roles");
     expect(section.textContent).not.toContain("A grounding with a confirmed role is a source");
   });
@@ -211,9 +206,9 @@ describe("EntityPanel Sources tab", () => {
     expect(within(panel).queryByTestId("entity-canonical")).toBeNull();
   });
 
-  it("shows a foreign key under Referenced by with its relationship, not among the groundings", async () => {
+  it("shows a foreign key under Refers to this entity with its relationship, not among the groundings", async () => {
     // REQ-2281 (amended 2026-12-10): playgroup_members.pet_id references pets through
-    // pets-in-playgroups; it takes no role, so it is listed under Referenced by.
+    // pets-in-playgroups; it takes no role, so it is listed apart from the sources (REQ-2459).
     const FK: TermGrounding = {
       ...EMAIL,
       table_id: 3,
@@ -239,10 +234,10 @@ describe("EntityPanel Sources tab", () => {
     };
     const { panel } = await sourcesTab({ ...PARTY, groundings: [EMAIL, FK] });
     const section = within(panel).getByTestId("entity-referenced-by");
-    expect(within(section).getByText("Referenced by", { exact: true })).toBeInTheDocument();
+    expect(within(section).getByText("Refers to this entity", { exact: true })).toBeInTheDocument();
     const item = within(section).getByTestId("entity-referenced-by-3.pet_id");
     expect(item.textContent).toContain("crm.playgroup_members.pet_id");
-    expect(item.textContent).toContain("via pets-in-playgroups (pets.id)");
+    expect(item.textContent).toContain("refers to pets.id, by pets-in-playgroups");
     const groundingsSection = within(panel).getByTestId("entity-groundings");
     expect(within(groundingsSection).queryByTestId("entity-grounding-3.pet_id")).toBeNull();
     expect(within(panel).queryByTestId("entity-not-a-source-toggle")).toBeNull();
@@ -292,13 +287,13 @@ describe("EntityPanel Sources tab", () => {
     expect(shown("entity-grounding-1.email")).toContain("crm.customers.email");
     expect(shown("entity-referenced-by-4.ref_id")).toContain("crm.owners.referrer");
     expect(shown("entity-referenced-by-4.ref_id")).toContain(
-      "via referred_by (owners.email_address)",
+      "refers to owners.email_address, by referred_by",
     );
     expect(shown("entity-attributes")).toContain("buyers.nickname");
     expect(shown("entity-attributes")).toContain("customers.nick");
   });
 
-  it("draws no Referenced by section when no foreign key references the entity", async () => {
+  it("draws no Refers to this entity section when no foreign key references the entity", async () => {
     const { panel } = await sourcesTab(PARTY);
     expect(within(panel).queryByTestId("entity-referenced-by")).toBeNull();
   });

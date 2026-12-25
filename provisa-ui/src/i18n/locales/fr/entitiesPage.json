@@ -56,8 +56,7 @@
     "edit": "Modifier",
     "definitionLabel": "Définition",
     "referencesTitle": "Références",
-    "referencedByTitle": "Référencé par",
-    "referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
+    "refersTo": "fait référence à {{table_name}}.{{column_name}}, par {{relationship}}",
     "noReferences": "Aucune référence pour l'instant.",
     "aliasesTitle": "Alias",
     "noAliases": "Aucun alias.",
@@ -106,10 +105,11 @@
     "tabs": "Sections de la page des entités",
     "tab": {
       "entities": "Entités",
-      "map": "Carte",
       "aliases": "Revue des alias",
       "settings": "Paramètres"
     },
+    "viewErd": "Afficher l'ERD",
+    "erdHelp": "Affiche vos entités et les relations entre elles sous forme de diagramme, à la place de la liste. Chaque entité est une boîte représentant les tables qui la contiennent et se développe pour les montrer. Une table qui fait seulement référence à une entité reste une table à côté d'elle. Lorsqu'une entité est ouverte, le diagramme montre cette entité et ce à quoi elle est liée.",
     "panelTabs": "Sections de l'entité",
     "panelTab": {
       "records": "Enregistrements",
@@ -122,7 +122,6 @@
     "closedYes": "Oui : seules les sources canoniques créent des lignes du hub",
     "closedNo": "Non",
     "closedHelp": "Seules les sources canoniques créent des lignes du hub ; les lignes de toute autre source se lient à l'une d'elles ou sont listées comme non appariées.",
-    "groundingsTitle": "Ancrages",
     "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire.",
     "keySpaceOf": "espace de clés {{keySpace}}",
     "notASource": "Pas une source : rôle non confirmé (suggéré : {{suggested}})",
@@ -204,8 +203,6 @@
       }
     },
     "definedTitle": "Défini dans",
-    "linkCount_many": "{{count}} de liens",
-    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "newTitle": "Nouvelle entité",
     "emptyReadOnly": "Un rôle disposant du droit table_registration dans le domaine Entities crée les entités.",
     "pickIntro": "Une entité est créée à partir d'un terme du glossaire. Choisissez le terme ; ses ancrages deviennent les sources de l'entité.",
@@ -214,6 +211,9 @@
     "pickOpenTerm": "Ouvrir le terme",
     "pickNoTerm": "Aucun terme ne convient ? Une entité a d'abord besoin d'un terme.",
     "pickCreate": "Créer un terme dans le glossaire",
-    "pickCreateNamed": "Créer le terme « {{name}} » dans le glossaire"
+    "pickCreateNamed": "Créer le terme « {{name}} » dans le glossaire",
+    "linkCount_many": "{{count}} de liens",
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "goldenRelationships": "Relations créées avec elle :"
   }
 }

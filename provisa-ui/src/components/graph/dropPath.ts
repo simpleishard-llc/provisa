@@ -29,7 +29,11 @@ import {
 export type ScopedLabel = Pick<
   SchemaNodeLabel,
   "domainLabel" | "domainId" | "tableLabel" | "systemDomain"
->;
+> & {
+  /** What tells a Class from a table (``labelsRead``). A SPARQL vocabulary's label has none: its
+   * query names a class by its IRI, never by a bare label. */
+  tableId?: number;
+};
 
 /**
  * Where a path may go: the role's labels, and the domains the Domains picker selects (none selected
@@ -43,6 +47,33 @@ export interface PathScope {
 /** A label as a query writes it: ``Domain:Table``, or the table's alone where it has no domain. */
 export function compoundLabelOf(n: Pick<ScopedLabel, "domainLabel" | "tableLabel">): string {
   return n.domainLabel ? `${n.domainLabel}:${n.tableLabel}` : n.tableLabel;
+}
+
+/** The ids of ontology Classes lie between this and 0 (ontology_classes.py, CLASS_TABLE_ID_FLOOR). */
+const CLASS_TABLE_ID_FLOOR = -(2 ** 40);
+const isClass = (n: ScopedLabel): boolean =>
+  n.tableId !== undefined && n.tableId < 0 && n.tableId > CLASS_TABLE_ID_FLOOR;
+
+/**
+ * The labels (``Domain:Table``) the server reads ``written`` as, in the schema's order
+ * (translator.py, _resolve_node_type): a domain's and a table's together, in either order, are that
+ * one table's; a table's alone is every domain's that has it, a Class giving way to a table
+ * (REQ-2163); a domain's alone is every table of it. A label the schema does not list stays as
+ * written: no relationship of the schema joins it, and it is named so.
+ */
+export function labelsRead(written: string, nodeLabels: readonly ScopedLabel[]): string[] {
+  const parts = written.split(":");
+  const domain = parts.find((p) => nodeLabels.some((n) => n.domainLabel === p));
+  const table = parts.find((p) => nodeLabels.some((n) => n.tableLabel === p));
+  if (parts.some((p) => !nodeLabels.some((n) => n.domainLabel === p || n.tableLabel === p)))
+    return [written];
+  let read = nodeLabels.filter(
+    (n) =>
+      (domain === undefined || n.domainLabel === domain) &&
+      (table === undefined || n.tableLabel === table),
+  );
+  if (domain === undefined && !read.every(isClass)) read = read.filter((n) => !isClass(n));
+  return read.length === 0 ? [written] : [...new Set(read.map(compoundLabelOf))];
 }
 
 /** The labels of the selected domains: the sidebar's list. */

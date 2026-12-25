@@ -92,7 +92,8 @@ export function useOverlayNavigation({
   const _fetchNeighboursOfNode = useCallback(
     async (nodeKey: string, way: "children" | "parents"): Promise<MergedOverlay | null> => {
       const gNode = _resolveNodeForKey(nodeKey);
-      if (!gNode || gNode.id == null) return null;
+      // REQ-2168: a virtual node is the query's own, so the model has no neighbour of it to ask for.
+      if (!gNode || gNode.id == null || gNode.virtual) return null;
       const q = neighboursQuery(gNode.label, gNode.id, way, schemaRels, parameterized, pathScope);
       if (q === null) return null;
       const result = await _fetchNeighbors(q);

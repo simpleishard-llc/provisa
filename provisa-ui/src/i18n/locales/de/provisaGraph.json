@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Legende",
+    "expandBox": "{{name}} zu ihren Tabellen ausklappen",
+    "collapseBox": "{{name}} einklappen",
     "hint": "Ziehen zum Verschieben · Scrollen zum Bewegen · Strg/⌘ + Scrollen zum Zoomen",
     "layingOut": "Wird angeordnet…",
     "type": {
       "product": "Datenprodukt",
+      "entity": "Entität",
       "source": "Quelle",
       "domain": "Domäne",
       "group": "Gruppe",
