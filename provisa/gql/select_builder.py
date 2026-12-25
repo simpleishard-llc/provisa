@@ -259,6 +259,9 @@ NODE_OF_STAR = "provisa_node"
 #: meta key: set on a ``table.*`` that selects a node of a union of labels' rows, whose node value
 #: is the table's NODE_COLUMN (graph_rewriter reads it)
 UNION_NODE_OF_STAR = "provisa_union_node"
+#: Meta key on a node's star: whether its value names its every label (a graph session's node's), as
+#: one of a union of labels does, which a distinct UNION's part compares it with.
+LABELS_OF_STAR = "provisa_node_labels"
 #: Meta key on a selected expression whose value is a session walk's nodes or relationships, each
 #: its JSON object already (REQ-751): graph_rewriter passes it through as it is.
 ELEMENTS_BUILT = "provisa_elements_built"
@@ -742,6 +745,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 this=exp.Star(),
                 table=exp.Identifier(this=table_alias),
             )
+            tbl_col.meta[LABELS_OF_STAR] = self._one_shape
             if alias or table_alias != expr_text:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.

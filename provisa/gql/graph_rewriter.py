@@ -171,7 +171,11 @@ def _build_graph_values(
                     table=exp.Identifier(this=tbl),
                 )
             elif node_meta is not None:
-                rewritten = _build_row_cast(tbl, node_meta)
+                rewritten = _build_row_cast(
+                    tbl,
+                    node_meta,
+                    with_labels=bool(inner.meta.get("provisa_node_labels")),  # LABELS_OF_STAR
+                )
             else:
                 domain_props = _extract_domain_props_from_union(sql_ast, tbl)
                 rewritten = (
@@ -400,11 +404,12 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:
     return outer
 
 
-def _build_row_cast(tbl: str, node_meta: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def _build_row_cast(tbl: str, node_meta: NodeMapping, *, with_labels: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Build CASE WHEN id IS NULL THEN NULL ELSE JSON_OBJECT(...) END for a graph variable.
 
     The CASE guard ensures OPTIONAL JOINs with no match produce NULL rather than
     a JSON object whose 'id' is null but 'label' is a non-null constant.
+    ``with_labels``: beside a graph session's node's every label.
     """
     nm = node_meta
 
@@ -447,6 +452,12 @@ def _build_row_cast(tbl: str, node_meta: NodeMapping) -> exp.Expression:  # pyri
             expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
+    if with_labels:
+        from provisa.gql.translator_union import labels_pair
+
+        labels = labels_pair(nm, tbl)
+        if labels:
+            kv.append(exp.JSONKeyValue(this=labels[0], expression=labels[1]))
     json_obj = exp.JSONObject(return_type=False, encoding=False, expressions=kv)
     return exp.Case(
         ifs=[exp.If(this=exp.Is(this=id_col_check, expression=exp.null()), true=exp.null())],
