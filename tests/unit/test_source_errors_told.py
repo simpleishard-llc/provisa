@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import dataclasses
+import io
+import logging
 import traceback
 import types
 
@@ -26,6 +28,7 @@ import sqlglot
 
 from provisa._encoders import json as encoders
 from provisa.core import pg_error
+from provisa.observability.redaction_otel import RedactingFilter
 from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.duckdb_arrow import answered_batches
@@ -40,7 +43,7 @@ from provisa.security.source_errors import (
 )
 from provisa.transpiler.bind_style import DOLLAR, FORMAT, NAMED, BoundStatement
 from provisa.transpiler.function_macros import FunctionRefused
-from provisa.transpiler.transpile import lowered_statement
+from provisa.transpiler.transpile import duckdb_lowered, lowered_statement
 
 
 def _database(name: str, *bases: type, **held: object) -> type[Exception]:
@@ -1167,3 +1170,74 @@ def test_a_value_selects_column_is_not_named():
     said = written.bound(DOLLAR, []).text
     assert pg_error.MARK in said
     sqlglot.parse_one(said, read="clickhouse")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "MERGE INTO t USING (SELECT chr(1) || 'b') s ON false "
+        "WHEN NOT MATCHED THEN INSERT VALUES (9, to_json(s)::text)",
+        "MERGE INTO t USING (SELECT 1 AS k, chr(1) || 'b') s ON t.a = s.k "
+        "WHEN MATCHED THEN UPDATE SET b = to_json(s)::text",
+        "PIVOT (SELECT chr(1) || 'b', 1 AS k) ON k USING count(*)",
+        "UPDATE t SET b = to_json(s)::text FROM (SELECT chr(1) || 'b') s RETURNING b",
+        "UPDATE t SET a = a RETURNING chr(1) || 'b'",
+        "SELECT to_json((SELECT s FROM (SELECT chr(1) || 'b') s))",
+        "SELECT ARRAY(SELECT s FROM (SELECT chr(1) || 'b') s)",
+    ],
+)
+def test_no_column_a_statement_reads_is_named_by_the_mark(sql: str):
+    """REQ-2087: DuckDB names an unaliased column by its text, which a row read as JSON, a write
+    of it and a pivot all show."""
+    connection = duckdb.connect()
+    connection.execute("CREATE TABLE t AS SELECT * FROM (VALUES (1, 'x')) v(a, b)")
+    statement = lowered_statement(sql, "duckdb", generated=False).bound(DOLLAR, [])
+    assert pg_error.MARK in statement.text
+    answered = connection.execute(statement.text)
+    shown = [[column[0] for column in answered.description or []], answered.fetchall()]
+    stored = connection.execute("SELECT * FROM t").fetchall()
+    assert "postgresql-error" not in f"{shown} {stored}"
+
+
+@pytest.mark.parametrize(
+    ("sql", "names"),
+    [
+        ("SELECT (SELECT chr(1) || 'b') AS v", ["v"]),
+        ("SELECT (SELECT chr(1) || 'b')", ["?column?"]),
+        ("SELECT (SELECT chr(1) || 'b') AS v, chr(1) || 'b' AS w", ["v", "w"]),
+        ("SELECT (chr(1) || 'b') AS v", ["v"]),
+        ("SELECT (VALUES (chr(1) || 'b')) AS v", ["v"]),
+    ],
+)
+def test_a_result_that_has_a_name_keeps_it(sql: str, names: list[str]):
+    """REQ-2087: naming a result the mark is in names no result twice, lowered once or, as a
+    governed statement's text is, again."""
+    connection = duckdb.connect()
+    once = lowered_statement(sql, "duckdb", generated=False).bound(DOLLAR, []).text
+    for text in (once, duckdb_lowered(once, generated=True).sql("duckdb")):
+        answered = connection.execute(text)
+        assert [column[0] for column in answered.description or []] == names
+
+
+def test_a_subquery_that_holds_its_own_name_is_not_named_again():
+    """REQ-2087: a governed statement's scalar subquery holds the name PostgreSQL gives it itself,
+    and no Alias around it."""
+    tree = sqlglot.parse_one("SELECT (SELECT chr(1) || 'b')", read="postgres")
+    tree.expressions[0].set("alias", sqlglot.exp.to_identifier("?column?", quoted=True))
+    statement = lowered_statement(tree, "duckdb", generated=False).bound(DOLLAR, [])
+    answered = duckdb.connect().execute(statement.text)
+    assert [column[0] for column in answered.description or []] == ["?column?"]
+
+
+def test_no_log_line_shows_the_marks_secret():
+    """REQ-2087: a line that logs a statement, whole or cut in the mark, is written without it."""
+    written = io.StringIO()
+    handler = logging.StreamHandler(written)
+    handler.addFilter(RedactingFilter())
+    log = logging.Logger("statements")
+    log.addHandler(handler)
+    sql = f"SELECT error('{pg_error.MARK} 22023: x{pg_error.END}')"
+    secret = pg_error.MARK.removesuffix("postgresql-error")
+    for cut in range(len(sql) + 1):
+        log.warning("sql=%s", sql[:cut])
+    assert not [i for i in range(len(secret) - 7) if secret[i : i + 8] in written.getvalue()]

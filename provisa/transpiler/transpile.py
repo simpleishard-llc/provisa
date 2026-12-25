@@ -3054,7 +3054,8 @@ def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
                 isinstance(holder, (exp.Select, exp.Returning))
                 and node.arg_key == "expressions"
                 and not isinstance(node, (exp.Alias, exp.Aliases, exp.Column))
-                and not _is_a_value(holder)
+                and node.args.get("alias") is None  # a subquery holds its own
+                and not (dialect == "clickhouse" and _is_a_value(holder))
             ):
                 function_macros.name_result(node)
                 named = True
@@ -3066,8 +3067,10 @@ def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
 
 
 def _is_a_value(select: exp.Expr) -> bool:
-    """Whether ``select`` is written where a value is: its column's name is read by nobody, and a
-    form's own (``(SELECT f(_x) FROM (SELECT a AS _x))``) is no query on every dialect."""
+    """Whether ``select`` is written where a value is, on ClickHouse: its column's name is read by
+    nobody, and a form's own (``(SELECT f(_x) FROM (SELECT a AS _x))``) is written there as a call,
+    which a name breaks. Every other dialect's is named: a statement that reads it by name, as a
+    MERGE does, is then never missed."""
     holder = select.parent
     while isinstance(holder, (exp.Subquery, exp.Paren, exp.SetOperation)):
         holder = holder.parent
