@@ -202,7 +202,10 @@ def _postgres(sqlstate: str, message: str, **fields: str) -> psycopg.Error:
             _postgres("22003", 'value "hidden" is out of range for type integer'),
             "value is out of range for type integer",
         ),
-        (_postgres("22001", "value too long for type character varying(5)"), None),
+        (
+            _postgres("22001", "value too long for type character varying(5)"),
+            "value too long for type character varying",
+        ),
         (_postgres("22012", "division by zero"), None),
         (
             _postgres("22P02", 'invalid input value for enum mood: "hidden"'),
@@ -469,6 +472,48 @@ def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
     """REQ-2236: it names the function, and no value."""
     said = _raised_by_duckdb(sql, rows)
     assert (said.sqlstate, str(said)) == ("0A000", words)
+
+
+@pytest.mark.parametrize(
+    ("typed", "told_as"),
+    [
+        ("character varying(122)", "character varying"),
+        ("character(122)", "character"),
+        ("bit varying(122)", "bit varying"),
+        ("numeric(122,-3)", "numeric"),
+        ("numeric(122, 3)[]", "numeric[]"),
+        ("timestamp(122) without time zone", "timestamp without time zone"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("sqlstate", "words"),
+    [
+        ("22001", "value too long for type"),
+        ("22003", 'value "hidden" is out of range for type'),
+        ("22P02", "invalid input syntax for type"),
+        ("22023", "cannot cast jsonb string to type"),
+    ],
+)
+def test_a_type_is_told_by_its_name(sqlstate, words, typed, told_as):
+    message = f"{words} {typed}"
+    said = f"{words} {told_as}".replace('"hidden" ', "")
+    marked = f"{pg_error.MARK} {sqlstate}: {message}{pg_error.END}"
+    assert str(told(_postgres(sqlstate, message))) == said
+    assert str(told(_postgres(sqlstate, message, context="SQL function"))) == said
+    assert str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"))) == said
+    for raised in (message, marked):
+        fields = {b"C": sqlstate, b"M": raised}
+        assert postgres_said(fields, _role("SELECT 1 FROM t")) == said
+
+
+@pytest.mark.parametrize(
+    ("form", "typed"), [("varcharin", "character varying"), ("bpcharin", "character")]
+)
+def test_a_forms_error_names_its_type_alone(form, typed):
+    said = _raised_by_duckdb(
+        f"SELECT {form}(repeat('a', 900)::cstring, 0::oid, ascii(x) + 4) FROM t", "('z')"
+    )
+    assert (said.sqlstate, str(said)) == ("22001", f"value too long for type {typed}")
 
 
 def test_a_macros_message_written_from_a_row_is_its_condition():
