@@ -50,7 +50,7 @@ class Created:
     labels: int
 
 
-def _items(p: CreatePattern, kind: CreateKind, bound: set[str]) -> list[str]:
+def _items(p: CreatePattern, kind: CreateKind, bound: dict[str, tuple[str, ...]]) -> list[str]:
     """The read's RETURN items: each new node's and relationship's property values, and each
     node the patterns reach back to."""
     made: dict[str, dict[str, str]] = {}
