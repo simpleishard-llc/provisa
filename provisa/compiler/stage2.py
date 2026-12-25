@@ -68,6 +68,7 @@ from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, UNKNOWN, 
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
+from provisa.core import region_admin
 from provisa.core.domain_policy import (
     KEY_MARK,
     STORED_NAMES,
@@ -75,7 +76,6 @@ from provisa.core.domain_policy import (
     trusted_mark,
 )
 from provisa.security.masking import mask_expression
-from provisa.security.rights import ORG_ADMIN_ROLE
 from provisa.transpiler.node_names import pg_call_name
 
 if TYPE_CHECKING:
@@ -3438,7 +3438,9 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
             continue
         col.meta[_BOUND] = (found.relation, found.out)
         bound.append((col, found))
-    stored = gov_ctx.role_id == ORG_ADMIN_ROLE  # a stored view is built as the administrator
+    # Whose statement it is, and no right of theirs: a stored view is built as this identity
+    # (mv/governed_build.py), so a statement of any other builds none.
+    stored = gov_ctx.role_id == region_admin.ROLE
     alone = [(c, f) for c, f in bound if c.args.get("table") is None and _needs_qualifier(c, f)]
     for col, found in bound:
         identifier = col.this
