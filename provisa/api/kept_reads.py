@@ -365,16 +365,19 @@ def run_by_python(driver: Any) -> bool:
     Server, whose drivers say so (``DirectDriver.runs_kept_reads``). Any other is Python's, request
     and all. The MySQL family's is the Rust driver (REQ-2415), whose statements Python calls as it
     called PyMySQL's. The driver is asked, never compared with another source's: importing that one
-    needs its client library, which an install without that source may lack (REQ-229)."""
-    return driver.runs_kept_reads
+    costs the first request its client library (REQ-2403), which an install without that source may
+    lack (REQ-229)."""
+    from provisa.executor.drivers.base import DirectDriver
+
+    return isinstance(driver, DirectDriver) and driver.runs_kept_reads
 
 
 def read_from_file(driver: Any) -> bool:
     """Whether ``driver``'s source is a SQLite file, which the adapter reads with a SQLite driver
     of its own (REQ-2444, rust/ops/sqliteexec)."""
-    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) is SQLAlchemyDriver and driver.reads_sqlite_file
+    return isinstance(driver, DirectDriver) and driver.adapter_reads_file
 
 
 def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec.File:
