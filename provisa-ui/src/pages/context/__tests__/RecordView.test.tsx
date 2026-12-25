@@ -200,7 +200,10 @@ const opened = async (record: EntityRecord = BOB) => {
   await screen.findByTestId("entity-record");
 };
 
-const cellsOf = (line: HTMLElement) => within(line).getAllByRole("cell").map((c) => c.textContent);
+const cellsOf = (line: HTMLElement) =>
+  within(line)
+    .getAllByRole("cell")
+    .map((c) => c.textContent);
 const headsOf = (table: string) =>
   within(screen.getByTestId(table))
     .getAllByRole("columnheader")
@@ -392,7 +395,12 @@ describe("the source records", () => {
     const [contact, user] = BOB.sources;
     const sources = [contact, user, { ...contact, row: "r3" }, { ...user, row: "r4" }];
     await opened({ ...BOB, sources });
-    expect(headsOf("entity-record-sources-table")).toEqual(["System", "Table", "Key", "Matched by"]);
+    expect(headsOf("entity-record-sources-table")).toEqual([
+      "System",
+      "Table",
+      "Key",
+      "Matched by",
+    ]);
     expect(linesOf("entity-record-sources-table")).toHaveLength(4);
     expect(cellsOf(screen.getByTestId("entity-record-source-r1"))).toEqual([
       "pg",
