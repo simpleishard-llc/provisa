@@ -208,13 +208,14 @@ function isSource(g: TermGrounding): boolean {
   return g.role !== null;
 }
 
-/** REQ-2281 (amended 2026-12-10): a foreign-key column, shown under Referenced by with the
- * relationship it references the entity through, never among the groundings. */
+/** REQ-2281 (amended 2026-12-10): a foreign-key column, shown apart with the relationship it refers
+ * to the entity through, never among the groundings: REQ-2459's second group, what only refers to
+ * the entity. */
 function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) {
   const { t } = useTranslation();
   return (
     <PanelSection
-      title={t("entitiesPage.referencedByTitle")}
+      title={t("graph3d.section_reference")}
       help={{
         text: t("groundingRoles.referencesHelp"),
         docs: "ontology/#identifier-kinds-and-foreign-keys",
@@ -232,7 +233,7 @@ function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) 
                 {placeOf(g)}
               </EntityLink>{" "}
               <Text span fz="xs" c="dimmed">
-                {t("entitiesPage.referencedVia", {
+                {t("entitiesPage.refersTo", {
                   ...g.references,
                   table_name: servedTableName(g.references),
                   column_name: servedColumnName(g.references),
@@ -545,7 +546,7 @@ export function EntityPanel({
         </Tabs.Panel>
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
-            <PanelSection title={t("entitiesPage.groundingsTitle")} data-testid="entity-groundings">
+            <PanelSection title={t("graph3d.section_source")} data-testid="entity-groundings">
               {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
                 <Text c="dimmed" fz="sm">
                   {t("entitiesPage.noGroundings")}

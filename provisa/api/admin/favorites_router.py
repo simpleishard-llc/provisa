@@ -23,7 +23,7 @@ opens is decided by what the caller reads now (``read_rights.reader_for_request`
 longer opens is listed as unavailable, naming nothing of its target.
 """
 
-# Requirements: REQ-2425
+# Requirements: REQ-2425, REQ-2459
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ class DiagramPanel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["table", "relationship"]
+    kind: Literal["table", "relationship", "entity"]
     id: str
 
 
@@ -144,11 +144,18 @@ def _reader(request: Request) -> favorite_repo.FavoriteReader:
         listed = await erd_relationships(conn, info, include_withdrawn=True)
         return any(str(r.id) == relationship_id for r in listed)
 
+    async def _entities() -> set[str]:
+        # REQ-2459: the entities the ERD's Entities view draws for the caller.
+        from provisa.api.admin.entities_router import entity_tables
+
+        return {e["name"] for e in (await entity_tables(request))["entities"]}
+
     return favorite_repo.FavoriteReader(
         table=lambda table_id: reader.column(table_id, None),
         metric=reader.metric,
         domain=lambda domain_id: scope.lists_domain(domain_id, False),
         relationship=_relationship,
+        entities=_entities,
     )
 
 

@@ -18,9 +18,12 @@ every layout with it (``repositories.integrity``, as a part).
 Reading and saving are both held to what the caller reads (``readable``): a reader is answered
 the places of what it reads only, and its save replaces only those, keeping the places of what
 another reader arranged and it cannot see.
+
+REQ-2459: an entity's place is held by the entity's name, which is its identity (it has no row the
+layout could refer to), beside the bar's options in ``options``: ``ENTITIES`` names them there.
 """
 
-# Requirements: REQ-2189
+# Requirements: REQ-2189, REQ-2459
 
 from __future__ import annotations
 
@@ -45,23 +48,31 @@ if TYPE_CHECKING:
 #: What a domain's place holds beside its id, and a table's.
 DOMAIN_FIELDS = ("selected", "collapsed", "x", "y", "w", "h")
 TABLE_FIELDS = ("selected", "x", "y")
+#: Where the options hold the entities' places.
+ENTITIES = "entities"
 
 
 @dataclass(frozen=True)
 class Readable:
-    """What the caller reads: ``table(id)`` and ``domain(id)``."""
+    """What the caller reads: ``table(id)``, ``domain(id)`` and ``entity(name)``."""
 
     table: Callable[[int], bool]
     domain: Callable[[str], bool]
+    entity: Callable[[str], bool]
 
 
 class UnreadablePlace(Exception):
-    """A save names a table or domain the caller does not read."""
+    """A save names a table, domain or entity the caller does not read."""
 
     def __init__(self, kind: str, ident: str | int) -> None:
         self.kind = kind
         self.ident = ident
         super().__init__(f"the layout places the {kind} {ident!r}, which the caller does not read")
+
+
+def _entity_places(options: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entities' places among ``options``; none in a layout that never held one (REQ-2459)."""
+    return options.get(ENTITIES, [])
 
 
 async def names(conn: "Connection") -> list[dict[str, Any]]:
@@ -98,6 +109,8 @@ async def read(conn: "Connection", name: str, readable: Readable) -> dict[str, A
     )
     return {
         **dict(row._mapping),
+        "options": {k: v for k, v in row.options.items() if k != ENTITIES},
+        "entities": [e for e in _entity_places(row.options) if readable.entity(e["name"])],
         "domains": [
             {"domain_id": d.domain_id, **{f: getattr(d, f) for f in DOMAIN_FIELDS}}
             for d in domains.fetchall()
@@ -117,6 +130,7 @@ async def save(
     options: dict[str, Any],
     domains: list[dict[str, Any]],
     tables: list[dict[str, Any]],
+    entities: list[dict[str, Any]],
     readable: Readable,
     by: str | None,
 ) -> None:
@@ -128,6 +142,18 @@ async def save(
     for t in tables:
         if not readable.table(t["table_id"]):
             raise UnreadablePlace("table", t["table_id"])
+    for e in entities:
+        if not readable.entity(e["name"]):
+            raise UnreadablePlace("entity", e["name"])
+    held = (
+        await conn.execute_core(select(erd_layouts.c.options).where(erd_layouts.c.name == name))
+    ).fetchone()
+    unseen = (
+        []
+        if held is None
+        else [e for e in _entity_places(held.options) if not readable.entity(e["name"])]
+    )
+    options = {**options, ENTITIES: sorted([*entities, *unseen], key=lambda e: e["name"])}
     model_change.name("save", model_change.uri(model_uri.kind_uri, "erd-layouts", name))  # REQ-1524
     await conn.upsert(
         erd_layouts,

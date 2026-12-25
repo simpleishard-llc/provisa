@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "Псевдоним GQL (camelCase)",
     "domainLabel": "Домен",
     "domainAll": "Все",
+    "junctionColumns": "Столбцы связующей таблицы",
     "tableLabel": "Таблица",
     "columnLabel": "Столбец",
     "selectPlaceholder": "Выберите...",
