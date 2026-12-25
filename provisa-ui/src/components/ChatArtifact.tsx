@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toResultRedirect } from "../api/admin";
 import type { ChatArtifact as Artifact } from "../hooks/useMcpChat";
+import { usePageOpen } from "../hooks/usePageOpen";
 import { ResultRedirectNotice } from "./ResultRedirectNotice";
 
 /** A file's size in the reader's language: kilobytes under a megabyte, else megabytes. */
@@ -35,6 +36,7 @@ function fileSize(bytes: number, language: string): string {
 export function ChatArtifact({ artifact }: { artifact: Artifact }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const pageOpen = usePageOpen();
   if (artifact.kind === "download") {
     return (
       <Paper withBorder radius="sm" p="xs" mt="xs" data-testid="chat-download">
@@ -79,7 +81,12 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
   });
   return (
     <Box data-testid="chat-graph" mt="xs">
-      <Image src={src} alt={caption} radius="sm" bd="1px solid var(--mantine-color-default-border)" />
+      <Image
+        src={src}
+        alt={caption}
+        radius="sm"
+        bd="1px solid var(--mantine-color-default-border)"
+      />
       <Text size="xs" c="dimmed" mt={4}>
         {caption}
       </Text>
@@ -95,15 +102,17 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
         >
           {t("chatPanel.downloadPng")}
         </Button>
-        <Button
-          size="compact-xs"
-          variant="light"
-          leftSection={<Network size={12} />}
-          onClick={() => navigate("/graph", { state: { query: artifact.cypher } })}
-          data-testid="chat-graph-open"
-        >
-          {t("chatPanel.openOnGraphPage")}
-        </Button>
+        {pageOpen("/graph") && (
+          <Button
+            size="compact-xs"
+            variant="light"
+            leftSection={<Network size={12} />}
+            onClick={() => navigate("/graph", { state: { query: artifact.cypher } })}
+            data-testid="chat-graph-open"
+          >
+            {t("chatPanel.openOnGraphPage")}
+          </Button>
+        )}
       </Group>
     </Box>
   );

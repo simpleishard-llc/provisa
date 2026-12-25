@@ -24,7 +24,11 @@ import {
   type OrgSuspensions,
   type RoleProbeEvent,
 } from "../../api/admin";
-import { ListEmpty, ListTable } from "../list/ListTable";
+import { ListEmpty, ListPager, ListTable } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
+
+type Suspended =
+  { token: OrgSuspensions["tokens"][number] } | { principal: OrgSuspensions["principals"][number] };
 
 function when(iso: string): string {
   return new Date(iso).toLocaleString();
@@ -41,6 +45,16 @@ export function SuspendedAccess({
   const [data, setData] = useState<OrgSuspensions | null>(null);
   // Statement texts read so far, by audit row id; a refusal (no view_governance) is shown as one.
   const [statements, setStatements] = useState<Record<number, string>>({});
+
+  // REQ-2367: the tokens, then the people, are one list, drawn a page at a time.
+  const page = useListPage<Suspended>(
+    [
+      ...(data?.tokens ?? []).map((token) => ({ token })),
+      ...(data?.principals ?? []).map((principal) => ({ principal })),
+    ],
+    "suspended-access",
+    { of: orgId },
+  );
 
   const load = useCallback(() => {
     fetchOrgSuspensions(orgId).then(setData).catch(onError);
@@ -142,61 +156,68 @@ export function SuspendedAccess({
         </Table.Thead>
         <Table.Tbody>
           {empty && <ListEmpty colSpan={5}>{t("suspendedAccess.none")}</ListEmpty>}
-          {data.tokens.map((tok) => (
-            <Table.Tr key={tok.token_hash} data-testid={`suspended-token-${tok.prefix}`}>
-              <Table.Td>
-                <Badge variant="light" color="red">
-                  {t("suspendedAccess.kindToken")}
-                </Badge>
-                <Text size="sm">
-                  {tok.name} <Code>{tok.prefix}</Code>
-                </Text>
-              </Table.Td>
-              <Table.Td>{tok.user_id}</Table.Td>
-              <Table.Td>
-                {eventDetail(eventFor((e) => e.detail.credential_id === tok.token_hash))}
-              </Table.Td>
-              <Table.Td>{when(tok.suspended_at)}</Table.Td>
-              <Table.Td>
-                <Button
-                  size="compact-xs"
-                  variant="default"
-                  onClick={() => lift({ token_hash: tok.token_hash })}
-                  data-testid={`suspended-lift-token-${tok.prefix}`}
-                >
-                  {t("suspendedAccess.lift")}
-                </Button>
-              </Table.Td>
-            </Table.Tr>
-          ))}
-          {data.principals.map((p) => (
-            <Table.Tr key={p.user_id} data-testid={`suspended-principal-${p.user_id}`}>
-              <Table.Td>
-                <Badge variant="light" color="red">
-                  {t("suspendedAccess.kindPrincipal")}
-                </Badge>
-              </Table.Td>
-              <Table.Td>{p.user_id}</Table.Td>
-              <Table.Td>
-                {eventDetail(
-                  eventFor((e) => e.detail.suspended === "principal" && e.subject_id === p.user_id),
-                )}
-              </Table.Td>
-              <Table.Td>{when(p.token_access_suspended_at)}</Table.Td>
-              <Table.Td>
-                <Button
-                  size="compact-xs"
-                  variant="default"
-                  onClick={() => lift({ user_id: p.user_id })}
-                  data-testid={`suspended-lift-principal-${p.user_id}`}
-                >
-                  {t("suspendedAccess.lift")}
-                </Button>
-              </Table.Td>
-            </Table.Tr>
-          ))}
+          {page.rows
+            .flatMap((r) => ("token" in r ? [r.token] : []))
+            .map((tok) => (
+              <Table.Tr key={tok.token_hash} data-testid={`suspended-token-${tok.prefix}`}>
+                <Table.Td>
+                  <Badge variant="light" color="red">
+                    {t("suspendedAccess.kindToken")}
+                  </Badge>
+                  <Text size="sm">
+                    {tok.name} <Code>{tok.prefix}</Code>
+                  </Text>
+                </Table.Td>
+                <Table.Td>{tok.user_id}</Table.Td>
+                <Table.Td>
+                  {eventDetail(eventFor((e) => e.detail.credential_id === tok.token_hash))}
+                </Table.Td>
+                <Table.Td>{when(tok.suspended_at)}</Table.Td>
+                <Table.Td>
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    onClick={() => lift({ token_hash: tok.token_hash })}
+                    data-testid={`suspended-lift-token-${tok.prefix}`}
+                  >
+                    {t("suspendedAccess.lift")}
+                  </Button>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          {page.rows
+            .flatMap((r) => ("principal" in r ? [r.principal] : []))
+            .map((p) => (
+              <Table.Tr key={p.user_id} data-testid={`suspended-principal-${p.user_id}`}>
+                <Table.Td>
+                  <Badge variant="light" color="red">
+                    {t("suspendedAccess.kindPrincipal")}
+                  </Badge>
+                </Table.Td>
+                <Table.Td>{p.user_id}</Table.Td>
+                <Table.Td>
+                  {eventDetail(
+                    eventFor(
+                      (e) => e.detail.suspended === "principal" && e.subject_id === p.user_id,
+                    ),
+                  )}
+                </Table.Td>
+                <Table.Td>{when(p.token_access_suspended_at)}</Table.Td>
+                <Table.Td>
+                  <Button
+                    size="compact-xs"
+                    variant="default"
+                    onClick={() => lift({ user_id: p.user_id })}
+                    data-testid={`suspended-lift-principal-${p.user_id}`}
+                  >
+                    {t("suspendedAccess.lift")}
+                  </Button>
+                </Table.Td>
+              </Table.Tr>
+            ))}
         </Table.Tbody>
       </ListTable>
+      <ListPager state={page.state} />
     </Stack>
   );
 }

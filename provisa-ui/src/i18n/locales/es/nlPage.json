@@ -50,6 +50,27 @@
     "noRole": "Aún no hay ningún rol seleccionado. Vuelva a preguntar cuando se hayan cargado sus roles.",
     "rowCount_one": "{{count}} fila",
     "rowCount_many": "{{count}} de filas",
-    "rowCount_other": "{{count}} filas"
+    "rowCount_other": "{{count}} filas",
+    "howTitle": "Cómo se obtuvo esta respuesta",
+    "howTables": "Tablas usadas",
+    "howJoins": "Uniones seguidas",
+    "howNone": "Ninguna",
+    "howJoinOther": "{{left}} y {{right}}, por una condición distinta de columnas iguales",
+    "howSent": "Enviado al modelo",
+    "howSentNames_one": "Su pregunta y el nombre de {{count}} tabla",
+    "howSentNames_many": "Su pregunta y los nombres de {{count}} de tablas",
+    "howSentNames_other": "Su pregunta y los nombres de {{count}} tablas",
+    "howSentSchema_one": "Las columnas y relaciones de {{count}} tabla",
+    "howSentSchema_many": "Las columnas y relaciones de {{count}} de tablas",
+    "howSentSchema_other": "Las columnas y relaciones de {{count}} tablas",
+    "howSentErrors_one": "El error de {{count}} intento anterior",
+    "howSentErrors_many": "Los errores de {{count}} de intentos anteriores",
+    "howSentErrors_other": "Los errores de {{count}} intentos anteriores",
+    "howSentNoRows": "Ningún dato de filas",
+    "howSentRunError": "Un intento anterior falló al ejecutarse. Su error puede citar un valor de sus datos.",
+    "howSecurity": "Seguridad de nivel de fila",
+    "howNoRules": "Aquí no se aplica ninguna regla de fila para {{role}}",
+    "howRules": "Aquí se aplican reglas de fila para {{role}}",
+    "howRulesOn": "Se aplican reglas de fila para {{role}} a {{tables}}"
   }
 }

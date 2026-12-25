@@ -27,6 +27,7 @@
     "selectColumnRequired": "Selezionare almeno una colonna con un nome",
     "domainTableRequired": "ID dominio e nome della tabella sono obbligatori",
     "selectAllColumns": "Seleziona tutte le colonne",
+    "selectedOfAll": "{{selected}} colonne selezionate su {{total}}, in tutte le pagine",
     "selectColumn": "Seleziona colonna {{name}}",
     "colName": "Nome",
     "colType": "Tipo",

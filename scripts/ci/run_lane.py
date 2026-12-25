@@ -46,7 +46,8 @@ REPO = Path(__file__).resolve().parents[2]
 # replaces the ini addopts -m.
 _BASE_NO_BENCH = (
     "not packaging and not cluster and not isolated and not requires_warehouse "
-    "and not requires_vector and not demo_walk and not leak and not requires_alation"
+    "and not requires_vector and not demo_walk and not leak and not measure "
+    "and not requires_alation"
 )
 _BASE = f"{_BASE_NO_BENCH} and not bench"
 _KAFKA = "requires_kafka or requires_debezium"
@@ -182,6 +183,9 @@ LANES: dict[str, Lane] = {
     # REQ-2149: one server under a long mixed request loop and an org churn, its growth measured.
     # About half an hour, so it runs on demand and before a release, never in an "all" run (ON_DEMAND).
     "leak": Lane(_SUITE, "leak and not requires_warehouse", clear_addopts=True, bound=3600),
+    # A measurement (the GraphQL explorer's query time): it says how long something takes, not
+    # whether it works, so it runs only when named, never in an "all" run (ON_DEMAND).
+    "measure": Lane(_SUITE, "measure and not requires_warehouse", clear_addopts=True),
     # REQ-1911: every benchmark feature end to end over the bench's own four sources (PostgreSQL,
     # ClickHouse, MongoDB, Neo4j) on a compose project of its own, which no other lane holds.
     "bench": Lane(_SUITE, f"{_BASE_NO_BENCH} and bench"),
@@ -387,10 +391,11 @@ SUITE: dict[str, tuple[int, int]] = {
     "e2e": (1, 120),
     "vector": (1, 90),
     "leak": (1, 75),
+    "measure": (1, 60),
 }
 
 # Suite lanes a dispatch runs only when it names them: "all" leaves them out.
-ON_DEMAND = ("leak",)
+ON_DEMAND = ("leak", "measure")
 
 
 # The lanes a dispatch of integration-suite.yml can run, beside the suite matrix: each its own job.

@@ -33,7 +33,7 @@ from tests.polly_people import APP
 from tests.unit.test_mcp_chat import (  # the chat's fakes, and the key its vendor is configured with
     _block,
     _install_fake_anthropic,
-    _state,
+    _developer_state,
     _a_configured_vendor_key,  # noqa: F401  (autouse fixture: the readiness check needs a key)
 )
 
@@ -115,7 +115,9 @@ async def test_a_statement_that_does_not_run_never_reaches_the_page(monkeypatch,
         ],
     )
     convo = [{"role": "user", "content": "draw a few orders and their customers"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
 
     # The first statement went back to the model, with the error, not to the browser.
     second_call = holder["client"].messages.calls[1]
@@ -131,7 +133,9 @@ async def test_a_statement_that_does_not_run_never_reaches_the_page(monkeypatch,
 async def test_a_navigate_that_sets_only_the_view_goes_through_unchecked(monkeypatch, _checks):
     _install_fake_anthropic(monkeypatch, [_navigate("t1", {"view": {"groupBy": "region"}})])
     convo = [{"role": "user", "content": "group by region"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
     paused = next(e for e in events if e["type"] == "awaiting_client_tools")
     assert paused["pending"][0]["input"]["state"] == {"view": {"groupBy": "region"}}
     assert _checks == []
@@ -149,7 +153,9 @@ async def test_a_navigate_that_reaches_the_page_carries_what_its_result_can_conf
     the browser reports only that it navigated, so the result carries what the page was handed."""
     _install_fake_anthropic(monkeypatch, [_navigate("t1", {"query": _GOOD, "autoRun": True})])
     convo = [{"role": "user", "content": "show this in a network graph"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
     paused = next(e for e in events if e["type"] == "awaiting_client_tools")
     assert paused["pending"][0]["confirmation"] == (
         "The Graph page was handed the statement, which checks clean and returns node column(s) "
@@ -175,7 +181,9 @@ async def test_a_navigate_off_the_graph_page_carries_no_confirmation(monkeypatch
         ],
     )
     convo = [{"role": "user", "content": "show it on the SQL page"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
     paused = next(e for e in events if e["type"] == "awaiting_client_tools")
     assert "confirmation" not in paused["pending"][0]
     assert _checks == []
@@ -188,7 +196,7 @@ async def test_a_read_is_checked_in_the_graph_session_of_the_user_behind_the_cha
     the check ran outside the user's graph session. It runs in it, the user's own."""
     _install_fake_anthropic(monkeypatch, [_navigate("t1", {"query": _GOOD})])
     convo = [{"role": "user", "content": "show my TEST nodes"}]
-    [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    [ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)]
     assert _checks == [_GOOD]
     assert _OPENED == [("ada", ["analyst"], False)]
 
@@ -198,7 +206,9 @@ async def test_a_held_session_write_is_put_in_the_editor_unrun(monkeypatch, _che
     when the user presses Run. It is not checked as a read."""
     _install_fake_anthropic(monkeypatch, [_navigate("t1", {"query": _CREATE, "hold": "write"})])
     convo = [{"role": "user", "content": "put a CREATE in the graph editor"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
     paused = next(e for e in events if e["type"] == "awaiting_client_tools")
     assert paused["pending"][0]["input"]["state"] == {"query": _CREATE, "hold": "write"}
     assert paused["pending"][0]["confirmation"] == (
@@ -219,7 +229,9 @@ async def test_a_session_write_not_held_never_reaches_the_page(monkeypatch, _che
         ],
     )
     convo = [{"role": "user", "content": "put a CREATE in the graph editor"}]
-    events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo, request=_REQUEST)]
+    events = [
+        ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo, request=_REQUEST)
+    ]
     refused = holder["client"].messages.calls[1]["messages"][-1]["content"][0]
     assert refused["tool_use_id"] == "t1" and refused["is_error"] is True
     assert 'set state.hold="write"' in refused["content"]

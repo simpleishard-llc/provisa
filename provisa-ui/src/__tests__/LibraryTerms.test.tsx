@@ -14,7 +14,7 @@
 // review.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "../test-utils/render";
+import { act, fireEvent, render, screen, within } from "../test-utils/render";
 
 const api = vi.hoisted(() => ({ fetchDocumentTerms: vi.fn() }));
 vi.mock("../api/referenceLibrary", () => api);
@@ -102,6 +102,44 @@ describe("what came of a document's terms", () => {
       "href",
       "/context/ontology?findTerms=7&findTermsDraft=11",
     );
+  });
+
+  it("draws 50 of 1,000 terms, and keeps the page shown when it reads them again (REQ-2367)", async () => {
+    vi.useFakeTimers();
+    const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const of = (n: number): DocumentTerms => ({
+      ...FOUND,
+      found: n,
+      terms: Array.from({ length: n }, (_, i) => ({
+        name: `t${i}`,
+        state: "waiting",
+        term_id: null,
+        term: null,
+        draft_id: i,
+      })),
+    });
+    const drawn = () => screen.getAllByTestId(/^reflib-term-t\d+$/).length;
+    api.fetchDocumentTerms.mockImplementation(async () => of(1000));
+    const { rerender } = render(<DocumentTermsFound doc={DOC} canReview />);
+    await tick(0);
+    expect(drawn()).toBe(50);
+    fireEvent.click(
+      within(screen.getByTestId("reflib-terms-pager")).getByRole("button", { name: "3" }),
+    );
+    expect(screen.getByTestId("reflib-term-t100")).toBeInTheDocument();
+    const asked = api.fetchDocumentTerms.mock.calls.length;
+    await tick(3000);
+    expect(api.fetchDocumentTerms.mock.calls.length).toBe(asked + 1);
+    expect(drawn()).toBe(50);
+    expect(screen.getByTestId("reflib-term-t100")).toBeInTheDocument();
+    // Another document's terms open on their first page; 50 need no pager.
+    rerender(<DocumentTermsFound doc={{ ...DOC, id: 4 }} canReview />);
+    await tick(0);
+    expect(screen.getByTestId("reflib-term-t0")).toBeInTheDocument();
+    api.fetchDocumentTerms.mockImplementation(async () => of(50));
+    await tick(3000);
+    expect(drawn()).toBe(50);
+    expect(screen.queryByTestId("reflib-terms-pager")).toBeNull();
   });
 
   it("links no review for a reader who may not review", async () => {

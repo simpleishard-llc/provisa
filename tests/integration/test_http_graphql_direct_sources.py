@@ -498,14 +498,13 @@ def test_a_kept_read_ends_at_its_deadline_and_with_its_client_and_gives_back_its
                     start = time.monotonic()
                     lates.append(_ask(server, query, variables))
                     assert 1.5 < time.monotonic() - start < 10
-                kept = records.rest()
-                records.settled()
+                kept = records.take(2 * (_POOL_MAX + 1))
                 pythons = _ask(server, query, variables, **_PYTHONS)
                 _until(lambda: waiting() == 0)
             assert pythons.status == 504, pythons
             assert lates == [pythons] * (_POOL_MAX + 1)
             assert [r["status_code"] for r in kept] == [
-                r["status_code"] for r in records.rest()
+                r["status_code"] for r in records.take(2)
             ] * (_POOL_MAX + 1)
         finally:
             _set(server, limits__request_timeout=None)

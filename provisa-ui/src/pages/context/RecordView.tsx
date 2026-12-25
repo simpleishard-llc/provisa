@@ -41,10 +41,12 @@ import {
   ListDetail,
   ListExpandRow,
   ListHead,
+  ListPager,
   ListRow,
   ListTable,
 } from "../../components/list/ListTable";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { ProvisaGraph } from "../../components/provisa-graph/ProvisaGraph";
 import { useAuth } from "../../context/AuthContext";
 import { entityLink } from "../../lib/entityHref";
@@ -109,6 +111,13 @@ function GoldenRecord({
   // The golden columns in order, each with every value kept in it (a record's aliases).
   const byColumn = new Map<string, GoldenValue[]>();
   for (const v of golden.values) byColumn.set(v.column, [...(byColumn.get(v.column) ?? []), v]);
+  // REQ-2367: a line per kept value, drawn a page at a time.
+  const lines = [...byColumn.values()].flatMap((values) =>
+    values.map((v, i) => ({ v, leads: i === 0 })),
+  );
+  const page = useListPage(lines, "entity-record-golden", {
+    of: `${record.entity}.${record.hub_key}`,
+  });
   return (
     <PanelSection
       title={t("entityRecord.golden")}
@@ -121,22 +130,26 @@ function GoldenRecord({
         </Text>
       )}
       {golden.values.length > 0 && (
-        <div className="card-table-scroll">
-          <ListTable testId="entity-record-golden-table" minWidth={TABLE_MIN_WIDTH}>
-            <ListHead
-              columns={[
-                t("entityRecord.value.attribute"),
-                t("entityRecord.keptValue"),
-                t("entityRecord.source"),
-                t("entityRecord.whyKept"),
-              ]}
-            />
-            <Table.Tbody>
-              {[...byColumn].flatMap(([column, values]) =>
-                values.map((v, i) => (
-                  <ListRow key={`${column}.${v.value}`} testId={`entity-record-golden-${column}`}>
-                    {/* An attribute with several kept values names itself on its first line. */}
-                    <Table.Td>{i === 0 && <Whole text={goldenLabel(t, v)} />}</Table.Td>
+        <div>
+          <div className="card-table-scroll">
+            <ListTable testId="entity-record-golden-table" minWidth={TABLE_MIN_WIDTH}>
+              <ListHead
+                columns={[
+                  t("entityRecord.value.attribute"),
+                  t("entityRecord.keptValue"),
+                  t("entityRecord.source"),
+                  t("entityRecord.whyKept"),
+                ]}
+              />
+              <Table.Tbody>
+                {page.rows.map(({ v, leads }, at) => (
+                  <ListRow
+                    key={`${v.column}.${v.value}`}
+                    testId={`entity-record-golden-${v.column}`}
+                  >
+                    {/* An attribute with several kept values names itself on its first line, and
+                        on the first line of a page it runs on to. */}
+                    <Table.Td>{(leads || at === 0) && <Whole text={goldenLabel(t, v)} />}</Table.Td>
                     {/* A long value asks for no more width than the list's cap, and wraps in it. */}
                     <Table.Td className="list-capped">
                       <Whole text={v.value} />
@@ -152,10 +165,11 @@ function GoldenRecord({
                       </Lines>
                     </Table.Td>
                   </ListRow>
-                )),
-              )}
-            </Table.Tbody>
-          </ListTable>
+                ))}
+              </Table.Tbody>
+            </ListTable>
+          </div>
+          <ListPager state={page.state} />
         </div>
       )}
       {golden.views.length > 0 && (
@@ -282,6 +296,45 @@ function SourceRecord({ row, only }: { row: SourceRow; only: boolean }) {
         </ListExpandRow>
       )}
     </>
+  );
+}
+
+function SourceRecords({ record }: { record: EntityRecord }) {
+  const { t } = useTranslation();
+  const { sources } = record;
+  // REQ-2367: a record matched from many source records draws one page of them.
+  const page = useListPage(sources, "entity-record-sources", {
+    of: `${record.entity}.${record.hub_key}`,
+  });
+  return (
+    <PanelSection title={t("entityRecord.sources")} data-testid="entity-record-sources">
+      {sources.length === 0 ? (
+        <Text fz="sm" c="dimmed">
+          {t("entityRecord.noSources")}
+        </Text>
+      ) : (
+        <div>
+          <div className="card-table-scroll">
+            <ListTable testId="entity-record-sources-table" minWidth={TABLE_MIN_WIDTH}>
+              <ListHead
+                columns={[
+                  t("entityRecord.system"),
+                  t("entityRecord.table"),
+                  t("entityRecord.key"),
+                  t("entityRecord.matchedBy"),
+                ]}
+              />
+              <Table.Tbody>
+                {page.rows.map((r) => (
+                  <SourceRecord key={r.row} row={r} only={sources.length === 1} />
+                ))}
+              </Table.Tbody>
+            </ListTable>
+          </div>
+          <ListPager state={page.state} />
+        </div>
+      )}
+    </PanelSection>
   );
 }
 
@@ -417,31 +470,7 @@ export function RecordView({
   return (
     <PanelBody data-testid="entity-record">
       <GoldenRecord record={record} onAdopted={reload} />
-      <PanelSection title={t("entityRecord.sources")} data-testid="entity-record-sources">
-        {record.sources.length === 0 ? (
-          <Text fz="sm" c="dimmed">
-            {t("entityRecord.noSources")}
-          </Text>
-        ) : (
-          <div className="card-table-scroll">
-            <ListTable testId="entity-record-sources-table" minWidth={TABLE_MIN_WIDTH}>
-              <ListHead
-                columns={[
-                  t("entityRecord.system"),
-                  t("entityRecord.table"),
-                  t("entityRecord.key"),
-                  t("entityRecord.matchedBy"),
-                ]}
-              />
-              <Table.Tbody>
-                {record.sources.map((r) => (
-                  <SourceRecord key={r.row} row={r} only={record.sources.length === 1} />
-                ))}
-              </Table.Tbody>
-            </ListTable>
-          </div>
-        )}
-      </PanelSection>
+      <SourceRecords record={record} />
       <Lineage record={record} />
       <PanelSection title={t("entityRecord.related")} data-testid="entity-record-related">
         {related}

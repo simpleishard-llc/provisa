@@ -852,6 +852,7 @@ roles:
 | `glossary_read` | 讀取業務詞彙表。 |
 | `data_product_read` | 查看數據產品。 |
 | `usage` | 對受治理的數據執行查詢。 |
+| `chat` | 使用 Provisa 的聊天，聊天會消耗組織的 AI 模型。其他 AI 用戶端不需要此權限。 |
 | `query_development` | 使用查詢開發功能。讀取數據不需要它。 |
 | `full_results` | 取得完整結果而不是樣本。 |
 | `write` | 寫入數據，限於角色有寫入限制之處。 |

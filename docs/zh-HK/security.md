@@ -1041,7 +1041,9 @@ Provisa 從不使用空的 `user` 詢問。既不指明某個人亦不指明系�
 
 ### 記住審批 {: #remembered-approvals }
 
-您可以讓 Provisa 在短時間內記住服務的答覆，這樣同一個人的同一查詢在這段時間內不會再次詢問。預設關閉。在 **Admin > Security > Approval Hook** 下開啟，或在掛鉤的設定區塊中設定 `remember_s`。在頁面中開啟時，初始為 5 秒；可設定為 1 至 60。該設定在重新啟動後生效。
+您可以讓 Provisa 在短時間內記住服務的答覆，這樣同一個人的同一查詢在這段時間內不會再次詢問。預設關閉。在 **Admin > Security > Approval Hook** 下開啟，初始為 5 秒。
+
+該時間由設定 `auth.approval_hook.remember_s` 決定，以整秒為單位。為 0 時關閉；可設定為 1 至 60。它亦位於設定頁面的「安全」卡片中。對於沒有已儲存值的部署，請設定環境變數 `PROVISA_APPROVAL_HOOK_REMEMBER_S`，或在掛鉤的設定區塊中寫入 `remember_s`。已儲存的值優先於環境變數，環境變數優先於設定檔。
 
 ```yaml
 auth:
@@ -1050,6 +1052,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+儲存的更改無需重新啟動。儲存更改的伺服器程序從下一次查詢起使用它，其他程序會在幾秒內取得它。
 
 開啟後，您的審批服務將不再看到每一次查詢，您在服務端所作的更改最多需要 `remember_s` 秒才會生效。頁面會在該設定旁說明這一點。
 
@@ -1060,7 +1064,7 @@ auth:
 - 拒絕與批准記住的時間相同。
 - 批准的 `additional_filter` 會隨批准一起記住，並在每次使用該批准時套用。
 - 服務未給出的答覆永遠不會被記住：服務停機、過慢或處於斷路器開啟狀態時的 `fallback` 答覆只用於該次請求。
-- 答覆保存在每個 Provisa 程序的記憶體中。掛鉤設定更改後，從沒有任何記住的答覆開始。
+- 答覆保存在每個 Provisa 程序的記憶體中。掛鉤設定更改後，從沒有任何記住的答覆開始；更改 `remember_s` 後亦是如此。
 
 查詢稽核記錄會說明陳述式何時依據記住的答覆被放行或拒絕：其 `enforced` 欄包含 `"approval": "remembered"`。
 

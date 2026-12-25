@@ -24,6 +24,8 @@ import {
   type LibraryDocument,
 } from "../../api/referenceLibrary";
 import { useScanProgress } from "../../components/admin/useScanProgress";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { entityHref, termReviewHref } from "../../lib/entityHref";
 
 /** How often what came of the search is read again while it may still change, in milliseconds. */
@@ -154,6 +156,8 @@ export function DocumentTermsFound({
 }) {
   const { t } = useTranslation();
   const { came, problem } = useDocumentTerms(doc);
+  // REQ-2367: the terms draw a page at a time; reading them again keeps the page shown.
+  const page = useListPage(came?.terms ?? [], "reflib-terms", { of: doc.id });
   if (problem) return <Alert color="red">{problem}</Alert>;
   if (came === null) return <Loader size="xs" />;
   const scanId = came.scan_id;
@@ -177,26 +181,29 @@ export function DocumentTermsFound({
           ))}
       </Group>
       {scanId !== null && came.terms.length > 0 && (
-        <ScrollArea.Autosize mah={280}>
-          <Table data-testid="reflib-terms-list">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>{t("referenceLibrary.citedByTerm")}</Table.Th>
-                <Table.Th>{t("referenceLibrary.fieldStatus")}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {came.terms.map((found) => (
-                <TermRow
-                  key={`${found.name}-${found.term_id}-${found.draft_id}`}
-                  found={found}
-                  scanId={scanId}
-                  canReview={canReview}
-                />
-              ))}
-            </Table.Tbody>
-          </Table>
-        </ScrollArea.Autosize>
+        <div>
+          <ScrollArea.Autosize mah={280}>
+            <Table data-testid="reflib-terms-list">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{t("referenceLibrary.citedByTerm")}</Table.Th>
+                  <Table.Th>{t("referenceLibrary.fieldStatus")}</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {page.rows.map((found) => (
+                  <TermRow
+                    key={`${found.name}-${found.term_id}-${found.draft_id}`}
+                    found={found}
+                    scanId={scanId}
+                    canReview={canReview}
+                  />
+                ))}
+              </Table.Tbody>
+            </Table>
+          </ScrollArea.Autosize>
+          <ListPager state={page.state} />
+        </div>
       )}
     </Stack>
   );

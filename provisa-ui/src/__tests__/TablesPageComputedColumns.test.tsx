@@ -291,3 +291,25 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(await screen.findByTestId("form-problem")).toHaveTextContent(refusal);
   });
 });
+
+// REQ-2367 (amended 2026-12-24): a refused Save opens the page of the column it names.
+describe("a table's save refused over a column on another page", () => {
+  it.each([
+    ["column", { column: "c_120" }],
+    ["columns", { columns: "c_120, c_130" }],
+  ])("opens that column's page, named by %s", async (_name, params) => {
+    TABLES.tables = [
+      people({
+        columns: Array.from({ length: 150 }, (_, i) => column(i + 1, `c_${i}`)),
+        computedColumns: [],
+      }),
+    ];
+    updateTable.mockResolvedValue({ success: false, message: "refused", params });
+    await openEditor();
+    expect(await screen.findByTestId("column-row-c_0")).toBeInTheDocument();
+    expect(screen.queryByTestId("column-row-c_120")).toBeNull();
+    await userEvent.click(screen.getByTestId("table-edit-save"));
+    expect(await screen.findByTestId("column-row-c_120")).toBeInTheDocument();
+    expect(screen.queryByTestId("column-row-c_0")).toBeNull();
+  });
+});

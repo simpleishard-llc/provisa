@@ -95,6 +95,19 @@ async def identify(state: Any, org_id: str, token: str) -> tuple[AuthIdentity, s
     if identity.active_org_id != org_id:
         await _audit_refused(state, org_id, "another_organization", _owner(identity))
         raise ServiceRefused(*REFUSED)
+    from provisa.auth.bearer import auth_active
+
+    if auth_active(state, "developer services"):
+        # REQ-1263: the token reads no more than its owner does now, as on every transport.
+        from provisa.auth.models import DirectoryUnreachable, OwnerListsUnread
+        from provisa.auth.wiring import build_auth_provider
+
+        provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
+        try:
+            identity = await provider.with_owner_lists(identity)
+        except (OwnerListsUnread, DirectoryUnreachable, ValueError):
+            await _audit_refused(state, org_id, "owner_not_confirmed", _owner(identity))
+            raise ServiceRefused(*REFUSED) from None
     # REQ-1503: the environment is the token's; a request names none, since the module sends no
     # header. No capabilities are passed: nothing is requested, so no switch is checked.
     try:

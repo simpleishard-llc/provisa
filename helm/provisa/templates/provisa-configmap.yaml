@@ -174,7 +174,7 @@ data:
       - id: sales_analytics_analyst
         parents: [analyst]
         description: "Queries the sales analytics domain, each analyst their own region's orders."
-        capabilities: [query_development]
+        capabilities: [chat, query_development]
         domain_access: [sales-analytics]
 
     rls_rules:

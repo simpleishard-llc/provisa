@@ -1041,7 +1041,9 @@ Deux refus, tous deux 403 :
 
 ### Approbations mémorisées {: #remembered-approvals }
 
-Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, ou définissez `remember_s` dans le bloc du hook. Activé depuis la page, il commence à 5 secondes ; il peut être réglé de 1 à 60. Le réglage prend effet après un redémarrage.
+Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, où il commence à 5 secondes.
+
+La durée est le paramètre `auth.approval_hook.remember_s`, en secondes entières. À 0, c'est désactivé ; elle peut être réglée de 1 à 60. Elle se trouve aussi dans la carte Sécurité de la page des paramètres. Pour un déploiement sans valeur enregistrée, définissez la variable d'environnement `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou mettez `remember_s` dans le bloc du hook. Une valeur enregistrée l'emporte sur la variable d'environnement, qui l'emporte sur le fichier de configuration.
 
 ```yaml
 auth:
@@ -1050,6 +1052,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Une modification enregistrée ne demande pas de redémarrage. Le processus serveur qui l'enregistre l'utilise dès la requête suivante, et les autres la prennent en compte en quelques secondes.
 
 Lorsqu'il est activé, votre service d'approbation ne voit plus chaque requête, et une modification que vous apportez au service peut mettre jusqu'à `remember_s` secondes à prendre effet. La page l'indique à côté du réglage.
 
@@ -1060,7 +1064,7 @@ Ce qui est mémorisé, et pour quoi :
 - Un refus est mémorisé aussi longtemps qu'une approbation.
 - Le `additional_filter` d'une approbation est mémorisé avec elle et appliqué chaque fois que l'approbation est utilisée.
 - Une réponse que le service n'a pas donnée n'est jamais mémorisée : la réponse `fallback` pour un service indisponible, trop lent ou derrière un disjoncteur ouvert ne sert que pour cette requête.
-- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée.
+- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée, de même qu'une modification de `remember_s`.
 
 Le journal d'audit des requêtes indique quand une instruction a été laissée passer, ou refusée, sur une réponse mémorisée : sa colonne `enforced` contient `"approval": "remembered"`.
 

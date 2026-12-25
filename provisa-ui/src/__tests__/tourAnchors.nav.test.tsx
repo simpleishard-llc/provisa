@@ -23,6 +23,7 @@ vi.mock("../context/AuthContext", () => ({
     devMode: false,
     authEnabled: true,
     capabilities: [
+      "chat", // REQ-2469: step12, the chat's own page
       "source_registration",
       "table_registration",
       "access_config",

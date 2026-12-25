@@ -165,7 +165,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
         table_columns,
     )
     from provisa.api._entity_tables import entity_store
-    from provisa.entities import store
+    from provisa.entities import hub_keys, store
     from provisa.entities.build import vocabulary_aliases
     from provisa.entities.groundings import entity_sources
     from provisa.entities.runner import read_column_aliases
@@ -184,13 +184,17 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
             e["name"],
             sorted(fed.get(e["name"], set())),
         )
+        aliases = vocabulary_aliases(built, column)
         entities.append(
             pl.EntityValues(
                 name=e["name"],
                 rows=rows,
                 names=names,
-                aliases=vocabulary_aliases(built, column),
+                aliases=aliases,
                 negative_aliases=built.negative_aliases,
+                unheld=await hub_keys.of_names(
+                    conn, e["name"], pl.unheld_names(rows, names, aliases)
+                ),
             )
         )
     # REQ-2282 (amended 2026-12-02): each built-in text entity's hub rows are names like any
@@ -389,10 +393,11 @@ class EngineTextSource:
         return await self._section_rows(target, f"AND LENGTH(s.body) > 0 AND s.id IN ({named})")
 
     async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
+        from provisa.entities import hub_keys
         from provisa.entities.store import normalize_value
         from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import record_proposals
-        from provisa.entities.text.ner import added_mentions
+        from provisa.entities.text.ner import added_mentions, added_names
 
         if not proposals:
             return []
@@ -406,9 +411,14 @@ class EngineTextSource:
             # Before any is recorded: a recording that fails partway keeps what it wrote.
             self.found_in.add((target.table_id, target.column_name))
             recorded = await record_proposals(conn, proposals, normalized, target)
+            keys: dict[tuple[str, str], str] = {}
+            linked = added_names(proposals, normalized, recorded.rejected)
+            for entity in sorted(linked):
+                held = await hub_keys.of_names(conn, entity, linked[entity])
+                keys.update(((entity, name), key) for name, key in held.items())
         self.added |= recorded.added
         self.told |= recorded.told
-        return added_mentions(proposals, normalized, recorded.rejected)
+        return added_mentions(proposals, normalized, keys, recorded.rejected)
 
     async def write(self, target: ScanTarget, found: list[tuple[TextRow, list[Mention]]]) -> None:
         from provisa.api._entity_tables import entity_store
