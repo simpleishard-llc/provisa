@@ -33,6 +33,7 @@ from tests.itest_stack import (
     release_stack_slot,
 )
 from tests.compose_pull_retry import pull_images_with_retry
+from tests.launched_server import launch_server
 from tests.otlp_receiver import start_discarding_receiver
 from provisa.core.port_lease import lease_port, lease_ports
 
@@ -1830,7 +1831,7 @@ def provisa_server(_reserve_flight_port):
             tail = fh.read().splitlines()[-lines:]
         return "\n".join(tail) or "(no output)"
 
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", f"--port={_port}"],
         cwd=_REPO_ROOT,
         stdout=_server_log,

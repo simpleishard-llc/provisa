@@ -39,6 +39,7 @@ import httpx
 import pytest
 
 from provisa.core.demo_bundles import store_namespaces
+from tests.launched_server import launch_server
 import yaml
 
 pytestmark = [pytest.mark.integration]
@@ -234,7 +235,7 @@ def consumer(stack, landed):
         # the demo's own broker), as the compose file hands the producer.
         "TOPIC_SUFFIX": stack.env["PROVISIONING_KAFKA_NS"],
     }
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, str(_DEMO / "consumer.py")],
         env=env,
         stdout=subprocess.PIPE,
