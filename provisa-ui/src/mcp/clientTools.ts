@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import type { NavigateFunction } from "react-router-dom";
+import type { ChatArtifact } from "../hooks/useMcpChat";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
 import { parseUiActions, runUiActions } from "./uiActions";
@@ -81,6 +82,9 @@ export interface ClientToolResult {
   // REQ-1810: present_choice's actual answer, read by the model from the tool_result content —
   // every other client tool leaves this unset.
   selected?: ChoiceAnswer;
+  // REQ-2466: a confirmed command's result in its template, shown in the chat and never sent to
+  // the model.
+  artifact?: ChatArtifact;
 }
 
 export const CLIENT_TOOL_NAMES = new Set([
@@ -178,13 +182,22 @@ async function prepareChange(
   return { path, init: { method } };
 }
 
+/** The route a command the person confirmed is run on. */
+const CALL_COMMAND = "/admin/mcp/call-command";
+
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
   const res = await fetch(path, init);
   const text = await res.text();
-  return {
+  const answered = (said: string) => ({
     success: res.ok,
-    message: `${res.status} ${res.statusText}\n${text.slice(0, ANSWER_LIMIT)}`,
-  };
+    message: `${res.status} ${res.statusText}\n${said.slice(0, ANSWER_LIMIT)}`,
+  });
+  if (path !== CALL_COMMAND || !res.ok) return answered(text);
+  const { artifact, ...answer } = JSON.parse(text) as { artifact?: ChatArtifact };
+  // One with no template is answered as the server wrote it.
+  return artifact === undefined
+    ? answered(text)
+    : { ...answered(JSON.stringify(answer)), artifact };
 }
 
 export async function executeClientTool(

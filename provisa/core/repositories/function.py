@@ -21,9 +21,10 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Table, delete as _delete, func as _sa_func, select, update as _update
 
 from provisa.core import builtin_commands, domain_policy
-from provisa.core.models import Function, FunctionArgument, InlineType, Webhook
+from provisa.core.models import CommandBinding, Function, FunctionArgument, InlineType, Webhook
 from provisa.core.host_code import refuse_host_code
 from provisa.core.repositories import data_product as data_product_repo
+from provisa.core.repositories.command_template import refuse_unreturned_column
 from provisa.core.repositories.consequences import admit_delete
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
@@ -32,6 +33,11 @@ from provisa.core.schema_org import tracked_functions, tracked_webhooks
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+
+
+def stored_bindings(bindings: dict[str, CommandBinding]) -> dict[str, dict]:  # REQ-2168
+    """A command's bindings as stored: each language's, what it declares alone."""
+    return {k: v.model_dump(exclude_defaults=True) for k, v in bindings.items()}
 
 
 async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-306
@@ -86,13 +92,11 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         "materialize": func.materialize,
         "requires_approval": func.requires_approval,  # REQ-1924
         "writes_table": func.writes_table,  # REQ-1924, REQ-871
-        # REQ-2168: the command's name per language.
-        "language_bindings": {
-            k: v.model_dump(exclude_defaults=True) for k, v in func.language_bindings.items()
-        },
+        "language_bindings": stored_bindings(func.language_bindings),  # REQ-2168
         "source_type": func.source_type,  # REQ-1986
         "exposed_as_table": func.exposed_as_table,  # REQ-1986
     }
+    await refuse_unreturned_column(conn, vals)  # REQ-2466
     update_cols = [
         "source_id",
         "schema_name",
@@ -196,6 +200,7 @@ async def update_function(
     its grant is changed by :func:`set_system_grant` (REQ-1008)."""
     if builtin_commands.shipped(name) is not None:
         raise builtin_commands.SystemCommandReadOnly(name)
+    await refuse_unreturned_column(conn, {**values, "name": name})  # REQ-2466
     return await _update_one(conn, tracked_functions, name, values)
 
 

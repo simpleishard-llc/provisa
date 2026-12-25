@@ -3453,17 +3453,46 @@ class InlineType(BaseModel):
     masks: list[MaskEntry] = Field(default_factory=list)  # REQ-2059, as a table column's
 
 
+class ResultTemplate(BaseModel):  # REQ-2466
+    """The page a command's result is shown in: one HTML file, by its name and its text, and the
+    output columns it needs. The text is held here, as a skill's files are held in an agent's
+    definition, so that it is versioned, exported and promoted with the command."""
+
+    name: str
+    html: str
+    columns: list[str]
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _one_html_file(self) -> "ResultTemplate":
+        if not self.name.lower().endswith((".html", ".htm")) or "/" in self.name:
+            raise ValueError(f"a template is one HTML file, named as one; {self.name!r} is not")
+        if not self.html.strip():
+            raise ValueError(f"the template {self.name!r} is empty")
+        if any(not c.strip() for c in self.columns):
+            raise ValueError(f"the template {self.name!r} names a column with no name")
+        return self
+
+
 class CommandBinding(BaseModel):  # REQ-2168
     """A command's name in one language: renamed by ``name``, or left out by ``exclude``. A
     language a command declares nothing for offers it under its generated name."""
 
     name: str | None = None
     exclude: bool = False
+    # REQ-2466: the template its result is shown in, on the MCP binding alone.
+    template: ResultTemplate | None = None
 
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="after")
     def _a_name_or_left_out(self) -> "CommandBinding":
+        if self.exclude and self.template is not None:
+            raise ValueError(
+                f"a command binding either has a template ({self.template.name!r}) or excludes "
+                "the command, not both"
+            )
         if self.exclude and self.name is not None:
             raise ValueError(
                 f"a command binding either names the command ({self.name!r}) or excludes it, "

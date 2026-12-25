@@ -466,7 +466,8 @@ include = ["provisa", "provisa.*", "buenavista", "buenavista.*"]
 # the wheel so the delivery is self-contained on a Python-only, npm/Node-free host.
 "provisa" = ["_ui/**/*", "_config/*.yaml", "_config/demo/files/*", "_config/demo/files/documents/*", "_encoders.THIRD_PARTY_NOTICES", "_encoders/*.pyi"]
 # REQ-1795: the reply emoji and their meanings, read by Polly's prompt (provisa.api.mcp.chat).
-"provisa.api.mcp" = ["reply_emoji.json"]
+# REQ-2466: the page a command's template is served in.
+"provisa.api.mcp" = ["reply_emoji.json", "result_view.html"]
 # REQ-1923: the shipped schema of each branded GraphQL source (scripts/bake_graphql_brand_schema.py).
 "provisa.graphql_remote" = ["_known_schemas/*.json.gz"]
 # REQ-1923: the pinned spec of each branded OpenAPI source (scripts/bake_openapi_brand_spec.py).

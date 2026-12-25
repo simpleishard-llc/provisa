@@ -10,12 +10,24 @@
 
 // A command's command bindings: its name in each language. A language left alone offers the
 // command under its own name; a binding renames it there or leaves it out. SQL is always offered,
-// since every language compiles to it.
+// since every language compiles to it. The MCP binding may name a template, one HTML file the
+// result is shown in, with the output columns it needs (REQ-2466).
 
-import { Checkbox, Table, Tabs, Text, TextInput } from "@mantine/core";
+import {
+  Button,
+  Checkbox,
+  FileButton,
+  Group,
+  Table,
+  Tabs,
+  TagsInput,
+  Text,
+  TextInput,
+} from "@mantine/core";
 import { DetailTabList } from "../../components/detail/DetailTabList";
+import { FormField, FormLayout } from "../../components/form/FormLayout";
 import { useTranslation } from "react-i18next";
-import type { LanguageBinding } from "../../api/actions";
+import type { LanguageBinding, ResultTemplate } from "../../api/actions";
 import {
   BINDING_LANGUAGES,
   COMMAND_SECTIONS,
@@ -56,6 +68,7 @@ export function CommandBindingsRead({
 }) {
   const { t } = useTranslation();
   return (
+    <>
     <Table data-testid="command-bindings-read">
       <Table.Thead>
         <Table.Tr>
@@ -85,6 +98,92 @@ export function CommandBindingsRead({
         })}
       </Table.Tbody>
     </Table>
+    <TemplateRead template={bindings.mcp?.template} />
+    </>
+  );
+}
+
+/** The template the command's result is shown in, as the read view shows it; nothing without one. */
+function TemplateRead({ template }: { template: ResultTemplate | undefined }) {
+  const { t } = useTranslation();
+  if (template === undefined) return null;
+  return (
+    <div data-testid="command-template-read">
+      <Text size="sm" fw={500} mt="sm">
+        {t("commandBindings.template")}
+      </Text>
+      <Text size="sm" ff="monospace">
+        {template.name}
+      </Text>
+      <Text size="sm" c="dimmed">
+        {t("commandBindings.templateNeeds", { columns: template.columns.join(", ") })}
+      </Text>
+    </div>
+  );
+}
+
+/** The template on the MCP binding, as the form edits it: the file, chosen, and the output columns
+ *  it needs, any of those the command returns offered. */
+function TemplateFields({
+  template,
+  returned,
+  onChange,
+}: {
+  template: ResultTemplate | undefined;
+  returned: string[];
+  onChange: (template: ResultTemplate | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const choose = async (file: File | null) => {
+    if (file === null) return;
+    onChange({ name: file.name, html: await file.text(), columns: template?.columns ?? [] });
+  };
+  return (
+    <FormLayout>
+      <FormField size="full">
+        <Text size="sm" fw={500} mt="sm">
+          {t("commandBindings.template")}
+        </Text>
+        <Text size="sm" c="dimmed" mb="xs">
+          {t("commandBindings.templateHint")}
+        </Text>
+        <Group gap="xs">
+          {template !== undefined && (
+            <Text size="sm" ff="monospace" data-testid="command-template-name">
+              {template.name}
+            </Text>
+          )}
+          <FileButton onChange={(file) => void choose(file)} accept=".html,.htm,text/html">
+            {(props) => (
+              <Button {...props} size="xs" variant="light" data-testid="command-template-choose">
+                {t("commandBindings.templateChoose")}
+              </Button>
+            )}
+          </FileButton>
+          {template !== undefined && (
+            <Button
+              size="xs"
+              variant="subtle"
+              onClick={() => onChange(undefined)}
+              data-testid="command-template-remove"
+            >
+              {t("commandBindings.templateRemove")}
+            </Button>
+          )}
+        </Group>
+      </FormField>
+      {template !== undefined && (
+        <FormField size="long">
+          <TagsInput
+            label={t("commandBindings.templateColumns")}
+            data={returned}
+            value={template.columns}
+            onChange={(columns) => onChange({ ...template, columns })}
+            data-testid="command-template-columns"
+          />
+        </FormField>
+      )}
+    </FormLayout>
   );
 }
 
@@ -92,16 +191,19 @@ export function CommandBindingsRead({
 export function CommandBindingsFields({
   name,
   bindings,
+  returned,
   onChange,
 }: {
   name: string;
   bindings: LanguageBindings;
+  /** The columns the command returns, where the form knows them. */
+  returned: string[];
   onChange: (bindings: LanguageBindings) => void;
 }) {
   const { t } = useTranslation();
   const set = (language: BindingLanguage, binding: LanguageBinding) => {
     const next = { ...bindings };
-    if (!binding.exclude && !binding.name) delete next[language];
+    if (!binding.exclude && !binding.name && !binding.template) delete next[language];
     else next[language] = binding;
     onChange(next);
   };
@@ -131,7 +233,9 @@ export function CommandBindingsFields({
                     value={binding.name ?? ""}
                     placeholder={name}
                     disabled={!!binding.exclude}
-                    onChange={(e) => set(language, { name: e.currentTarget.value || undefined })}
+                    onChange={(e) => 
+                      set(language, { ...binding, name: e.currentTarget.value || undefined })
+                    }
                     data-testid={`command-binding-name-${language}`}
                   />
                 </Table.Td>
@@ -159,6 +263,13 @@ export function CommandBindingsFields({
           })}
         </Table.Tbody>
       </Table>
+      {!bindings.mcp?.exclude && (
+        <TemplateFields
+          template={bindings.mcp?.template}
+          returned={returned}
+          onChange={(template) => set("mcp", { ...bindings.mcp, template })}
+        />
+      )}
     </>
   );
 }

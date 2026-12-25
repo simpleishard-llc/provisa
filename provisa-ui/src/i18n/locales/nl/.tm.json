@@ -13158,5 +13158,13 @@
   "nl/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "nl/yourData.json::yourData.rest": "REST",
   "nl/yourData.json::yourData.sql": "SQL",
-  "nl/yourData.json::yourData.title": "Your data"
+  "nl/yourData.json::yourData.title": "Your data",
+  "nl/commandBindings.json::commandBindings.template": "Result template",
+  "nl/commandBindings.json::commandBindings.templateHint": "One HTML file the command's result is shown in, in Provisa's chat and in any MCP client that supports MCP Apps. It is given the rows the command returned and can reach no address.",
+  "nl/commandBindings.json::commandBindings.templateChoose": "Choose file",
+  "nl/commandBindings.json::commandBindings.templateRemove": "Remove template",
+  "nl/commandBindings.json::commandBindings.templateColumns": "Output columns it needs",
+  "nl/commandBindings.json::commandBindings.templateNeeds": "Needs: {{columns}}",
+  "nl/chatPanel.json::chatPanel.commandResult": "Command result: {{name}}",
+  "nl/serverErrors.json::serverErrors.actions.template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
 }

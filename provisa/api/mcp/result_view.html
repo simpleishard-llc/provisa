@@ -1,0 +1,153 @@
+<!doctype html>
+<!--
+  Copyright (c) 2026 Kenneth Stott
+  Canary: b7e41c9a-3d58-4f26-8a07-c92e6f1d5b38
+
+  This source code is licensed under the Business Source License 1.1
+  found in the LICENSE file in the root directory of this source tree.
+
+  NOTICE: Use of this software for training artificial intelligence or
+  machine learning models is strictly prohibited without explicit written
+  permission from the copyright holder.
+
+  The page a command's template is served in (REQ-2466): the MCP App a client opens. It holds the
+  template in a frame of its own and is all that speaks to the client. It hands the frame the rows
+  the command returned and answers its handshake; it passes on nothing the template asks for. Its
+  content policy covers the frame, which so reaches no address: not by a request, a form or a link,
+  nor by navigating itself.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        height: 150px;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="template" title="Command result" sandbox="allow-scripts"></iframe>
+    <script>
+      (() => {
+        const VERSION = "2026-01-26";
+        const INITIALIZE = 1;
+        // The template's height, which only its own document knows. The doctype comes first, so
+        // that a template with none is still drawn by the standard's rules.
+        const MEASURED = `<!doctype html><script>
+          new ResizeObserver(() => {
+            const { height } = document.documentElement.getBoundingClientRect();
+            const params = { height };
+            const method = "ui/notifications/size-changed";
+            window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+          }).observe(document.documentElement);
+        <\/script>`;
+        const frame = document.getElementById("template");
+        const host = window.parent;
+        const toHost = (message) => host.postMessage({ jsonrpc: "2.0", ...message }, "*");
+        const toTemplate = (message) =>
+          frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+        let loaded = false;
+        let result = null;
+        let context = {};
+
+        const show = () => {
+          if (!loaded || result === null) return;
+          toTemplate({ method: "ui/notifications/tool-result", params: result });
+        };
+
+        // What the command returned and nothing else: its rows. A call that failed has none, and
+        // says why in its text.
+        const received = (answer) => {
+          const rows = answer.structuredContent && answer.structuredContent.rows;
+          if (answer.isError || !Array.isArray(rows)) {
+            const said = document.createElement("p");
+            said.textContent = (answer.content || [])
+              .filter((part) => part.type === "text")
+              .map((part) => part.text)
+              .join("\n");
+            frame.replaceWith(said);
+            toHost({
+              method: "ui/notifications/size-changed",
+              params: { height: document.documentElement.scrollHeight },
+            });
+            return;
+          }
+          result = { content: [], structuredContent: { rows } };
+          show();
+        };
+
+        const fromHost = (message) => {
+          if (message.id === INITIALIZE && message.result) {
+            context = message.result.hostContext || {};
+            toHost({ method: "ui/notifications/initialized", params: {} });
+          } else if (message.method === "ui/notifications/tool-result") {
+            received(message.params);
+          } else if (message.id !== undefined && message.method !== undefined) {
+            toHost({ id: message.id, result: {} }); // ping, ui/resource-teardown
+          }
+        };
+
+        const fromTemplate = (message) => {
+          if (message.method === "ui/notifications/size-changed") {
+            const height = Math.ceil(Number(message.params && message.params.height));
+            if (!(height > 0)) return;
+            frame.style.height = `${height}px`;
+            toHost({ method: "ui/notifications/size-changed", params: { height } });
+          } else if (message.method === "ui/notifications/initialized") {
+            show();
+          } else if (message.method === "ui/initialize") {
+            const { theme, locale, timeZone } = context;
+            toTemplate({
+              id: message.id,
+              result: {
+                protocolVersion: VERSION,
+                hostInfo: { name: "provisa", version: "1" },
+                hostCapabilities: {},
+                hostContext: { theme, locale, timeZone },
+              },
+            });
+          } else if (message.method === "ping") {
+            toTemplate({ id: message.id, result: {} });
+          } else if (message.id !== undefined && message.method !== undefined) {
+            toTemplate({
+              id: message.id,
+              error: { code: -32601, message: "A template makes no request of its own" },
+            });
+          }
+        };
+
+        window.addEventListener("message", (event) => {
+          const message = event.data;
+          if (message === null || typeof message !== "object") return;
+          if (event.source === host) fromHost(message);
+          else if (event.source === frame.contentWindow) fromTemplate(message);
+        });
+        frame.addEventListener("load", () => {
+          loaded = true;
+          show();
+        });
+        frame.srcdoc = MEASURED + __TEMPLATE__;
+        toHost({
+          id: INITIALIZE,
+          method: "ui/initialize",
+          params: {
+            protocolVersion: VERSION,
+            appInfo: { name: "provisa-command-result", version: "1" },
+            appCapabilities: {},
+          },
+        });
+      })();
+    </script>
+  </body>
+</html>

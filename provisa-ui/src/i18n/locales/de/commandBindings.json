@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "Spalten"
+    "section_columns": "Spalten",
+    "template": "Ergebnisvorlage",
+    "templateHint": "Eine HTML-Datei, in der das Ergebnis des Befehls angezeigt wird, im Chat von Provisa und in jedem MCP-Client, der MCP Apps unterstützt. Sie erhält die vom Befehl zurückgegebenen Zeilen und kann keine Adresse erreichen.",
+    "templateChoose": "Datei auswählen",
+    "templateRemove": "Vorlage entfernen",
+    "templateColumns": "Benötigte Ausgabespalten",
+    "templateNeeds": "Benötigt: {{columns}}"
   }
 }

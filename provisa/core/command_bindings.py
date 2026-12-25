@@ -145,6 +145,16 @@ def check_declared(command: str, bindings: dict[str, dict]) -> None:
                 f"command {command!r}: its SQL command binding cannot be excluded; every "
                 "language compiles to SQL"
             )
+        if language != "mcp" and binding.get("template") is not None:  # REQ-2466
+            raise CommandBindingRefused(
+                f"command {command!r}: a template is named on its MCP command binding, not on "
+                f"its {language} one"
+            )
+
+
+def template_of(command: dict) -> dict | None:
+    """The template ``command``'s result is shown in (REQ-2466), or None."""
+    return ((command.get("language_bindings") or {}).get("mcp") or {}).get("template")
 
 
 def binding_name(command: dict, language: str) -> str | None:

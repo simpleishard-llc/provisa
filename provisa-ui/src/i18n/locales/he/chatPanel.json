@@ -68,6 +68,7 @@
       "done": "הושלם",
       "failed": "נכשל",
       "unfinished": "לא הסתיים"
-    }
+    },
+    "commandResult": "תוצאת הפקודה: {{name}}"
   }
 }

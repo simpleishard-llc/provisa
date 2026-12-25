@@ -17,7 +17,8 @@
       "webhook_exists": "Webhook「{{name}}」はすでに存在します",
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
-      "system_command_not_found": "'{{name}}' はシステムコマンドではありません"
+      "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
+      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",

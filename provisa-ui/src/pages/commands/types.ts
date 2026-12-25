@@ -335,6 +335,16 @@ export function returnShapeOf(
   return columns === undefined ? null : { columns };
 }
 
+/** The names a command's columns are read by, where it declares them: an output column's alias, else
+ *  its name (REQ-2466: what its template may need). */
+export function returnedColumns(fn: Parameters<typeof returnShapeOf>[0]): string[] {
+  const shape = returnShapeOf({ ...fn, returns: "" });
+  if (shape === null || "table" in shape) return [];
+  return shape.columns
+    .map((c: { name: string; alias?: string | null }) => c.alias || c.name)
+    .filter((name) => name.trim() !== "");
+}
+
 /** REQ-1159 (amended 2026-11-28): a return shape as text: the table, or the column names, each
  *  with its type when ``typed``. */
 export function returnShapeText(shape: ReturnShape, typed: boolean): string {

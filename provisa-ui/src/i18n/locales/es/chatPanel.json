@@ -68,6 +68,7 @@
       "done": "Hecho",
       "failed": "Falló",
       "unfinished": "Sin terminar"
-    }
+    },
+    "commandResult": "Resultado del comando: {{name}}"
   }
 }

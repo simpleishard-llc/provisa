@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "列"
+    "section_columns": "列",
+    "template": "结果模板",
+    "templateHint": "用于显示命令结果的一个 HTML 文件，适用于 Provisa 的聊天以及任何支持 MCP Apps 的 MCP 客户端。它会收到命令返回的行，且无法访问任何地址。",
+    "templateChoose": "选择文件",
+    "templateRemove": "移除模板",
+    "templateColumns": "所需的输出列",
+    "templateNeeds": "需要：{{columns}}"
   }
 }

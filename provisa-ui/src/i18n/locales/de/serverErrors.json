@@ -17,7 +17,8 @@
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
-      "system_command_not_found": "'{{name}}' ist kein Systembefehl"
+      "system_command_not_found": "'{{name}}' ist kein Systembefehl",
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",

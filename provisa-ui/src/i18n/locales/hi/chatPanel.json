@@ -68,6 +68,7 @@
       "done": "पूरा हुआ",
       "failed": "विफल",
       "unfinished": "अधूरा"
-    }
+    },
+    "commandResult": "कमांड का परिणाम: {{name}}"
   }
 }

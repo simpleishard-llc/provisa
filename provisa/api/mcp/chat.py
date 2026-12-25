@@ -57,6 +57,7 @@ from urllib.parse import unquote
 from provisa.api.mcp import (
     admin_api,
     command_tools,
+    result_templates,
     docs_tools,
     model_tool_specs,
     polly_files,
@@ -2383,7 +2384,8 @@ def _users_graph_session(state: Any, request: Any, *, writes: bool = False) -> A
 
 
 async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
-    """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
+    """The rows of the command ``name`` (call_command's names), run as ``role`` now. One with a
+    template is shown in it (REQ-2466): the chat panel's artifact."""
     called = command_tools.cypher_only(state, role).get(name)
     if called is not None:
         # As its Cypher CALL runs: in the user's graph session, which holds its projections.
@@ -2393,7 +2395,16 @@ async def _run_command(state: Any, role: str, name: str, arguments: dict, *, req
     else:
         ran = await command_tools.call_served(state, role, name, arguments)
     # Capped at run_sql's row ceiling (mcp.max_rows) with run_sql's summary.
-    return mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    answer = mcp_tools.capped_rows(ran["rows"], mcp_tools._max_rows())
+    command = command_tools.served(state, role, name)
+    shown = None if command is None else result_templates.artifact(command, answer["rows"])
+    if shown is not None:
+        answer["artifact"] = shown
+        answer["shown"] = (
+            "The rows are shown to the user in the command's own view, in the chat: do not write "
+            "them out again as a table."
+        )
+    return answer
 
 
 async def run_confirmed_command(

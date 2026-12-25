@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { toResultRedirect } from "../api/admin";
 import type { ChatArtifact as Artifact } from "../hooks/useMcpChat";
 import { usePageOpen } from "../hooks/usePageOpen";
+import { CommandResultView } from "./CommandResultView";
 import { ResultRedirectNotice } from "./ResultRedirectNotice";
 
 /** A file's size in the reader's language: kilobytes under a megabyte, else megabytes. */
@@ -31,12 +32,14 @@ function fileSize(bytes: number, language: string): string {
 /**
  * What Polly handed over in a reply, besides its text: a graph it drew, with a download of the
  * picture and a way to run the same statement on the Graph page; a result delivered as a file,
- * with its download; or a file she made for the person to save (REQ-2114), as a download card.
+ * with its download; a file she made for the person to save (REQ-2114), as a download card; or a
+ * command's result in the command's own template (REQ-2466).
  */
 export function ChatArtifact({ artifact }: { artifact: Artifact }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const pageOpen = usePageOpen();
+  if (artifact.kind === "template") return <CommandResultView artifact={artifact} />;
   if (artifact.kind === "download") {
     return (
       <Paper withBorder radius="sm" p="xs" mt="xs" data-testid="chat-download">

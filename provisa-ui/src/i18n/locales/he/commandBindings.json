@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "עמודות"
+    "section_columns": "עמודות",
+    "template": "תבנית תוצאה",
+    "templateHint": "קובץ HTML אחד שבו מוצגת תוצאת הפקודה, בצ'אט של Provisa ובכל לקוח MCP התומך ב-MCP Apps. הוא מקבל את השורות שהפקודה החזירה ואינו יכול לגשת לשום כתובת.",
+    "templateChoose": "בחירת קובץ",
+    "templateRemove": "הסרת התבנית",
+    "templateColumns": "עמודות הפלט הנדרשות",
+    "templateNeeds": "נדרש: {{columns}}"
   }
 }

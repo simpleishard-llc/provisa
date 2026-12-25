@@ -79,6 +79,7 @@ import {
   CODE_ENTERED,
   returnShapeOf,
   returnShapeText,
+  returnedColumns,
   isSourceRead,
 } from "./commands/types";
 import { enteredCommandInput, enteredFieldsOf, enteredSourceInput } from "./commands/enteredCode";
@@ -695,6 +696,7 @@ export function CommandsPage() {
               <CommandBindingsFields
                 name={form.name}
                 bindings={form.languageBindings}
+                returned={returnedColumns({ ...fn, outputColumns: form.outputColumns })}
                 onChange={(languageBindings) => setForm({ ...form, languageBindings })}
               />
             ) : fnSection === "columns" ? (

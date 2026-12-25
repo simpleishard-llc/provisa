@@ -68,6 +68,7 @@
       "done": "已完成",
       "failed": "失败",
       "unfinished": "未完成"
-    }
+    },
+    "commandResult": "命令结果：{{name}}"
   }
 }

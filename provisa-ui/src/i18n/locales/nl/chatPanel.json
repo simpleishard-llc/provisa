@@ -68,6 +68,7 @@
       "done": "Klaar",
       "failed": "Mislukt",
       "unfinished": "Niet afgerond"
-    }
+    },
+    "commandResult": "Resultaat van de opdracht: {{name}}"
   }
 }

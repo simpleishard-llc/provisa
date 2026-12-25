@@ -17,7 +17,8 @@
       "webhook_exists": "Webhook '{{name}}' already exists",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
-      "system_command_not_found": "'{{name}}' is not a system command"
+      "system_command_not_found": "'{{name}}' is not a system command",
+      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",

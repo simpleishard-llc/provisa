@@ -17,7 +17,8 @@
       "webhook_exists": "Il webhook '{{name}}' esiste già",
       "mask_constant_not_text": "Una maschera costante su una colonna non di testo viene letta come NULL; si può salvare solo NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
-      "system_command_not_found": "'{{name}}' non è un comando di sistema"
+      "system_command_not_found": "'{{name}}' non è un comando di sistema",
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",

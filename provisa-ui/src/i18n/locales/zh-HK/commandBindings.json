@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "欄位"
+    "section_columns": "欄位",
+    "template": "結果範本",
+    "templateHint": "用於顯示指令結果的一個 HTML 檔案，適用於 Provisa 的聊天以及任何支援 MCP Apps 的 MCP 用戶端。它會收到指令傳回的資料列，且無法存取任何位址。",
+    "templateChoose": "選擇檔案",
+    "templateRemove": "移除範本",
+    "templateColumns": "所需的輸出欄",
+    "templateNeeds": "需要：{{columns}}"
   }
 }

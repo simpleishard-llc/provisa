@@ -155,11 +155,15 @@ def served(state: Any, role: str, name: str) -> dict | None:
     listed = next((c for c in visible(state, role) if c["name"] == name), None)
     if listed is None:
         return None
-    registered = listed["command"]
-    # A webhook is a command too (REQ-872); a function of the name is found first, as a call finds it.
-    if registered in state.tracked_functions:
-        return state.tracked_functions[registered]
-    return state.tracked_webhooks[registered]
+    return registered(state, listed["command"])
+
+
+def registered(state: Any, name: str) -> dict:
+    """The command registered as ``name``. A webhook is a command too (REQ-872); a function of the
+    name is found first, as a call finds it."""
+    if name in state.tracked_functions:
+        return state.tracked_functions[name]
+    return state.tracked_webhooks[name]
 
 
 def is_change(command: dict) -> bool:
@@ -223,17 +227,17 @@ async def _invoked(
     state: Any,
     role: str,
     name: str,
-    registered: str,
+    command: str,
     declared: list[dict],
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """The rows of the command ``registered``, called as ``name`` with ``arguments`` checked
+    """The rows of the registered ``command``, called as ``name`` with ``arguments`` checked
     against those it declares, through the one command invocation."""
     from provisa.api.data.action_exec import bind_named_args, invoke_tracked_function
 
     _check(name, declared, arguments)
-    args = bind_named_args(registered, arguments, state, role)
-    return {"rows": await invoke_tracked_function(registered, args, state, role)}
+    args = bind_named_args(command, arguments, state, role)
+    return {"rows": await invoke_tracked_function(command, args, state, role)}
 
 
 async def call_served(

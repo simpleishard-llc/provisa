@@ -68,6 +68,7 @@
       "done": "完了",
       "failed": "失敗",
       "unfinished": "未完了"
-    }
+    },
+    "commandResult": "コマンドの結果: {{name}}"
   }
 }

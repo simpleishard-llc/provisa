@@ -48,10 +48,20 @@ export interface InlineField {
   masks?: MaskEntry[]; // REQ-2059: the ordered mask list
 }
 
-/** A command's name in one language (REQ-2168): renamed by `name`, or left out by `exclude`. */
+/** The page a command's result is shown in (REQ-2466): one HTML file, by its name and its text, and
+ *  the output columns it needs. */
+export interface ResultTemplate {
+  name: string;
+  html: string;
+  columns: string[];
+}
+
+/** A command's name in one language (REQ-2168): renamed by `name`, or left out by `exclude`. Its
+ *  MCP binding may name a template for its result (REQ-2466). */
 export interface LanguageBinding {
   name?: string;
   exclude?: boolean;
+  template?: ResultTemplate;
 }
 
 export interface TrackedFunction {

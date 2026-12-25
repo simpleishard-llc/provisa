@@ -1642,26 +1642,40 @@ def build_mcp_server(state: Any):
 
     mcp.list_tools = usable_tools  # pyright: ignore[reportAttributeAccessIssue]
 
-    async def _offer() -> tuple[set[str], list]:
-        """REQ-2246: what this session's principal is offered -- the rights its roles carry, and
-        the tools of the commands the session's role sees -- read on a request thread as the
-        call's principal, as a tool call reads them."""
+    async def _offer() -> tuple[set[str], list, dict[str, dict]]:
+        """REQ-2246: what this session's principal is offered -- the rights its roles carry, the
+        tools of the commands the session's role sees, and the templates of those that have one
+        (REQ-2466) -- read on a request thread as the call's principal, as a tool call reads
+        them."""
 
-        async def _read() -> tuple[set[str], list]:
-            from provisa.api.mcp import command_tools
+        async def _read() -> tuple[set[str], list, dict[str, dict]]:
+            from provisa.api.mcp import command_tools, result_templates
 
-            return principal_rights(state), command_tools.tools_for(state, _role(None))
+            role = _role(None)
+            return (
+                principal_rights(state),
+                command_tools.tools_for(state, role),
+                result_templates.visible(state, role),
+            )
 
         return await run_on_request_thread(lambda: _as_principal(state, _read))
 
     async def _call_command(name: str, arguments: dict[str, Any]) -> Any:
         """REQ-2246: a call of a command's tool, run as the session's role, governed as any tool
-        call is."""
-        from provisa.api.mcp import command_tools
+        call is. One with a template answers its rows as a table and as data (REQ-2466)."""
+        from provisa.api.mcp import command_tools, result_templates
 
-        return await _governed(
-            name, lambda: command_tools.call(state, _role(None), name, arguments)
-        )
+        templated = False
+
+        async def _run() -> dict[str, Any]:
+            nonlocal templated
+            role = _role(None)
+            ran = await command_tools.call(state, role, name, arguments)
+            templated = name in result_templates.visible(state, role)
+            return ran
+
+        result = await _governed(name, _run)
+        return result_templates.answer(result) if templated else result
 
     async def _rights() -> set[str]:
         return await run_on_request_thread(_principal_rights_now)
@@ -1736,6 +1750,10 @@ def with_channel_notices(answer: Any, lines: list[str]) -> Any:
     return [*answer, said]
 
 
+#: The MCP specification's error for a resource that is not there.
+_RESOURCE_NOT_FOUND = -32002
+
+
 def _install_tool_groups(
     mcp: Any,
     state: Any,
@@ -1749,8 +1767,10 @@ def _install_tool_groups(
     and answer each session's tools/list and tools/call.
 
     ``mcp.list_tools()`` stays the whole registry. tools/list answers a session the built-in tools
-    its principal's rights allow (``offer``: the rights, and the tools of the commands its role
-    sees) within its mode and the groups it added, and, in full mode, each command's tool.
+    its principal's rights allow (``offer``: the rights, the tools of the commands its role sees and
+    their templates) within its mode and the groups it added, and, in full mode, each command's
+    tool; a command with a template is listed in either mode, linked to it, and its template is a
+    resource (REQ-2466).
     tools/call runs a
     built-in tool the principal's rights allow (``rights``) as before, listed in the mode or not,
     and a command's tool through ``call_command``; any other name is refused by name. Every
@@ -1765,12 +1785,13 @@ def _install_tool_groups(
     from mcp.server.fastmcp.exceptions import ToolError
     from mcp.server.fastmcp.utilities.func_metadata import _convert_to_content
     from mcp.server.lowlevel import NotificationOptions
+    from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.shared.exceptions import McpError
 
-    from provisa.api.mcp import tool_groups
+    from provisa.api.mcp import result_templates, tool_groups
 
     async def _offered_builtins() -> tuple[set[str], list]:
-        held, commands = await offer()
+        held, commands, _templates = await offer()
         every = await mcp.list_tools()
         return {t.name for t in every if tool_groups.offered(t.name, held)}, commands
 
@@ -1799,7 +1820,7 @@ def _install_tool_groups(
         mode = _session_mode(ctx)
         added = sessions.current().tool_groups
         every = await mcp.list_tools()
-        held, commands = await offer()
+        held, commands, templates = await offer()
         builtins = [
             t
             for t in every
@@ -1807,11 +1828,30 @@ def _install_tool_groups(
         ]
         # REQ-2246 (amended 2026-11-16): command tools are listed in full mode only; a sip
         # session reaches commands through list_commands and run_sql, and a call of a command's
-        # tool runs as in full mode, as an unlisted built-in the principal may use does.
-        listed_commands = commands if mode == tool_groups.FULL else []
+        # tool runs as in full mode, as an unlisted built-in the principal may use does. One with
+        # a template is listed in both (REQ-2466): a client shows the template of a tool it lists.
+        listed_commands = [
+            result_templates.linked(c) if c.name in templates else c
+            for c in commands
+            if mode == tool_groups.FULL or c.name in templates
+        ]
         skills = _skill_tool()
         of_agent = [] if skills is None else [skills]
         return types.ListToolsResult(tools=[*builtins, *of_agent, *listed_commands])
+
+    async def _resources() -> list[Any]:
+        _held, _commands, templates = await offer()
+        return result_templates.resources(templates)
+
+    async def _read_resource(uri: Any) -> list[ReadResourceContents]:
+        _held, _commands, templates = await offer()
+        page = result_templates.read(str(uri), templates)
+        if page is None:
+            # One the role does not see is as one that is not there.
+            raise McpError(
+                types.ErrorData(code=_RESOURCE_NOT_FOUND, message=f"Unknown resource: {uri}")
+            )
+        return [ReadResourceContents(content=page, mime_type=result_templates.MIME_TYPE)]
 
     def _skill_tool() -> Any | None:
         served = mcp_address.current()
@@ -1828,7 +1868,9 @@ def _install_tool_groups(
             return await mcp.call_tool(name, arguments)
         if _is_skill_tool(name):
             return list(_convert_to_content(await read_skill(arguments)))
-        return list(_convert_to_content(await call_command(name, arguments)))
+        ran = await call_command(name, arguments)
+        # A command with a template answers its content and its data (REQ-2466).
+        return ran if isinstance(ran, tuple) else list(_convert_to_content(ran))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
         # REQ-2411: every tool result carries the channel notices its person is owed, read after
@@ -1837,6 +1879,8 @@ def _install_tool_groups(
 
     low = mcp._mcp_server
     low.list_tools()(_listed)
+    low.list_resources()(_resources)
+    low.read_resource()(_read_resource)
     # As FastMCP registers its own: each built-in tool validates its arguments by its own model.
     low.call_tool(validate_input=False)(_called)
     answer_call = low.request_handlers[types.CallToolRequest]
@@ -1847,7 +1891,7 @@ def _install_tool_groups(
         handler turns every exception into a tool result, so the name is checked before it."""
         name = request.params.name
         if mcp._tool_manager.get_tool(name) is None and not _is_skill_tool(name):
-            _held, commands = await offer()
+            _held, commands, _templates = await offer()
             if name not in {c.name for c in commands}:
                 raise McpError(
                     types.ErrorData(code=types.INVALID_PARAMS, message=f"Unknown tool: {name}")

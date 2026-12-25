@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "Kolommen"
+    "section_columns": "Kolommen",
+    "template": "Resultaatsjabloon",
+    "templateHint": "Eén HTML-bestand waarin het resultaat van de opdracht wordt getoond, in de chat van Provisa en in elke MCP-client die MCP Apps ondersteunt. Het krijgt de rijen die de opdracht teruggaf en kan geen enkel adres bereiken.",
+    "templateChoose": "Bestand kiezen",
+    "templateRemove": "Sjabloon verwijderen",
+    "templateColumns": "Benodigde uitvoerkolommen",
+    "templateNeeds": "Vereist: {{columns}}"
   }
 }

@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useRef, useState } from "react";
-import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
+import { executeClientTool, type ClientToolContext, type ClientToolResult } from "../mcp/clientTools";
 import { useViewDomainsRead } from "../lib/viewDomains";
 import { selectedEnv } from "../lib/authFetch";
 import { getStored } from "../lib/browserStorage";
@@ -47,9 +47,19 @@ export async function fileToBase64(file: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/** A command's result in the command's own template (REQ-2466): the page it is served in, and the
+ *  rows it is given. */
+export interface TemplateArtifact {
+  kind: "template";
+  /** The template's file name. */
+  name: string;
+  html: string;
+  rows: Record<string, unknown>[];
+}
+
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
- *  the reply, never sent back to the model. */
+ *  a result run_sql delivered as a file, a file offer_download handed back (REQ-2114), or a
+ *  command's result in its template (REQ-2466). Shown in the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
   | {
@@ -59,7 +69,8 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
-  | { kind: "download"; filename: string; content_type: string; size: number; data: string };
+  | { kind: "download"; filename: string; content_type: string; size: number; data: string }
+  | TemplateArtifact;
 
 /** The artifact an `artifact` stream event carries: the event minus its `type` tag. Shared by every
  *  chat that reads the server's stream, so a new artifact is handled in one place. */
@@ -404,7 +415,7 @@ export function useMcpChat(
         }[];
         const clientResults = [];
         for (const p of pending) {
-          let result;
+          let result: ClientToolResult;
           try {
             result = await executeClientTool(
               p.name,
@@ -419,11 +430,14 @@ export function useMcpChat(
           if (result.success && p.confirmation) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
+          // REQ-2466: a confirmed command's result in its template is shown, not sent back.
+          const { artifact, ...answer } = result;
+          if (artifact !== undefined) turn.artifact(artifact);
           markToolResolved(p.id, !result.success);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,
-            content: JSON.stringify(result),
+            content: JSON.stringify(answer),
             is_error: !result.success,
           });
         }

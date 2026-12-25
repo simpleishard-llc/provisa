@@ -54,6 +54,7 @@
       "done": "Done",
       "failed": "Failed",
       "unfinished": "Not finished"
-    }
+    },
+    "commandResult": "Command result: {{name}}"
   }
 }
