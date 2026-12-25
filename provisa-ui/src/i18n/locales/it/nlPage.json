@@ -73,6 +73,18 @@
     "rowCount_many": "{{count}} di righe",
     "howSentNames_many": "La domanda e i nomi di {{count}} di tabelle",
     "howSentSchema_many": "Le colonne e le relazioni di {{count}} di tabelle",
-    "howSentErrors_many": "Gli errori di {{count}} di tentativi precedenti"
+    "howSentErrors_many": "Gli errori di {{count}} di tentativi precedenti",
+    "howTerms": "Termini usati",
+    "howTermProposed": "proposto, non ancora approvato",
+    "howTermSame": "Equivale a {{names}}",
+    "howTermNarrower": "Comprende {{names}}",
+    "howTermTables": "Letto da {{tables}}",
+    "howTermsByName": "I termini sono stati cercati solo per nome: il modello di embedding non ha risposto.",
+    "howSentTerms_one": "La definizione di {{count}} termine",
+    "howSentTerms_many": "Le definizioni di {{count}} di termini",
+    "howSentTerms_other": "Le definizioni di {{count}} termini",
+    "howSentPassages_one": "{{count}} passaggio della libreria di riferimento",
+    "howSentPassages_many": "{{count}} di passaggi della libreria di riferimento",
+    "howSentPassages_other": "{{count}} passaggi della libreria di riferimento"
   }
 }

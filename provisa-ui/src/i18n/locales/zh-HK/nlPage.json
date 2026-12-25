@@ -69,6 +69,16 @@
     "howSecurity": "行級安全",
     "howNoRules": "此處沒有適用於 {{role}} 的行規則",
     "howRules": "此處套用了 {{role}} 的行規則",
-    "howRulesOn": "{{tables}} 套用了 {{role}} 的行規則"
+    "howRulesOn": "{{tables}} 套用了 {{role}} 的行規則",
+    "howTerms": "使用的術語",
+    "howTermProposed": "已提議，尚未批准",
+    "howTermSame": "等同於 {{names}}",
+    "howTermNarrower": "包括 {{names}}",
+    "howTermTables": "讀取自 {{tables}}",
+    "howTermsByName": "僅按名稱配對術語：嵌入模型沒有回應。",
+    "howSentTerms_one": "{{count}} 個術語的定義",
+    "howSentTerms_other": "{{count}} 個術語的定義",
+    "howSentPassages_one": "參考資料庫的 {{count}} 個段落",
+    "howSentPassages_other": "參考資料庫的 {{count}} 個段落"
   }
 }
