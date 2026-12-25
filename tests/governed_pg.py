@@ -125,6 +125,13 @@ class GovernedPG:
         #: The output column names of the last statement answered.
         self.names: list[str] = []
 
+    @property
+    def database(self) -> str:
+        """The database's name."""
+        from psycopg.conninfo import conninfo_to_dict
+
+        return str(conninfo_to_dict(self.dsn)["dbname"])
+
     def answer(self, governed: str, tables: dict[str, list[dict[str, Any]]]) -> list[tuple]:
         """The rows ``governed`` returns over ``tables`` (``"schema.table"`` or ``"table"`` -> its
         rows, each a dict of column -> value; every row of a table has the same columns).
@@ -210,12 +217,15 @@ class GovernedPG:
 
 
 def governed_database(embedded_postgres: Any, name: str) -> GovernedPG:
-    """A fresh database ``name`` on the session's embedded PostgreSQL."""
+    """A new database on the session's embedded PostgreSQL, its name ``name`` and a part of its own
+    (:func:`tests.embedded_pg.fresh_name`). It goes with the server."""
     import psycopg
     from psycopg import sql
 
+    from tests.embedded_pg import fresh_name
+
+    name = fresh_name(name)
     with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as admin:
-        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     return GovernedPG(embedded_postgres.dsn(name))
 

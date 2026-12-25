@@ -3033,7 +3033,9 @@ main {
 .form-read > :not(.form-field, .form-read__heading) {
   display: none;
 }
-.form-read > .form-field {
+/* A value read (a dl), in a read view or among a form's fields. */
+.form-read > .form-field,
+.form-layout dl.form-field {
   margin: 0;
 }
 .form-read > .form-field > dd {

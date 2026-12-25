@@ -287,6 +287,7 @@ const DETAIL_COMMON = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  table_relationships: [],
   edges_rejected: [],
 } satisfies Partial<GlossaryTermDetail>;
 

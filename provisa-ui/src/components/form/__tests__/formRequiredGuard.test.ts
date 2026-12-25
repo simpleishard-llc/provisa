@@ -15,7 +15,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { checkRequiredRules, type RequiredRule } from "./requiredRules";
+import { checkRequiredRules, disablingProps, type RequiredRule } from "./requiredRules";
 
 const SRC = resolve(__dirname, "../../..");
 
@@ -70,8 +70,6 @@ const NOT_YET_CONVERTED: Readonly<Record<string, string>> = {
   "pages/sources/KaggleFormSection.tsx": "<Button> disabled by empty token",
   "pages/sources/OpenApiFormSection.tsx": "<Button> disabled by empty openapiSpecPath",
   "pages/sources/ServiceNowApisSection.tsx": "<Button> disabled by empty importSet",
-  "pages/sql/SqlEditorPanel.tsx":
-    "<Button> disabled by empty nlText; <Button> disabled by empty sqlText",
   "pages/sql/ViewModal.tsx": "<Button> disabled by empty viewId, viewDomainId",
   "pages/tables/CalendarCreateModal.tsx":
     "<FormFooter>'s Save disabled by name, version, retailAnchorMissing; the primary <Button> disabled by name, version, retailAnchorMissing",
@@ -141,6 +139,36 @@ describe("the required-field rules fail what they are meant to fail", () => {
     expect(empty("Button", "busy || rows.length === 0")).toEqual([]);
   });
 
+  // The state arrives through a prop: the button is in another component's file.
+  it("a component's button disabled by an empty typed value, through its prop", () => {
+    const disabling = disablingProps([
+      `export function Star({ target, saving }) {
+         return <ActionIcon disabled={target === null} loading={saving} />; }`,
+      `export function BarButton({ label, disabled: off }) {
+         return <Tip text={label}><ActionIcon disabled={off} /></Tip>; }`,
+      `export const RestButton = memo(({ label, ...rest }) => <BarButton label={label} {...rest} />);`,
+      `export function StarRow({ item, name }) { return <Star target={item} saving={name} />; }`,
+      `export function Plain({ target }) { return <ActionIcon aria-label={target} />; }`,
+    ]);
+    const through = (jsx: string) =>
+      checkRequiredRules("probe.tsx", `function F() { return ${jsx}; }`, disabling).map(
+        (v) => v.rule,
+      );
+    const refused = ["action-disabled-by-empty-value"];
+    expect(through(`<Star target={text.trim() ? { text } : null} />`)).toEqual(refused);
+    expect(through(`<Star target={text.trim() === "" ? null : { text }} />`)).toEqual(refused);
+    expect(through(`<Star target={text.trim() || null} />`)).toEqual(refused);
+    expect(through(`<StarRow item={text.trim() !== "" ? { text } : undefined} />`)).toEqual(
+      refused,
+    );
+    expect(through(`<BarButton disabled={busy || !text.trim()} />`)).toEqual(refused);
+    expect(through(`<RestButton disabled={!text.trim()} />`)).toEqual(refused);
+    // Busy, nothing to act on, or a prop that disables nothing.
+    expect(through(`<Star target={row ? { id: row.id } : null} saving={busy} />`)).toEqual([]);
+    expect(through(`<BarButton label={text.trim()} disabled={busy} />`)).toEqual([]);
+    expect(through(`<Plain target={text.trim() ? text : null} />`)).toEqual([]);
+  });
+
   it("allows a primary action disabled when there is nothing to act on, or while it works", () => {
     expect(
       rules(
@@ -204,6 +232,12 @@ describe("the required-field rules fail what they are meant to fail", () => {
 
 describe("every component follows the required-field rules", () => {
   const files = componentFiles(SRC).map((path) => ({ path, rel: relative(SRC, path) }));
+  const disabling = disablingProps(files.map((f) => readFileSync(f.path, "utf8")));
+
+  it("reads the props that disable a component's button", () => {
+    expect(disabling.get("HoverBarButton")?.get("disabled")).toBe("set");
+    expect(disabling.get("ShortcutButton")?.get("disabled")).toBe("set");
+  });
 
   it("finds the components", () => {
     expect(files.length).toBeGreaterThan(100);
@@ -214,13 +248,15 @@ describe("every component follows the required-field rules", () => {
   });
 
   it.each(Object.keys(NOT_YET_CONVERTED))("%s still needs its not-yet-converted entry", (rel) => {
-    expect(checkRequiredRules(rel, readFileSync(join(SRC, rel), "utf8"))).not.toEqual([]);
+    expect(checkRequiredRules(rel, readFileSync(join(SRC, rel), "utf8"), disabling)).not.toEqual(
+      [],
+    );
   });
 
   it.each(files.filter((f) => !(f.rel in NOT_YET_CONVERTED)).map((f) => [f.rel, f.path]))(
     "%s",
     (rel, path) => {
-      const violations = checkRequiredRules(rel, readFileSync(path, "utf8"));
+      const violations = checkRequiredRules(rel, readFileSync(path, "utf8"), disabling);
       expect(violations.map((v) => `${rel}:${v.line} ${v.rule}: ${v.detail}`).join("\n")).toBe("");
     },
   );

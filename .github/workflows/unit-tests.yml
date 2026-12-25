@@ -94,6 +94,9 @@ jobs:
         # --timeout: a test still running after five minutes fails by name and the shard goes on,
         # instead of holding it to the job's limit and being cancelled with no test named.
         # faulthandler_timeout: at the same moment every thread's stack is written to the log.
+        # --dist worksteal: an idle worker takes tests queued behind a busy one. xdist's default never
+        # moves them, so slow neighbours in one file ran one after another on one worker for 7 to 11
+        # minutes while the others were done, and a shard with an average load took 20:21 (run 51725024350).
         env:
           PYTHONPATH: scripts/ci
           PROVISA_COLLECTED_IDS: ${{ github.workspace }}/ids.txt
@@ -106,7 +109,7 @@ jobs:
         run: |
           python3 scripts/ci/unit_shard.py files "$PROVISA_UNIT_SHARD" "$PROVISA_UNIT_SECONDS" > /dev/null
           start=$SECONDS
-          uv run pytest -p unit_shard tests/unit --no-cov -q -n auto --timeout=300 -o faulthandler_timeout=300 --junitxml=unit-junit.xml
+          uv run pytest -p unit_shard tests/unit --no-cov -q -n auto --dist worksteal --timeout=300 -o faulthandler_timeout=300 --junitxml=unit-junit.xml
           echo "seconds=$((SECONDS - start))" >> "$GITHUB_OUTPUT"
 
       # The shard that is running long fails here, by name, before one reaches the job's limit.

@@ -202,16 +202,22 @@ The kind checks run when you open Context Health and on a schedule. They look fo
 
 #### Term edges proposed from relationship kinds
 
-A table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
+A hierarchical or lookup table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
 
 | Kind | Proposed edge |
 | --- | --- |
 | Hierarchical | `PART_OF` — the one-side term is the whole |
-| Related | `RELATED_TO` |
 | Lookup | `VALID_VALUE_OF` |
+| Related | None. The term's page lists the relationship itself |
 | Identity | None — it resolves to one subject |
 
 However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
+
+`RELATED_TO` is for a person to state, or for an import to bring in. No table relationship proposes it.
+
+#### Table relationships on a term's page
+
+A term's **Relationships** section also lists the relationships its tables take part in, marked **From the data**. Each one shows its own name and the table or junction it comes from: `pet TREATED_BY vet, from pet_visits`. There is nothing to approve. You see a relationship when you may read every table behind it, the junction included.
 
 #### Entity map
 

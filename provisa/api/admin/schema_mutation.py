@@ -1885,10 +1885,13 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
-    from provisa.api.admin import access_requests
+    from provisa.api.admin import access_requests, improvement_requests
 
     if access_requests.is_access_request(req):  # REQ-2340
         return await access_requests.carry_out(info, req)
+    if improvement_requests.is_improvement(req):
+        # REQ-2467: it changes nothing. Whoever accepts it made the change, with their own rights.
+        return _request_executed(req["id"])
     if kind == "document_domains":  # REQ-2282: an org admin approved a document's new domains
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 

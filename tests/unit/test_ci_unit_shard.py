@@ -17,7 +17,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -210,6 +212,41 @@ def test_the_unit_workflow_shards_checks_and_keeps_its_verdicts_name():
     assert "--collect-only" in collect and "PROVISA_UNIT_SHARD" not in collect
     assert jobs["unit"]["name"] == "pytest tests/unit"
     assert jobs["unit"]["needs"] == ["shard", "check"] and jobs["unit"]["if"] == "always()"
+
+
+def test_a_shard_spreads_consecutive_slow_tests_over_its_workers(tmp_path):
+    """Shard 4 was dealt an average load (1,090 s) and still took 20:21, 20:01 and 20:32 (runs
+    51725024350, 51726204125, 51725375921): xdist's default hands a worker consecutive tests and
+    never takes them back, so one worker ran slow neighbours for 7 to 11 minutes while the others
+    had nothing left. The shard's own xdist options, over a file whose slow tests are neighbours."""
+    steps = _jobs("unit-tests.yml")["shard"]["steps"]
+    run = next(s["run"] for s in steps if s.get("name") == "Run unit tests")
+    words = shlex.split(next(line for line in run.splitlines() if "uv run pytest" in line))
+    dist = [w for i, w in enumerate(words) if w == "--dist" or words[i - 1] == "--dist"]
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    (tmp_path / "test_neighbours.py").write_text(
+        "import os, pathlib, time, pytest\n"
+        "HERE = pathlib.Path(__file__).parent\n"
+        "@pytest.mark.parametrize('n', range(8))\n"
+        "def test_slow(n):\n"
+        "    (HERE / f'slow-{n}').write_text(os.environ['PYTEST_XDIST_WORKER'])\n"
+        "    time.sleep(0.5)\n"
+        "@pytest.mark.parametrize('n', range(200))\n"
+        "def test_quick(n):\n"
+        "    pass\n"
+    )
+    # This test runs in a shard: the shard's own settings and worker are in the environment.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "PROVISA_"))}
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-n", "2", *dist, "test_neighbours.py"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    ran_on = [(tmp_path / f"slow-{n}").read_text() for n in range(8)]
+    assert set(ran_on) == {"gw0", "gw1"}, ran_on
 
 
 def test_the_shards_split_by_the_times_of_the_newest_finished_runs():

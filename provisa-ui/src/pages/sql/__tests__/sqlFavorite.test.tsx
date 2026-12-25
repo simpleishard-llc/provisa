@@ -135,8 +135,14 @@ describe("keeping in SQL Explorer", () => {
     );
   });
 
-  it("is idle with no statement", () => {
+  it("checks an empty statement on the press: marks the editor, focuses it, keeps nothing", () => {
     renderWithProviders(<SqlEditorPanel {...props} sqlText="  " />);
-    expect(screen.getByTestId("sql-favorite")).toBeDisabled();
+    const star = screen.getByTestId("sql-favorite");
+    expect(star).toBeEnabled();
+    expect(screen.queryByText("Required")).toBeNull();
+    fireEvent.click(star);
+    expect(createFavorite).not.toHaveBeenCalled();
+    expect(screen.getByText("Required")).toBeInTheDocument();
+    expect(document.querySelector(".sql-editor-input .cm-content")).toHaveFocus();
   });
 });
