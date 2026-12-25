@@ -49,6 +49,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -254,6 +257,28 @@ class LocalPostgres:
             raise RuntimeError(
                 f"embedded Postgres did not start on 127.0.0.1:{self.port}:\n{log[-4000:]}"
             )
+
+
+def fresh_name(label: str) -> str:
+    """A database name no other call gives. A file's module fixture is set up again on the same
+    worker, and so on the same server, when the worker ran another file's tests in between (xdist's
+    worksteal), while sessions of the first set-up may still be open."""
+    return f"{label}_{uuid.uuid4().hex[:8]}"
+
+
+@contextmanager
+def own_database(pg: LocalPostgres, label: str, options: str = "") -> Iterator[str]:
+    """The name of a new database on ``pg``, made with ``options`` and dropped at the end."""
+    import psycopg
+
+    name = fresh_name(label)
+    with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}" {options}'.encode())
+    try:
+        yield name
+    finally:
+        with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)'.encode())
 
 
 def _running(pid: int, since: float) -> bool:

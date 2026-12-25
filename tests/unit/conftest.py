@@ -89,6 +89,16 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+async def source_pools():
+    """The source pools a test opens, appended by it: closed when it ends, so their sessions do not
+    stay on the worker's PostgreSQL until its last test."""
+    pools = []
+    yield pools
+    for pool in pools:
+        await pool.close_all()
+
+
+@pytest.fixture
 def no_access_stamps(monkeypatch):
     """A test whose control plane is a stand-in has no access stamps for a wire sign-in to keep.
     What a connection does with them is held in test_wire_standing.py, on a control plane."""

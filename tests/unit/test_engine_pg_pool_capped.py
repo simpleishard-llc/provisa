@@ -35,11 +35,11 @@ from provisa.federation.connector_duckdb import DuckDBPostgresConnector
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from tests import source_login
 from tests.bound_statements import duck
+from tests.embedded_pg import own_database
 from tests.unit.test_http_graphql_adapter import postgres  # noqa: F401 -- a fixture
 
 pytestmark = pytest.mark.unit
 
-_DATABASE = "provisa_engine_pool"
 #: More engine threads than any pool below, so an unconfigured pool shows past it.
 _THREADS = 8
 #: Large enough for the extension to scan it on several threads: some 13,000 pages.
@@ -52,18 +52,12 @@ ANALYZE;
 
 @pytest.fixture(scope="module")
 def database(postgres) -> Iterator[str]:  # noqa: F811
-    with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{_DATABASE}" WITH (FORCE)')
-        conn.execute(f'CREATE DATABASE "{_DATABASE}"')
-    with psycopg.connect(postgres.dsn(_DATABASE), autocommit=True) as conn:
-        conn.execute(_SETUP)
-        for statement in source_login.database_statements(_DATABASE, "public"):
-            conn.execute(statement)
-    try:
-        yield _DATABASE
-    finally:
-        with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
-            conn.execute(f'DROP DATABASE "{_DATABASE}" WITH (FORCE)')
+    with own_database(postgres, "provisa_engine_pool") as name:
+        with psycopg.connect(postgres.dsn(name), autocommit=True) as conn:
+            conn.execute(_SETUP)
+            for statement in source_login.database_statements(name, "public"):
+                conn.execute(statement)
+        yield name
 
 
 @pytest.fixture
@@ -74,24 +68,24 @@ def workers(monkeypatch):
     return _set
 
 
-def _held(postgres) -> int:  # noqa: F811
+def _held(postgres, database: str) -> int:  # noqa: F811
     """The source login's sessions on the source database."""
-    with psycopg.connect(postgres.dsn(_DATABASE), autocommit=True) as conn:
+    with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
         row = conn.execute(
             "SELECT count(*)::int FROM pg_stat_activity WHERE usename = %s AND datname = %s",
-            (source_login.USER, _DATABASE),
+            (source_login.USER, database),
         ).fetchone()
     assert row is not None
     return int(row[0])
 
 
-def _source(postgres, *, pool_max: int, cap: int | None) -> Source:  # noqa: F811
+def _source(postgres, database: str, *, pool_max: int, cap: int | None) -> Source:  # noqa: F811
     return Source(
         id="trips-pg",
         type=SourceType.postgresql,
         host="127.0.0.1",
         port=postgres.port,
-        database=_DATABASE,
+        database=database,
         username=source_login.USER,
         password=source_login.password(),
         pool_max=pool_max,
@@ -123,19 +117,19 @@ def _peak_of_a_full_scan(postgres, source: Source) -> int:  # noqa: F811
         thread = threading.Thread(target=read, daemon=True)
         thread.start()
         while thread.is_alive():
-            peak = max(peak, _held(postgres))
+            peak = max(peak, _held(postgres, source.database))
             time.sleep(0.02)
         thread.join(timeout=120)
         assert errors == []
         assert len(answers) == 1
-        return max(peak, _held(postgres))
+        return max(peak, _held(postgres, source.database))
     finally:
         rt.close()
 
 
 def test_an_uncapped_source_holds_no_more_than_its_pool(database, postgres, workers):  # noqa: F811
     workers(1)
-    peak = _peak_of_a_full_scan(postgres, _source(postgres, pool_max=2, cap=None))
+    peak = _peak_of_a_full_scan(postgres, _source(postgres, database, pool_max=2, cap=None))
     assert 1 <= peak <= 2
 
 
@@ -145,11 +139,11 @@ def test_a_capped_source_holds_no_more_than_its_pool_when_the_pool_is_smaller(
     workers,
 ):
     workers(1)
-    peak = _peak_of_a_full_scan(postgres, _source(postgres, pool_max=2, cap=6))
+    peak = _peak_of_a_full_scan(postgres, _source(postgres, database, pool_max=2, cap=6))
     assert 1 <= peak <= 2
 
 
 def test_a_capped_source_holds_no_more_than_its_share_of_the_cap(database, postgres, workers):  # noqa: F811
     workers(2)
-    peak = _peak_of_a_full_scan(postgres, _source(postgres, pool_max=10, cap=6))
+    peak = _peak_of_a_full_scan(postgres, _source(postgres, database, pool_max=10, cap=6))
     assert 1 <= peak <= 3
