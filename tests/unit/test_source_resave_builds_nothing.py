@@ -26,12 +26,14 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
-from provisa.api.admin import schema_helpers
+from provisa.api.admin import schema_common, schema_helpers, schema_mutation
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.core import config_stamp
-from provisa.core.schema_org import table_columns
+from provisa.core.models import Column, Table
+from provisa.core.repositories import table as table_repo
+from provisa.core.schema_org import sources, table_columns
 from tests.unit.gate_identity import grant
 from tests.unit.test_data_steward_domain_scope import plane  # noqa: F401  (fixture)
 from tests.unit.test_landing_ttl_admin import _db, _model_store
@@ -174,3 +176,49 @@ async def test_a_tables_own_setting_changed_alone_is_built(editor, runtime):  # 
     await _saved(editor, description="edited")
     assert runtime.builds == 1
     assert await _columns(editor) == registered
+
+
+async def test_a_materialized_view_saved_as_it_is_is_built_before_it_is_refreshed(
+    editor,  # noqa: F811
+    runtime,
+    monkeypatch,
+):
+    """Its save registers the view's build again with the SQL as written, which the model's build
+    compiles; the refresh that follows runs what was compiled."""
+    view = {
+        "source_id": "__derived__",
+        "domain_id": "sales",
+        "schema_name": "sales",
+        "table_name": "order_ids",
+        "view_sql": "SELECT id FROM sales.orders",
+        "materialize": True,
+        "mv_refresh_interval": 300,
+    }
+    async with editor.db.acquire() as conn:
+        await conn.execute_core(insert(sources).values(id="__derived__", type="postgresql"))
+        editor.ids["order_ids"] = await table_repo.upsert(
+            conn,
+            Table(**view, columns=[Column(name="id", visible_to=[], data_type="varchar")]),
+        )
+    runtime.stamp = (await config_stamp.read(editor.db))[config_stamp.BUILD]
+    built_at: dict[str, int] = {}
+
+    async def _registered(*_a: Any, **_k: Any) -> None:
+        built_at["registered"] = runtime.builds
+
+    async def _refreshed(*_a: Any) -> None:
+        built_at["refreshed"] = runtime.builds
+
+    monkeypatch.setattr(schema_mutation, "_sync_view_mv", _registered)
+    monkeypatch.setattr(schema_common, "activate_view_mv", _refreshed)
+    await _saved(
+        editor,
+        table="order_ids",
+        sourceId="__derived__",
+        schemaName="sales",
+        tableName="order_ids",
+        columns=COLUMNS[:1],
+        viewSql=view["view_sql"],
+        materialize=True,
+    )
+    assert built_at == {"registered": 0, "refreshed": 1}
