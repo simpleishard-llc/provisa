@@ -1945,7 +1945,13 @@ _GUIDANCE = (
     + CUT
     + ". "
     + about(EXPLORE)
-    + "A statement for the Graph page that matches a path binds every relationship on it and "
+    # REQ-2168, REQ-2472: seeing it differently writes nothing.
+    + "Asked to collapse a path to one edge, or to draw nodes or edges the model does not hold, "
+    "return a virtual relationship between the path's ends, e.g. `MATCH (p:Shop:Orders)-"
+    "[:PLACED_BY]->(c:Shop:Customers)-[:LIVES_IN]->(t:Shop:Cities) RETURN p, t, "
+    "apoc.create.vRelationship(p, 'SHIPS_TO', {}, t) AS r` (`apoc.create.vNode(['Label'], {name: "
+    "'x'})` for a node): it writes nothing and runs as any read.\n"
+    "A statement for the Graph page that matches a path binds every relationship on it and "
     "returns it with the nodes, e.g. `MATCH (l:Poems:Line)-[e:EVOKES]->(t:Poems:Theme) RETURN l, "
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
     "them. A /graph navigate is checked before it reaches the page -- one that does not run, or "

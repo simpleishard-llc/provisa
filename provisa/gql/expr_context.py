@@ -1137,6 +1137,10 @@ class TranslatorExprContext:
         themselves, as RETURN x answers each, the rows where x is unbound left out. None where
         ``arg`` is no such variable."""
         var = self._arg_var(arg)
+        if fn == "count" and distinct:
+            of = self._made_identity(arg)
+            if of is not None:
+                return exp.Count(big_int=True, this=exp.Distinct(expressions=[of]))
         if var is None:
             return None
         found = self._element_of(var)
@@ -1168,6 +1172,16 @@ class TranslatorExprContext:
             )
         return _anon("collect", exp.Distinct(expressions=[value]) if distinct else value)
 
+    def _made_identity(self, arg: exp.Expression) -> exp.Expression | None:
+        """The identity of a virtual node or relationship (REQ-2168), made here or held as its
+        JSON in a WITH's rows, by which two are told apart: not every engine compares JSON."""
+        if arg.meta.get(virtual.MADE):
+            return virtual.identity_made(arg)
+        held = self._t._element_vars.get(arg.name) if isinstance(arg, exp.Column) else None
+        if held == "node":
+            return virtual.identity_in(arg)
+        return virtual.edge_identity(arg) if held == "rel" else None
+
     def _element_of(self, var: str) -> tuple[exp.Expression | None, exp.Expression | None] | None:
         """The graph element ``var`` names in the rows: its identity (null where it is unbound;
         None where every row binds it) and its value (its JSON, as RETURN answers it); None for
@@ -1185,7 +1199,9 @@ class TranslatorExprContext:
                 else t._all_rels_var_alias.get(var, t._all_rels_alias)
             )
             column = exp.column(var, table=table) if table else exp.column(var)
-            if identity is None:
+            if var in t._value_rels:
+                identity = virtual.edge_identity(column)
+            elif identity is None:
                 identity = _anon("JSON_EXTRACT_SCALAR", column.copy(), exp.Literal.string("$.id"))
             return identity, column
         if var in t._rel_var_types:
@@ -1235,7 +1251,11 @@ class TranslatorExprContext:
             # map's own keys, in order (null for null).
             return _anon("map_keys", args[0])
         if var is None and name in ("labels", "type") and len(args) == 1:
-            return self._element_fn(name, args[0])
+            held = "" if element is None else element.name
+            known = self._t._element_vars.get(held) == ("rel" if name == "type" else "node")
+            if name == "type":
+                known = known or held in self._t._value_rels
+            return self._element_fn(name, args[0], known=known)
         if var is None and name in _ELEMENT_PARTS and len(args) == 1:
             return self._element_part(name, args[0])
         if var is None:
@@ -1388,27 +1408,32 @@ class TranslatorExprContext:
         return None
 
     @staticmethod
-    def _element_fn(name: str, element: exp.Expression) -> exp.Expression:
+    def _element_fn(name: str, element: exp.Expression, known: bool = False) -> exp.Expression:
         """labels() or type() of a node or relationship a list or map holds: its JSON object,
         read for what it says (a node's every label where it names them, else its one label; a
-        relationship's type). Of null, null; of any other value, a type error when it is read."""
+        relationship's type). Of null, null; of any other value, a type error when it is read.
+        ``known``: the statement says it is one, so it is read as it is."""
         key = "$.type" if name == "type" else "$.label"
         refused = refused_when_read(
             f"{name}() takes a {'relationship' if name == 'type' else 'node'}, and was given "
             f"another value",
             "JSON",
         )
-        checked = exp.Case(
-            ifs=[
-                exp.If(
-                    this=exp.Is(
-                        this=_anon("JSON_EXTRACT", element.copy(), exp.Literal.string(key)),
-                        expression=exp.Null(),
-                    ),
-                    true=refused,
-                )
-            ],
-            default=element.copy(),
+        checked = (
+            element.copy()
+            if known
+            else exp.Case(
+                ifs=[
+                    exp.If(
+                        this=exp.Is(
+                            this=_anon("JSON_EXTRACT", element.copy(), exp.Literal.string(key)),
+                            expression=exp.Null(),
+                        ),
+                        true=refused,
+                    )
+                ],
+                default=element.copy(),
+            )
         )
         if name == "type":
             return _anon("JSON_EXTRACT_SCALAR", checked, exp.Literal.string("$.type"))

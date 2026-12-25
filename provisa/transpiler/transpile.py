@@ -1981,18 +1981,24 @@ def postgres_json_text_lists(tree: exp.Expr) -> exp.Expr:  # REQ-2176
     """A JSON list read as a list of texts (a node's labels, read from its JSON):
     ``CAST(JSON_EXTRACT(v, path) AS VARCHAR[])``, or the JSON_EXTRACT_PATH the PostgreSQL writer
     made of it, in parentheses; Trino and DuckDB cast it as written.
-    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none."""
+    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none.
+    Read as a list of JSON values (a path's nodes), it is the elements themselves (REQ-2168)."""
 
     def _listed(node: exp.Expr) -> exp.Expr:
         if not (
             isinstance(node, exp.Cast)
             and isinstance(node.this.unnest(), exp.JSONExtract)
             and node.to.this == exp.DataType.Type.ARRAY
-            and node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+            and (
+                node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+                or node.to.expressions[0].this == exp.DataType.Type.JSON
+            )
         ):
             return node
         value = node.this.unnest()
-        texts = exp.Anonymous(this="json_array_elements_text", expressions=[_pg_json(value)])
+        as_json = node.to.expressions[0].this == exp.DataType.Type.JSON
+        each = "json_array_elements" if as_json else "json_array_elements_text"
+        texts = exp.Anonymous(this=each, expressions=[_pg_json(value)])
         return _pg_null_list(value, exp.Array(expressions=[exp.select(texts)]))
 
     return tree.transform(_listed)

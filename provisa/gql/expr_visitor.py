@@ -1628,7 +1628,7 @@ class ExprLowering:
                 return virtual.identity_in(held), held
             return self._ctx.resolve_node(expr, self.lower)
 
-        return virtual.Made(node, self.lower, bound, element).sql()
+        return virtual.Made(node, self.lower, bound, element, self._ctx.given_value).sql()
 
     def _lower_call(self, node: FunctionCall) -> exp.Expression:
         if node.star:

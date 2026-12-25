@@ -60,6 +60,9 @@ MARK = "provisa:virtual:"
 #: Meta key on the SQL of a virtual node or relationship where it is made.
 MADE = "provisa_virtual"
 
+#: The SQL type of a parameter's value, by its own.
+_SQL_TYPES = {bool: "BOOLEAN", int: "BIGINT", float: "DOUBLE", str: "TEXT"}
+
 #: The numbers of virtual nodes and relationships are below this and above twice it: no registered
 #: one's (those are positive), no graph session's (those count down from -1), and exact in a
 #: browser, whose numbers hold 53 bits.
@@ -153,6 +156,25 @@ def identity_in(value: exp.Expression) -> exp.Expression:
     return _anon("JSON_EXTRACT_SCALAR", value.copy(), exp.Literal.string("$.id"))
 
 
+def edge_identity(value: exp.Expression) -> exp.Expression:
+    """The identity of the relationship ``value`` is, a JSON object: ``identity``, or ``id`` as a
+    read of every relationship names it."""
+    named = [
+        _anon("JSON_EXTRACT_SCALAR", value.copy(), exp.Literal.string(k))
+        for k in ("$.identity", "$.id")
+    ]
+    return exp.Coalesce(this=named[0], expressions=named[1:])
+
+
+def identity_made(made: exp.Expression) -> exp.Expression:
+    """The identity of what :meth:`Made.sql` wrote, null where that is null."""
+    if not isinstance(made, exp.Case):
+        return made.expressions[1].copy()
+    absent = made.copy()
+    absent.set("default", absent.args["default"].expressions[1])
+    return absent
+
+
 def checked_args(call: FunctionCall) -> list[CypherExpr]:
     takes = _TAKES[call.name.lower()]
     if len(call.args) != len(takes) or call.distinct:
@@ -163,7 +185,8 @@ def checked_args(call: FunctionCall) -> list[CypherExpr]:
 class Made:
     """The SQL of one call. ``lower`` lowers an expression; ``node`` gives the identity and the
     JSON object of a node the statement has bound, and None for anything else; ``element`` the JSON
-    object of a variable that is a node, a relationship or a path, and None for anything else."""
+    object of a variable that is a node, a relationship or a path, and None for anything else;
+    ``given`` whether an expression is a parameter's value, and that value."""
 
     def __init__(
         self,
@@ -171,11 +194,13 @@ class Made:
         lower: Callable[[CypherExpr], exp.Expression],
         node: Callable[[CypherExpr], tuple[exp.Expression, exp.Expression] | None],
         element: Callable[[CypherExpr], exp.Expression | None],
+        given: Callable[[CypherExpr], tuple[bool, object]],
     ) -> None:
         self._call = call
         self._lower = lower
         self._node = node
         self._element = element
+        self._given = given
 
     def sql(self) -> exp.Expression:
         make = {
@@ -203,10 +228,17 @@ class Made:
             for key, value in expr.entries:
                 parts += [exp.Literal.string(key), self._json(value)]
             return _anon("JSON_OBJECT", *parts)
+        if isinstance(expr, Literal) and expr.kind == "null":
+            return exp.Null()
         element = self._element(expr)
-        if element is None:
-            return _anon("to_json", self._lower(expr))
-        return element
+        if element is not None:
+            return element
+        value = self._lower(expr)
+        found, sent = self._given(expr)
+        if found and type(sent) in _SQL_TYPES:
+            # A translation is made for its parameters' types, and PostgreSQL's to_json asks one.
+            value = exp.Cast(this=value, to=exp.DataType.build(_SQL_TYPES[type(sent)]))
+        return _anon("to_json", value)
 
     def _properties(self, props: CypherExpr) -> exp.Expression:
         if isinstance(props, Literal) and props.kind == "null":
@@ -222,7 +254,7 @@ class Made:
             every: exp.Expression = _anon("JSON_ARRAY", *items)
             first = items[0].copy() if items else exp.Literal.string("")
         else:
-            held = self._lower(labels)
+            held = exp.Cast(this=self._lower(labels), to=exp.DataType.build("ARRAY<TEXT>"))
             every = _anon("to_json", held)
             first = _anon("element_at", held.copy(), exp.Literal.number(1))
         properties = self._properties(props)

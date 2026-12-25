@@ -1,0 +1,276 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7c2f9d10-4b8e-4f35-a6d1-93e0b5c7f248
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2168 (amended 2026-12-25): a path collapsed to one virtual relationship, over HTTP and Bolt,
+on DuckDB and on PostgreSQL as the engine.
+
+A pet reaches the employee who cares for its breed through the breed and an assignment. One role
+reads everything; the other reads each employee's email masked, and no salary. Each answer holds
+the edge, its ends and its properties as the role reads them; no table, no graph session and no
+node number gains anything by it.
+"""
+
+# Requirements: REQ-2168, REQ-041, REQ-039, REQ-2176
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_ALL, _MASKED = "all_reader", "masked_reader"
+_BOTH = [_ALL, _MASKED]
+_MASK = "***"
+
+_SETUP = (
+    "CREATE TABLE public.breeds (id integer PRIMARY KEY, name text)",
+    "CREATE TABLE public.pets (id integer PRIMARY KEY, name text, breed_id integer)",
+    "CREATE TABLE public.employees (id integer PRIMARY KEY, name text, email text, salary integer)",
+    "CREATE TABLE public.assignments "
+    "(id integer PRIMARY KEY, breed_id integer, employee_id integer, duty text)",
+    "INSERT INTO public.breeds VALUES (1, 'collie'), (2, 'siamese')",
+    "INSERT INTO public.pets VALUES (1, 'rex', 1), (2, 'fido', 1), (3, 'tom', 2)",
+    "INSERT INTO public.employees VALUES (1, 'ada', 'ada@x', 9001), (2, 'bo', 'bo@x', 9002)",
+    "INSERT INTO public.assignments VALUES (1, 1, 1, 'walk'), (2, 2, 2, 'feed')",
+)
+_TABLES = ("breeds", "pets", "employees", "assignments")
+#: Each pet and the one who cares for its breed.
+_CARED = {("rex", "ada"), ("fido", "ada"), ("tom", "bo")}
+
+_PATH = (
+    "MATCH (p:Store:Pets)-[:OF_BREED]->(:Store:Breeds)<-[:FOR_BREED]-(a:Store:Assignments)"
+    "-[:BY_EMPLOYEE]->(e:Store:Employees) "
+)
+_EDGE = "apoc.create.vRelationship(p, 'CARED_FOR_BY', {duty: a.duty, contact: e.email}, e)"
+_STATEMENTS = {
+    "return": _PATH + f"RETURN p, e, {_EDGE} AS r",
+    "with": _PATH + f"WITH p, e, {_EDGE} AS r RETURN p, e, r",
+    "collect": _PATH + f"RETURN p, e, collect({_EDGE}) AS r",
+    "procedure": _PATH
+    + "CALL apoc.create.vRelationship(p, 'CARED_FOR_BY', {duty: a.duty, contact: e.email}, e) "
+    "YIELD rel RETURN p, e, rel AS r",
+}
+
+
+def _table(name: str, columns: dict[str, str]) -> dict:
+    made = []
+    for column, kind in columns.items():
+        one: dict[str, Any] = {
+            "name": column,
+            "data_type": kind,
+            "visible_to": [_ALL] if column == "salary" else _BOTH,
+            "is_primary_key": column == "id",
+        }
+        if column == "email":
+            one["masks"] = [
+                {"to": [_ALL], "mask": None},
+                {"mask": {"type": "constant", "value": _MASK}},
+            ]
+        made.append(one)
+    return {
+        "source_id": "sales-pg",
+        "domain_id": "store",
+        "schema": "public",
+        "table": name,
+        "columns": made,
+    }
+
+
+def _relationship(alias: str, source: str, column: str, target: str) -> dict:
+    return {
+        "id": f"{source}-{alias}",
+        "alias": alias,
+        "source_table_id": source,
+        "source_column": column,
+        "target_table_id": target,
+        "target_column": "id",
+        "cardinality": "many-to-one",
+    }
+
+
+@pytest.fixture(scope="module", params=["duckdb", "pg"])
+def server(request):
+    boot = WorkerBoot(
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        engine=request.param,
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    text, whole = "varchar", "integer"
+    boot._extra_config = {
+        "sources": _config(_PG_HOST, _PG_PORT, boot.database)["sources"],
+        "domains": [{"id": "store", "description": "The pet store"}],
+        "tables": [
+            _table("breeds", {"id": whole, "name": text}),
+            _table("pets", {"id": whole, "name": text, "breed_id": whole}),
+            _table("employees", {"id": whole, "name": text, "email": text, "salary": whole}),
+            _table(
+                "assignments",
+                {"id": whole, "breed_id": whole, "employee_id": whole, "duty": text},
+            ),
+        ],
+        "relationships": [
+            _relationship("OF_BREED", "pets", "breed_id", "breeds"),
+            _relationship("FOR_BREED", "assignments", "breed_id", "breeds"),
+            _relationship("BY_EMPLOYEE", "assignments", "employee_id", "employees"),
+        ],
+        "roles": [
+            {
+                "description": "Test role.",
+                "id": role,
+                "capabilities": ["query_development", "full_results"],
+                "domain_access": ["store"],
+            }
+            for role in _BOTH
+        ],
+    }
+    boot.create_database()
+    try:
+        engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+        with engine.connect() as conn:
+            for statement in _SETUP:
+                conn.execute(sa.text(statement))
+        engine.dispose()
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+def _http(boot: WorkerBoot, role: str, query: str) -> dict:
+    answer = httpx.post(
+        f"http://127.0.0.1:{boot.ports['http']}/data/cypher",
+        json={"query": query},
+        headers={"X-Provisa-Role": role},
+        timeout=120,
+    )
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def _contact(role: str, employee: str) -> str:
+    return _MASK if role == _MASKED else f"{employee}@x"
+
+
+@pytest.mark.parametrize("role", _BOTH)
+@pytest.mark.parametrize("name", _STATEMENTS)
+def test_http_answers_the_collapsed_path(server, name, role):
+    for _ in range(3):  # made, then as the server keeps it
+        body = _http(server, role, _STATEMENTS[name])
+        found = set()
+        for row in body["rows"]:
+            (edge,) = row["r"] if name == "collect" else [row["r"]]
+            pet, employee = row["p"], row["e"]
+            found.add((pet["properties"]["name"], employee["properties"]["name"]))
+            assert edge["type"] == "CARED_FOR_BY"
+            assert edge["virtual"] is True
+            assert (edge["start"], edge["end"]) == (pet["id"], employee["id"])
+            assert (edge["startNode"], edge["endNode"]) == (pet, employee)
+            assert edge["properties"]["contact"] == _contact(role, employee["properties"]["name"])
+            assert set(edge["properties"]) == {"duty", "contact"}
+            # Its own number: not a registered one's, nor a graph session's.
+            assert -(2**53) <= edge["identity"] <= -(2**52)
+        assert found == _CARED
+        said = str(body)
+        if role == _MASKED:
+            assert "@x" not in said and "900" not in said and "salary" not in said, said
+
+
+@pytest.mark.parametrize("role", _BOTH)
+@pytest.mark.parametrize("name", _STATEMENTS)
+def test_bolt_answers_the_collapsed_path(server, name, role):
+    from neo4j import GraphDatabase
+    from neo4j.graph import Relationship
+
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(role, "")
+    ) as driver:
+        with driver.session() as session:
+            records = list(session.run(_STATEMENTS[name]))
+    found = set()
+    for record in records:
+        (edge,) = record["r"] if name == "collect" else [record["r"]]
+        assert isinstance(edge, Relationship)
+        assert edge.start_node is not None and edge.end_node is not None
+        assert edge.type == "CARED_FOR_BY"
+        # A client draws it between the two nodes beside it, by their identities.
+        assert edge.start_node.element_id == record["p"].element_id
+        assert edge.end_node.element_id == record["e"].element_id
+        assert edge["contact"] == _contact(role, record["e"]["name"])
+        assert "salary" not in dict(record["e"]) or role == _ALL
+        found.add((record["p"]["name"], record["e"]["name"]))
+    assert found == _CARED
+
+
+@pytest.mark.parametrize("role", _BOTH)
+def test_virtual_nodes_stand_as_ends_and_alone(server, role):
+    body = _http(
+        server,
+        role,
+        _PATH + "WITH p, apoc.create.vNode(['Carer', 'Staff'], {contact: e.email}) AS c "
+        "RETURN p, c, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, c) AS r",
+    )
+    assert len(body["rows"]) == 3
+    for row in body["rows"]:
+        assert row["r"]["end"] == row["c"]["id"]
+        assert (row["c"]["labels"], row["c"]["virtual"]) == (["Carer", "Staff"], True)
+    contacts = {row["c"]["properties"]["contact"] for row in body["rows"]}
+    assert contacts == ({_MASK} if role == _MASKED else {"ada@x", "bo@x"})
+    alone = _http(server, role, "CALL apoc.create.vNodes(['A'], [{x: 1}, {x: 2}]) YIELD node")
+    assert [row["node"]["properties"] for row in alone["rows"]] == [{"x": 1}, {"x": 2}]
+
+
+def _counted(boot: WorkerBoot) -> dict[str, int]:
+    """The rows of every table of the launch's database, the model's and the control plane's, that
+    a write of a node or relationship could reach."""
+    engine = sa.create_engine(boot.url)
+    with engine.connect() as conn:
+        named = conn.execute(
+            sa.text(
+                "SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) "
+                "FROM information_schema.tables WHERE table_type = 'BASE TABLE' "
+                "AND (table_name = ANY(:model) OR table_name LIKE '%node%' "
+                "OR table_name LIKE '%rel%' OR table_name LIKE '%graph%')"
+            ),
+            {"model": list(_TABLES)},
+        ).scalars()
+        counts = {t: conn.execute(sa.text(f"SELECT count(*) FROM {t}")).scalar_one() for t in named}
+    engine.dispose()
+    return counts
+
+
+def test_nothing_is_written(server):
+    """No row of the model, no number of a node or relationship, and no object of the caller's
+    graph session: a read that matches its label or type finds none."""
+    _http(server, _ALL, _PATH + "RETURN p, e")  # its nodes are numbered
+    before = _counted(server)
+    assert {t.split(".")[-1] for t in before} >= set(_TABLES)
+    for query in _STATEMENTS.values():
+        _http(server, _ALL, query)
+    _http(server, _ALL, "RETURN apoc.create.vNode(['Carer'], {name: 'x'}) AS n")
+    assert _counted(server) == before
+    after = httpx.post(
+        f"http://127.0.0.1:{server.ports['http']}/data/cypher",
+        json={"query": "MATCH (n:Carer) RETURN n"},
+        headers={"X-Provisa-Role": _ALL},
+        timeout=120,
+    )
+    assert after.status_code != 200 or after.json()["rows"] == [], after.text

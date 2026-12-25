@@ -230,6 +230,11 @@ class TestTheCollapsedPath:
             "RETURN r.of, r.duty, count(*) ORDER BY r.duty"
         )
         assert again == [[101, "feed", 1], [102, "groom", 1]]
+        ((n, distinct, rels),) = run(
+            CARED + f"WITH collect({made}) AS rels UNWIND rels AS r "
+            "RETURN count(r) AS n, count(DISTINCT r) AS d, collect(r) AS rels"
+        )
+        assert (n, distinct, len(rels)) == (3, 3, 3)
 
     def test_its_properties_aggregate(self, run):
         rows = run(
@@ -250,6 +255,14 @@ class TestTheCollapsedPath:
         rows = run(CARED + f"WHERE a.id = 100 RETURN {CALL} AS r, {CALL} AS s")
         assert rows[0][0] == rows[0][1]
         assert run(CARED + f"RETURN count(DISTINCT {CALL}) AS n") == [[3]]
+        made = "apoc.create.vNode(['G'], {of: e.name})"
+        assert run(CARED + f"RETURN count({made}) AS n, count(DISTINCT {made}) AS d") == [[3, 2]]
+        assert run(CARED + f"WITH {made} AS g RETURN count(g), count(DISTINCT g)") == [[3, 2]]
+        assert run(CARED + f"WITH {CALL} AS r RETURN count(r), count(DISTINCT r)") == [[3, 3]]
+        assert sorted(n["properties"]["of"] for (n,) in run(CARED + f"RETURN DISTINCT {made}")) == [
+            "ada",
+            "bo",
+        ]
 
     def test_an_end_an_optional_match_did_not_bind_makes_none(self, run):
         rows = run(
@@ -295,6 +308,11 @@ class TestVirtualNodes:
         )
         assert (rows[0][0]["labels"], rows[0][0]["label"]) == (["A", "B"], "A")
         assert rows[0][0]["properties"] == {"x": 1, "y": "b"}
+        rows = run(
+            "RETURN apoc.create.vNode($l, {a: $a, b: $b, c: $c, d: $d}) AS n",
+            {"l": ["A"], "a": 1, "b": "x", "c": 1.5, "d": True},
+        )
+        assert rows[0][0]["properties"] == {"a": 1, "b": "x", "c": 1.5, "d": True}
 
     def test_from_another_nodes_labels_and_properties(self, run):
         ((n,),) = run(
