@@ -355,6 +355,33 @@ async def _bound_definitions(
     return {key: shapes[key][0] for key in keys}
 
 
+async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
+    """Which of the template's replicas ``rows`` its own convergence would build again for the model
+    as it is (``replica_converge.needs_build``): one that never expires is kept through a change its
+    copy still answers (REQ-2031), and is a sandbox's as it is the template's."""
+    from provisa.api.app import state
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.federation.replica_converge import needs_build, wanted_shapes
+    from provisa.federation.replica_routing import kept_replicas
+
+    token = set_current_org(template_org)
+    try:
+        shapes = await wanted_shapes(state, {_key(row) for row in rows}, address_org=template_org)
+        kept = await kept_replicas(state)
+    finally:
+        reset_current_org(token)
+    return [
+        ".".join(_key(row))
+        for row in rows
+        if needs_build(
+            row["definition_hash"],
+            row["built_columns"],
+            *shapes[_key(row)],
+            kept_for_good=_key(row) in kept,
+        )
+    ]
+
+
 def _as_built(
     rows: list[dict], org_id: str, defined: dict, now: datetime, store: str | None = None
 ) -> list[dict]:
@@ -405,12 +432,12 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         return
     keys = [_key(row) for row in rows]
     own = await definitions(template_org, keys, template_org)
-    for row in rows:
-        if own[_key(row)] != row["definition_hash"]:
-            raise RuntimeError(
-                f"the {template_org} replica of {'.'.join(_key(row))} was not built from the "
-                "template's model; the template is landed again at the sandbox tier's next start"
-            )
+    changed = [row for row in rows if own[_key(row)] != row["definition_hash"]]
+    if changed and (outgrown := await _outgrown(template_org, changed)):
+        raise RuntimeError(
+            f"the {template_org} replica of {', '.join(outgrown)} was not built from the "
+            "template's model; the template is landed again at the sandbox tier's next start"
+        )
     copied = _as_built(
         rows, org_id, await definitions(template_org, keys, org_id), datetime.now(UTC)
     )

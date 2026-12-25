@@ -84,6 +84,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     enableAggregates: t.enableAggregates,
     enableGroupBy: t.enableGroupBy,
     approvalHook: t.approvalHook, // REQ-204
+    mdmMapping: t.mdmMapping, // REQ-2281
     // REQ-1141: the table's load protection, saved with it (left out, the update cleared it).
     loadProtected: t.loadProtected,
     offPeakWindow: t.offPeakWindow,

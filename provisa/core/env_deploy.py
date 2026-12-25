@@ -871,24 +871,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         }
                         for a in block_own["alias_lists"]
                     ]
-                # REQ-2281 (amended 2026-12-20): a cross-reference adapter's tables by their paths.
-                if "crosswalks" in block_own:
-                    block_own["crosswalks"] = [
-                        {
-                            "table_id": resolve_table(w["table"], path, "cross-reference table"),
-                            **{k: v for k, v in w.items() if k not in ("table", "mappings")},
-                            "mappings": [
-                                {
-                                    "table_id": resolve_table(
-                                        m["table"], path, "cross-reference mapping"
-                                    ),
-                                    **{k: v for k, v in m.items() if k != "table"},
-                                }
-                                for m in w["mappings"]
-                            ],
-                        }
-                        for w in block_own["crosswalks"]
-                    ]
                 rows["entities"].append({**block_own, "name": name, "term_id": gid})
                 for alias in block_nested["aliases"]:
                     rows["entity_aliases"].append({**alias, "entity": name})

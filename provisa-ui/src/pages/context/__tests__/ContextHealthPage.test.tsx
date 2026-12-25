@@ -841,7 +841,7 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
     expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
-    // REQ-2281 (amended 2026-12-20): nor are refused cross-reference rows.
+    // REQ-2281 (amended 2026-12-24): nor are MDM crosswalk rows not applied.
     expect(screen.queryByTestId("health-crosswalk")).not.toBeInTheDocument();
   });
 });
