@@ -193,7 +193,7 @@ async def test_seeded_table_names_are_the_stores_seeded_tables_by_each_name(monk
 async def test_the_export_model_carries_the_stores_seeded_names(monkeypatch):
     """The wiring product_memberships relies on: the model a publish or report builds from knows
     the store's seeded names, so a seeded member passes and an unknown one still raises."""
-    from provisa.api.admin import config_export, schema_helpers
+    from provisa.api.admin import config_export
     from provisa.api.app import state
     from provisa.api.metadata_export.publishing import _model_for_export
     from provisa.core import store_config
@@ -220,9 +220,6 @@ async def test_the_export_model_carries_the_stores_seeded_names(monkeypatch):
     async def acquire():
         yield object()
 
-    async def get_pool():
-        return SimpleNamespace(acquire=acquire)
-
     async def no_sources(conn):
         return []
 
@@ -230,7 +227,7 @@ async def test_the_export_model_carries_the_stores_seeded_names(monkeypatch):
         return _STORE_ROWS
 
     monkeypatch.setattr(config_export, "build_live_config", build_live_config)
-    monkeypatch.setattr(schema_helpers, "_get_pool", get_pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", SimpleNamespace(acquire=acquire))
     monkeypatch.setattr(source_repo, "list_all", no_sources)
 
     async def no_generated_kinds(conn):

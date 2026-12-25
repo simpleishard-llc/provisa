@@ -89,7 +89,7 @@ class _Model:
 
 @pytest.fixture
 def model(monkeypatch) -> _Model:
-    from provisa.api.admin import capabilities, domain_guard, schema_helpers, schema_mutation
+    from provisa.api.admin import capabilities, domain_guard, schema_mutation
     from provisa.api.admin import schema_mutation_ops as ops
     from provisa.api import app
     from provisa.core.repositories import relationship as rel_repo
@@ -110,9 +110,6 @@ def model(monkeypatch) -> _Model:
         @asynccontextmanager
         async def acquire(self):
             yield _Conn()
-
-    async def _pool():
-        return _Pool()
 
     async def _find(conn, name, *, to_update=False):
         row = m.tables.get(name)
@@ -147,7 +144,7 @@ def model(monkeypatch) -> _Model:
         m.calls.append(("mark", f"{table_id}: {values}"))
         return 1
 
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(table_repo, "find_by_table_name", _find)
     monkeypatch.setattr(table_repo, "get", _get)
     monkeypatch.setattr(table_repo, "discard", _discard)

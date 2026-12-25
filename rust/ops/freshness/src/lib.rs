@@ -13,9 +13,14 @@
 // answered from an old copy is remembered (`Table::take_past`), whoever judged it, so that reader
 // learns of it after the answer and asks for the refresh then.
 //
+// The reader re-reads the records themselves once a second. The row of each is compared here with
+// the one its entry was last published from (`Table::changed`), without the GIL: only a record
+// whose row has changed is built and published again by Python. A replica whose refresh is asked
+// for, running or failed is left to that pass, however often it is read (`Table::take_due`).
+//
 // Every instant is an argument, in seconds (Python's `time.time()`): the crate reads no clock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(feature = "python")]
@@ -72,6 +77,8 @@ pub struct Facts {
     pub fits: bool,
     /// The last build failed.
     pub failed: bool,
+    /// A build is asked for or running.
+    pub pending: bool,
 }
 
 impl Facts {
@@ -150,6 +157,16 @@ pub struct Entry<P> {
 
 struct Held<P> {
     entry: Arc<Entry<P>>,
+    /// When its record was last read: the entry's own `read_at`, or a later moment the background
+    /// reader found the record's row unchanged (`Table::changed`).
+    read_at: f64,
+    /// The row the entry was published from, as the background reader compared it; None when it
+    /// was published from a read of Python's, or the model it was judged by has changed since.
+    row: Option<Row>,
+    /// The row the reader has read since and is to publish the record of.
+    read: Option<Row>,
+    /// The reader asked for its refresh (`Table::asked`) and has not read its record since.
+    asked: bool,
     /// Which publish put the entry in place: what a conditional publish compares.
     /// `read_at` cannot tell two entries apart, since a coarse clock gives one instant to two
     /// publishes (Python 3.12's `time.monotonic` ticks every 15.6 ms on Windows).
@@ -158,6 +175,22 @@ struct Held<P> {
     /// When a read last asked for its verdict; what the background reader goes by.
     judged_at: f64,
 }
+
+impl<P> Held<P> {
+    /// Whether a refresh owed for it waits for the pass that re-reads every record: one is coming,
+    /// or the last failed and is retried no sooner for being looked at more often.
+    fn waits(&self, everything: bool) -> bool {
+        let facts = &self.entry.facts;
+        facts.pending || self.asked || (facts.failed && !everything)
+    }
+}
+
+/// A record's row as the control plane sent it, whole; empty when there is none.
+pub type Row = Box<[u8]>;
+
+/// A replica the background reader is to re-read, and the number of the publish that put its entry
+/// in place when it was listed (None: no entry).
+pub type Listed = (Key, Option<u64>);
 
 /// The copy a read is answered from: when the build it came from completed, and as of when it is
 /// known to hold what its source holds.
@@ -247,6 +280,11 @@ impl<P> Table<P> {
             }
         }
         let judged_at = judged_at.or(before.map(|h| h.judged_at)).unwrap_or(f64::NEG_INFINITY);
+        // The reader's own publish, of the record whose row it compared just before.
+        let row = match if_seq {
+            Some(_) => inner.held.get_mut(&key).and_then(|h| h.read.take()),
+            None => None,
+        };
         inner.published += 1;
         let seq = inner.published;
         inner
@@ -254,6 +292,10 @@ impl<P> Table<P> {
             .insert(
                 key,
                 Held {
+                    read_at: entry.read_at,
+                    row,
+                    read: None,
+                    asked: false,
                     entry: Arc::new(entry),
                     seq,
                     old,
@@ -294,7 +336,9 @@ impl<P> Table<P> {
     pub fn retire(&self) {
         let mut inner = self.inner();
         inner.retired = true;
-        inner.held.clear();
+        let Inner { held, past, .. } = &mut *inner;
+        past.retain(|key, _| !held.get(key).is_some_and(|h| h.waits(true)));
+        held.clear();
     }
 
     pub fn is_retired(&self) -> bool {
@@ -304,6 +348,11 @@ impl<P> Table<P> {
     /// The entry of `key` and the number of the publish that put it in place, if one is held.
     pub fn known(&self, key: &[String]) -> Option<(Arc<Entry<P>>, u64)> {
         self.inner().held.get(key).map(|h| (Arc::clone(&h.entry), h.seq))
+    }
+
+    /// When the record of `key` was last read, if an entry is held.
+    pub fn read_at(&self, key: &[String]) -> Option<f64> {
+        self.inner().held.get(key).map(|h| h.read_at)
     }
 
     /// The permission held for `key`.
@@ -317,6 +366,80 @@ impl<P> Table<P> {
         std::mem::take(&mut self.inner().past).into_iter().collect()
     }
 
+    /// As `take_past`, those alone whose refresh is to be looked at now. One whose record says a
+    /// refresh is asked for or running, or that was asked for since (`asked`), stays owed until a
+    /// re-read of the record says otherwise; so does one whose last refresh failed, unless
+    /// `everything` (the pass that re-reads every record).
+    pub fn take_due(&self, everything: bool) -> Vec<(Key, Rule)> {
+        let mut inner = self.inner();
+        let Inner { held, past, .. } = &mut *inner;
+        let mut due = Vec::new();
+        past.retain(|key, rule| {
+            let waits = held.get(key).is_some_and(|h| h.waits(everything));
+            if !waits {
+                due.push((key.clone(), *rule));
+            }
+            waits
+        });
+        due
+    }
+
+    /// The refresh of each of `keys` was just asked for.
+    pub fn asked(&self, keys: &[Key]) {
+        let mut inner = self.inner();
+        for key in keys {
+            if let Some(h) = inner.held.get_mut(key) {
+                h.asked = true;
+            }
+        }
+    }
+
+    /// The replicas to re-read: `owed` first, then (`since`) each other a read asked about at or
+    /// after then.
+    pub fn listed(&self, owed: Vec<Key>, since: Option<f64>) -> Vec<Listed> {
+        let inner = self.inner();
+        let recent = since.map(|since| {
+            let named: HashSet<&Key> = owed.iter().collect();
+            let recent = inner.held.iter().filter(|(k, h)| h.judged_at >= since && !named.contains(k));
+            recent.map(|(k, h)| (k.clone(), Some(h.seq))).collect::<Vec<_>>()
+        });
+        let numbered = |key: Key| {
+            let seq = inner.held.get(&key).map(|h| h.seq);
+            (key, seq)
+        };
+        owed.into_iter().map(numbered).chain(recent.into_iter().flatten()).collect()
+    }
+
+    /// Which of `listed` have a record to build and publish, by the `rows` read of them at
+    /// `read_at`, one each: those whose row is not the one their entry was published from. The
+    /// others were just found as they are held. One published since it was listed is of a later
+    /// read, and is neither. The lock is taken for each alone, so no read waits for them all.
+    pub fn changed(&self, listed: &[Listed], rows: Vec<Row>, read_at: f64) -> Vec<Key> {
+        let mut changed = Vec::new();
+        for ((key, seq), row) in listed.iter().zip(rows) {
+            match self.inner().held.get_mut(key) {
+                None => {}
+                Some(h) if Some(h.seq) != *seq => continue,
+                Some(h) if h.row.as_ref() == Some(&row) => {
+                    h.read_at = h.read_at.max(read_at);
+                    h.asked = false;
+                    continue;
+                }
+                Some(h) => h.read = Some(row),
+            }
+            changed.push(key.clone());
+        }
+        changed
+    }
+
+    /// The model `key` is judged by has changed: its record is to be published again, by the new
+    /// one, though its row has not changed.
+    pub fn unsettle(&self, key: &[String]) {
+        if let Some(h) = self.inner().held.get_mut(key) {
+            (h.row, h.read) = (None, None);
+        }
+    }
+
     /// Drop the entry of `key`: the next read of it is Python's. True when one was held.
     pub fn forget(&self, key: &[String]) -> bool {
         self.inner().held.remove(key).is_some()
@@ -325,16 +448,6 @@ impl<P> Table<P> {
     /// Drop every entry.
     pub fn clear(&self) {
         self.inner().held.clear();
-    }
-
-    /// The keys a read asked about at or after `since`.
-    pub fn recent(&self, since: f64) -> Vec<Key> {
-        self.inner()
-            .held
-            .iter()
-            .filter(|(_, h)| h.judged_at >= since)
-            .map(|(k, _)| k.clone())
-            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -363,6 +476,7 @@ mod tests {
             built_store: Some(HERE.into()),
             fits: true,
             failed: false,
+            pending: false,
         }
     }
 
@@ -500,18 +614,22 @@ mod tests {
         table.publish(key("b"), entry(0.0, "r2"), None, None, None);
         let (v, held) = table.judge(&key("a"), ask(Rule::Timed(10.0), false, 5.0));
         assert_eq!((v, held.map(|e| e.record)), (Verdict::Fresh, Some("r1")));
-        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert_eq!(recent(&table, 5.0), vec![key("a")]);
         table.publish(key("a"), entry(0.0, "r1"), Some(old(false)), None, None);
         assert_eq!(table.old(&key("a")), Some(old(false)));
         // The background reader's publish keeps when the entry was last asked about.
         let before = table.publish(key("a"), entry(3.0, "r3"), None, None, None);
         assert_eq!(before.map(|e| e.record), Some("r1"));
-        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert_eq!(recent(&table, 5.0), vec![key("a")]);
         assert_eq!(table.old(&key("a")), None);
         assert!(table.forget(&key("a")));
         assert_eq!(table.len(), 1);
         table.clear();
         assert!(table.is_empty());
+    }
+
+    fn recent<P>(table: &Table<P>, since: f64) -> Vec<Key> {
+        table.listed(Vec::new(), Some(since)).into_iter().map(|(key, _)| key).collect()
     }
 
     fn seq_of(table: &Table<&'static str>, name: &str) -> u64 {
@@ -548,6 +666,81 @@ mod tests {
         table.retire();
         table.answers(&key("c"), timed(1.0, 50.0));
         assert_eq!(table.take_past(), [(key("c"), Rule::Timed(1.0))]);
+    }
+
+    fn in_state(state: &str) -> Entry<&'static str> {
+        let facts = Facts { failed: state == "failed", pending: state == "requested", ..landed(0.0) };
+        Entry { facts, read_at: 7.0, record: "r" }
+    }
+
+    #[test]
+    fn an_old_copy_whose_refresh_is_coming_or_failed_is_left_to_the_pass_of_every_record() {
+        let table: Table<&str> = Table::new();
+        let names = |mut taken: Vec<(Key, Rule)>| {
+            taken.sort_by(|x, y| x.0.cmp(&y.0));
+            taken.into_iter().map(|(mut k, _)| k.pop().unwrap()).collect::<Vec<_>>()
+        };
+        let read = |name: &str| table.answers(&key(name), ask(Rule::Timed(1.0), false, 50.0)).0;
+        for state in ["idle", "requested", "failed"] {
+            table.publish(key(state), in_state(state), Some(old(true)), None, None);
+            read(state);
+        }
+        assert_eq!(names(table.take_due(false)), ["idle"]);
+        assert!(table.take_due(false).is_empty());
+        assert_eq!(names(table.take_due(true)), ["failed"]);
+        // Asked for: left, until its record is published again.
+        table.asked(&[key("idle"), key("unknown")]);
+        read("idle");
+        assert!(table.take_due(true).is_empty());
+        for state in ["idle", "requested"] {
+            table.publish(key(state), in_state("idle"), Some(old(true)), None, None);
+        }
+        // What was left was owed all along, though nobody read it since.
+        assert_eq!(names(table.take_due(false)), ["idle", "requested"]);
+        // A table that is dropped owes nothing for a refresh that is coming.
+        table.publish(key("requested"), in_state("requested"), Some(old(true)), None, None);
+        read("requested");
+        read("idle");
+        table.retire();
+        assert_eq!(names(table.take_past()), ["idle"]);
+    }
+
+    #[test]
+    fn only_a_record_whose_row_changed_is_to_be_published_again() {
+        let table: Table<&str> = Table::new();
+        let row = |text: &str| Row::from(text.as_bytes());
+        for name in ["a", "b", "c"] {
+            table.publish(key(name), entry(0.0, "r"), None, Some(5.0), None);
+        }
+        let listed = table.listed(vec![key("c"), key("gone")], Some(5.0));
+        assert_eq!(listed[..2], [(key("c"), Some(seq_of(&table, "c"))), (key("gone"), None)]);
+        assert_eq!(listed.len(), 4);
+        assert_eq!(table.listed(vec![key("c")], None).len(), 1);
+        // Published by reads of Python's: each is compared for the first time.
+        let one = |name: &str| table.listed(vec![key(name)], None);
+        let seen = |name: &str, text: &str, at: f64| !table.changed(&one(name), vec![row(text)], at).is_empty();
+        assert_eq!(table.changed(&listed[1..2], vec![row("")], 8.0), [key("gone")]);
+        assert!(seen("a", "1", 8.0));
+        // Not published: said again.
+        assert!(seen("a", "1", 8.0));
+        table.publish(key("a"), entry_read(0.0, "r1", 8.0), None, None, Some(seq_of(&table, "a")));
+        assert!(!seen("a", "1", 9.0));
+        assert_eq!(table.read_at(&key("a")), Some(9.0));
+        table.asked(&[key("a")]);
+        assert!(!seen("a", "1", 8.5));
+        assert_eq!(table.read_at(&key("a")), Some(9.0));
+        assert!(!table.inner().held[&key("a")].asked);
+        assert!(seen("a", "2", 10.0));
+        // Published by a read since it was listed: the reader's row is older, and says nothing.
+        let before = one("b");
+        table.publish(key("b"), entry(1.0, "newer"), None, Some(6.0), None);
+        assert!(table.changed(&before, vec![row("1")], 9.0).is_empty());
+        assert_eq!(table.read_at(&key("b")), Some(7.0));
+        // Judged by another model now.
+        table.publish(key("a"), entry(0.0, "r2"), None, None, Some(seq_of(&table, "a")));
+        assert!(!seen("a", "2", 11.0));
+        table.unsettle(&key("a"));
+        assert!(seen("a", "2", 12.0));
     }
 
     #[test]
@@ -597,7 +790,7 @@ mod tests {
         let copy = Copied { completed_at: 100.0, current_at: 150.0 };
         let timed = |now| ask(Rule::Timed(60.0), false, now);
         assert_eq!(table.answers(&key("t"), timed(210.0)), (Verdict::Fresh, Some(copy)));
-        assert_eq!(table.recent(210.0), [key("t")]);
+        assert_eq!(recent(&table, 210.0), [key("t")]);
         assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Python, None));
         assert_eq!(table.answers(&key("other"), timed(100.0)), (Verdict::Python, None));
         assert_eq!(table.answers(&key("t"), ask(Rule::Python, true, 100.0)), (Verdict::Python, None));

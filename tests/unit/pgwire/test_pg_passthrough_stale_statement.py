@@ -76,7 +76,7 @@ _NOT_SUPPORTED_BY_THE_FUNCTION = _error(
     "array_userfuncs.c",
     "array_position_common",
 )
-_FUNCTION_MESSAGE = "searching for elements in multidimensional arrays is not supported"
+_FUNCTION_MESSAGE = "feature not supported (SQLSTATE 0A000)"  # REQ-2087: a row may be in its own
 _STALE_PLAN = _error(
     "0A000", "cached plan must not change result type", "plancache.c", "RevalidateCachedQuery"
 )

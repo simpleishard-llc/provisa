@@ -47,7 +47,7 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 from provisa.transpiler.node_names import pg_type_name
 
-from provisa.core.pg_error import MARK, PostgresError
+from provisa.core.pg_error import MARK, PostgresError, raised_in
 from provisa.core.pg_range import (
     MULTIRANGE_TYPES,
     RANGE_TYPES,
@@ -114,8 +114,10 @@ class RowRefused(FunctionRefused):
 
     def __init__(self, function: str, dialect: str, refusal: polyfill.Refusal) -> None:
         super().__init__(function, dialect)
-        self.sqlstate = refusal.sqlstate
-        self.args = (refusal.message,)
+        # A literal refused as it is read can be what a form raises with, which is the refusal.
+        raised = raised_in(refusal.message)
+        self.sqlstate = refusal.sqlstate if raised is None else raised.sqlstate
+        self.args = (refusal.message if raised is None else str(raised),)
 
 
 #: A row replay found another answer of, by the dialects it is refused on.
@@ -1751,6 +1753,17 @@ def _named(written: exp.Expr, node: exp.Expr) -> exp.Expr:
         return written
     figured = node.parent.meta.get(_PG_NAMES, {})
     return exp.alias_(written, figured[node.index] if node.index in figured else column_name(node))
+
+
+def name_result(item: exp.Expr) -> None:
+    """The unaliased result column ``item`` named in place as :func:`_named` names a form that is
+    the whole of one."""
+    holder = item.parent
+    figured = holder.meta.get(_PG_NAMES, {}) if holder is not None else {}
+    name = figured[item.index] if item.index in figured else column_name(item)
+    alias = exp.Alias(alias=exp.to_identifier(name, quoted=True))
+    item.replace(alias)
+    alias.set("this", item)
 
 
 def column_name(node: exp.Expr) -> str:

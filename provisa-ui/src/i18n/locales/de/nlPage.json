@@ -69,6 +69,16 @@
     "howSecurity": "Sicherheit auf Zeilenebene",
     "howNoRules": "Hier gilt keine Zeilenregel für {{role}}",
     "howRules": "Hier gelten Zeilenregeln für {{role}}",
-    "howRulesOn": "Zeilenregeln für {{role}} gelten für {{tables}}"
+    "howRulesOn": "Zeilenregeln für {{role}} gelten für {{tables}}",
+    "howTerms": "Verwendete Begriffe",
+    "howTermProposed": "vorgeschlagen, noch nicht genehmigt",
+    "howTermSame": "Gleichbedeutend mit {{names}}",
+    "howTermNarrower": "Umfasst {{names}}",
+    "howTermTables": "Gelesen aus {{tables}}",
+    "howTermsByName": "Begriffe wurden nur nach Namen abgeglichen: Das Embedding-Modell hat nicht geantwortet.",
+    "howSentTerms_one": "Die Definition von {{count}} Begriff",
+    "howSentTerms_other": "Die Definitionen von {{count}} Begriffen",
+    "howSentPassages_one": "{{count}} Passage der Referenzbibliothek",
+    "howSentPassages_other": "{{count}} Passagen der Referenzbibliothek"
   }
 }

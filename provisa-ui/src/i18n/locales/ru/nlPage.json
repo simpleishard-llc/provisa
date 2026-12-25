@@ -77,6 +77,20 @@
     "howSentSchema_few": "Столбцы и связи таблиц: {{count}}",
     "howSentSchema_many": "Столбцы и связи таблиц: {{count}}",
     "howSentErrors_few": "Ошибки предыдущих попыток: {{count}}",
-    "howSentErrors_many": "Ошибки предыдущих попыток: {{count}}"
+    "howSentErrors_many": "Ошибки предыдущих попыток: {{count}}",
+    "howTerms": "Использованные термины",
+    "howTermProposed": "предложен, ещё не утверждён",
+    "howTermSame": "То же, что {{names}}",
+    "howTermNarrower": "Включает: {{names}}",
+    "howTermTables": "Прочитано из {{tables}}",
+    "howTermsByName": "Термины подобраны только по имени: модель эмбеддингов не ответила.",
+    "howSentTerms_one": "Определения терминов: {{count}}",
+    "howSentTerms_few": "Определения терминов: {{count}}",
+    "howSentTerms_many": "Определения терминов: {{count}}",
+    "howSentTerms_other": "Определения терминов: {{count}}",
+    "howSentPassages_one": "Фрагменты справочной библиотеки: {{count}}",
+    "howSentPassages_few": "Фрагменты справочной библиотеки: {{count}}",
+    "howSentPassages_many": "Фрагменты справочной библиотеки: {{count}}",
+    "howSentPassages_other": "Фрагменты справочной библиотеки: {{count}}"
   }
 }
