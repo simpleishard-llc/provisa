@@ -320,7 +320,12 @@ export function AgentOpen({
       />
       {!model.configured && (
         <Alert color="yellow" m="md" data-testid="agent-no-model">
-          <Text size="sm">{t("agents.noModel", { reason: model.reason })}</Text>
+          <Text size="sm">
+            {/* The reason is the organization administrator's to read (McpChatStatus). */}
+            {model.reason === null
+              ? t("agents.noModelUnsaid")
+              : t("agents.noModel", { reason: model.reason })}
+          </Text>
           {mcpAddress !== null && (
             <Text size="sm" mt={4}>
               {t("agents.noModelMcp")} <Code>{mcpAddress}</Code>

@@ -29,6 +29,7 @@
     "stateWorking": "Working",
     "stateReadyResults": "Up to date",
     "noModel": "The chat cannot run: {{reason}}",
+    "noModelUnsaid": "The chat cannot run: no AI model is set up.",
     "noModelMcp": "An MCP client can still use this agent at",
     "lastGood": "The results below are the last ones made.",
     "earlier": "Earlier results",

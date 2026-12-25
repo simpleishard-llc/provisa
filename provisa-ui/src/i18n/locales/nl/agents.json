@@ -172,6 +172,7 @@
     "option_written": "De eigen lijst van de agent",
     "option_model": "Het gegevensmodel",
     "option_page": "De hele pagina",
-    "option_follow_up": "Vervolg onder het antwoord"
+    "option_follow_up": "Vervolg onder het antwoord",
+    "noModelUnsaid": "De chat kan niet worden uitgevoerd: er is geen AI-model ingesteld."
   }
 }

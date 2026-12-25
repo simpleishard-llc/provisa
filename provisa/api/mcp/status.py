@@ -55,14 +55,22 @@ def _first_sentence(name: str, description: str | None) -> str:
 
 def exposed_tools(role: str | None) -> list[dict]:
     """The tools the MCP server exposes: every tool ``server.build_mcp_server`` registers, and,
-    with a bound stdio ``role``, the tool of each command that role sees (REQ-2246). Read from a
+    with a bound stdio ``role`` (one, or a set), the tool of each command it sees (REQ-2246). Read from a
     server built on the running state, so there is no second list to drift."""
     from provisa.api.app import state
     from provisa.api.mcp import command_tools
     from provisa.api.mcp.server import build_mcp_server
+    from provisa.auth.derived_roles import declared_derived_roles, named_unsecured, role_names
 
     builtins = build_mcp_server(state)._tool_manager.list_tools()
-    commands = command_tools.tools_for(state, role) if role is not None else []
+    # The pin may be a set of roles, a derived role among them, split as a local call's is (server);
+    # a set sees each command any role of it sees.
+    pinned: list[str] = []
+    if role is not None:
+        pinned, _held, _attributes = named_unsecured(
+            role_names(role), declared_derived_roles(state)
+        )
+    commands = {t.name: t for r in pinned for t in command_tools.tools_for(state, r)}.values()
     return [
         {"name": t.name, "description": _first_sentence(t.name, t.description)}
         for t in [*builtins, *commands]

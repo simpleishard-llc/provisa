@@ -172,6 +172,7 @@
     "option_written": "הרשימה של הסוכן עצמו",
     "option_model": "מודל הנתונים",
     "option_page": "כל העמוד",
-    "option_follow_up": "המשך מתחת לתשובה"
+    "option_follow_up": "המשך מתחת לתשובה",
+    "noModelUnsaid": "הצ'אט אינו יכול לפעול: לא הוגדר מודל AI."
   }
 }

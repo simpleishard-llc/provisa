@@ -172,6 +172,7 @@
     "option_written": "A lista do próprio agente",
     "option_model": "O modelo de dados",
     "option_page": "A página inteira",
-    "option_follow_up": "Continuação abaixo da resposta"
+    "option_follow_up": "Continuação abaixo da resposta",
+    "noModelUnsaid": "O chat não pode ser executado: nenhum modelo de IA está configurado."
   }
 }

@@ -230,7 +230,7 @@ export function useChatSession(agent?: ChatAgent) {
       // Stopped: the queue stays as it is (each prompt in it can still be sent, edited or
       // removed), and the prompt box takes focus for the next thing to say.
       stoppedRef.current = false;
-       
+
       setStops((n) => n + 1);
       return;
     }

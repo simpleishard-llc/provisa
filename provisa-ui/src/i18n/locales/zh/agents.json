@@ -172,6 +172,7 @@
     "option_written": "代理自己的列表",
     "option_model": "数据模型",
     "option_page": "整个页面",
-    "option_follow_up": "回答下方的后续对话"
+    "option_follow_up": "回答下方的后续对话",
+    "noModelUnsaid": "聊天无法运行：尚未设置 AI 模型。"
   }
 }

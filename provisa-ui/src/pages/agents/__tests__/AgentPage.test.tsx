@@ -70,7 +70,7 @@ const SETTING = {
 };
 
 let page: Record<string, unknown>;
-let status: { configured: boolean; reason: string };
+let status: { configured: boolean; reason: string | null };
 let refusal: { code: string; name: string } | null;
 let definitions: { name: string }[];
 let saved: unknown[];
@@ -341,6 +341,14 @@ describe("an agent's page", () => {
     expect(said).toHaveTextContent("no model is set");
     expect(said).toHaveTextContent("https://acme/mcp/agents/sales_desk");
     expect(screen.getByTestId("agent-ask")).toBeDisabled();
+  });
+
+  it("says so without the reason to a person who is not told it", async () => {
+    status = { configured: false, reason: null };
+    open();
+    expect(await screen.findByTestId("agent-no-model")).toHaveTextContent(
+      "The chat cannot run: no AI model is set up.",
+    );
   });
 
   it.each([

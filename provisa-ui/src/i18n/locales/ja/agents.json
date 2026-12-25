@@ -172,6 +172,7 @@
     "option_written": "エージェント自身のリスト",
     "option_model": "データモデル",
     "option_page": "ページ全体",
-    "option_follow_up": "回答の下の続き"
+    "option_follow_up": "回答の下の続き",
+    "noModelUnsaid": "チャットを実行できません: AI モデルが設定されていません。"
   }
 }

@@ -172,6 +172,7 @@
     "option_written": "एजेंट की अपनी सूची",
     "option_model": "डेटा मॉडल",
     "option_page": "पूरा पेज",
-    "option_follow_up": "उत्तर के नीचे आगे की बातचीत"
+    "option_follow_up": "उत्तर के नीचे आगे की बातचीत",
+    "noModelUnsaid": "चैट नहीं चल सकती: कोई AI मॉडल सेट नहीं है।"
   }
 }

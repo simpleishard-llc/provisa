@@ -172,6 +172,7 @@
     "option_written": "Die eigene Liste des Agenten",
     "option_model": "Das Datenmodell",
     "option_page": "Die ganze Seite",
-    "option_follow_up": "Nachfragen unter der Antwort"
+    "option_follow_up": "Nachfragen unter der Antwort",
+    "noModelUnsaid": "Der Chat kann nicht ausgeführt werden: Es ist kein KI-Modell eingerichtet."
   }
 }
