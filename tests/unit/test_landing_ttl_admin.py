@@ -124,7 +124,7 @@ def _info(monkeypatch):
 def _mutation(db: Database):
     from provisa.api.admin.schema_mutation import Mutation
 
-    return Mutation(), _model_store(db)
+    return Mutation(), _saved_alone(db)
 
 
 # --- the shared check -----------------------------------------------------------------------
@@ -346,6 +346,16 @@ def _model_store(db: Database):
         yield
     finally:
         state.model_db = held
+
+
+@contextmanager
+def _saved_alone(db: Database):
+    """The model store, with no schema build after the save: what is tested is what is saved."""
+    with (
+        _model_store(db),
+        patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
+    ):
+        yield
 
 
 def _table_patches(db: Database):
