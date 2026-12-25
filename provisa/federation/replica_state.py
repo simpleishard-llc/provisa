@@ -55,17 +55,30 @@ from provisa.core.read_refusal import ReadRefused
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from sqlalchemy import and_, case, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    ARRAY,
+    Text,
+    and_,
+    bindparam,
+    case,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core import config_stamp
 from provisa.core.schema_org import mv_build_state, replica_build_log, replica_state
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Sequence
 
+    from provisa._encoders import freshness
     from provisa.federation.data_replicator import BuildNote
 
     from provisa.core.database import Connection
@@ -543,6 +556,43 @@ async def read_all(conn: "Connection") -> list[ReplicaRecord]:
     return [_record(r) for r in (await conn.execute_core(select(*_COLUMNS))).fetchall()]
 
 
+#: The parts of a replica's key, in its order, each with the column that holds it.
+_PARTS = {
+    "source": _t.source_id,
+    "schema": _t.schema_name,
+    "name": _t.table_name,
+    "region": _t.for_region,
+}
+
+
+def _listed(parts: "Iterable[Sequence[str]]") -> tuple[Any, Any]:
+    """The replicas a statement is of, however many, given each part of their keys as an array
+    (PostgreSQL): the relation of them, each with its position, and which records are theirs. The
+    statement's text is the same for any number of them, so it is compiled and prepared once."""
+    listed = (
+        func.unnest(
+            *(
+                bindparam(f"listed_{part}", list(of), type_=ARRAY(Text))
+                for part, of in zip(_PARTS, parts, strict=True)
+            )
+        )
+        .table_valued(*_PARTS, with_ordinality="at")
+        .render_derived(name="listed")
+    )
+    return listed, and_(*(column == listed.c[part] for part, column in _PARTS.items()))
+
+
+def _listed_rows(parts: "Iterable[Sequence[str]]") -> Any:
+    """Every column of the record of each replica listed that has one, after its position."""
+    listed, theirs = _listed(parts)
+    return select(listed.c.at, *_COLUMNS).join_from(listed, replica_state, theirs)
+
+
+def _parts(keys: "list[ReplicaKey]") -> "Iterable[Sequence[str]]":
+    """Each part of ``keys``, as the store holds it."""
+    return zip(*((*key[:3], _stored_region(key)) for key in keys), strict=True)
+
+
 async def read_many(
     conn: "Connection", keys: "list[ReplicaKey]"
 ) -> dict[ReplicaKey, ReplicaRecord]:
@@ -550,10 +600,41 @@ async def read_many(
     re-read of the replicas it reads). A key with no row is not in the answer."""
     if not keys:
         return {}
+    if conn.capabilities.dialect == "postgresql":
+        found = await conn.execute_core(_listed_rows(_parts(keys)))
+        return {(record := _record(r[1:])).key: record for r in found.fetchall()}
     rows = (
         await conn.execute_core(select(*_COLUMNS).where(or_(*(_is(k) for k in keys))))
     ).fetchall()
     return {(record := _record(r)).key: record for r in rows}
+
+
+def keys_of(named: "Iterable[Sequence[str]]") -> list[ReplicaKey]:
+    """The keys the replica facts ``named``, which give each as a list of its parts."""
+    return [cast(ReplicaKey, tuple(key)) for key in named]
+
+
+async def changed(
+    conn: "Connection", facts: "freshness.Table", listed: "freshness.Listed", *, read_at: float
+) -> list[ReplicaKey]:
+    """Which of the replicas ``listed`` have a record to read and publish in ``facts``: those whose
+    row is not the one their entry was last published from (``freshness.Table.changed``). On a
+    PostgreSQL control plane the rows are read in one statement and compared as PostgreSQL sent
+    them, off the GIL, and nothing is built of one that has not changed. Another store's driver
+    gives no such row: each record is read (:func:`read_many`)."""
+    if conn.capabilities.dialect != "postgresql":
+        return keys_of(listed.keys())
+    from provisa.executor.drivers.postgresql import _prepare_raw_reader
+
+    _prepare_raw_reader()  # psycopg's libpq, for the crate to read a result with; once a process
+    rows = _listed_rows(listed.part(n) for n in range(len(_PARTS)))
+
+    def compared(sc: Any) -> list[list[str]]:
+        # No row is fetched: the cursor holds the whole result as PostgreSQL sent it.
+        with sc.execute(rows) as result:
+            return facts.changed(listed, result.cursor.pgresult, read_at=read_at)
+
+    return keys_of(await conn.run_sync(compared))
 
 
 class Failure(NamedTuple):
@@ -643,14 +724,18 @@ async def request_refreshes(
     answered from its old copy (REQ-2404), in one statement: as :func:`request_build` asks for a
     read, :data:`REASON_READ`. How many requests this call made."""
     at = datetime.now(UTC)
-    result = await conn.execute_core(
+    asked = (
         update(replica_state)
-        .where(or_(*(_is(key) for key in keys)), _askable(retry, at))
+        .where(_askable(retry, at))
         .values(
             build_state=REQUESTED, requested_at=at, requested_reason=REASON_READ, waiting_on=None
         )
     )
-    return result.rowcount
+    if conn.capabilities.dialect == "postgresql":
+        asked = asked.where(_listed(_parts(keys))[1])
+    else:
+        asked = asked.where(or_(*(_is(key) for key in keys)))
+    return (await conn.execute_core(asked)).rowcount
 
 
 async def request_build(

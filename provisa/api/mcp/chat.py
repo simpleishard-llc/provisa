@@ -3694,11 +3694,17 @@ async def _run_chat_anthropic(
                     # REQ-1796: Anthropic already executed these (see _WEB_TOOLS' note) — no
                     # dispatch needed, just a UI badge so the user can see a search/fetch happened.
                     if block.type == "server_tool_use" and block.name in _SERVER_HOSTED_TOOL_NAMES:
-                        yield {"type": "tool_use", "name": block.name, "input": block.input}
+                        yield {
+                            "type": "tool_use",
+                            "id": block.id,
+                            "name": block.name,
+                            "input": block.input,
+                        }
                     elif block.type == "web_search_tool_result":
                         content_type = getattr(getattr(block, "content", None), "type", "")
                         yield {
                             "type": "tool_result",
+                            "id": block.tool_use_id,
                             "name": "web_search",
                             "is_error": content_type == "web_search_tool_result_error",
                         }
@@ -3706,6 +3712,7 @@ async def _run_chat_anthropic(
                         content_type = getattr(getattr(block, "content", None), "type", "")
                         yield {
                             "type": "tool_result",
+                            "id": block.tool_use_id,
                             "name": "web_fetch",
                             "is_error": content_type == "web_fetch_tool_result_error",
                         }
@@ -3815,7 +3822,12 @@ async def _run_chat_anthropic(
         refused |= _refused_pages(state, role, raw_blocks, request)
         for block in client_blocks:
             if block.id in refused:
-                yield {"type": "tool_result", "name": block.name, "is_error": True}
+                yield {
+                    "type": "tool_result",
+                    "id": block.id,
+                    "name": block.name,
+                    "is_error": True,
+                }
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -3842,6 +3854,7 @@ async def _run_chat_anthropic(
                 pending.append(call)
                 yield {
                     "type": "tool_use",
+                    "id": block.id,
                     "name": block.name,
                     "input": call["input"],
                     "client": True,
@@ -4191,7 +4204,12 @@ async def _run_chat_aisuite(
         refused |= _refused_pages(state, role, client_calls, request)
         for call in client_calls:
             if call["id"] in refused:
-                yield {"type": "tool_result", "name": call["name"], "is_error": True}
+                yield {
+                    "type": "tool_result",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "is_error": True,
+                }
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -4215,6 +4233,7 @@ async def _run_chat_aisuite(
                 prepared_calls.append(call)
                 yield {
                     "type": "tool_use",
+                    "id": call["id"],
                     "name": call["name"],
                     "input": call["input"],
                     "client": True,

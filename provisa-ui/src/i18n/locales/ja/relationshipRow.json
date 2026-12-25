@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "FK から",
     "fkBadgeTitle": "ソースの外部キーから作成されました",
+    "generatedBadge": "自動生成",
+    "generatedBadgeTitle": "Provisa がモデルから作成しました。ここでは編集も削除もできません。",
     "yes": "はい",
     "no": "いいえ",
     "none": "—",

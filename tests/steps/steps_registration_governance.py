@@ -1576,7 +1576,8 @@ def _req413_source(shared_data, control_plane):
     # orders.customer_id -> customers.id; the source driver is the only fake (client boundary),
     # the registered tables live in the test's own PostgreSQL control plane.
     driver = _FakePgDriver(
-        outbound=[("customer_id", "customers", "id")],
+        # fk_name, fk_column, ref_table, ref_column
+        outbound=[("orders_customer_id_fkey", "customer_id", "customers", "id")],
         inbound=[],
     )
     shared_data["r413_pools"] = _FakeSourcePools("sales_pg", driver)

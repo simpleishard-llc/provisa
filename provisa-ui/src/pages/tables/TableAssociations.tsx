@@ -42,8 +42,8 @@ export function TableAssociations({
 }) {
   const { t } = useTranslation();
   const terms = useColumnTerms(table.id);
-  // The system's own relationships are not listed: the server's `relationships` read is the ones a
-  // person made, and `relationships` (read with the system's) is narrowed to them.
+  // The system's own relationships are not listed: the server's `relationships` read is the model's
+  // own, the ones its entities generate among them (REQ-2281), and `relationships` (read with the system's) is narrowed to them.
   const { relationships: made, loading: madeLoading } = useRelationships();
   const madeIds = new Set(made.map((r) => r.id));
   const related = relationships.filter(
