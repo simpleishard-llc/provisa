@@ -1467,6 +1467,29 @@ def test_the_leak_lane_runs_only_when_named(monkeypatch):
     assert "not leak" in marks.split(" and "), marks
 
 
+def test_a_measurement_runs_only_when_named(monkeypatch):
+    """The GraphQL explorer's query time is a measurement of about five minutes and an npm ci: no
+    lane of an "all" run takes it, and a run naming it runs it once, in the measure lane."""
+    path = "tests/integration/test_ui_query_time_measure.py"
+    monkeypatch.delenv("PROVISA_LANE_TESTS", raising=False)
+    run_lane = _runner()
+    everywhere = {job["lane"] for job in run_lane.matrix("all")["include"]}
+    marks = [m for sets in run_lane.test_markers(path).values() for m in sets]
+    assert marks
+    taking = {lane for lane in run_lane.LANES for m in marks if run_lane.selects(lane, m)}
+    assert taking == {"measure"}
+    assert "measure" not in everywhere
+    assert [job["lane"] for job in run_lane.matrix("measure")["include"]] == ["measure"]
+    # deselected by default, so a plain pytest run of the directory leaves it out
+    ini = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
+    addopts = shlex.split(ini["addopts"])
+    default = addopts[addopts.index("-m") + 1]
+    assert not any(run_lane._selected(default, m) for m in marks), default
+    monkeypatch.setenv("PROVISA_LANE_TESTS", path)
+    assert [job["lane"] for job in run_lane.matrix("all")["include"]] == ["measure"]
+    assert run_lane.targets("measure", None) == [path]
+
+
 # --- an untargeted "all" run: every test under the suite's paths has a lane ---------------------
 
 # A cluster test placed under tests/integration: the cluster lane reads only its own file, and every
