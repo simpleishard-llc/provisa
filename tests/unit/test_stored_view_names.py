@@ -710,14 +710,14 @@ class _NewForm(exp.Expression):
     """An expression no release of the parser gives."""
 
 
-def _lineage(definition):
+def _lineage(definition, views=None):
     columns = {1: ("id", "title"), 2: ("key", "note")}
     return output_lineage(
         definition,
         {"s.dept": 1, "s.other": 2},
         lambda table_id: {c: c for c in columns[table_id]},
         lambda _table_id, column: column.name.lower(),
-        {},
+        views or {},
         {},
         {},
     )
@@ -789,6 +789,89 @@ def test_an_expression_of_a_new_class_derives_from_everything_in_sight(monkeypat
     tree = exp.select("id", exp.alias_(_NewForm(), "a")).from_("s.dept")
     monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition: tree)
     assert _lineage("").of("a") == _ALL_OF_DEPT
+
+
+def _with_new_clause(definition, named, clause, views=None):
+    """``definition`` and each of ``views`` as parsed, where each query that reads the table
+    ``named`` has a ``clause`` no release of the parser gives."""
+    given = {}
+    for said in (definition, *(views or {}).values()):
+        tree = given[said] = _parsed(said)
+        for table in tree.find_all(exp.Table):
+            if table.name == named:
+                table.find_ancestor(exp.Select).set("brand_new", _parsed(f"SELECT {clause}"))
+    return given
+
+
+_parsed = transform_view_rules.parsed_view
+
+
+@pytest.mark.parametrize(
+    "definition, clause, derived",
+    [
+        ("SELECT (SELECT max(note) FROM s.other) AS a FROM s.dept", "title", {(1, "title")}),
+        ("SELECT (SELECT max(note) FROM s.other) AS a FROM s.dept x", "x.title", {(1, "title")}),
+        ("SELECT note AS a FROM s.other", "(SELECT title FROM s.dept)", {(1, "title")}),
+        ("SELECT note AS a FROM s.other", "(SELECT count(*) FROM (SELECT title FROM s.dept) z)",
+         _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT z.* FROM s.dept z)", _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT z.k FROM (SELECT title AS k FROM s.dept) z)",
+         _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT z.id FROM (SELECT title AS id FROM s.dept) z)",
+         _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT z.id FROM s.dept z(k, id))", _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT dept FROM s.dept)", _ALL_OF_DEPT),
+        ("SELECT note AS a FROM s.other", "(SELECT z.id FROM brand_new('s.dept') z)", {UNPLACED}),
+        ("SELECT note AS a FROM s.other", "(SELECT max FROM (SELECT max(title) FROM s.dept) z)",
+         _ALL_OF_DEPT),
+        ("SELECT q.a FROM (SELECT note AS a FROM s.other) q", "(SELECT title FROM s.dept)",
+         {(1, "title")}),
+        ("WITH q AS (SELECT note FROM s.other) SELECT count(*) AS a FROM q",
+         "(SELECT title FROM s.dept)", {(1, "title")}),
+        ("SELECT count(*) AS a FROM s.held", "(SELECT title FROM s.dept)", {(1, "title")}),
+    ],
+)  # fmt: skip
+def test_a_clause_not_known_gives_every_output_what_its_names_may_mean(
+    monkeypatch, definition, clause, derived
+):
+    """Wherever a query has one, and whatever of that query is read."""
+    views = {"s.held": "SELECT note FROM s.other"}
+    trees = _with_new_clause(definition, "other", clause, views)
+    monkeypatch.setattr(transform_view_rules, "parsed_view", lambda said: trees[said].copy())
+    found = _lineage(definition, views)
+    assert found.of("a") >= derived
+    if derived != _ALL_OF_DEPT:
+        assert (1, "id") not in found.of("a")
+
+
+def test_what_a_qualify_tests_is_told_by_every_output():
+    found = _lineage(
+        "SELECT id, 'k' AS a FROM s.dept QUALIFY row_number() OVER (ORDER BY title) = 1"
+    )
+    assert {o.name: o.lineage for o in found.outputs} == {"id": _ALL_OF_DEPT, "a": {(1, "title")}}
+
+
+def test_a_clause_not_known_after_parentheses_is_read_too(monkeypatch):
+    tree = _parsed("SELECT note, ((SELECT 'k')) AS a FROM s.other")
+    tree.selects[1].this.set("brand_new", _parsed("SELECT title FROM s.dept"))
+    monkeypatch.setattr(transform_view_rules, "parsed_view", lambda _definition: tree)
+    assert _lineage("").of("a") == {(1, "title")}
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT id AS a FROM s.dept ORDER BY title LIMIT 1",
+        "SELECT min(id) AS a FROM s.dept GROUP BY title",
+        "SELECT d.id AS a FROM s.dept d JOIN s.other o ON o.note = d.title",
+        "SELECT a FROM (SELECT * EXCLUDE (title) RENAME (id AS a) FROM s.dept) z",
+        "SELECT d.id AS a, count(*) AS n FROM s.dept d GROUP BY ALL",
+        "SELECT z.a FROM (SELECT id AS a, sum(id) OVER w AS n FROM s.dept WINDOW w AS "
+        "(ORDER BY title)) z",
+    ],
+)
+def test_what_orders_folds_or_joins_the_rows_of_a_view_gives_its_outputs_nothing(definition):
+    assert _lineage(definition).of("a") == {(1, "id")}
 
 
 @pytest.mark.parametrize(
@@ -1592,6 +1675,10 @@ async def test_the_key_of_a_relationship_relates_the_rows_of_a_stored_view(
 #: What ``title`` of the two rows of ``s.dept`` holds.
 _TITLES = [("raw-title", "two-title"), ("same", "same"), ("two-title", "raw-title")]
 _TITLES_OF = "(SELECT DISTINCT d.title FROM s.dept d) z"
+_GUESSED = (
+    "(SELECT count(*) FROM (SELECT d.title FROM s.dept d WHERE d.id = 1 INTERSECT "
+    "SELECT 'raw-title') z)"
+)
 _STRUCT = "SELECT struct_pack(region := title) AS p FROM s.dept ORDER BY id LIMIT 1"
 _OVER_TITLES = {
     "both": [
@@ -1630,6 +1717,17 @@ _OVER_TITLES = {
         "(SELECT f.title) = 'raw-title')) AS a FROM s.other o",
         "SELECT o.key AS id, ((SELECT region FROM s.dept) ORDER BY (SELECT title || w.note FROM "
         "s.other w WHERE w.key = 1), region LIMIT 1) AS a FROM s.other o",
+        *(
+            f"SELECT o.key AS id, {value} AS a FROM s.other o"
+            for value in (
+                f"((VALUES ('yes'), ('no')) LIMIT 1 OFFSET {_GUESSED})",
+                f"(o.key IN ((VALUES (1), (2), (3)) LIMIT {_GUESSED}))",
+                "(SELECT x.region FROM s.dept x ORDER BY x.title, x.region LIMIT 1)",
+                "(SELECT count(*) FROM s.other y JOIN s.dept x ON x.title = 'raw-title')",
+                "(SELECT count(*) FROM (SELECT min(x.id) FROM s.dept x GROUP BY x.title) z)",
+                "(SELECT count(*) FROM s.dept x JOIN (SELECT 'raw-title' AS title) z USING (title))",
+            )
+        ),
     ],
     "postgres": [
         "SELECT o.key AS id, (SELECT count(*) FROM ((SELECT x.id FROM s.dept x UNION ALL "
@@ -1652,6 +1750,17 @@ _OVER_TITLES = {
         f"LIMIT (SELECT count(*) FROM {_TITLES_OF})), 1) AS a FROM s.other o",
     ],
     "duckdb": [
+        *(
+            f"WITH w AS (SELECT DISTINCT d.title FROM s.dept d) SELECT o.key AS id, ({rows} "
+            f"{cut} (SELECT count(*) - 1 FROM (SELECT title FROM w) z)) AS a FROM s.other o"
+            for rows in (
+                "WITH j AS (SELECT 1) (WITH w AS (SELECT 1 AS title) SELECT 'k')",
+                "WITH j AS (SELECT 1) ((WITH w AS (SELECT 1 AS title) SELECT 'k'))",
+            )
+            for cut in ("LIMIT", "OFFSET")
+        ),
+        "SELECT o.key AS id, (((VALUES ('yes'), ('no')) LIMIT 1 OFFSET "
+        f"{_GUESSED}) LIMIT 1) AS a FROM s.other o",
         "SELECT y.key AS id, y.note AS a FROM (SELECT o.* REPLACE "
         f"((SELECT count(*)::text FROM {_TITLES_OF}) AS note) FROM s.other o) y",
         *(

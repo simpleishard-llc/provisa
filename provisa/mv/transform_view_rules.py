@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
-from provisa.compiler.cte_utils import is_a_group
+from provisa.compiler.cte_utils import is_a_group, physical_tables
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
@@ -354,11 +354,9 @@ class _Scope:
 @dataclass
 class _Within:
     """The queries inside a value: what the columns each gives derive from, named by the value or
-    not, as a count, a test or a choice of rows tells of them too; and which were read (``read``,
-    by node)."""
+    not, as a count, a test or a choice of rows tells of them too, and what its clauses read."""
 
     lineage: Lineage = frozenset()
-    read: set[int] = field(default_factory=set)
 
 
 def _held_as(columns: Collection[str], outputs: Collection[str]) -> dict[str, str]:
@@ -413,6 +411,69 @@ class _Lineage:
         self.read_views: dict[str, _Relation] = {}
         self.computing = 0  # the recursive queries whose rows are being found
         self.within: _Within | None = None  # the queries inside the select item being read
+        #: The named queries each query in parentheses reads, by its node.
+        self.named_at: dict[int, Mapping[str, _Relation]] = {}
+        #: Each column and star of the definition being read that was read, or stands where one
+        #: gives no column anything; by node, which is held so that no other takes its id.
+        self.accounted: dict[int, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
+        #: What every column and star not accounted for may be of (:meth:`of_definition`).
+        self.unread: Lineage = _NOTHING
+
+    # --- what is read ---
+
+    def of_definition(self, definition: str) -> _Relation:
+        """The columns of ``definition``. A column or a star no case here read, wherever it stands,
+        is of every column it could mean (:meth:`_may_mean`): a form not known tells more, never
+        less."""
+        tree = parsed_view(definition)
+        held, self.accounted = self.accounted, {}
+        found = self.of_query(tree, {})
+        accounted, self.accounted = self.accounted, held
+        for node in tree.find_all(exp.Column, exp.Star):
+            if id(node) not in accounted:
+                self.unread |= self._may_mean(node, tree)
+        return found
+
+    def _may_mean(self, node: exp.Expr, tree: exp.Expr) -> Lineage:  # pyright: ignore[reportPrivateImportUsage]
+        """Every column ``node``, read in no scope known, could be of: those of its name of each
+        table ``tree`` reads; every column of them all, where it is a star, or its name is not one
+        of theirs alone."""
+        tables = [r for t in physical_tables(tree) if (r := self._sighted(t)) is not None]
+        names = [exp.Column(this=p.copy()) for p in node.find_all(exp.Identifier)]
+        if node.find(exp.Star) is None and not _named_in(tree, [_key(n.name) for n in names]):
+            ways = [
+                (r.find(_folded(n.this))[0], self._find(r, n)[0]) for r in tables for n in names
+            ]
+            columns = [found for way in ways for found in way if found is not None]
+            if columns:
+                return _NOTHING.union(*columns)
+        return _NOTHING.union(*(r.everything for r in tables)) or frozenset({UNPLACED})
+
+    def _sighted(self, table: exp.Table) -> _Relation | None:
+        """The columns of what ``table`` reads, whatever is in sight of it; None for the rows of
+        columns and queries the definition names, each of which is accounted for itself."""
+        if (command := _command_of(table, self.commands)) is not None:
+            return self._command(table, command, _Scope(()), {})
+        if table.name:
+            return self._table(table, {})
+        if next(table.find_all(exp.Column, exp.Query), None) is not None:
+            return None
+        return self._relation(table, _Scope(()), {})
+
+    def _account(self, node: exp.Expr, queries: bool = True) -> None:  # pyright: ignore[reportPrivateImportUsage]
+        """Take each column and star of ``node`` as accounted for; those of the queries in it only
+        where ``queries``."""
+        for held in node.walk(prune=lambda n: not queries and isinstance(n, _ROWS)):
+            if isinstance(held, (exp.Column, exp.Star)):
+                self.accounted[id(held)] = held
+
+    def _account_star(self, item: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]
+        """Take the star ``item`` as accounted for, with the names it leaves out or renames."""
+        star = item.this if isinstance(item, exp.Column) else item
+        self.accounted |= {id(item): item, id(star): star}
+        for option in ("except_", "rename"):
+            for named in star.args.get(option) or []:
+                self._account(named, queries=False)
 
     # --- queries ---
 
@@ -422,11 +483,10 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
         outer: _Scope | None = None,
     ) -> _Relation:
-        if self.within is not None:
-            self.within.read.add(id(query))
         ctes = self._with(query, ctes, outer)
         if isinstance(query, exp.Subquery):
-            if not is_a_group(query.this):
+            if _in_parentheses(query.this):
+                self.named_at[id(query)] = ctes
                 found = self.of_query(query.this, ctes, outer)
                 if self.within is not None:
                     self.within.lineage |= found.everything
@@ -437,8 +497,8 @@ class _Lineage:
                 found = self._values(query, ctes, outer)
             else:
                 found = self._set_operation(query, ctes, outer)
-            if self.within is not None:
-                self._read_beside(query, self.within, _Scope((), outer), ctes)
+            # Its clauses read the columns it gives, and may read those around it.
+            self._clauses(query, _Scope((("", found),), outer, sure=False), ctes)
             return found
         if isinstance(query, exp.Select):
             scope = self._scope(query, ctes, outer)
@@ -454,31 +514,55 @@ class _Lineage:
             for clause in ("where", "having"):
                 if (condition := query.args.get(clause)) is not None:
                     self.chosen |= self._tested(condition, scope, ctes)
-            if self.within is not None:
-                self._read_beside(query, self.within, scope, ctes)
+            if (condition := query.args.get("qualify")) is not None:
+                # What it tests chooses the rows, which every column tells of.
+                tested = self._tested(condition, scope, ctes)
+                if self.of_values:
+                    outputs = [replace(o, lineage=o.lineage | tested) for o in outputs]
+            self._clauses(query, scope, ctes)
             return _Relation(tuple(outputs), ordered)
         # A write that returns rows, or a form of query not known here.
         scope = _Scope((), outer)
         held = (self._expression(e, scope, ctes) for e in query.iter_expressions())
         return _open(self._unplaced(scope).union(*held))
 
-    def _read_beside(
+    def _clauses(
         self,
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        within: _Within,
         scope: _Scope,
         ctes: Mapping[str, _Relation],
     ) -> None:
-        """Read the queries ``within`` lacks of the clauses of ``query``, those written after
-        parentheses around it too, as they read the names it does: those of a join's ON, GROUP BY,
-        ORDER BY, LIMIT and the like, which give it no column."""
-        beside = list(_queries_beside(query))
-        while isinstance(around := query.parent, exp.Subquery) and not is_a_group(query):
-            beside += _queries_beside(around)
+        """Read the clauses that order, fold or cut the rows of ``query``, those written after
+        parentheses around it too, which read the names it does. An engine may read a named query
+        of a clause after parentheses as the one inside them or the one around them: as both."""
+        known = [ctes]
+        while True:
+            for clause in _CLAUSES:
+                held = query.args.get(clause)
+                for node in held if isinstance(held, list) else [held]:
+                    if not isinstance(node, exp.Expr):  # none, or a flag
+                        continue
+                    for named in known:
+                        self._beside(node, scope, named)
+            around = query.parent
+            if not isinstance(around, exp.Subquery) or not _in_parentheses(query):
+                return
+            known.append(self.named_at[id(around)])
             query = around
-        for node in beside:
-            if id(node) not in within.read:
-                self._expression(node, scope, ctes)
+
+    def _beside(
+        self,
+        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        scope: _Scope,
+        ctes: Mapping[str, _Relation],
+    ) -> None:
+        """Read what stands beside the columns of a query and gives them nothing. Inside a value
+        it does: the value tells of the rows it is of."""
+        if self.within is None:
+            self._account(node)
+        else:
+            tested = self._tested(node, scope, ctes)
+            self.within.lineage |= tested  # after what the queries in it added
 
     def _with(
         self,
@@ -571,7 +655,7 @@ class _Lineage:
         # Its body reads none of the queries being computed, and what it derives from is kept.
         computing, self.computing = self.computing, 0
         within, self.within = self.within, None
-        body = self.of_query(parsed_view(self.views[view]), {})
+        body = self.of_definition(self.views[view])
         self.computing, self.within = computing, within
         table_id = view_table_id(view, self.table_map)
         if table_id is not None:
@@ -608,7 +692,7 @@ class _Lineage:
             if isinstance(join := relation.parent, exp.Join):
                 method = (join.args.get("method") or "").upper()
                 merges = merges or bool(join.args.get("using")) or bool(method)
-            if isinstance(relation, exp.Subquery) and is_a_group(relation.this):
+            if isinstance(relation, exp.Subquery) and not _in_parentheses(relation.this):
                 # Its relations, or, named, one relation of them all.
                 inside: list[tuple[str, _Relation]] = []
                 beside = _Scope(tuple(items), outer, sure=False)
@@ -622,6 +706,14 @@ class _Lineage:
                 items.append((_key(relation.alias_or_name), self._shaped(found, relation)))
             joined = [j.this for j in relation.args.get("joins") or []]
             merges = self._items(joined, items, ctes, outer) or merges
+            if isinstance(join, exp.Join):
+                for clause in ("on", "match_condition"):
+                    if (condition := join.args.get(clause)) is not None:
+                        self._beside(condition, _Scope(tuple(items), outer), ctes)
+                if (within := self.within) is not None:
+                    for name in join.args.get("using") or []:
+                        key = exp.Column(this=name.copy())
+                        within.lineage |= self._bare(key, _Scope(tuple(items), outer))
         return merges
 
     def _grouped(
@@ -639,7 +731,8 @@ class _Lineage:
 
     def _shaped(self, found: _Relation, relation: exp.Expr) -> _Relation:  # pyright: ignore[reportPrivateImportUsage]
         """``found`` as the FROM item ``relation`` gives it: pivoted, and its columns named."""
-        if relation.args.get("pivots"):
+        for pivot in relation.args.get("pivots") or []:
+            self._account(pivot, queries=False)
             found = _open(found.everything)
         alias = relation.args.get("alias")
         return self._renamed(found, alias) if isinstance(alias, exp.TableAlias) else found
@@ -734,6 +827,8 @@ class _Lineage:
         for argument in call.this.expressions if self.given else ():
             if next(argument.find_all(exp.Column, exp.Query), None) is not None:
                 inputs |= self._expression(argument, before, ctes)
+        if not self.given:
+            self._account(call.this)
         columns = command.get("output_columns") or []
         return _Relation(tuple(_Output(c["name"], frozenset(inputs)) for c in columns))
 
@@ -829,13 +924,17 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
     ) -> Lineage:
         if isinstance(node, exp.Column):
-            return self._column(node, scope)
+            self._account_star(node)
+            replaced = node.this.args.get("replace") if isinstance(node.this, exp.Star) else None
+            also = (self._expression(e, scope, ctes) for e in replaced or [])
+            return self._column(node, scope).union(*also)
         if isinstance(node, (exp.Table, exp.Subquery, exp.Values)):  # with those joined to it
             return self._grouped([node], [], ctes, scope)[0].everything
         if isinstance(node, exp.Query):
             return self.of_query(node, ctes, scope).everything
         found: set[tuple[int, str]] = set()
         if isinstance(node, exp.Star):
+            self._account_star(node)
             if isinstance(node.parent, exp.Count):
                 return _NOTHING  # a count of rows
             found |= self._unplaced(scope)
@@ -865,7 +964,6 @@ class _Lineage:
         inside, self.within = self.within, around
         if around is not None:
             around.lineage |= inside.lineage
-            around.read |= inside.read
         return found | (inside.lineage - {UNPLACED})
 
     def _name_tested(self, column: exp.Column, scope: _Scope) -> Lineage:
@@ -900,9 +998,13 @@ class _Lineage:
         """What the values ``node`` of a condition tests derive from: those it names, or a query
         in it gives. The key of a registered relationship is none (``joined_by``), nor is what an
         EXISTS selects; the conditions inside that one are found with its own query."""
+        if isinstance(node, exp.Star) and isinstance(node.parent, exp.Count):
+            self._account_star(node)
         if isinstance(node, exp.Column):
+            self._account_star(node)
             return _NOTHING if self.joined_by(node) else self._name_tested(node, scope)
         if isinstance(node, exp.Columns):
+            self._account(node, queries=False)
             return self._unplaced(scope)
         if isinstance(node, (exp.Query, exp.Table, exp.Values)):
             read = self._expression(node, scope, ctes)
@@ -948,6 +1050,7 @@ class _Lineage:
         star = item.this if isinstance(item, exp.Column) else item
         if not isinstance(star, exp.Star) or star.args.get("ilike"):
             return None
+        self._account_star(item)
         covered = scope.items
         if isinstance(item, exp.Column):
             if item.args.get("db") is not None:
@@ -1002,32 +1105,35 @@ class _Lineage:
         return _Relation(tuple(outputs), ordered)
 
 
-def _is_query(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``node`` is a query of its own, not relations joined inside parentheses."""
-    if isinstance(node, exp.Subquery):
-        return not is_a_group(node.this)
-    return isinstance(node, exp.Query)
+def _in_parentheses(body: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether the parentheses around ``body`` hold a query, VALUES among them, which a clause may
+    follow; else they hold relations (``cte_utils.is_a_group``)."""
+    if isinstance(body, exp.Values):
+        return not body.args.get("alias")
+    if isinstance(body, exp.Subquery) and not any(
+        body.args.get(k) for k in ("alias", "joins", "pivots")
+    ):
+        return _in_parentheses(body.this)
+    return not is_a_group(body)
 
 
-def _queries_beside(query: exp.Expr) -> Iterator[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The queries nearest inside ``query``, with those of what is joined to one of them inside
-    parentheses, which is read where that one is."""
-    of_from = {id(n) for n in _joined_to(query)}
-    pending = [n for n in query.iter_expressions() if id(n) not in of_from]
-    while pending:
-        node = pending.pop()
-        if _is_query(node):
-            yield node
-            pending += _joined_to(node)
+def _named_in(tree: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``tree`` itself may give a column one of ``names``: as an alias, a field, a name of
+    a column list, the function it is computed by, or a whole row read by its relation's name."""
+    for node in tree.find_all(exp.Identifier, exp.Literal, exp.Func):
+        if isinstance(node, exp.Func):
+            said = [node.name] if isinstance(node, exp.Anonymous) else node.sql_names()
+        elif isinstance(node.parent, exp.Column):
+            continue
+        elif len(names) > 1 and isinstance(node.parent, (exp.Table, exp.TableAlias)):
+            if node.arg_key != "columns":  # what qualifies one, not what names one
+                continue
+            said = [node.name]
         else:
-            pending += node.iter_expressions()
-
-
-def _joined_to(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """What a query in parentheses holds as an item of a FROM, not as a query."""
-    if not isinstance(node, exp.Subquery):
-        return []
-    return [n for k in ("joins", "laterals", "pivots") for n in node.args.get(k) or []]
+            said = [node.name]
+        if any(_key(name) in names for name in said):
+            return True
+    return False
 
 
 def _of_star(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPrivateImportUsage]
@@ -1035,6 +1141,10 @@ def _of_star(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPriv
     return _key(column.text("table")), _key(column.name)
 
 
+#: The nodes that are rows of their own.
+_ROWS = (exp.Query, exp.Values)
+#: The clauses of a query that give its columns nothing of what they name.
+_CLAUSES = ("distinct", "group", "windows", "order", "limit", "offset")
 #: How often a recursive query's columns are followed through it before they are taken to derive
 #: from everything it reads.
 _ROUNDS = 50
@@ -1075,6 +1185,7 @@ def output_lineage(
     commands: Mapping[str, dict],
     *,
     given: bool = True,
+    joined_by: Callable[[exp.Column], bool] = lambda _column: False,
 ) -> _Relation:
     """Each output column of ``definition`` with the registered columns, by their physical names,
     it is computed from (``columns_of``: each name a table's star gives, to its column;
@@ -1082,9 +1193,17 @@ def output_lineage(
     through derived tables, common table expressions and the other ``views`` it reads; a column
     transform's outputs each from all of its inputs (REQ-2131); a code command's each from every
     column of the tables it is given (REQ-2249), or, not ``given``, from none of them. What is not
-    placed derives from everything the relations in its sight hold (:class:`_Lineage`)."""
-    lineage = _Lineage(table_map, columns_of, column_read, views, transforms, commands, given)
-    return lineage.of_query(parsed_view(definition), {})
+    placed derives from everything the relations in its sight hold (:class:`_Lineage`), and each
+    output from every column a name of the definition that was not read could mean. A key of a
+    registered relationship (``joined_by``) relates rows where a clause names it."""
+    lineage = _Lineage(
+        table_map, columns_of, column_read, views, transforms, commands, given, joined_by
+    )
+    found = lineage.of_definition(definition)
+    if not lineage.unread:
+        return found
+    outputs = tuple(replace(o, lineage=o.lineage | lineage.unread) for o in found.outputs)
+    return replace(found, outputs=outputs)
 
 
 def rows_chosen_by(
@@ -1103,7 +1222,7 @@ def rows_chosen_by(
     lineage = _Lineage(
         table_map, columns_of, column_read, views, transforms, commands, False, joined_by, False
     )
-    lineage.of_query(parsed_view(definition), {})
+    lineage.of_definition(definition)
     return frozenset(lineage.chosen)
 
 
@@ -1571,9 +1690,10 @@ def reader_rows(
             for read in expression.find_all(exp.Column)
         )
 
-    for table_id, column in sorted(
-        with_inputs(rows_chosen_by(*read_by, joined_by=lambda c: approved_join_key(c, gov)))
-    ):
+    def joined_by(column: exp.Column) -> bool:
+        return approved_join_key(column, gov)
+
+    for table_id, column in sorted(with_inputs(rows_chosen_by(*read_by, joined_by=joined_by))):
         # The rows were chosen as they were stored, by the column itself and by no fake of it. A
         # name shown by its source is judged with the rows it is stored in (REQ-2281).
         entry = gov.masking_rules.get((table_id, column))
@@ -1582,9 +1702,9 @@ def reader_rows(
                 f"[V005] Column {column!r} is masked and may not appear in a WHERE or HAVING "
                 f"clause of view {view!r}"
             )
-    lineage = output_lineage(*read_by)
+    lineage = output_lineage(*read_by, joined_by=joined_by)
     # What the outputs derive from by name: less what a code command is given with a whole table.
-    named_lineage = output_lineage(*read_by, given=False)
+    named_lineage = output_lineage(*read_by, given=False, joined_by=joined_by)
     by_name = with_inputs(named_lineage.everything)
     outputs = [c for c, _ in gov.all_columns.get(view_table_id, [])]
     held_as = _held_as(outputs, {o.name for o in lineage.outputs})
