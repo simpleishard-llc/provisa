@@ -44,10 +44,12 @@ import contextlib
 import functools
 import json
 import logging
+import posixpath
 import re
 from importlib import resources
 from collections.abc import AsyncGenerator, Collection, Mapping
 from typing import Any
+from urllib.parse import unquote
 
 from provisa.api.mcp import (
     admin_api,
@@ -74,6 +76,7 @@ from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
+from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -1046,9 +1049,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in the editor with no copy-paste needed. /graph and /sparql run what they are handed "
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
             'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
-            '"parameters" for one that still carries placeholders the user must fill. The other '
-            "surfaces run it immediately when state.autoRun is true, which a statement that writes is "
-            "refused with. See the system prompt's "
+            '"parameters" for one that still carries placeholders the user must fill. /sql '
+            "and /query run it immediately when state.autoRun is true, which a statement that writes "
+            "is refused with. /grpc, /openapi, /jsonapi, /odata, /python and /notebook never run what "
+            "you put on them, autoRun or not: they open filled in, and the user runs it there. "
+            "Say so. A press in actions on one of them waits for the user's yes. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -1068,14 +1073,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in, so notebook code that uses provisa_client directly (provisa_client.query(...) "
             "for a DataFrame, and so on) begins with `import provisa_client` and "
             "`provisa_client.sign_in()`, exactly like the Python tab, while cells that use only "
-            "the cell magics need neither. Cells added without autoRun are not run: say they were "
-            "added, not run, and offer to run them. A "
-            "navigate to either with autoRun waits for the run and its result says what the "
-            "code printed, its last value (a DataFrame as its columns, first rows and row count) "
-            "and any error, so read the result before you answer. A navigate with state reads "
+            "the cell magics need neither. Code or cells you put there are not run: say they were "
+            "added, not run, and ask the user to press Run. What the code prints is on the "
+            "user's screen, not in the result, so never say what it gave. A navigate with state reads "
             "the screen back before it answers: the result is what the screen shows, a failure "
-            "says what the page did not take, and with autoRun on /grpc, /jsonapi or /openapi it "
-            "waits for the answer. Say a page was opened with something only from that result."
+            "says what the page did not take. Say a page was opened with something only from that result."
         ),
         "input_schema": {
             "type": "object",
@@ -1111,9 +1113,10 @@ _CLIENT_TOOLS: list[Any] = [
                         'query string, and "openApiBody": the JSON request body of a POST. '
                         '/python -> {"code": "<Python script>"} (the Python tab; add "newTab": true and '
                         'optionally "title" to write it into a new script tab), '
-                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab); the run\'s '
-                        "output comes back in the tool result. On every route but /graph and "
-                        '/sparql, also set "autoRun": true alongside whichever key applies. '
+                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab). On /sql '
+                        'and /query, also set "autoRun": true alongside whichever key applies; '
+                        "no other route takes it, and what it is handed waits for the user to run "
+                        "it. "
                         "/graph and /sparql take no autoRun: they run what they are handed unless "
                         '"hold" is set, "write" for a statement that writes or "parameters" for '
                         "one with placeholders the user must fill, which opens it unrun."
@@ -1877,14 +1880,15 @@ _GUIDANCE = (
     "with the same two lines (a Notebook kernel gives only the %%sql, %%graphql, %%cypher and "
     "%%sparql cell magics for free, not provisa_client; cells that use only the magics need "
     "neither); "
-    "the run's "
-    "output, value and error come back in the navigate "
-    "result. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
+    "code and cells open unrun, for the user to press Run. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
     'autoRun; set state.hold to open it unrun instead, waiting for Run: state.hold="write" for a '
     'statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), state.hold="parameters" for one '
-    "that still carries placeholders the user must fill. On every other surface pass "
+    "that still carries placeholders the user must fill. On /sql and /query pass "
     "state.autoRun=true alongside so the query runs immediately instead of sitting unrun in the "
-    "editor.\n"
+    "editor. gRPC, OpenAPI, JSON:API, OData, Python and Notebook never run what you put on "
+    "them: they open filled in, and the user runs it with the page's own button (Send on gRPC, "
+    "Execute on OpenAPI and JSON:API, Run on the others). Tell the user it is filled in and not "
+    "run, and never say what it returned.\n"
     "A navigate with state reads the screen back before it answers, and its result is what the "
     "page shows. Say a page was opened with a query, a body or a selection only when that result "
     "succeeded and shows it; a failed result says what the page did not take, so tell the user "
@@ -1953,7 +1957,7 @@ _GUIDANCE = (
     "- OpenAPI: same as JSON:API — call graphql_field_names and start state.openApiUrl from its "
     "openapi_path, never reassembled from the plain schema/table names; its parameters are limit, "
     'offset, fields=a,b, filter=[{"field":"col","comparator":"eq","value":"x"}] and '
-    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. Without autoRun the '
+    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. The '
     "page fills the call in and leaves it for the user to execute; a command's POST body goes in "
     "state.openApiBody.\n"
     "PICTURES AND FILES: asked to show, draw or visualise a graph or network, call render_graph: "
@@ -2896,13 +2900,15 @@ def _prepare_client_call(
     A ``confirmation`` -- what the navigate's result can confirm -- travels with the call, and the
     browser adds it to the result it returns. An upload_code call is handed as the admin_request
     that keeps its code in ``org_id``, the request's active organization (_refused_client_calls
-    has refused it when there is none). ``command`` is the admin_request a call_command that
+    has refused it when there is none). A page that may not run what it is handed gets it unrun
+    (_left_to_run). ``command`` is the admin_request a call_command that
     changes data is handed as (_proposed_commands).
     """
     if command is not None:
         return {**call, "name": "admin_request", "input": command}, None
     if confirmation is not None:
         call = {**call, "confirmation": confirmation}
+    call = _left_to_run(call)
     if call["name"] == UPLOAD_CODE:
         assert org_id is not None  # _refused_client_calls refuses an upload with no org
         handed = code_upload.as_admin_request(call["input"], org_id)
@@ -3032,14 +3038,60 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-#: The pages a navigate hands a statement to: its language, the state key it is under, and
-#: whether the page runs it unless held (else only with autoRun).
+#: The only pages that may run what a navigate hands them as they open, each judged by its
+#: statement: its language, the state key it is under, and whether the page runs it unless held
+#: (else only with autoRun). A page not named here is never handed autoRun (_left_to_run).
 _STATEMENT_PAGES = {
     "/sql": ("sql", "sql", False),
     "/query": ("graphql", "query", False),
     "/graph": ("cypher", "query", True),
     "/sparql": ("sparql", "query", True),
 }
+
+
+#: The pages that take a request or code to run, which no statement rule reads.
+_RUN_BY_USER = frozenset({"/openapi", "/grpc", "/python", "/notebook", "/jsonapi", "/odata"})
+
+_NOT_RUN = (
+    "Nothing was run: the page is filled in and waits for the user, who runs it with the page's "
+    "own button (Run, Send or Execute). Tell the user that, and do not say what it returned."
+)
+
+
+def _page_of(route: Any) -> str:
+    """The page a navigate's route opens, however it is written: the browser's router ignores
+    letter case, repeated and trailing slashes, and percent-encoding."""
+    path = unquote(re.split(r"[?#]", str(route or ""), maxsplit=1)[0])
+    return posixpath.normpath("/" + path.lstrip("/")).lower()
+
+
+def _is_press(step: Any) -> bool:
+    return isinstance(step, dict) and step.get("do") == "press"
+
+
+def _left_to_run(call: dict) -> dict:
+    """REQ-2114: a navigate to a page outside _STATEMENT_PAGES as it is handed on: without the
+    autoRun that would run what it carries, with a result that says nothing was run, and, on a
+    page the user runs, with each press waiting for the user's yes. Any other call as it is."""
+    given = call["input"]
+    if call["name"] != "navigate":
+        return call
+    page = _page_of(given.get("route"))
+    if page in _STATEMENT_PAGES:
+        return call
+    handed, steps = given.get("state"), given.get("actions")
+    pressed = False
+    if page in _RUN_BY_USER and isinstance(steps, list):
+        pressed = any(_is_press(step) for step in steps)
+        asked = [{**step, "changes": True} if _is_press(step) else step for step in steps]
+        given = {**given, "actions": asked}
+    if isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
+        unrun = {key: value for key, value in handed.items() if key != "autoRun"}
+        given = {**given, "state": unrun}
+        # A press may have run it, with the user's yes: the steps' own results say what was pressed.
+        if not pressed:
+            call = {**call, "confirmation": _NOT_RUN}
+    return {**call, "input": given}
 
 
 def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
@@ -3050,7 +3102,7 @@ def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
         handed = call["input"].get("state")
         if call["name"] != "navigate" or not isinstance(handed, dict):
             continue
-        page = str(call["input"].get("route") or "").partition("?")[0].rstrip("/")
+        page = _page_of(call["input"].get("route"))
         if page not in _STATEMENT_PAGES:
             continue
         language, key, runs_unless_held = _STATEMENT_PAGES[page]
@@ -3815,6 +3867,8 @@ async def _run_chat_aisuite(
             if provider_key == "anthropic"
             else {}
         )
+        if "tools" in tooling and provider_key == "openai" and not at_endpoint:
+            tooling |= openai_tool_reasoning(model_name)
         # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
         # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
         resp = await asyncio.to_thread(

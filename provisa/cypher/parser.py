@@ -1250,6 +1250,21 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             items.extend(self._parse_return_items())
         return items
 
+    def _calls_next(self, before: Token) -> bool:
+        """Whether a CALL clause begins here, after ``before`` (WITH n CALL proc(n)): the word
+        and then a procedure's name or a subquery, not a property's or a variable's name."""
+        t, *after = self._tokens[self._pos : self._pos + 2]
+        return (
+            t.type == "IDENT"
+            and t.value.upper() == "CALL"
+            and before.type != "DOT"
+            and bool(after)
+            and (
+                after[0].type == "LBRACE"
+                or (after[0].type == "IDENT" and after[0].value.upper() != "AS")
+            )
+        )
+
     def _parse_return_items(self) -> list[ReturnItem]:
         items: list[ReturnItem] = []
         _stop_kws = {
@@ -1290,7 +1305,11 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                         and bool(read)
                         and read[-1].value.upper() in ("STARTS", "ENDS")
                     )
-                    stops = t.type == "COMMA" or t.value.upper() in (_stop_kws | {"AS"})
+                    stops = (
+                        t.type == "COMMA"
+                        or t.value.upper() in (_stop_kws | {"AS"})
+                        or (bool(read) and self._calls_next(read[-1]))
+                    )
                     if stops and not in_operator:
                         break
                 read.append(self._advance())
