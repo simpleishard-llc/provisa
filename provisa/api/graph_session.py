@@ -158,6 +158,14 @@ def say_model_part(exc: Exception) -> None:
         exc.detail = f"{exc.detail} {MODEL_PART_KEPT}"
     elif exc.args and isinstance(exc.args[0], str):
         exc.args = (f"{exc.args[0]} {MODEL_PART_KEPT}", *exc.args[1:])
+    else:
+        exc.args = (f"{exc} {MODEL_PART_KEPT}".strip(),)
+
+
+def internal_failure(message: str, exc: BaseException) -> str:
+    """``message``, what a client is told of ``exc``, a fault whose own words it is not told, with
+    :data:`MODEL_PART_KEPT` where ``exc`` was given it (:func:`say_model_part`)."""
+    return f"{message} {MODEL_PART_KEPT}" if MODEL_PART_KEPT in str(exc) else message
 
 
 async def write(

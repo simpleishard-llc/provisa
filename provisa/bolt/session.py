@@ -1396,6 +1396,7 @@ class BoltSession:
                     # REQ-1905: whatever the RUN failed with, its deadline has passed.
                     self._fail_timed_out(deadline)
                     return
+                from provisa.api import graph_session
                 from provisa.bolt.run_failure import client_failure
 
                 refused = client_failure(exc, _app_state.federation_engine)
@@ -1408,7 +1409,9 @@ class BoltSession:
                 # Anything else is a fault in Provisa, never the client's mistake: said as one, with
                 # no internals, and logged here once with its traceback.
                 log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
-                self.send_failure(_INTERNAL_ERROR, _INTERNAL_ERROR_MESSAGE)
+                self.send_failure(
+                    _INTERNAL_ERROR, graph_session.internal_failure(_INTERNAL_ERROR_MESSAGE, exc)
+                )
                 return
             except BaseException:
                 # The connection's task was cancelled (or the process is exiting): nobody is answered,

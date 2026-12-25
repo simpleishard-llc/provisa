@@ -147,6 +147,7 @@ async def test_a_statement_that_fails_leaves_the_session_as_it_was(server):
                 json={"query": f"{write} RETURN date(n.t) AS boom", "params": {}},
                 headers={"X-Provisa-Role": _ROLE},
             )
-            assert resp.status_code >= 400, (write, resp.text)
+            # Refused by the engine as it read the RETURN, so after the writes landed.
+            assert resp.json()["code"] == "cypher.engine_refused", (write, resp.text)
             assert await held() == before, write
     assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}

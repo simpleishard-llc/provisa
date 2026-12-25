@@ -194,12 +194,12 @@ export function SessionPills({
                 </ActionIcon>
               </Tip>
             )}
+            {session.statements === 0 && (
+              <div className="graph-schema-empty" data-testid="graph-session-no-script">
+                {t("graphSidebar.sessionNoScript")}
+              </div>
+            )}
           </Group>
-          {session.statements === 0 && (
-            <div className="graph-schema-empty" data-testid="graph-session-no-script">
-              {t("graphSidebar.sessionNoScript")}
-            </div>
-          )}
         </>
       )}
     </div>

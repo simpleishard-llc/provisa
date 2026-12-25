@@ -284,6 +284,14 @@ async def test_a_statement_of_the_session_alone_says_nothing_of_the_model(ada):
     assert str(caught.value) == "Binder Error: photo_urls"
 
 
+@pytest.mark.parametrize("exc", [ValueError("no"), ValueError(), KeyError(3)])
+async def test_a_fault_not_told_to_the_client_still_says_the_model_part_is_kept(exc):
+    assert graph_session.internal_failure("An error.", exc) == "An error."
+    graph_session.say_model_part(exc)
+    said = f"An error. {graph_session.MODEL_PART_KEPT}"
+    assert graph_session.internal_failure("An error.", exc) == said
+
+
 # --- projected graphs ---------------------------------------------------------------------------
 
 

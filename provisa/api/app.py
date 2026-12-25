@@ -6249,6 +6249,7 @@ def create_app() -> FastAPI:
             content.update(code=code, params=params)
         return _JSONResponse(status_code=403, content=content)
 
+    from provisa.api import graph_session
     from provisa.compiler.context import ModelNotServable as _ModelNotServable
 
     @app.exception_handler(Exception)
@@ -6263,7 +6264,11 @@ def create_app() -> FastAPI:
             )
         return _JSONResponse(
             status_code=500,
-            content={"detail": "Internal server error", "type": type(exc).__name__},
+            content={
+                # REQ-2176: a graph statement that had written model data says that this is kept.
+                "detail": graph_session.internal_failure("Internal server error", exc),
+                "type": type(exc).__name__,
+            },
         )
 
     @app.exception_handler(asyncio.TimeoutError)

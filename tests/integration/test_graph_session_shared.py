@@ -289,8 +289,9 @@ def test_a_node_has_the_same_properties_alone_and_at_the_end_of_a_relationship(s
 
 
 def _http_fails(boot, statement: str) -> None:
+    # Refused by the engine as it read the RETURN, so after the writes landed.
     status, answer = _cypher(boot, statement)
-    assert status >= 400, answer
+    assert (status, answer["code"]) == (400, "cypher.engine_refused"), answer
 
 
 def _bolt_fails(boot, statement: str) -> None:
