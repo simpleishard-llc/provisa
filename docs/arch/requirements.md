@@ -29609,3 +29609,15 @@ Maintainer 2026-12-24 (asked whether Ask your data considers the Context when it
 **Code:** —
 
 **Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2474 · Protocol Conformance {#REQ-2474}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25: a PIVOT keyword in semantic SQL. (Lead, the same day, the detail:) (1) A FROM item may carry PIVOT (aggregate(value) [AS name] [, ...] FOR column IN (value [AS name], ...)) and UNPIVOT (value FOR name IN (column [AS label], ...)), as SQL Server, Snowflake, Oracle, BigQuery and DuckDB write it, over a table, a view or a subquery. PostgreSQL has neither, so this is an addition of Provisa's and named as one in the documentation. (2) It is rewritten before anything else reads the statement, so every engine answers it the same: PIVOT into a GROUP BY of the columns it does not name with one conditional aggregate for each listed value, UNPIVOT into one row for each listed column. No engine is sent a PIVOT. (3) The columns it groups by are the columns the role can see, as * is; row rules and masks apply to the rows below it, so a pivoted value is the value the role would have read. A column the statement names and the role cannot read is refused as it is anywhere else. (4) The listed values are written out, since the columns of an answer are known before it runs. FOR column IN (ANY) or a subquery there is refused, saying so. A value without a name takes the value as its column name; two columns of one name are refused. (5) UNPIVOT leaves out NULL values unless INCLUDE NULLS is written; its columns have one common type or it is refused. (6) A PIVOT or UNPIVOT is never dropped in silence: where it cannot be rewritten the statement is refused, naming it. (7) It works in the SQL explorer, pgwire, Flight SQL and views, and the SQL assistant and Polly may write it.
+
+**Code:** —
+
+**Tests:** —
