@@ -146,9 +146,9 @@ def partitioned_by(statement: exp.Expr) -> exp.Expr:
 
 def in_store(statement: exp.Expr) -> exp.Expr:
     """``statement`` as the store itself names its tables: without the catalog an engine reads
-    the store under."""
-    for table in statement.find_all(exp.Table):
-        table.set("catalog", None)
+    the store under, on a table or on a column named by its table."""
+    for named in statement.find_all(exp.Table, exp.Column):
+        named.set("catalog", None)
     return statement
 
 

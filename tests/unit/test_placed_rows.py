@@ -195,7 +195,7 @@ def test_trino_changes_its_stores_rows_in_the_stores_own_transaction(relational)
     before it."""
     renamed = sqlglot.parse_one(
         "UPDATE provisa_admin.main.other SET name = (SELECT s.name FROM provisa_admin.main.stage s "
-        "WHERE s.entity = other.entity) WHERE entity IN (SELECT entity FROM provisa_admin.main.stage)",
+        "WHERE s.entity = provisa_admin.main.other.entity) WHERE entity IN (SELECT entity FROM provisa_admin.main.stage)",
         read="postgres",
     )
     written = renamed.sql("postgres")
