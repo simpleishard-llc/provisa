@@ -23,7 +23,7 @@ import pytest
 
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
-from provisa.compiler.write_admission import WriteNotAdmitted
+from provisa.compiler.write_admission import WriteFormNotServed, WriteNotAdmitted
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.security.mutation_authz import ColumnNotWritable
 from tests.governed_pg import Refused, governed_database
@@ -478,6 +478,66 @@ def test_truncate_is_refused_under_a_row_filter_naming_it_and_delete():
 def test_truncate_empties_one_table_at_a_time():
     with pytest.raises(WriteNotAdmitted, match="one table at a time"):
         apply_governance("TRUNCATE TABLE sales.orders, sales.orders", _gov())
+
+
+# --- the forms served to no role (REQ-2074) -------------------------------------------------------
+
+_ROW = "(id, region) VALUES (1, 'east')"
+
+
+@pytest.mark.parametrize("operations", [("insert", "update", "delete"), ("insert",), ("delete",)])
+@pytest.mark.parametrize(
+    ("sql", "form", "instead"),
+    [
+        (f"INSERT OVERWRITE sales.orders {_ROW}", "INSERT OVERWRITE", "DELETE"),
+        ("INSERT OVERWRITE TABLE sales.orders SELECT 1, 'x'", "INSERT OVERWRITE", "DELETE"),
+        (
+            f"WITH w AS (INSERT OVERWRITE sales.orders {_ROW} RETURNING id) SELECT id FROM w",
+            "INSERT OVERWRITE",
+            "DELETE",
+        ),
+        ("INSERT INTO sales.orders REPLACE WHERE id = 1 SELECT 1, 'x'", "REPLACE WHERE", "DELETE"),
+        (f"INSERT OR REPLACE INTO sales.orders {_ROW}", "OR REPLACE", "DO UPDATE"),
+        (f"INSERT OR replace INTO sales.orders {_ROW}", "OR REPLACE", "DO UPDATE"),
+        (f"INSERT INTO sales.orders {_ROW} ON CONFLICT REPLACE", "CONFLICT REPLACE", "DO UPDATE"),
+        (
+            f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY UPDATE region = 'x'",
+            "ON DUPLICATE KEY UPDATE",
+            "DO UPDATE",
+        ),
+        ("TRUNCATE sales.orders CASCADE", "TRUNCATE ... CASCADE", "DELETE"),
+        ("TRUNCATE TABLE ONLY sales.orders cascade", "TRUNCATE ... CASCADE", "DELETE"),
+        ("TRUNCATE sales.orders RESTART IDENTITY CASCADE", "TRUNCATE ... CASCADE", "DELETE"),
+    ],
+)
+def test_a_form_served_to_no_role_is_refused_saying_what_to_use(sql, form, instead, operations):
+    gov = _gov()
+    gov.write_grants[1] = {o: g for o, g in gov.write_grants[1].items() if o in operations}
+    with pytest.raises(WriteFormNotServed) as refused:
+        apply_governance(sql, gov)
+    said = str(refused.value)
+    assert said.startswith("'orders' does not take ")
+    assert form in said and instead in said.split("Use ", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("sql", "operations"),
+    [
+        (f"INSERT INTO sales.orders {_ROW}", ("insert",)),
+        (f"INSERT OR IGNORE INTO sales.orders {_ROW}", ("insert",)),
+        (f"INSERT INTO sales.orders {_ROW} ON CONFLICT DO NOTHING", ("insert",)),
+        (
+            f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) DO UPDATE SET region = 'x'",
+            ("insert", "update"),
+        ),
+        ("TRUNCATE sales.orders RESTRICT", ("delete",)),
+        ("TRUNCATE sales.orders RESTART IDENTITY", ("delete",)),
+    ],
+)
+def test_the_forms_beside_them_are_admitted_by_their_grants(sql, operations):
+    gov = _gov()
+    gov.write_grants[1] = {o: g for o, g in gov.write_grants[1].items() if o in operations}
+    assert apply_governance(sql, gov)
 
 
 # --- a write reaches only readable rows (REQ-039, amended 2026-11-04) -----------------------------

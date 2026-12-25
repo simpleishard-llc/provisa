@@ -25,6 +25,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import adbc_driver_flightsql.dbapi as flightsql
+import adbc_driver_manager
 import duckdb
 import psycopg
 import pyarrow.flight as flight
@@ -32,6 +33,7 @@ import pytest
 import sqlglot
 from sqlglot import expressions as exp
 
+from provisa.compiler.definitions import NotAvailableHere
 from provisa.executor.pool import SourcePool
 from tests.unit import test_mutation_answers_by_role as shop
 from tests.unit.test_sql_endpoint_governance import sql_client  # noqa: F401  # a fixture
@@ -195,11 +197,24 @@ class _Fronts:
                 cursor.execute(sql)
                 return cursor.fetchall()
 
+        def update(sql: str) -> Any:
+            headers = {"adbc.flight.sql.rpc.call_header.x-provisa-role": role}
+            with (
+                flightsql.connect(uri, db_kwargs=headers) as conn,
+                adbc_driver_manager.AdbcStatement(conn.adbc_connection) as asked,
+            ):
+                asked.set_sql_query(sql)
+                if how == "prepared update":
+                    asked.prepare()
+                return asked.execute_update()
+
+        ways = {"ticket": ticket, "statement": statement}
+
         def ask() -> list[Any]:
             said: list[Any] = []
             for sql in sqls:
                 try:
-                    said.append((ticket if how == "ticket" else statement)(sql))
+                    said.append(ways.get(how, update)(sql))
                 except Exception as exc:  # each client raises its own classes
                     said.append(exc)
             return said
@@ -434,6 +449,62 @@ async def test_a_write_is_served(fronts):
     assert status == 200, body
     status, body = await fronts.http("whole", "SELECT id FROM public.people ORDER BY id")
     assert [row["id"] for row in body["data"]["sql"]] == [2, 3, 4]
+
+
+#: Writes in a form no role is served, and the words each is refused in.
+_FORMS = {
+    "INSERT OVERWRITE public.people (id, name, region) VALUES (9, 'z', 'z')": (
+        "'people' does not take INSERT OVERWRITE"
+    ),
+    "INSERT OR REPLACE INTO public.people (id, name, region) VALUES (1, 'z', 'z')": (
+        "'people' does not take INSERT OR REPLACE"
+    ),
+    "TRUNCATE public.people CASCADE": "'people' does not take TRUNCATE ... CASCADE",
+}
+
+
+async def _held(fronts) -> list[int]:
+    _status, body = await fronts.http("whole", "SELECT id FROM public.people ORDER BY id")
+    return [row["id"] for row in body["data"]["sql"]]
+
+
+async def test_every_surface_refuses_a_write_form_no_role_is_served(fronts):
+    from provisa.api.mcp import tools
+
+    asked = list(_FORMS)
+    for sql, words in _FORMS.items():
+        status, body = await fronts.http("whole", sql)
+        assert (status, body["code"]) == (400, "data.write_form_not_supported"), body
+        assert words in body["detail"], body
+        assert body["params"]["table"] == "people", body
+        with pytest.raises(NotAvailableHere) as refused:
+            await tools.run_sql(fronts.state, "whole", sql)
+        assert words in str(refused.value)
+    for prepare in (False, True):
+        said = await fronts.pgwire("whole", asked, prepare=prepare)
+        for (sql, words), answer in zip(_FORMS.items(), said, strict=True):
+            assert getattr(answer, "sqlstate", None) == "0A000", (sql, answer)
+            assert words in str(answer), (sql, answer)
+    # Flight takes a write as a Flight SQL update, plain or prepared.
+    for how in ("update", "prepared update"):
+        said = await fronts.flight(how, "whole", asked)
+        for (sql, words), answer in zip(_FORMS.items(), said, strict=True):
+            assert isinstance(answer, Exception) and words in str(answer), (sql, answer)
+    assert fronts.routed == []
+    assert await _held(fronts) == [1, 2, 3]
+
+
+async def test_a_temporary_table_refusal_answers_400_in_its_own_words(fronts):
+    sql, words = "CREATE TEMP TABLE t (a)", "give each column a name and a type"
+    status, body = await fronts.http("hidden", sql)
+    assert status == 400 and words in body["detail"], body
+    status, body = await fronts.http("hidden", sql, results="each")
+    (refused,) = body["results"]
+    assert refused["error"]["status"] == 400, body
+    assert words in refused["error"]["body"]["detail"], body
+    status, body = await fronts.http("hidden", "CREATE TEMP TABLE t AS EXECUTE p")
+    assert status == 400 and body["detail"] != "Internal server error", body
+    assert fronts.routed == []
 
 
 async def test_a_temporary_tables_rows_may_not_come_from_what_is_not_served(fronts):

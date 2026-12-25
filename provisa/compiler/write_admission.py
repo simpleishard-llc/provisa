@@ -42,6 +42,10 @@ table for the operation (REQ-2074), in this order:
    differently (a case-insensitive collation, an implicit cast) the write is admitted or refused
    by this answer.
 
+A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``INSERT OR
+REPLACE``, ``TRUNCATE ... CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is
+refused before any of these, naming the form to use instead.
+
 A grant that states no rows or check takes the role's read row filter on the table: a role
 writes the rows it reads unless its grant says otherwise. ``TRUE`` is every row.
 
@@ -133,6 +137,59 @@ class WriteFormNotSupported(NotAvailableHere):
             f"{table!r} does not take {_FORM_NAMES[form]}: its source is written one plain "
             "INSERT, UPDATE or DELETE at a time"
         )
+
+
+class WriteFormNotServed(WriteFormNotSupported):
+    """A write in a form served to no role, on any table: it changes rows its operation's grant
+    says nothing of. Refused whatever the role holds, naming what to use instead."""
+
+    def __init__(self, table: str, form: str) -> None:
+        self.table = table
+        self.form = form
+        said, why = _FORMS_NOT_SERVED[form]
+        NotAvailableHere.__init__(self, f"{table!r} does not take {said}: {why}")
+
+
+_USE_CONFLICT = "it replaces rows the table holds. Use INSERT ... ON CONFLICT (...) DO UPDATE"
+_USE_DELETE = "it removes rows the table holds. Use DELETE, then INSERT"
+_FORMS_NOT_SERVED = {
+    "overwrite": ("INSERT OVERWRITE", _USE_DELETE),
+    "replace_where": ("INSERT ... REPLACE WHERE", _USE_DELETE),
+    "or_replace": ("INSERT OR REPLACE", _USE_CONFLICT),
+    "conflict_replace": ("INSERT ... ON CONFLICT REPLACE", _USE_CONFLICT),
+    "duplicate_key": ("INSERT ... ON DUPLICATE KEY UPDATE", _USE_CONFLICT),
+    "truncate_cascade": (
+        "TRUNCATE ... CASCADE",
+        "it empties the tables that refer to it too. Use DELETE on each table, the ones that "
+        "refer to it first",
+    ),
+}
+
+
+def _form_not_served(tree: exp.Expression) -> str | None:
+    """The form of ``tree`` that is served to no role (``_FORMS_NOT_SERVED``), or None. The parser
+    keeps an option's word as it was written, so each is read whatever its case."""
+    if isinstance(tree, exp.TruncateTable):
+        option = tree.args.get("option")
+        return "truncate_cascade" if option and str(option).upper() == "CASCADE" else None
+    if not isinstance(tree, exp.Insert):
+        return None
+    if tree.args.get("overwrite"):
+        return "overwrite"
+    if tree.args.get("where") is not None:
+        return "replace_where"
+    alternative = tree.args.get("alternative")
+    if alternative and str(alternative).upper() == "REPLACE":
+        return "or_replace"
+    conflict = tree.args.get("conflict")
+    if conflict is None:
+        return None
+    if conflict.args.get("duplicate"):
+        return "duplicate_key"
+    action = conflict.args.get("action")
+    if action is not None and action.name.upper() == "REPLACE":
+        return "conflict_replace"
+    return None
 
 
 _FORM_NAMES = {
@@ -931,6 +988,9 @@ def admit_write(
     # Its columns are named as registered already (REQ-2074, stage2._name_target_columns).
     # The form is judged first: a MERGE on a table that takes no UPDATE is refused as a MERGE, the
     # statement the caller sent, not as the UPDATE it would perform.
+    unserved = _form_not_served(tree)
+    if unserved is not None:
+        raise WriteFormNotServed(name, unserved)
     form = write_form(tree)
     if form is not None and form in gov.write_refused_forms[table_id]:
         raise WriteFormNotSupported(name, form)
