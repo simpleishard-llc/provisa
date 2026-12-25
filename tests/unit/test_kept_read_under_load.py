@@ -1,0 +1,121 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 44badf53-5e4c-47af-a1d6-aa2b299199c2
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2404: a kept read stays the compiled adapter's while its source is busy, and a request the
+adapter leaves to Python is counted with why."""
+
+from __future__ import annotations
+
+import collections
+import concurrent.futures
+import time
+
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit.test_http_graphql_adapter import (
+    _AUTH,
+    _PYTHONS,
+    _launched,
+    _locked,
+    _signed_in,
+    _state,
+    _until,
+    _watcher,
+    postgres,  # noqa: F401 -- the fixture the servers stand on
+)
+from tests.unit.test_http_sql_adapter import _SETUP, _TABLES, _ask, _kept, _stays_kept
+
+_READ = "SELECT id, region FROM sales.orders ORDER BY id"
+_OTHER = "SELECT id FROM sales.parcels ORDER BY id"
+
+
+@pytest.fixture
+def server(postgres):  # noqa: F811
+    """A server of the test's own: each of its sources has the one connection it was opened with."""
+    with _launched(postgres, "provisa_kept_busy", setup=_SETUP, tables=_TABLES) as boot:
+        yield boot
+
+
+def _passed(boot: WorkerBoot, before: dict[str, int]) -> dict[str, int]:
+    """The requests left to Python since ``before``, by why."""
+    now = collections.Counter(_state(boot)["passed"])
+    now.subtract(before)
+    return {why: times for why, times in now.items() if times}
+
+
+def test_a_kept_read_is_the_adapters_while_every_open_connection_is_out(server):
+    """One more is opened for it meanwhile, as for a read of Python's."""
+    rows = _kept(server, _READ)
+    with concurrent.futures.ThreadPoolExecutor(1) as python, _locked(server, "parcels") as waiting:
+        holding = python.submit(_ask, server, _OTHER, **_PYTHONS)
+        _until(lambda: waiting() == 1)
+        before = _state(server)
+        assert _ask(server, _READ) == rows
+        assert _passed(server, before["passed"]) == {}
+        assert _state(server)["served"] == before["served"] + 1
+    assert holding.result().status == 200
+
+
+def _connectable(boot: WorkerBoot, connectable: bool) -> None:
+    """Whether the server's database takes new connections; those open stay."""
+    name = sa.make_url(boot.url).database
+    other = sa.create_engine(sa.make_url(boot.url).set(database="postgres"))
+    with other.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        conn.execute(sa.text(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS {connectable}'))
+    other.dispose()
+
+
+def test_a_kept_read_no_connection_can_be_opened_for_raises_what_pythons_does(server):
+    """Once: its wait is not begun again by Python."""
+    rows = _kept(server, _READ)
+    with concurrent.futures.ThreadPoolExecutor(1) as python, _locked(server, "parcels") as waiting:
+        holding = python.submit(_ask, server, _OTHER, **_PYTHONS)
+        _until(lambda: waiting() == 1)
+        _connectable(server, False)
+        try:
+            before = _state(server)["passed"]
+            began = time.monotonic()
+            kept = _ask(server, _READ)
+            assert 9 < time.monotonic() - began < 15
+            assert _passed(server, before) == {}
+            pythons = _ask(server, _READ, **_PYTHONS)
+        finally:
+            _connectable(server, True)
+    assert b"get a connection" in kept.body
+    assert kept == pythons
+    assert holding.result().status == 200
+    assert _ask(server, _READ) == rows
+
+
+def test_every_request_the_adapter_leaves_to_python_is_counted_with_why(server):
+    _stays_kept(server, _READ)
+    before = _state(server)
+    asked = [_ask(server, _READ), *(_ask(server, _READ, body={"paged": True}) for _ in range(3))]
+    assert [answer.status for answer in asked] == [200] * 4
+    after = _state(server)
+    passed = _passed(server, before["passed"])
+    assert after["served"] - before["served"] + sum(passed.values()) == len(asked)
+    assert set(passed) == {"no read of it is kept"}
+
+
+def test_a_caller_whose_access_was_not_read_in_time_is_counted_so(postgres):  # noqa: F811
+    env = {"PROVISA_CONFIG_RELOAD_INTERVAL": "600"}
+    with _launched(
+        postgres, "provisa_kept_busy_secured", setup=_SETUP, tables=_TABLES, auth=_AUTH, env=env
+    ) as secured:
+        who = _signed_in(secured, "stalled", "analyst")
+        _stays_kept(secured, _READ, **who)
+        _watcher(secured, reads=False)
+        before = _state(secured)["passed"]
+        time.sleep(5.5)
+        assert _ask(secured, _READ, **who).status == 200
+        assert _passed(secured, before) == {"its caller's access was not read in time": 1}

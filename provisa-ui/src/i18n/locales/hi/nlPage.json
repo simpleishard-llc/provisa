@@ -69,6 +69,16 @@
     "howSecurity": "पंक्ति-स्तरीय सुरक्षा",
     "howNoRules": "यहाँ {{role}} के लिए कोई पंक्ति नियम लागू नहीं है",
     "howRules": "यहाँ {{role}} के लिए पंक्ति नियम लागू हैं",
-    "howRulesOn": "{{tables}} पर {{role}} के लिए पंक्ति नियम लागू हैं"
+    "howRulesOn": "{{tables}} पर {{role}} के लिए पंक्ति नियम लागू हैं",
+    "howTerms": "उपयोग किए गए शब्द",
+    "howTermProposed": "प्रस्तावित, अभी स्वीकृत नहीं",
+    "howTermSame": "{{names}} के समान",
+    "howTermNarrower": "इसमें शामिल हैं: {{names}}",
+    "howTermTables": "{{tables}} से पढ़ा गया",
+    "howTermsByName": "शब्दों का मिलान केवल नाम से हुआ: एम्बेडिंग मॉडल ने उत्तर नहीं दिया।",
+    "howSentTerms_one": "{{count}} शब्द की परिभाषा",
+    "howSentTerms_other": "{{count}} शब्दों की परिभाषाएँ",
+    "howSentPassages_one": "संदर्भ लाइब्रेरी का {{count}} अंश",
+    "howSentPassages_other": "संदर्भ लाइब्रेरी के {{count}} अंश"
   }
 }

@@ -50266,6 +50266,7 @@
   - provisa-ui/src/pages/tables/helpers.ts
   - provisa-ui/src/pages/data-products/DataProductFormCard.tsx
   tests:
+  - tests/unit/test_generated_view_tags.py
   - tests/unit/test_app_wiring.py
   - tests/unit/test_metadata_export_data_quality.py
   - tests/unit/test_dq_product_resolver.py
@@ -75056,6 +75057,8 @@
   - demo/named/perf/bench/request_mix.py
   - demo/named/perf/bench/request_render.py
   tests:
+  - tests/integration/test_bench_features_joins_e2e.py
+  - tests/integration/test_bench_features_governance_e2e.py
   - tests/unit/perf_bench/test_mix.py
   - tests/unit/perf_bench/test_filters_knob.py
   - tests/unit/perf_bench/test_soak.py
@@ -88072,6 +88075,8 @@ And a correlate over a result larger than mcp.stats_max_rows reports row_cap and
   status: complete
   since: 2026-10
   tests:
+  - tests/integration/test_bench_features_joins_e2e.py
+  - tests/integration/test_bench_features_governance_e2e.py
   - tests/unit/perf_bench/test_governance_knobs.py
   - tests/integration/test_bench_features_e2e.py
   group: 11. Platform, Infrastructure & Delivery
@@ -94484,6 +94489,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   status: complete
   since: 2026-10
   tests:
+  - tests/unit/test_document_terms_outcome.py
   - tests/unit/test_reference_library.py
   - tests/unit/test_reference_library_graph.py
   - tests/unit/test_reference_library_terms_embedded.py
