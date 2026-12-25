@@ -71,7 +71,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import product
 from typing import Any, Mapping
 from urllib.parse import urlencode
 
@@ -707,7 +706,10 @@ def _table_columns(ctx: CompilationContext, meta: TableMeta) -> list[str]:
 
 # --- Joins ----------------------------------------------------------------------------------------
 
-_NO_RELATIONSHIP = "no approved relationship joins the tables on this condition"
+_NO_RELATIONSHIP = (
+    "no approved relationship joins the tables on this condition (for a NATURAL join, every column "
+    "both have); join them on the columns of one in ON or USING, or register one on these"
+)
 _UNMATCHED_ROW = (
     "a relationship to one row takes no condition on the related row, which this join reads as "
     "null where it does not meet one; state the condition in WHERE, or join the table alone"
@@ -815,8 +817,10 @@ def _can_be(said: _Of | _Spanning, nulls: set[int]) -> set[bool | None]:
     """What ``said`` can be of a row null in every column of the tables ``nulls``."""
     if isinstance(said, _Of):
         return {_of_no_row(said.cond)} if said.table in nulls else {True, False, None}
-    each = [_can_be(part, nulls) for part in said.parts]
-    return {_decided(said.kind, parts) for parts in product(*each)}
+    first, *others = (_can_be(part, nulls) for part in said.parts)
+    for other in others:
+        first = {_decided(said.kind, (a, b)) for a in first for b in other}
+    return first
 
 
 def _bare(table: exp.Expr) -> str:
@@ -990,7 +994,7 @@ class _JoinReader:
         for each in said:
             assert isinstance(each, _Of)
             if self._nullable(each.table, nulls):
-                raise NoEquivalent(each.sql, "is met by a table with no related row")
+                raise NoEquivalent(each.sql, "is met with no related row; join its table with JOIN")
             self.tables[each.table].on.append(each.cond)
         filtered = [c.sql for i in sorted(nulls) for c in self.tables[i].where]
         filtered += [s.sql for s in self.spanning if s.tables() <= nulls]
@@ -1225,12 +1229,13 @@ class _JoinReader:
         order = self._read_order(self._read_columns())
         for i, key in order:
             self.tables[i].order.append(key)
+        every = frozenset(range(len(self.tables)))
+        # An outer join answers rows with no row of these, so none is the root.
+        dropped = {table for _, nulls in self._outer(every) for table in nulls}
         refused: NoEquivalent | None = None
         for joins in self._ways():
-            through = {join.via for join in joins}
-            for root in range(len(self.tables)):
-                if root in through:
-                    continue
+            refused = None  # joined through its junctions, it is refused as that way is
+            for root in sorted(every - dropped - {join.via for join in joins}):
                 try:
                     return _Nesting(self, joins, order).rooted_at(root)
                 except NoEquivalent as exc:
@@ -1275,15 +1280,16 @@ class _JoinReader:
         joins = list(self.joins)
         for i, table in enumerate(self.tables):
             through = self._through(joins, i)
-            if through is None or table.read_sql or self._beside_type(through):
+            if through is None or table.read_sql:
                 continue
             joins = [j for j in joins if i not in (j.left, j.right)] + [through]
         if len(joins) != len(self.joins):
             yield joins
 
-    def _through(self, joins: list[_Join], i: int) -> _Join | None:
+    def _through(self, joins: list[_Join], i: int, *, beside: bool = False) -> _Join | None:
         """The join of the two tables the table ``i`` is a junction between, where an approved
-        relationship is it and it answers the rows of the two joins; None where it is not."""
+        relationship is it (``beside``: as :meth:`_joins_as`) and it answers the rows of the two
+        joins; None where it is not."""
         legs = [j for j in joins if i in (j.left, j.right)]
         if len(legs) != 2 or any(j.via is not None for j in legs):
             return None
@@ -1293,7 +1299,9 @@ class _JoinReader:
             return None
         sql = " ".join(j.sql for j in legs)
         through = _Join(a, b, frozenset(), kept[0] if kept else None, sql, via=i)
-        approved = any(any(True for _ in self.relationships(end, through)) for end in (a, b))
+        approved = any(
+            any(True for _ in self.relationships(end, through, beside=beside)) for end in (a, b)
+        )
         return through if approved else None
 
     def _beside_type(self, through: _Join) -> list[Condition]:
@@ -1301,7 +1309,7 @@ class _JoinReader:
         assert through.via is not None
         junction = self.tables[through.via]
         for end in (through.left, through.right):
-            for _, meta in self.relationships(end, through):
+            for _, meta in self.relationships(end, through, beside=True):
                 assert meta.via is not None  # _joins_as: a join through a junction is one's
                 typed = (meta.via.type_column, "eq", meta.via.type_value)
                 return [
@@ -1317,7 +1325,7 @@ class _JoinReader:
         for i, table in enumerate(self.tables):
             legs = [j for j in self.joins if i in (j.left, j.right)]
             inner = [replace(j, keeps=None, nulls=frozenset()) for j in legs]
-            through = self._through(inner, i)
+            through = self._through(inner, i, beside=True)
             if through is None or all(self._related_directly(j) for j in legs):
                 continue
             beside = self._beside_type(through)
@@ -1340,21 +1348,26 @@ class _JoinReader:
     def _related_directly(self, join: _Join) -> bool:
         return any(any(True for _ in self.relationships(t, join)) for t in (join.left, join.right))
 
-    def relationships(self, table: int, join: _Join) -> Iterator[tuple[str, JoinMeta]]:
-        """The approved relationships that are ``join``, each a field of ``table``."""
+    def relationships(
+        self, table: int, join: _Join, *, beside: bool = False
+    ) -> Iterator[tuple[str, JoinMeta]]:
+        """The approved relationships that are ``join``, each a field of ``table``; ``beside`` as
+        :meth:`_joins_as`."""
         source, target = self.tables[table].meta, self.tables[join.other(table)].meta
         for (type_name, name), meta in self.ctx.joins.items():
             if (
                 type_name == source.type_name
                 and meta.registered
                 and meta.target.table_id == target.table_id
-                and self._joins_as(table, join, meta)
+                and self._joins_as(table, join, meta, beside=beside)
             ):
                 yield name, meta
 
-    def _joins_as(self, table: int, join: _Join, meta: JoinMeta) -> bool:
+    def _joins_as(self, table: int, join: _Join, meta: JoinMeta, *, beside: bool) -> bool:
         """Whether the relationship ``meta``, of ``table``, joins on what ``join`` does. One
-        computed from its columns (a key within a JSON column) is no equality of them."""
+        computed from its columns (a key within a JSON column) is no equality of them. One through
+        a junction reads the rows of its type, so the statement says that of the junction and,
+        but for ``beside`` (to name a refusal by), nothing more."""
         if meta.source_json_key or meta.source_expr is not None or meta.target_expr is not None:
             return False
         sources, targets = key_list(meta.source_column), key_list(meta.target_column)
@@ -1372,15 +1385,15 @@ class _JoinReader:
             if join.via in (leg.left, leg.right)
         }
         held = [
-            (c.column, c.op, c.value)
+            (c.column, c.op, c.value) if isinstance(c, Comparison) else None
             for c in (*junction.on, *junction.where)
-            if isinstance(c, Comparison)
         ]
+        typed = [(via.type_column, "eq", via.type_value)] if via.type_column else []
         return (
             via.table.table_id == junction.meta.table_id
             and legs[table] == set(zip(sources, via.source_columns, strict=True))
             and legs[join.other(table)] == set(zip(targets, via.target_columns, strict=True))
-            and (via.type_column is None or (via.type_column, "eq", via.type_value) in held)
+            and (all(t in held for t in typed) if beside else held == typed)
         )
 
 
@@ -1481,8 +1494,7 @@ class _Nesting:
             if join is reached_by or table not in (join.left, join.right):
                 continue
             child = join.other(table)
-            if join.keeps == child:
-                raise NoEquivalent(join.sql, "keeps rows of the joined table with no related row")
+            assert join.keeps != child  # an outer join's own rows are nested under no other's
             found = next(self.reader.relationships(table, join), None)
             if found is None:
                 if next(self.reader.relationships(child, join), None) is None:

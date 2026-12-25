@@ -1067,6 +1067,75 @@ def test_a_junction_related_itself_is_read_by_its_own_relationships(store):
     assert sorted(map(repr, answered)) == sorted(map(repr, store.execute(sql).fetchall()))
 
 
+_CHECKUPS = (
+    "select p.name, v.name as vet from pet_store.pets p join pet_store.visits s "
+    "on s.pet_id = p.id and s.kind = 'checkup' join pet_store.vets v on v.id = s.vet_id"
+)
+_EVERY_VISIT = {
+    "via_table_id": _JOIN_TABLES["visits"][0],
+    "via_label_source": "fixed",
+}
+
+
+def test_a_junctions_type_is_read_from_every_root(joined, store):
+    """The vet's own relationship is of every visit: the checkups are not nested by it, though the
+    order is a vet's."""
+    sql = f"{_CHECKUPS} order by v.name, p.name"
+    seen = _relationship(
+        "seen",
+        "vets.id",
+        "pets.id",
+        True,
+        **_EVERY_VISIT,
+        via_source_column="vet_id",
+        via_target_column="pet_id",
+        alias="SEEN",
+    )
+    model = _joined_model(seen)
+    assert _refused(model, sql).clause == "p.name"
+    every = sql.replace(" and s.kind = 'checkup'", "")
+    graphql = (
+        "{ vets(where: {seen: {}}, order_by: [{name: asc}]) "
+        "{ vet: name seen(order_by: [{name: asc}]) { name } } }"
+    )
+    assert _graphql(model, every) == graphql
+    rows = [sorted(map(repr, r.values())) for r in _graphql_rows(model, store, graphql)]
+    assert rows == [sorted(map(repr, r)) for r in store.execute(every).fetchall()]
+
+
+def test_a_junctions_type_tells_its_relationships_apart(store):
+    model = _joined_model(
+        _relationship(
+            "visited",
+            "pets.id",
+            "vets.id",
+            True,
+            **_EVERY_VISIT,
+            via_source_column="pet_id",
+            via_target_column="vet_id",
+            alias="VISITED",
+        )
+    )
+    for sql, field in (
+        (_CHECKUPS, "checked_by"),
+        (_CHECKUPS.replace(" and s.kind = 'checkup'", ""), "visited"),
+    ):
+        graphql = f"{{ pets(where: {{{field}: {{}}}}) {{ name {field} {{ vet: name }} }} }}"
+        assert _graphql(model, sql) == graphql
+        answered = [tuple(r.values()) for r in _graphql_rows(model, store, graphql)]
+        assert sorted(answered) == sorted(store.execute(sql).fetchall())
+
+
+def test_a_long_condition_of_two_tables_converts(joined):
+    said = " or ".join(f"a.id = {i} or e.id = {i}" for i in range(40))
+    text = _graphql(
+        joined,
+        "select a.id from shelter.assignments a left join shelter.employees e "
+        f"on a.employee_id = e.id where {said}",
+    )
+    assert text.count("{employee: {id: {eq: ") == 40
+
+
 @pytest.mark.parametrize("request_of", [rest_request, jsonapi_request, grpc_request])
 @pytest.mark.parametrize("where", ["a.status = 'done' or e.id = 2", "not (a.id = 1 or e.id = 2)"])
 def test_a_surface_refuses_a_condition_of_two_tables(joined, request_of, where):
@@ -1184,6 +1253,17 @@ def test_using_a_column_no_relationship_joins_is_refused(joined):
             "on s.pet_id = p.id and s.kind = 'checkup' join pet_store.vets v on v.id = s.vet_id",
             "s.vet_id",
             "register the relationships to and from the junction",
+        ),
+        (
+            f"{_CHECKUPS} limit 5",
+            "LIMIT 5",
+            "counts the joined rows",
+        ),
+        (
+            "select e.name, a.id from shelter.assignments a "
+            "right join shelter.employees e on a.employee_id = e.id",
+            "RIGHT JOIN shelter.employees AS e ON a.employee_id = e.id",
+            "register the inverse relationship, from shelter.employees AS e",
         ),
         (
             # The visit by no vet of vets is a row of the statement's.
