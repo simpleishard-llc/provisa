@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Da FK",
     "fkBadgeTitle": "Creata da una chiave esterna nell'origine",
+    "generatedBadge": "Generata",
+    "generatedBadgeTitle": "Creata da Provisa a partire dal modello. Non si modifica né si elimina qui.",
     "yes": "Sì",
     "no": "No",
     "none": "—",

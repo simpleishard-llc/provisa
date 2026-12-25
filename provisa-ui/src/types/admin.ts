@@ -989,8 +989,8 @@ export interface Relationship {
   /** REQ-2141: the rows it joins are the same entity (two tables one term grounds, keys 1:1). */
   sameEntity: boolean;
   /** REQ-2371: identity, lookup, hierarchical or related: the suggested kind until a steward
-   * confirms it. */
-  relationKind: RelationKind;
+   * confirms it; null on a generated one, which carries none. */
+  relationKind: RelationKind | null;
   relationKindConfirmed: boolean;
   /** REQ-1531, REQ-020: it waits for a review: the other domain has not reviewed it, or a column it
    * joins on changed since it was last saved. */
@@ -1016,6 +1016,8 @@ export interface Relationship {
   codeResolver?: string | null;
   /** REQ-1921: an end or its junction is withdrawn (listed only with includeWithdrawn). */
   withdrawn: boolean;
+  /** REQ-2281: made by the schema build, stored nowhere: read, never edited or deleted. */
+  generated?: boolean;
 }
 
 /** REQ-2249: a code resolver set as the form saves and shows it. */
