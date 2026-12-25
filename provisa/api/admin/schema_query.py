@@ -973,7 +973,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests
+        from provisa.api.admin import access_requests, improvement_requests
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -990,6 +990,11 @@ class Query:  # REQ-021, REQ-042
             for r in rows:
                 if access_requests.is_access_request(r):  # REQ-2340
                     if await access_requests.may_decide(
+                        cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif improvement_requests.is_improvement(r):  # REQ-2467
+                    if await improvement_requests.may_decide(
                         cast("Connection", conn), state, identity, r
                     ):
                         decidable.add(r["id"])

@@ -19,7 +19,7 @@ written again by a variable that a labelled node binds elsewhere in the statemen
 named; so is a relationship's variable that a typed relationship binds.
 """
 
-# Requirements: REQ-2376
+# Requirements: REQ-2376, REQ-2467
 
 from __future__ import annotations
 
@@ -81,6 +81,16 @@ def _wildcards_of(
         found.extend(_wildcards_of(call.body, named_nodes, named_rels))
     for part, _all in ast.union_parts:
         found.extend(_wildcards_of(part, frozenset(), frozenset()))
+    return found
+
+
+def labels_written(ast: CypherAST) -> list[list[str]]:  # REQ-2467
+    """The labels of each labelled node ast writes, in its subqueries and its UNION's parts too."""
+    found = [n.labels for p in _patterns(ast) for n in p.nodes if n.labels]
+    for call in ast.call_subqueries:
+        found += labels_written(call.body)
+    for part, _all in ast.union_parts:
+        found += labels_written(part)
     return found
 
 

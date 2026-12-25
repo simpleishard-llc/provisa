@@ -2328,6 +2328,13 @@ ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS unresolved_roles JSONB NO
 -- and whose rejection ends it.
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS request_id TEXT UNIQUE;
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS waits_on INTEGER REFERENCES creation_requests(id) ON DELETE CASCADE;
+-- REQ-2467: an improvement request's thread, oldest first (who wrote each note, when, and the
+-- domain it referred the request to, when it did: REQ-1995); the commits of the model's history the
+-- person who accepted it made for it; and when its requester was told, in a conversation, what
+-- became of it (null: something is still to be told).
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS notes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS changes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS told_at TIMESTAMPTZ;
 DO $$ BEGIN
     ALTER TABLE creation_requests DROP CONSTRAINT IF EXISTS creation_requests_status_check;
     ALTER TABLE creation_requests ADD CONSTRAINT creation_requests_status_check

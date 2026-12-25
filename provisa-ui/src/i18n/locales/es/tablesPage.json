@@ -96,7 +96,7 @@
     "withdrawnTitle": "Fuera de producción: ningún rol la lee hasta que se restituya",
     "sourceWithdrawnTitle": "Su origen {{source}} está retirado: ningún rol la lee hasta que se restituya el origen",
     "suggestProduct": "Sugerir un producto",
-    "tagFilter": "Etiqueta derivada",
+    "tagFilter": "Etiqueta",
     "tagName": {
       "fact": "hecho",
       "dimension": "dimensión",

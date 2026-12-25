@@ -12,10 +12,11 @@
 // beside DIMENSION and FACT, and its detail says so with the way to query it as of or as recorded.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { RegisteredTable, RoleTtl } from "../../types/admin";
 import i18n from "../../i18n";
+import { getStored } from "../../lib/browserStorage";
 
 const navigateTo = vi.fn();
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -52,7 +53,13 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
 
 vi.mock("../../components/admin/FilterInput", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../components/admin/FilterInput")>()),
-  FilterInput: () => null,
+  FilterInput: (props: { value: string; onChange: (value: string) => void }) => (
+    <input
+      data-testid="filter-input"
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value)}
+    />
+  ),
 }));
 
 vi.mock("../../api/admin", async (importOriginal) => ({
@@ -379,19 +386,26 @@ describe("the views Provisa generates", () => {
     expect(within(list).queryByTestId("tables-derived-tag-party")).toBeNull();
   });
 
-  it("are left out by the filter, or are all it lists", async () => {
+  it("are left out by the menu's text in the box, or are all it lists", async () => {
     render(<TablesPage viewsOnly />);
     const list = await screen.findByTestId("tables-list");
+    const box = screen.getByTestId("filter-input");
     expect(names(list)).toHaveLength(4);
     await choose("Not generated");
+    expect(box).toHaveValue("-tag:entity_links -tag:library");
     await waitFor(() => expect(names(list)).toEqual(["party", "x_entity_links"]));
-    expect(screen.getByTestId("tables-tag-filter")).toHaveAccessibleName(
-      "Derived tag: Not generated",
-    );
-    await choose("library");
-    await waitFor(() => expect(names(list)).toEqual(["crm_library_documents"]));
-    await choose("All");
+    expect(screen.getByTestId("tables-tag-filter")).toHaveAccessibleName("Tag: Not generated");
+    await choose("Not generated");
+    expect(box).toHaveValue("");
     await waitFor(() => expect(names(list)).toHaveLength(4));
+    await choose("library");
+    expect(box).toHaveValue("tag:library");
+    await waitFor(() => expect(names(list)).toEqual(["crm_library_documents"]));
+    await userEvent.click(screen.getByTestId("tables-tag-filter"));
+    expect(screen.queryByRole("menuitem", { name: "All", hidden: true })).toBeNull();
+    // What is typed is marked as what is chosen is.
+    fireEvent.change(box, { target: { value: "party or tag:dimension" } });
+    expect(screen.getByTestId("tables-tag-filter")).toHaveAccessibleName("Tag: dimension");
   });
 
   it("offer the filter only where a table of the list carries a tag", async () => {
@@ -458,7 +472,28 @@ describe("a table that needs parameters", () => {
         hidden: true,
       }),
     );
+    expect(screen.getByTestId("filter-input")).toHaveValue("tag:parameterized");
+    // Kept for the next visit, as what is typed is.
+    expect(getStored("filter./.filter-input")).toBe("tag:parameterized");
     await waitFor(() => expect(names(list)).toEqual(["pet_by_status"]));
+  });
+});
+
+// REQ-1443 (amended 2026-12-25): a row is found by tag:NAME for each tag, never by a like name.
+describe("the search by tag", () => {
+  it("tag:fact lists the facts, not a table only named manufacturer", async () => {
+    TABLES = [
+      table(40, "sales_fact", [], { modelingRole: "fact", derivedTags: ["fact"] }),
+      table(41, "manufacturer", []),
+    ];
+    render(<TablesPage />);
+    const list = await screen.findByTestId("tables-list");
+    const box = screen.getByTestId("filter-input");
+    fireEvent.change(box, { target: { value: "fact" } });
+    expect(within(list).getByText("manufacturer")).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "tag:fact" } });
+    await waitFor(() => expect(within(list).queryByText("manufacturer")).toBeNull());
+    expect(within(list).getByText("sales_fact")).toBeInTheDocument();
   });
 });
 

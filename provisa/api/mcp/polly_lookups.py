@@ -82,6 +82,7 @@ ONLY_READS: dict[str, bool] = {
     "discover_relationships": False,  # stores the run and its proposals
     "refresh_mv": False,
     "upload_code": False,
+    "request_improvement": False,
     # The person's screen, and what is put to them.
     "read_screen": True,
     "navigate": False,
