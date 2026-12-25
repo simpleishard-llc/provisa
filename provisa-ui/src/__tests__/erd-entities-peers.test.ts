@@ -18,7 +18,7 @@ import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import type { EntityTables } from "../api/entities";
 import { buildEntityElements, entityNodeId } from "../components/erd/erd-entities";
-import { leastMove, placeIsolatedGrid } from "../components/provisa-graph/arrange";
+import { placeIsolatedGrid, separateBoxes } from "../components/provisa-graph/arrange";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 import { entityTable, rel } from "../test-utils/erdEntityFixture";
 import { layOutErd } from "../test-utils/layOutErd";
@@ -262,7 +262,7 @@ describe("the standard demo's Entities view, laid out automatically", () => {
     });
 
   // The packing of domains, which knows no line, ran the lines of pet and shelter behind PET-STORE.
-  for (const [state, expanded] of STATES)
+  for (const [state, expanded] of [...STATES, ["vet expanded", ["vet"]]] as typeof STATES)
     it(`runs no line behind a box it does not join (pet-store and shelter, ${state})`, async () => {
       for (const columnDetail of ["none", "key", "all"] as const)
         for (const aspectRatio of PANES) {
@@ -270,6 +270,18 @@ describe("the standard demo's Entities view, laid out automatically", () => {
           const cy = await draw(["pet-store", "shelter"], expanded, [], options);
           expect(linesBehind(cy), JSON.stringify(options)).toEqual([]);
         }
+    });
+
+  // Here a row is a few pixels short of room for its middle box, which has to stay in the row.
+  for (const [state, expanded, collapsed, columnDetail] of [
+    ["shelter collapsed", [], "shelter", "all"],
+    ["pet expanded, pet-store collapsed", ["pet"], "pet-store", "none"],
+  ] as const)
+    it(`runs no line behind a box it does not join (pet-store and shelter, ${state})`, async () => {
+      const options = { columnDetail, gridSnap: 0, aspectRatio: 2 };
+      const cy = await draw(["pet-store", "shelter"], [...expanded], [collapsed], options);
+      standsClear(cy, options);
+      expect(linesBehind(cy)).toEqual([]);
     });
 
   it("keeps it for domains holding nothing but orphans", async () => {
@@ -291,23 +303,39 @@ describe("the standard demo's Entities view, laid out automatically", () => {
   });
 });
 
-describe("the least move that clears a box of those already placed", () => {
+describe("boxes moved apart to a clear space", () => {
   const box = (x1: number, y1: number, w = 100, h = 40): BB => ({ x1, x2: x1 + w, y1, y2: y1 + h });
 
-  it("is none for a box that stands clear, at the gap itself too", () => {
-    expect(leastMove(box(160, 0), [box(0, 0)], 60)).toEqual({ x: 0, y: 0 });
+  it("leaves boxes that stand clear where they are, at the gap itself too", () => {
+    const still = { x: 0, y: 0 };
+    expect(separateBoxes([box(0, 0), box(160, 0), box(20, 100)], 60)).toEqual([
+      still,
+      still,
+      still,
+    ]);
   });
 
-  it("goes whichever way is nearest: right, left, down or up", () => {
-    const taken = [box(0, 0)];
-    expect(leastMove(box(140, 0), taken, 60)).toEqual({ x: 20, y: 0 });
-    expect(leastMove(box(-140, 0), taken, 60)).toEqual({ x: -20, y: 0 });
-    expect(leastMove(box(10, 90), taken, 60)).toEqual({ x: 0, y: 10 });
-    expect(leastMove(box(10, -90), taken, 60)).toEqual({ x: 0, y: -10 });
+  it("shares the move between the two, along the way that takes less", () => {
+    expect(separateBoxes([box(0, 0), box(140, 10)], 60)).toEqual([
+      { x: -10, y: 0 },
+      { x: 10, y: 0 },
+    ]);
+    expect(separateBoxes([box(10, 90), box(0, 0)], 60)).toEqual([
+      { x: 0, y: 5 },
+      { x: 0, y: -5 },
+    ]);
   });
 
-  it("passes over a place that another box takes", () => {
-    // 20 to the right it would meet the second box; up is 30.
-    expect(leastMove(box(140, -70), [box(0, 0), box(310, -70)], 60)).toEqual({ x: 0, y: -30 });
+  it("widens a row that is a little short of room, and keeps it a row in its order", () => {
+    // The middle box is 5 short of room: it is not put under the others.
+    const row = [box(13, 0), box(173, 0, 66), box(294, 0, 260)];
+    const moves = separateBoxes(row, 60);
+    expect(moves.map((m) => m.y)).toEqual([0, 0, 0]);
+    expect(Math.max(...moves.map((m) => Math.abs(m.x)))).toBeLessThanOrEqual(5);
+  });
+
+  it("parts boxes standing in one place", () => {
+    const [a, b] = separateBoxes([box(0, 0), box(0, 0)], 60);
+    expect(Math.abs(a.y - b.y)).toBe(100);
   });
 });

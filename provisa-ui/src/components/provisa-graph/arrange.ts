@@ -356,54 +356,54 @@ type Box = { x1: number; x2: number; y1: number; y2: number };
 /** The clear space kept round every top-level box. */
 const BOX_GAP = 60;
 
-const nearer = (a: Box, b: Box, gap: number) =>
-  a.x1 < b.x2 + gap && b.x1 < a.x2 + gap && a.y1 < b.y2 + gap && b.y1 < a.y2 + gap;
-
 /**
- * The least move that stands `box` at least `gap` clear of every one of `taken`. A box that meets
- * another has to go left of it, right of it, above it or below it: each choice bounds the move, and
- * the bounds are tried least move first, so the first that meets nothing is the least there is.
+ * How far each of `boxes` moves so that no two stand nearer than `gap`, each kept on the side of the
+ * other that it is on. First across: two boxes level with each other stand side by side, but for a
+ * pair that takes less moving to stand one over the other. Then down: any two still over each other.
  */
-export function leastMove(box: Box, taken: Box[], gap: number): Pt {
-  type Bounds = { x1: number; x2: number; y1: number; y2: number };
-  const within = (lo: number, hi: number) => Math.min(Math.max(0, lo), hi);
-  const tried = new Set<string>();
-  const open: { bounds: Bounds; move: Pt; far: number }[] = [];
-  const add = (bounds: Bounds) => {
-    if (bounds.x1 > bounds.x2 || bounds.y1 > bounds.y2) return;
-    const key = `${bounds.x1}|${bounds.x2}|${bounds.y1}|${bounds.y2}`;
-    if (tried.has(key)) return;
-    tried.add(key);
-    const move = { x: within(bounds.x1, bounds.x2), y: within(bounds.y1, bounds.y2) };
-    const far = Math.hypot(move.x, move.y);
-    const at = open.findIndex((o) => o.far > far);
-    open.splice(at < 0 ? open.length : at, 0, { bounds, move, far });
+export function separateBoxes(boxes: Box[], gap: number): Pt[] {
+  type Axis = { lo: "x1" | "y1"; hi: "x2" | "y2" };
+  const X: Axis = { lo: "x1", hi: "x2" };
+  const Y: Axis = { lo: "y1", hi: "y2" };
+  const at = boxes.map((b) => ({ ...b }));
+  // How much nearer than the gap two boxes are along an axis; boxes at the gap itself are not
+  // nearer for a rounding error.
+  const short = (a: Box, b: Box, { lo, hi }: Axis) => {
+    const by = Math.min(a[hi], b[hi]) - Math.max(a[lo], b[lo]) + gap;
+    return by > 1e-6 ? by : 0;
   };
-  add({ x1: -Infinity, x2: Infinity, y1: -Infinity, y2: Infinity });
-  for (;;) {
-    // Right of everything taken is always free, so there is always a next one.
-    const { bounds, move } = open.shift()!;
-    const at = {
-      x1: box.x1 + move.x,
-      x2: box.x2 + move.x,
-      y1: box.y1 + move.y,
-      y2: box.y2 + move.y,
-    };
-    // Boxes standing exactly at the gap are not nearer than it for a rounding error.
-    const hit = taken.find((t) => nearer(at, t, gap - 1e-6));
-    if (hit === undefined) return move;
-    add({ ...bounds, x1: Math.max(bounds.x1, hit.x2 + gap - box.x1) });
-    add({ ...bounds, x2: Math.min(bounds.x2, hit.x1 - gap - box.x2) });
-    add({ ...bounds, y1: Math.max(bounds.y1, hit.y2 + gap - box.y1) });
-    add({ ...bounds, y2: Math.min(bounds.y2, hit.y1 - gap - box.y2) });
-  }
+  const spread = ({ lo, hi }: Axis, together: (a: Box, b: Box) => boolean) => {
+    const order = at
+      .map((_, i) => i)
+      .sort((i, j) => at[i][lo] + at[i][hi] - (at[j][lo] + at[j][hi]) || i - j);
+    // Where each box starts when only what comes after gives way, and when only what comes before
+    // does. Halfway between the two keeps every gap that both keep.
+    const after = at.map((b) => b[lo]);
+    const before = at.map((b) => b[lo]);
+    const size = at.map((b) => b[hi] - b[lo]);
+    order.forEach((j, n) => {
+      for (const i of order.slice(0, n))
+        if (together(at[i], at[j])) after[j] = Math.max(after[j], after[i] + size[i] + gap);
+    });
+    [...order].reverse().forEach((i, n) => {
+      for (const j of order.slice(order.length - n))
+        if (together(at[i], at[j])) before[i] = Math.min(before[i], before[j] - gap - size[i]);
+    });
+    at.forEach((b, i) => {
+      b[lo] = (after[i] + before[i]) / 2;
+      b[hi] = b[lo] + size[i];
+    });
+  };
+  spread(X, (a, b) => short(a, b, Y) > 0 && short(a, b, X) <= short(a, b, Y));
+  spread(Y, (a, b) => short(a, b, X) > 0);
+  return at.map((b, i) => ({ x: b.x1 - boxes[i].x1, y: b.y1 - boxes[i].y1 }));
 }
 
 /**
  * REQ-2459: the Entities view's top level -- the domains and the entities, peers, each collapsed or
- * expanded. Every box keeps the place ELK gave it from its connections; one that stands nearer than
- * `BOX_GAP` to a box already taken, top to bottom, moves clear of it by the least move there is. The
- * nodes in no group and with no line, which ELK has no place for, are set in rows under it all.
+ * expanded. Every box keeps the place ELK gave it from its connections, but for those nearer each
+ * other than `BOX_GAP`, which are moved apart (separateBoxes). The nodes in no group and with no
+ * line, which ELK has no place for, are set in rows under it all.
  */
 export function clearTopLevel(cy: CyInstance, isolated: Set<string>): void {
   type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): Box };
@@ -425,15 +425,16 @@ export function clearTopLevel(cy: CyInstance, isolated: Set<string>): void {
     if (isolated.has(n.id())) unplaced.push(n.id());
     else placed.push({ id: n.id(), bb: boxOf(n.id()) });
   });
-  placed.sort((a, b) => a.bb.y1 - b.bb.y1 || a.bb.x1 - b.bb.x1);
-  const taken: Box[] = [];
-  for (const { id, bb } of placed) {
-    const { x, y } = leastMove(bb, taken, BOX_GAP);
-    if (x !== 0 || y !== 0) move(id, x, y);
+  const moves = separateBoxes(
+    placed.map((p) => p.bb),
+    BOX_GAP,
+  );
+  const taken = placed.map(({ id }, i) => {
+    move(id, moves[i].x, moves[i].y);
     // Read where it now stands, not reckoned: reading a group's box is what sets the group's own
     // position, which its orphans are placed against once shown, and hidden ones no longer set it.
-    taken.push(boxOf(id));
-  }
+    return boxOf(id);
+  });
   const x1 = Math.min(0, ...taken.map((t) => t.x1));
   const x2 = Math.max(x1 + 800, ...taken.map((t) => t.x2));
   let x = x1;
