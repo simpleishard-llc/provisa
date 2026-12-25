@@ -118,3 +118,35 @@ async def test_a_write_matching_two_session_labels_in_capitals_is_governed_and_r
     answer = await _cypher(server, "MATCH (a:Big)-[:R]->(b:Small) RETURN a.k AS a, b.k AS b")
     assert _values(answer) == [(1, 1), (2, 2)]
     assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}
+
+
+async def test_a_statement_that_fails_leaves_the_session_as_it_was(server):
+    # REQ-2176, amended 2026-12-25, on each engine's own store: tables made, columns added and
+    # retyped, rows changed and removed, and an index dropped are all put back.
+    async def held() -> tuple:
+        read = await _cypher(server, "MATCH (n:Note) RETURN n.k AS k, n.t AS t, labels(n) AS l")
+        ends = await _cypher(server, "MATCH (a:Note)-[r:NEXT]->(b) RETURN a.k AS a, r.w AS w")
+        indexes = await _cypher(server, "SHOW INDEXES YIELD name RETURN name")
+        session = await _call(server, "GET", "/data/cypher/session")
+        return _values(read), _values(ends), _values(indexes), session
+
+    assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}
+    await _cypher(server, "CREATE (:Note {k: 1, t: 'a'})-[:NEXT {w: 1}]->(:Note {k: 2, t: 'b'})")
+    await _cypher(server, "CREATE INDEX note_k FOR (n:Note) ON (n.k)")
+    before = await held()
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
+        for write in (
+            "MATCH (o:Orders) CREATE (n:Fresh {t: 'x'})",
+            "MATCH (n:Note) SET n.k = 1.5, n.more = 'm', n:Extra",
+            "MATCH (n:Note)-[r:NEXT]->(:Note) SET r.w = 'text'",
+            "MATCH (n:Note) CREATE (n)-[:NEXT {w: 9}]->(:Note {k: 7, t: 'c'})",
+            "MATCH (n:Note)-[r:NEXT]->(:Note) DELETE r",
+        ):
+            resp = await client.post(
+                "/data/cypher",
+                json={"query": f"{write} RETURN date(n.t) AS boom", "params": {}},
+                headers={"X-Provisa-Role": _ROLE},
+            )
+            assert resp.status_code >= 400, (write, resp.text)
+            assert await held() == before, write
+    assert await _call(server, "DELETE", "/data/cypher/session") == {"cleared": True}

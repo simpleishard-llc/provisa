@@ -217,12 +217,25 @@ def test_every_connection_and_worker_sees_one_graph_and_a_clear_ends_it_for_all(
     assert held == {
         "labels": [{"label": "Scratch", "nodes": 1, "tagged_model_nodes": 0}],
         "types": [],
+        "statements": 1,
         "empty": False,
     }
     assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
     for _ in range(4):
         status, held = _call(server, "GET", "/data/cypher/session")
-        assert (status, held) == (200, {"labels": [], "types": [], "empty": True})
+        assert (status, held) == (
+            200,
+            {"labels": [], "types": [], "statements": 0, "empty": True},
+        )
+
+
+def _script(boot) -> str:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/cypher/session/script",
+        headers={"x-provisa-role": _ROLE},
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode()
 
 
 def _http_nodes(boot, statement: str) -> list[dict]:
@@ -273,6 +286,58 @@ def test_a_node_has_the_same_properties_alone_and_at_the_end_of_a_relationship(s
     finally:
         for label in ("gizmo", "cog", "sprocket", "widget"):
             nodes(server, f"MATCH (n:{label}) DETACH DELETE n")
+
+
+def _http_fails(boot, statement: str) -> None:
+    status, answer = _cypher(boot, statement)
+    assert status >= 400, answer
+
+
+def _bolt_fails(boot, statement: str) -> None:
+    from neo4j.exceptions import Neo4jError
+
+    with pytest.raises(Neo4jError):
+        _bolt_values(boot, statement)
+
+
+@pytest.mark.parametrize("fails", [_http_fails, _bolt_fails], ids=["http", "bolt"])
+def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(server, fails):
+    """REQ-2176, amended 2026-12-25: every worker reads the session as it was."""
+    merge = (
+        "MATCH (p:People) MERGE (c:Carer {name: 'eve'}) MERGE (p)-[:CARED_FOR_BY]->(c) "
+        "RETURN {} AS day"
+    )
+    kept = merge.format("p.name")
+    empty = {"labels": [], "types": [], "statements": 0, "empty": True}
+    try:
+        fails(server, merge.format("date(p.name)"))
+        for _ in range(4):
+            assert _call(server, "GET", "/data/cypher/session") == (200, empty)
+        assert _script(server) == ""
+        assert _cypher(server, kept)[0] == 200
+        # On a session that holds something, a statement that fails leaves that and no more.
+        fails(
+            server,
+            "MATCH (c:Carer) SET c.n = 1, c:Seen WITH c MATCH (p:People)-[r:CARED_FOR_BY]->(c) "
+            "DELETE r RETURN date(c.name) AS day",
+        )
+        status, held = _call(server, "GET", "/data/cypher/session")
+        assert (status, held) == (
+            200,
+            {
+                "labels": [{"label": "Carer", "nodes": 1, "tagged_model_nodes": 0}],
+                "types": [{"type": "CARED_FOR_BY", "relationships": 2}],
+                "statements": 1,
+                "empty": False,
+            },
+        )
+        script = _script(server)
+        assert script == f"{kept};\n"
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+        assert _cypher(server, script)[0] == 200
+        assert _call(server, "GET", "/data/cypher/session") == (200, held)
+    finally:
+        _call(server, "DELETE", "/data/cypher/session")
 
 
 def _http_values(boot, statement: str) -> list[dict]:
