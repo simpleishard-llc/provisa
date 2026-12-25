@@ -18,13 +18,15 @@ an exclusion stands, and a refresh that fails leaves the rows before it."""
 
 from __future__ import annotations
 
+import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import pytest_asyncio
+import trino
 from sqlglot import exp
 
 from tests.conftest import as_deployment_org
@@ -103,6 +105,23 @@ async def built(connector_client) -> AsyncIterator[SimpleNamespace]:  # noqa: F8
                 sql(f'DROP TABLE "{schema}"."{name}"')
             sql(f"DROP SCHEMA {SOURCE} CASCADE")
             direct.dispose()
+
+
+@pytest.fixture
+def trino_itself() -> Iterator[Any]:
+    """A connection to the coordinator as the engine's own user."""
+    import provisa.api.app as app_mod
+    from provisa.federation.trino_lifecycle import ENGINE_USER, engine_source
+
+    conn = trino.dbapi.connect(
+        host=os.environ.get("TRINO_HOST", "localhost"),
+        port=int(os.environ["TRINO_PORT"]),
+        user=ENGINE_USER,
+        source=engine_source(app_mod.state.org_id),
+        http_scheme="http",
+    )
+    yield conn
+    conn.close()
 
 
 async def _refresh(built: SimpleNamespace, now: str, book: Any, keys: Any, *excluded: str) -> None:
@@ -264,12 +283,12 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
     assert built.sql(f"SELECT hub_key FROM {built.stored(mentions)}") == [("kept",)]
 
 
-async def test_trino_itself_refuses_the_changes_of_a_hub(built, monkeypatch):
-    """Why they are made in the store: each sent to Trino, as every other engine is sent it, at the
-    first refresh of a store made new. Only the hub's, each of which changes nothing done again."""
+async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, monkeypatch):
+    """Why they are made in the store: each sent to Trino at the first refresh of a store made new.
+    Only the hub's, each of which changes nothing done again."""
     from provisa.entities.runner import ScanBook
     from provisa.entities.served import hub_table
-    from provisa.federation.backend import EngineBackend, TrinoBackend
+    from provisa.federation.backend import TrinoBackend
 
     in_store = TrinoBackend.write_store
     hub = built.store.node(hub_table(PARTY)).name
@@ -282,13 +301,15 @@ async def test_trino_itself_refuses_the_changes_of_a_hub(built, monkeypatch):
                 continue
             sets = statement.args.get("expressions") or []
             change = (type(statement).__name__, sets[0].this.name if sets else "")
+            text = runtime.render(runtime.engine_physical(statement))
             try:
-                await EngineBackend.write_store(
-                    self, state, runtime, [statement], (), reason=reason
-                )
+                # Asked of Trino itself: the runtime tells a failure by its kind alone.
+                cursor = trino_itself.cursor()
+                cursor.execute(text)
+                cursor.fetchall()
                 answers[change] = "taken"
-            except Exception as refused:  # the answer to every change is kept
-                answers[change] = str(refused)
+            except trino.exceptions.TrinoQueryError as refused:
+                answers[change] = refused.message
 
     monkeypatch.setattr(TrinoBackend, "write_store", and_through_trino)
     await _refresh(built, FIRST, ScanBook(), HubKeyring())
