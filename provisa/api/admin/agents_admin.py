@@ -62,7 +62,9 @@ from provisa.agents.contract import (
     contract_of,
     describe,
     setting_refusal,
+    values_in_force,
 )
+from provisa.agents.mcp_address import ServedAgent
 from provisa.agents.offer import Reach, offered
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -98,7 +100,8 @@ class AgentBody(BaseModel):
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
-    skills: list[str] = Field(default_factory=list)
+    # Checked with the agent, as its contract is.
+    skills: list[dict[str, Any]] = Field(default_factory=list)
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
@@ -174,6 +177,31 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
     if held is None or not reaches_agent(state, role_id, held):
         raise _not_found(name)
     return held
+
+
+async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
+    """The agent ``name`` as its MCP address serves it to the caller: the entitlement alone is
+    asked, and what it names is offered as far as the caller's own rights reach."""
+    from provisa.api.app import state
+    from provisa.security.rights import SYSTEM_DOMAINS
+    from provisa.core.repositories import agent as agent_repo
+
+    person = _agent_user(request)
+    held = await agent_to_use(acting_role_of_request(request), name)
+    offer = offered(held, _reach(request))
+    assert offer is not None  # agent_to_use refused whoever is not entitled to it
+    # A command of a domain it does not work within is refused there (action_exec), so not named.
+    served = {**state.tracked_webhooks, **state.tracked_functions}
+    works_within = {*offer["domains"], *SYSTEM_DOMAINS}
+    commands = tuple(c for c in offer["commands"] if served[c]["domain_id"] in works_within)
+    async with _db().acquire() as conn:
+        kept = await agent_repo.kept_values(conn, name, person)
+    return ServedAgent(
+        agent=held,
+        domains=tuple(offer["domains"]),
+        commands=commands,
+        settings=values_in_force(contract_of(held), offer["domains"], kept),
+    )
 
 
 async def agent_to_chat_with(request: Request, name: str) -> dict[str, Any]:

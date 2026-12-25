@@ -357,7 +357,7 @@ def list_commands(state: Any, role: str) -> list[dict]:
     from provisa.api.data.action_exec import list_visible_commands
     from provisa.api.mcp.tool_commands import TOOL_OF
     from provisa.core.builtin_commands import shipped_kinds
-    from provisa.security.selected_domains import wildcard_admits
+    from provisa.security.selected_domains import admits, wildcard_admits
 
     tools.require_role(role, state)
     mcp = {c["command"]: c["name"] for c in list_visible_commands(state, role, "mcp")}
@@ -374,7 +374,8 @@ def list_commands(state: Any, role: str) -> list[dict]:
             "function": shipped.get(c["command"]) == "sql_expression",
         }
         for c in list_visible_commands(state, role, "sql")
-        if (c["command"] in mcp or c["command"] in shipped) and wildcard_admits(c["domain"])
+        if (c["command"] in shipped or (c["command"] in mcp and admits(c["domain"])))
+        and wildcard_admits(c["domain"])
     ]
 
 
