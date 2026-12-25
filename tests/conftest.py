@@ -1901,6 +1901,23 @@ def sdk_request_spans():
 
 
 @pytest.fixture
+def recorder_left_on():
+    """The recorder in use, as setup_otel leaves it for every later test in the process: over the
+    SDK's tracer provider (installed here when nothing has installed one yet)."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa import otel_compat
+
+    if not isinstance(trace.get_tracer_provider(), TracerProvider):
+        trace.set_tracer_provider(TracerProvider())
+    sample = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(1.0)
+    yield
+    otel_compat._recorded_sample = sample
+
+
+@pytest.fixture
 def otel_spans(sdk_request_spans):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
