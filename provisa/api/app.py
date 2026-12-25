@@ -6953,6 +6953,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.access_requests_router import router as access_requests_router
 
     app.include_router(access_requests_router)  # REQ-2340
+    from provisa.api.admin.improvement_requests_router import router as improvement_requests_router
+
+    app.include_router(improvement_requests_router)  # REQ-2467
     from provisa.api.admin.channels_router import router as channels_router
 
     app.include_router(channels_router)  # REQ-2411

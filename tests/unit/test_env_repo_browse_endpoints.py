@@ -67,6 +67,11 @@ def repo(monkeypatch):
     monkeypatch.setattr(er, "_guard_within", _guard_within)
     monkeypatch.setattr(er, "get_env", _get_env)
     monkeypatch.setattr(er, "_admin_pool", lambda: "admin-db")
+
+    async def _requests_of(org_id, ref, shas):
+        return {"a" * 40: [7]}
+
+    monkeypatch.setattr(er, "_requests_of", _requests_of)
     monkeypatch.setattr(env_repo, "branches", lambda org_id: ["dev", "prod"])
     monkeypatch.setattr(
         env_repo,
@@ -103,6 +108,8 @@ class TestWhatBrowseReturns:
         out = await er.repo_history(_Request(), ORG, ref="dev")
         assert out["ref"] == "dev"
         assert out["commits"][0]["sha"] == "a" * 40
+        # REQ-2467: the improvement requests the change was made for.
+        assert out["commits"][0]["requests"] == [7]
 
     async def test_the_limit_reaches_the_repository(self, repo):
         out = await er.repo_history(_Request(), ORG, ref="dev", limit=0)

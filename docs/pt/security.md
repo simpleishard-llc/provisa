@@ -687,6 +687,10 @@ Só o SHA-256 do segredo é guardado. Você vê o segredo uma vez, ao criá-lo, 
 
 Um token válido é resolvido para a conta do dono, com id de usuário, e-mail e nome de exibição, de modo que uma linha de auditoria ou um relatório de uso gravado com um token nomeia a pessoa, não a credencial. Qual dos tokens dela agiu fica registrado à parte, em `raw_claims["token_name"]`. Um token pode ter validade, depois da qual é recusado, e remover a associação de um usuário revoga também os tokens dele.
 
+Com um provedor de identidade externo, um token também segue o login do dono. Com LDAP e Firebase, o Provisa lê a conta novamente quando o token é usado. Com o Firebase, se as listas de direitos da conta ganharam uma entrada desde o último login, o token é recusado até que o dono entre novamente. OIDC, OAuth, Keycloak e SAML não podem ser consultados, então o token usa as funções e as listas de direitos do último login do dono. Quando esse login expira, o token é recusado até que o dono entre novamente, o que pode parar um script sem supervisão. Para evitar isso, faça o Provisa guardar as funções (`assignments_source: provisa`), não inclua listas de direitos no login e verifique se o token do provedor traz a hora de emissão (`iat`). O token funciona então até expirar ou ser revogado, ou até o dono perder a função.
+
+**Atualização a partir da 0.1.0-alpha.521 ou anterior.** Essas versões não registravam os logins. Depois da atualização, um token cujo dono tem a conta em um provedor de identidade externo é recusado até que esse dono entre uma vez. Peça aos donos de tokens que entrem antes da próxima execução de seus scripts.
+
 ### SCRAM-SHA-256 no pgwire {: #scram-sha-256-on-pgwire }
 
 Com o provedor `basic`, definir `auth.scram: true` faz o pgwire anunciar SASL (código de autenticação 10) com o mecanismo `SCRAM-SHA-256`, para que uma senha seja provada em vez de enviada. O channel binding (`SCRAM-SHA-256-PLUS`) não é oferecido.
