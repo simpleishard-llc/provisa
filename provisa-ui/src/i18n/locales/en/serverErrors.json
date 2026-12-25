@@ -1194,6 +1194,21 @@
     "model": {
       "metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
       "metric_unread": "Not saved: a metric outside your grants uses what this save changes."
+    },
+    "improvement_request": {
+      "sign_in_required": "Sign in to ask for a fix.",
+      "text_required": "Say what is wrong or missing.",
+      "kind_unknown": "{{kind}} is not something a request may name as needing change.",
+      "object_type_unknown": "A request cannot be about a {{type}}.",
+      "object_not_found": "There is no {{name}} you can see.",
+      "agent_required": "Name the agent whose instructions, skill or template it is about.",
+      "object_required": "Name the object it is about, or the domain the data belongs in.",
+      "no_steward": "Domain {{domain}} and the domains above it have no data steward to decide the request.",
+      "not_found": "There is no request #{{id}} for you to act on.",
+      "not_pending": "Request #{{id}} is already sent or decided.",
+      "note_required": "Say in a note why it belongs there.",
+      "domain_not_found": "There is no domain {{domain}}.",
+      "change_unknown": "{{changes}} is not a change you made since the request was sent."
     }
   }
 }

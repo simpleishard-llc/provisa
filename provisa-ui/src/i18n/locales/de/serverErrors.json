@@ -1194,6 +1194,21 @@
     "model": {
       "metric_not_compiled": "Nicht gespeichert: Diese Metriken lassen sich nicht kompilieren. {{reasons}}",
       "metric_unread": "Nicht gespeichert: Eine Metrik außerhalb Ihrer Berechtigungen verwendet, was diese Speicherung ändert."
+    },
+    "improvement_request": {
+      "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",
+      "text_required": "Geben Sie an, was falsch ist oder fehlt.",
+      "kind_unknown": "{{kind}} kann ein Antrag nicht als zu ändern nennen.",
+      "object_type_unknown": "Ein Antrag kann sich nicht auf {{type}} beziehen.",
+      "object_not_found": "Es gibt kein {{name}}, das Sie sehen können.",
+      "agent_required": "Nennen Sie den Agent, um dessen Anweisungen, Skill oder Vorlage es geht.",
+      "object_required": "Nennen Sie das betroffene Objekt oder die Domäne, zu der die Daten gehören.",
+      "no_steward": "Die Domäne {{domain}} und die übergeordneten Domänen haben keinen Data Steward, der über den Antrag entscheidet.",
+      "not_found": "Es gibt keinen Antrag #{{id}}, den Sie bearbeiten können.",
+      "not_pending": "Antrag #{{id}} ist bereits gesendet oder entschieden.",
+      "note_required": "Geben Sie in einer Notiz an, warum er dorthin gehört.",
+      "domain_not_found": "Es gibt keine Domäne {{domain}}.",
+      "change_unknown": "{{changes}} ist keine Änderung, die Sie seit dem Senden des Antrags vorgenommen haben."
     }
   }
 }

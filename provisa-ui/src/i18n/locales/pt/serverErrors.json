@@ -1194,6 +1194,21 @@
     "model": {
       "metric_not_compiled": "Não foi salvo: estas métricas não compilam. {{reasons}}",
       "metric_unread": "Não foi salvo: uma métrica fora das suas permissões usa o que este salvamento altera."
+    },
+    "improvement_request": {
+      "sign_in_required": "Entre para pedir uma correção.",
+      "text_required": "Diga o que está errado ou faltando.",
+      "kind_unknown": "{{kind}} não é algo que uma solicitação possa indicar para mudar.",
+      "object_type_unknown": "Uma solicitação não pode ser sobre {{type}}.",
+      "object_not_found": "Não há {{name}} que você possa ver.",
+      "agent_required": "Informe o agente de cujas instruções, skill ou modelo se trata.",
+      "object_required": "Informe o objeto de que se trata, ou o domínio a que os dados pertencem.",
+      "no_steward": "O domínio {{domain}} e os domínios acima dele não têm data steward para decidir a solicitação.",
+      "not_found": "Não há solicitação nº {{id}} sobre a qual você possa agir.",
+      "not_pending": "A solicitação nº {{id}} já foi enviada ou decidida.",
+      "note_required": "Diga em uma nota por que pertence a ele.",
+      "domain_not_found": "Não existe o domínio {{domain}}.",
+      "change_unknown": "{{changes}} não é uma alteração que você fez desde o envio da solicitação."
     }
   }
 }

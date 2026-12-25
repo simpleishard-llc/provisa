@@ -1194,6 +1194,21 @@
     "model": {
       "metric_not_compiled": "Niet opgeslagen: deze metrics compileren niet. {{reasons}}",
       "metric_unread": "Niet opgeslagen: een metric buiten uw rechten gebruikt wat deze opslag wijzigt."
+    },
+    "improvement_request": {
+      "sign_in_required": "Meld u aan om een correctie te vragen.",
+      "text_required": "Geef aan wat er fout is of ontbreekt.",
+      "kind_unknown": "{{kind}} is niet iets wat een verzoek als te wijzigen kan noemen.",
+      "object_type_unknown": "Een verzoek kan niet over {{type}} gaan.",
+      "object_not_found": "Er is geen {{name}} die u kunt zien.",
+      "agent_required": "Noem de agent om wiens instructies, skill of sjabloon het gaat.",
+      "object_required": "Noem het object waar het om gaat, of het domein waar de gegevens bij horen.",
+      "no_steward": "Domein {{domain}} en de bovenliggende domeinen hebben geen data steward om over het verzoek te beslissen.",
+      "not_found": "Er is geen verzoek #{{id}} waarop u kunt handelen.",
+      "not_pending": "Verzoek #{{id}} is al verzonden of beslist.",
+      "note_required": "Geef in een notitie aan waarom het daar hoort.",
+      "domain_not_found": "Er is geen domein {{domain}}.",
+      "change_unknown": "{{changes}} is geen wijziging die u sinds het verzenden van het verzoek hebt gemaakt."
     }
   }
 }

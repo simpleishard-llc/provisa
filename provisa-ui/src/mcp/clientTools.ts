@@ -127,6 +127,8 @@ async function adminRequest(
   }
 }
 
+const isImprovementPath = (path: string) => path === "/admin/improvement-requests";
+
 /** A change admin_request sends, once the user confirmed it and chose any file it uploads. */
 async function prepareChange(
   method: string,
@@ -149,7 +151,8 @@ async function prepareChange(
         )
       : [];
   const ok = await ctx.confirm({
-    title: "Make this change?",
+    // REQ-2467: a request to the data stewards changes nothing; the person sends it.
+    title: isImprovementPath(path) ? "Send this request?" : "Make this change?",
     message: summary,
     detail: [`${method} ${path}`, body ? JSON.stringify(body, null, 2) : "", ...files]
       .filter(Boolean)
