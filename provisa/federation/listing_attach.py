@@ -43,7 +43,7 @@ class _Held:
 
     @contextmanager
     def lent(self) -> Iterator[DuckDBFederationRuntime]:
-        import duckdb
+        from provisa.federation.duckdb_runtime import INSTANCE_ENDED
 
         with self._lock:
             if self._ended:
@@ -55,8 +55,7 @@ class _Held:
                 self._runtime = _open()
             try:
                 yield self._runtime
-            except (duckdb.FatalException, duckdb.InternalException):
-                # DuckDB answers nothing more on an instance after one of these.
+            except INSTANCE_ENDED:
                 broken, self._runtime = self._runtime, None
                 broken.close()
                 raise
