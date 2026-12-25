@@ -658,3 +658,5 @@ def test_polly_is_told_of_parts_and_of_helpers():
     prompt = chat_mod._SYSTEM
     assert "PARTS AT ONCE" in prompt and "ONE reply" in prompt
     assert "HELPERS" in prompt and "run_helpers" in prompt
+    # Measured: once the plan had shown each part done, she answered "All three are done." alone.
+    assert "state every finding" in prompt

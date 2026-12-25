@@ -97,14 +97,17 @@ SPEC: dict[str, Any] = {
 
 SYSTEM_SECTION = (
     "HELPERS: when two or more independent parts are investigations, each taking several "
-    "statements, a later one built on what an earlier one returned (who asked about our cheapest "
-    "pet, and which vet last saw it: find the pet, then its inquiries and its visits), give them "
+    "statements, a later one built on what an earlier one returned (why did one "
+    "store's sales fall: find the store, then the products that fell there, then what changed for "
+    "them), give them "
     "all to run_helpers, in one call, as soon as you see it; do not work through them yourself in "
     "turn. A helper finds everything out anew, so for parts one statement answers it is slower: "
     "those are PARTS AT ONCE. Nothing that changes something, asks the user or moves the page "
     "goes to a helper: that you do yourself, in order. Answer from what the helpers "
     "return, one section for each part headed with its name, and say of a part that failed that "
-    "it did and why. Do not run their queries again."
+    "it did and why. The user "
+    "has seen one line of each part at most, never what a helper returned: state every finding, "
+    "with its names and figures, in your answer. Do not run their queries again."
 )
 
 #: The first words of a reply that says the task could not be done.
