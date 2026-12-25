@@ -1197,6 +1197,9 @@
       "note_required": "ציינו בהערה מדוע היא שייכת לשם.",
       "domain_not_found": "אין תחום {{domain}}.",
       "change_unknown": "{{changes}} אינו שינוי שביצעתם מאז שנשלחה הבקשה."
+    },
+    "nl": {
+      "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
     }
   }
 }

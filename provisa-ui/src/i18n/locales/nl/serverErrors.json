@@ -1197,6 +1197,9 @@
       "note_required": "Geef in een notitie aan waarom het daar hoort.",
       "domain_not_found": "Er is geen domein {{domain}}.",
       "change_unknown": "{{changes}} is geen wijziging die u sinds het verzenden van het verzoek hebt gemaakt."
+    },
+    "nl": {
+      "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
     }
   }
 }

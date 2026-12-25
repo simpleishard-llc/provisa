@@ -121,6 +121,18 @@ def test_a_directory_with_no_recorded_starter_is_removed_once_it_is_a_day_old(
     assert new.exists() and owned.exists()
 
 
+def test_a_directory_a_machine_went_down_with_is_removed(tmp_path, monkeypatch):
+    """Its records were made and never written out: each is an empty file."""
+    monkeypatch.setattr(embedded_pg.tempfile, "gettempdir", lambda: str(tmp_path))
+    lost = _ownerless(tmp_path, "lost", 0)
+    (lost / "owner.pid").touch()
+    (lost / "data" / "postmaster.pid").touch()
+    stamp = time.time() - embedded_pg.OWNERLESS_AFTER_SECONDS - 60
+    os.utime(lost, (stamp, stamp))
+    embedded_pg._stop_orphans()
+    assert not lost.exists()
+
+
 _REAPER = """
 import sys, time
 from pathlib import Path

@@ -1197,6 +1197,9 @@
       "note_required": "Diga em uma nota por que pertence a ele.",
       "domain_not_found": "Não existe o domínio {{domain}}.",
       "change_unknown": "{{changes}} não é uma alteração que você fez desde o envio da solicitação."
+    },
+    "nl": {
+      "examples_not_written": "O modelo de linguagem não escreveu perguntas de exemplo"
     }
   }
 }

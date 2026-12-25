@@ -7,7 +7,7 @@
 // the log is saved: the files the glob matches, the columns, and the first rows as they would
 // land. In a Logs source's form, and in the form of a source whose server writes its log to files.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, Button, ScrollArea, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { Eye } from "lucide-react";
@@ -32,6 +32,19 @@ interface Props extends LogCatalog {
   setLog: (log: LogFieldsOf) => void;
   /** What the test ids of its controls begin with. */
   id: (control: string) => string;
+  /** Whether the line prefix of a database's plain log is asked for. */
+  linePrefix?: boolean;
+  /** What is said of the format chosen, below it. */
+  formatNote?: ReactNode;
+}
+
+/** Whether a database's log is in its plain format, as the server tells it (provisa/logs): by the
+ *  format chosen, else by a line prefix, which only that one has, else by the files' name. */
+function isPlain(log: LogFieldsOf): boolean {
+  if (log.logs_format) return log.logs_format === STDERR;
+  if (log.logs_line_prefix) return true;
+  const name = (log.logs_glob ?? "").split("/").pop()!;
+  return !name.includes(".csv") && !name.includes(".json");
 }
 
 function shown(value: unknown): string {
@@ -45,7 +58,16 @@ function cellStyle(text: string) {
   return { maxWidth: 360, whiteSpace: long ? ("pre-wrap" as const) : ("nowrap" as const) };
 }
 
-export function LogFields({ log, setLog, id, formats, presets, formatsError }: Props) {
+export function LogFields({
+  log,
+  setLog,
+  id,
+  linePrefix = true,
+  formatNote,
+  formats,
+  presets,
+  formatsError,
+}: Props) {
   const { t } = useTranslation();
   // What was read, for the settings it was read with: shown while the log still has them.
   const [answer, setAnswer] = useState<{
@@ -85,9 +107,14 @@ export function LogFields({ log, setLog, id, formats, presets, formatsError }: P
   };
 
   const columns = (preview?.columns ?? []).filter((c) => !LOGS_OWN_COLUMNS.has(c.name));
-  const prefixed = preset
-    ? preset.formats.includes(STDERR) && (!log.logs_format || log.logs_format === STDERR)
-    : log.logs_format === STDERR;
+  const prefixed = linePrefix && preset?.formats.includes(STDERR) && isPlain(log);
+  // Only the plain format has a line prefix: the server refuses one beside another.
+  const chooseFormat = (name: string) =>
+    setLog({
+      ...log,
+      logs_format: name,
+      ...(name && name !== STDERR && log.logs_line_prefix && { logs_line_prefix: "" }),
+    });
   const text = (key: string, label: string, required = false) => ({
     required,
     label,
@@ -117,7 +144,7 @@ export function LogFields({ log, setLog, id, formats, presets, formatsError }: P
             }
             data={groups}
             value={log.logs_format || null}
-            onChange={(v) => set("logs_format", v ?? "")}
+            onChange={(v) => chooseFormat(v ?? "")}
             searchable
             clearable={Boolean(preset)}
             allowDeselect={false}
@@ -136,6 +163,7 @@ export function LogFields({ log, setLog, id, formats, presets, formatsError }: P
           </FormField>
         )}
       </FieldGroup>
+      {formatNote}
       {log.logs_format === LOGS_REGEX && (
         <FieldGroup>
           <FormField size="long" hint={t("logsFields.patternHint")}>

@@ -148,6 +148,33 @@ describe("HeldLogFields", () => {
     expect(saved("postgresql")).toEqual({ log: { query: { on: false, glob: "/pg/*.csv" } } });
   });
 
+  it("asks for the line prefix of a plain log only", async () => {
+    await open("postgresql", { logs_on: "true" });
+    const files = (glob: string) =>
+      fireEvent.change(screen.getByTestId("held-log-glob"), { target: { value: glob } });
+    const prefix = () => screen.queryByTestId("held-log-line-prefix");
+    const choose = async (name: string) => {
+      fireEvent.click(screen.getByTestId("held-log-format"));
+      fireEvent.click(await screen.findByRole("option", { name, hidden: true }));
+    };
+    files("/pg/*.csv");
+    expect(prefix()).toBeNull();
+    files("/pg/*.json");
+    expect(prefix()).toBeNull();
+    files("/pg/*.log");
+    fireEvent.change(prefix()!, { target: { value: "%m %u " } });
+    // One that is set makes the files plain, whatever their name.
+    files("/pg/*.csv");
+    expect(prefix()).toHaveValue("%m %u ");
+    await choose("PostgreSQL csvlog");
+    expect(prefix()).toBeNull();
+    expect(saved("postgresql")).toEqual({
+      log: { query: { on: true, glob: "/pg/*.csv", format: "postgresql_csvlog" } },
+    });
+    await choose("PostgreSQL log (stderr)");
+    expect(prefix()).toHaveValue("");
+  });
+
   it("asks a Snowflake source for no login until a separate one is wanted", async () => {
     await open("snowflake", { logs_on: "true" });
     expect(screen.queryByTestId("held-log-glob")).not.toBeInTheDocument();
