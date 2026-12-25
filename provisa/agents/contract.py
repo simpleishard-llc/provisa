@@ -8,24 +8,32 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An agent's contract (REQ-2465): what may be set, what a start of it takes, what it answers, and
-how its page is laid out.
+"""An agent's contract, its settings and the layout of its page (REQ-2465): three parts of an agent,
+kept apart (``core.models.Agent`` holds them beside its instructions and its roles).
 
-* ``settings`` are what may be changed without changing the agent, by whoever defines it or by the
-  person using it (``setter``).
-* ``ask`` is the typed values a start takes beside the question, which every start takes.
-* ``answer`` is the named parts it returns, each of a kind Provisa draws. An agent that declares
-  none answers in one text.
-* ``layout`` is its page: blocks in order, each a widget of :data:`WIDGETS` with a width and that
-  widget's parameters. It is data; nothing in it is run. An agent with none gets a plain page.
+* :class:`AgentContract` is what a caller sees, and only a change of it can break one: ``ask``, the
+  typed values a start takes beside the question, and ``results``, the named typed values it
+  returns. An agent that declares no result returns one text.
+* The settings are part of its behaviour: what may be changed without changing the agent, by whoever
+  defines it or by the person using it (``setter``). One the person may set is also an optional
+  argument of a call.
+* The layout is its presentation: blocks in order, each a widget of :data:`WIDGETS` with a width and
+  that widget's parameters. A block draws one result, and one result may have several blocks. It is
+  data; nothing in it is run. An agent with none gets a plain page.
 
-A contract is checked when it is made, which every way of saving an agent does (the admin API, a
-configuration, a deploy). It names no object of the model, so no rename or removal reaches into it:
-a setting of domains stands for the domains the agent itself names.
+:func:`layout_refusal` checks a layout against the results and the settings it names. Every way of
+saving an agent checks all three (the admin API, a configuration, a deploy). They name no object of
+the model, so no rename or removal reaches into them: a setting of domains stands for the domains
+the agent itself names.
 
-:func:`describe` is the one description of it that the chat page, the MCP address and the embedded
-chat read, and :data:`WIDGETS` the one list of widgets that the layout form, this check, the page
-and the embedded chat read. This module imports nothing of Provisa: ``core.models`` imports it.
+:func:`answer_made` checks what an agent returns against its contract and :func:`answer_filled`
+writes the numbers of its prose from the results they name, so that the prose and the table beside
+it never disagree.
+
+:func:`describe` is the one description a caller reads, and :func:`describe_page` the one the page
+and the embedded chat read. :data:`WIDGETS` is the one list of widgets that the layout form, this
+check, the page and the embedded chat read. This module imports nothing of Provisa: ``core.models``
+imports it.
 """
 
 # Requirements: REQ-2465
@@ -34,14 +42,23 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 ValueType = Literal["text", "number", "boolean", "date", "choice", "choices", "domains"]
-PartKind = Literal["text", "table", "chart", "queries", "explanation"]
+ResultType = Literal["rows", "estimates", "text"]
 Width = Literal["whole", "half", "third"]
 
 #: The value every start takes; no further value may be called this.
@@ -97,7 +114,7 @@ class _Declared(BaseModel):
 
 
 class _Named(_Declared):
-    """A part of a contract that others refer to by its name."""
+    """A part of an agent that others refer to by its name."""
 
     name: str
 
@@ -163,24 +180,54 @@ class AskValue(_TypedValue):
     required: bool = False
 
 
-class AnswerPart(_Named):
-    """A named part of the answer, of a kind Provisa draws."""
+class AgentResult(_Named):
+    """A named typed value the agent returns and keeps current. How it is drawn is the layout's."""
 
-    kind: PartKind
+    type: ResultType
+
+
+class Estimate(_Named):
+    """One of a result of estimates. A text refers to it by its name."""
+
+    value: int | float
+    unit: str
+    # The range it lies in, both ends or neither, and what it rests on, where the agent gives them.
+    low: int | float | None = None
+    high: int | float | None = None
+    basis: str | None = None
+
+    @field_validator("value", "low", "high", mode="before")
+    @classmethod
+    def _is_a_number(cls, value: Any) -> Any:
+        refusal = None if value is None else value_refusal("number", value)
+        if refusal is not None:
+            raise ValueError(refusal)
+        return value
+
+    @model_validator(mode="after")
+    def _is_whole(self) -> "Estimate":
+        if not self.unit.strip():
+            raise ValueError(f"the estimate {self.name!r} needs its unit")
+        if (self.low is None) != (self.high is None):
+            raise ValueError(f"the range of {self.name!r} needs both its ends")
+        if self.low is not None and self.high is not None:
+            if not self.low <= self.value <= self.high:
+                raise ValueError(f"the estimate {self.name!r} lies outside its own range")
+        return self
 
 
 class Parameter(BaseModel):
-    """A parameter of a widget. ``setting`` and ``part`` name one the contract declares, a part of
-    the kind ``kind``."""
+    """A parameter of a widget. ``setting`` names one of the agent's settings, and ``result`` one of
+    its contract's results, of the type ``result_type``."""
 
     model_config = ConfigDict(frozen=True)
 
     name: str
-    type: Literal["text", "boolean", "choice", "choices", "setting", "part"]
+    type: Literal["text", "boolean", "choice", "choices", "setting", "result"]
     required: bool = False
     default: Any = None
     options: tuple[str, ...] = ()
-    kind: PartKind | None = None
+    result_type: ResultType | None = None
 
 
 class Widget(BaseModel):
@@ -198,8 +245,8 @@ def _shown(name: str, default: bool = True) -> Parameter:
     return Parameter(name=name, type="boolean", default=default)
 
 
-def _of(kind: PartKind) -> Parameter:
-    return Parameter(name="part", type="part", kind=kind, required=True)
+def _of(result_type: ResultType) -> Parameter:
+    return Parameter(name="result", type="result", result_type=result_type, required=True)
 
 
 _EXPANDED = _shown("expanded", False)
@@ -247,15 +294,20 @@ WIDGETS: tuple[Widget, ...] = (
         shows="the question answered, with its rows, its time and its route",
         parameters=(_shown("rows"), _shown("time"), _shown("route")),
     ),
-    Widget(name="text", group="answer", shows="a text of the answer", parameters=(_of("text"),)),
-    Widget(name="table", group="answer", shows="a table of the answer", parameters=(_of("table"),)),
-    Widget(name="chart", group="answer", shows="a chart of the answer", parameters=(_of("chart"),)),
+    Widget(name="text", group="answer", shows="a text", parameters=(_of("text"),)),
+    Widget(name="table", group="answer", shows="rows as a table", parameters=(_of("rows"),)),
+    Widget(name="chart", group="answer", shows="rows as a chart", parameters=(_of("rows"),)),
+    Widget(
+        name="estimates",
+        group="answer",
+        shows="estimates, each with its value and unit, and its range and basis where it has them",
+        parameters=(_of("estimates"), _shown("range"), _shown("basis")),
+    ),
     Widget(
         name="queries",
         group="answer",
         shows="the queries behind the answer, one language at a time",
         parameters=(
-            _of("queries"),
             Parameter(
                 name="languages",
                 type="choices",
@@ -271,7 +323,7 @@ WIDGETS: tuple[Widget, ...] = (
         name="explanation",
         group="answer",
         shows="how the question was answered",
-        parameters=(_of("explanation"), _EXPANDED),
+        parameters=(_EXPANDED,),
     ),
     Widget(
         name="steps",
@@ -301,64 +353,241 @@ class LayoutBlock(_Declared):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
-def _refuse_twice(what: str, names: list[str]) -> None:
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        raise ValueError(f"the contract declares the {what} {', '.join(twice)} more than once")
+def named_twice(names: list[str]) -> str:
+    """The names that are in ``names`` more than once, as a refusal lists them."""
+    return ", ".join(sorted({n for n in names if names.count(n) > 1}))
 
 
 class AgentContract(_Declared):
-    settings: list[AgentSetting] = Field(default_factory=list)
     ask: list[AskValue] = Field(default_factory=list)
-    answer: list[AnswerPart] = Field(default_factory=list)
-    layout: list[LayoutBlock] = Field(default_factory=list)
+    results: list[AgentResult] = Field(default_factory=list)
 
-    def parts(self) -> list[AnswerPart]:
-        """The parts it answers in: those declared, or one text (REQ-2465: an agent that declares
+    def returned(self) -> list[AgentResult]:
+        """The results it returns: those declared, or one text (REQ-2465: an agent that declares
         nothing answers in text, as a chat does)."""
-        return self.answer or [AnswerPart(name="answer", kind="text")]
+        return self.results or [AgentResult(name="answer", type="text")]
 
     @model_validator(mode="after")
-    def _holds_together(self) -> "AgentContract":
-        _refuse_twice("setting", [s.name for s in self.settings])
-        _refuse_twice("value", [QUESTION, *(v.name for v in self.ask)])
-        _refuse_twice("part", [p.name for p in self.answer])
-        for at, block in enumerate(self.layout, start=1):
-            refusal = self._block_refusal(block)
-            if refusal is not None:
-                raise ValueError(f"layout block {at} ({block.widget}) {refusal}")
+    def _names_each_once(self) -> "AgentContract":
+        for what, names in (
+            ("value", [QUESTION, *(v.name for v in self.ask)]),
+            ("result", [r.name for r in self.results]),
+        ):
+            if twice := named_twice(names):
+                raise ValueError(f"the contract declares the {what} {twice} more than once")
         return self
 
-    def _block_refusal(self, block: LayoutBlock) -> str | None:
-        widget = _WIDGETS.get(block.widget)
-        if widget is None:
-            return f"is no widget; the widgets are {', '.join(_WIDGETS)}"
-        known = {p.name: p for p in widget.parameters}
-        for name, value in block.parameters.items():
-            if name not in known:
-                return f"has no parameter {name!r}"
-            refusal = self._parameter_refusal(known[name], value)
-            if refusal is not None:
-                return refusal
-        missing = [n for n, p in known.items() if p.required and n not in block.parameters]
-        return f"needs its {missing[0]!r}" if missing else None
 
-    def _parameter_refusal(self, parameter: Parameter, value: Any) -> str | None:
-        if parameter.type == "setting":
-            if value not in [s.name for s in self.settings]:
-                return f"names the setting {value!r}, which the contract does not declare"
-            return None
-        if parameter.type == "part":
-            kind = next((p.kind for p in self.parts() if p.name == value), None)
-            if kind is None:
-                return f"names the part {value!r}, which the answer does not have"
-            if kind != parameter.kind:
-                return f"draws a part of kind {parameter.kind}, and {value!r} is a {kind}"
-            return None
-        refusal = value_refusal(parameter.type, value, parameter.options)
-        if refusal is None and parameter.required and not value.strip():
-            refusal = "is empty"
-        return None if refusal is None else f"parameter {parameter.name!r} {refusal}"
+def settings_refusal(settings: Sequence[AgentSetting], contract: AgentContract) -> str | None:
+    """Why ``settings`` cannot be those of an agent with ``contract``, or None when they can."""
+    if twice := named_twice([s.name for s in settings]):
+        return f"the setting {twice} is declared more than once"
+    asked = {QUESTION, *(v.name for v in contract.ask)}
+    both = [s.name for s in settings if s.setter == "person" and s.name in asked]
+    if both:
+        # Each is an argument of a call, and a call has one argument of a name.
+        return f"the setting {both[0]} has the name of a value the agent asks for"
+    return None
+
+
+def layout_refusal(
+    layout: Sequence[LayoutBlock], contract: AgentContract, settings: Sequence[AgentSetting]
+) -> str | None:
+    """Why ``layout`` cannot lay out the page of an agent with ``contract`` and ``settings``, or
+    None when it can."""
+    for at, block in enumerate(layout, start=1):
+        refusal = _block_refusal(block, contract, settings)
+        if refusal is not None:
+            return f"layout block {at} ({block.widget}) {refusal}"
+    return None
+
+
+def _block_refusal(
+    block: LayoutBlock, contract: AgentContract, settings: Sequence[AgentSetting]
+) -> str | None:
+    widget = _WIDGETS.get(block.widget)
+    if widget is None:
+        return f"is no widget; the widgets are {', '.join(_WIDGETS)}"
+    known = {p.name: p for p in widget.parameters}
+    for name, value in block.parameters.items():
+        if name not in known:
+            return f"has no parameter {name!r}"
+        refusal = _parameter_refusal(known[name], value, contract, settings)
+        if refusal is not None:
+            return refusal
+    missing = [n for n, p in known.items() if p.required and n not in block.parameters]
+    return f"needs its {missing[0]!r}" if missing else None
+
+
+def _parameter_refusal(
+    parameter: Parameter, value: Any, contract: AgentContract, settings: Sequence[AgentSetting]
+) -> str | None:
+    if parameter.type == "setting":
+        if value not in [s.name for s in settings]:
+            return f"names the setting {value!r}, which the agent does not have"
+        return None
+    if parameter.type == "result":
+        type_ = next((r.type for r in contract.returned() if r.name == value), None)
+        if type_ is None:
+            return f"names the result {value!r}, which the contract does not have"
+        if type_ != parameter.result_type:
+            return f"draws a result of type {parameter.result_type}, and {value!r} is {type_}"
+        return None
+    refusal = value_refusal(parameter.type, value, parameter.options)
+    if refusal is None and parameter.required and not value.strip():
+        refusal = "is empty"
+    return None if refusal is None else f"parameter {parameter.name!r} {refusal}"
+
+
+class AnswerRefused(ValueError):
+    """What an agent returned that is not the answer its contract declares, said so that the agent
+    can put it right."""
+
+
+def _text_made(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("takes text")
+    return value
+
+
+def _rows_made(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ValueError("takes a list of rows")
+    if any(not isinstance(row, dict) or row.keys() != value[0].keys() for row in value):
+        raise ValueError("takes rows, each its values by column, all of the same columns")
+    return value
+
+
+def _rows_named(rows: list[dict[str, Any]], path: str) -> Any:
+    at, _, column = path.partition(".")
+    if not re.fullmatch(r"[0-9]+", at) or int(at) >= len(rows) or column not in rows[int(at)]:
+        raise LookupError("which is no row and column of it; rows are counted from 0")
+    return rows[int(at)][column]
+
+
+def _estimates_made(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ValueError("takes a list of estimates")
+    try:
+        estimates = [Estimate.model_validate(e) for e in value]
+    except ValidationError as exc:
+        reason = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        raise ValueError(f"holds what is no estimate: {reason}") from exc
+    if twice := named_twice([e.name for e in estimates]):
+        raise ValueError(f"holds the estimate {twice} more than once")
+    return [e.model_dump() for e in estimates]
+
+
+def _estimates_named(estimates: list[dict[str, Any]], path: str) -> Any:
+    name, dot, field = path.partition(".")
+    field = field if dot else "value"
+    held = next((e for e in estimates if e["name"] == name), None)
+    if held is None or field not in ("value", "unit", "low", "high", "basis"):
+        raise LookupError("which is no estimate of it, nor the unit, low, high or basis of one")
+    return held[field]
+
+
+@dataclass(frozen=True)
+class ResultKind:
+    """What a type of result is: the widget a plain page draws it with; ``made``, its value checked
+    (ValueError says what it takes); and ``named``, the value a text names by a path in it
+    (LookupError when there is none), or None for a type no text names a value of."""
+
+    widget: str
+    made: Callable[[Any], Any]
+    named: Callable[[Any, str], Any] | None = None
+
+
+#: Every type of result, in one place. A further one is an entry here and in :data:`ResultType`,
+#: and the widget that draws it.
+RESULT_KINDS: dict[ResultType, ResultKind] = {
+    "rows": ResultKind("table", _rows_made, _rows_named),
+    "estimates": ResultKind("estimates", _estimates_made, _estimates_named),
+    "text": ResultKind("text", _text_made),
+}
+
+#: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``, or
+#: ``{{result.row.column}}`` with rows counted from 0.
+_REFERENCE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+#: A number written out: digits that do not continue a word, as those of Q4 and CO2 do.
+_NUMBER = re.compile(r"(?<![^\W\d_])(?<!\d)\d+(?:[.,:/-]?\d+)*")
+
+
+def answer_made(contract: AgentContract, given: Mapping[str, Any]) -> dict[str, Any]:
+    """``given``, the value of each result by its name, as the answer that is kept.
+    :class:`AnswerRefused` when it is not what ``contract`` declares.
+
+    Beside a result that a text can name a value of (rows, estimates) a text is prose about it: each number it writes names the result it
+    comes from, and one that names none is refused. An agent whose results are all text has nothing
+    to name, and its text stands as written. The texts are kept with their references, so that when
+    a later message changes a result, making the answer again from ``{**kept, **changed}`` checks
+    them against it and :func:`answer_filled` writes them from it."""
+    declared: dict[str, ResultType] = {r.name: r.type for r in contract.returned()}
+    unknown = [n for n in given if n not in declared]
+    if unknown:
+        raise AnswerRefused(f"the contract has no result {unknown[0]!r}")
+    missing = [n for n in declared if n not in given]
+    if missing:
+        raise AnswerRefused(f"the answer lacks its result {missing[0]!r}")
+    made: dict[str, Any] = {}
+    for name, value in given.items():
+        try:
+            made[name] = RESULT_KINDS[declared[name]].made(value)
+        except ValueError as exc:
+            raise AnswerRefused(f"the result {name!r} {exc}") from exc
+    if _has_prose(contract):
+        for name, type_ in declared.items():
+            if type_ == "text":
+                _refuse_unnamed_numbers(name, made[name])
+        answer_filled(contract, made)  # every reference is to a value that is there
+    return made
+
+
+def answer_filled(contract: AgentContract, answer: Mapping[str, Any]) -> dict[str, Any]:
+    """``answer``, as :func:`answer_made` made it, with each value its texts name written in: what
+    a caller is given and a page draws."""
+    if not _has_prose(contract):
+        return dict(answer)
+    types: dict[str, ResultType] = {r.name: r.type for r in contract.returned()}
+    return {
+        name: _REFERENCE.sub(lambda m: _named_value(name, m[1].strip(), types, answer), value)
+        if types[name] == "text"
+        else value
+        for name, value in answer.items()
+    }
+
+
+def _has_prose(contract: AgentContract) -> bool:
+    return any(RESULT_KINDS[r.type].named is not None for r in contract.returned())
+
+
+def _refuse_unnamed_numbers(name: str, text: str) -> None:
+    written = _REFERENCE.sub(" ", text)
+    if "{{" in written:
+        raise AnswerRefused(f"the text {name!r} opens a reference with {{{{ and does not close it")
+    unnamed = _NUMBER.findall(written)
+    if unnamed:
+        raise AnswerRefused(
+            f"the text {name!r} writes {', '.join(unnamed)} without naming the result it comes "
+            "from; write each number as {{result.estimate}} or {{result.row.column}}"
+        )
+
+
+def _named_value(
+    text: str, reference: str, types: Mapping[str, ResultType], answer: Mapping[str, Any]
+) -> str:
+    """What ``reference`` in the text ``text`` stands for, written as the result holds it."""
+    result, _, path = reference.partition(".")
+    named = RESULT_KINDS[types[result]].named if result in types else None
+    try:
+        if named is None:
+            raise LookupError("which is no result a text can name a value of")
+        value = named(answer[result], path)
+        if isinstance(value, bool) or not isinstance(value, str | int | float | Decimal | date):
+            raise LookupError("which holds no number and no text")
+    except LookupError as exc:
+        raise AnswerRefused(f"the text {text!r} names {reference!r}, {exc.args[0]}") from exc
+    return str(value)
 
 
 def contract_of(agent: Mapping[str, Any]) -> AgentContract:
@@ -368,12 +597,17 @@ def contract_of(agent: Mapping[str, Any]) -> AgentContract:
     return AgentContract() if held is None else AgentContract.model_validate(held)
 
 
+def settings_of(agent: Mapping[str, Any]) -> list[AgentSetting]:
+    """The settings of a stored agent."""
+    return [AgentSetting.model_validate(s) for s in agent["settings"]]
+
+
 def setting_refusal(
-    contract: AgentContract, name: str, value: Any, domains: Iterable[str]
+    settings: Sequence[AgentSetting], name: str, value: Any, domains: Iterable[str]
 ) -> str | None:
     """Why the person using the agent may not set ``name`` to ``value``, or None when they may.
     ``domains`` are the agent's domains as they are offered to that person."""
-    setting = next((s for s in contract.settings if s.name == name), None)
+    setting = next((s for s in settings if s.name == name), None)
     if setting is None:
         return "is not a setting of this agent"
     if setting.setter != "person":
@@ -382,7 +616,7 @@ def setting_refusal(
 
 
 def values_in_force(
-    contract: AgentContract, domains: list[str], kept: Mapping[str, Any]
+    settings: Sequence[AgentSetting], domains: list[str], kept: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Each setting's value for the person who kept ``kept``: their own where they may set it, else
     its default.
@@ -391,53 +625,85 @@ def values_in_force(
     (REQ-2465: only what an agent declares is asked for), and a list of domains is what of it they
     are still offered: a setting narrows and never widens."""
     values: dict[str, Any] = {}
-    for setting in contract.settings:
+    for setting in settings:
         default = list(domains) if setting.type == "domains" else setting.default
         value = kept.get(setting.name)
         if setting.type == "domains" and isinstance(value, list):
             value = [d for d in value if d in domains]
         own = value is not None and (
-            setting_refusal(contract, setting.name, value, domains) is None
+            setting_refusal(settings, setting.name, value, domains) is None
         )
         values[setting.name] = value if own else default
     return values
 
 
-def _plain_layout(contract: AgentContract) -> list[LayoutBlock]:
-    """The page of an agent that lays out none, drawn from its contract."""
+def _typed(declared: AgentSetting | AskValue, domains: list[str]) -> dict[str, Any]:
+    of_domains = {"default": list(domains), "options": list(domains)}
+    return declared.model_dump() | (of_domains if declared.type == "domains" else {})
+
+
+def describe(
+    contract: AgentContract,
+    settings: Sequence[AgentSetting],
+    domains: list[str],
+    kept: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The contract as a caller reads it, for a person offered ``domains`` of the agent who keeps
+    ``kept`` as their own setting values: what a call takes and the results it returns, and nothing
+    of how they are drawn. The question and the results are named whether or not the agent declares
+    them. A setting the person may change is an optional argument, whose default is the value in
+    force for them."""
+    values = values_in_force(settings, domains, kept)
+    return {
+        "ask": [
+            AskValue(name=QUESTION, type="text", required=True).model_dump(),
+            *(_typed(v, domains) for v in contract.ask),
+            *(
+                {
+                    "name": s.name,
+                    "type": s.type,
+                    "default": values[s.name],
+                    "options": _typed(s, domains)["options"],
+                    "required": False,
+                }
+                for s in settings
+                if s.setter == "person"
+            ),
+        ],
+        "results": [r.model_dump() for r in contract.returned()],
+    }
+
+
+def _plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
+    """The page of an agent that lays out none, drawn from its contract and settings."""
     return [
         *(
             LayoutBlock(widget="setting", parameters={"setting": s.name})
-            for s in contract.settings
+            for s in settings
             if s.setter == "person"
         ),
         LayoutBlock(widget="question_box"),
-        # The widget that draws a part is called by the part's kind.
-        *(LayoutBlock(widget=p.kind, parameters={"part": p.name}) for p in contract.parts()),
+        *(
+            LayoutBlock(widget=RESULT_KINDS[r.type].widget, parameters={"result": r.name})
+            for r in contract.returned()
+        ),
         LayoutBlock(widget="conversation"),
     ]
 
 
-def describe(
-    contract: AgentContract, domains: list[str], kept: Mapping[str, Any]
+def describe_page(
+    contract: AgentContract,
+    settings: Sequence[AgentSetting],
+    layout: Sequence[LayoutBlock],
+    domains: list[str],
+    kept: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """The contract as every surface reads it, for a person offered ``domains`` of the agent who
-    keeps ``kept`` as their own setting values. The question and the answer's parts are named
-    whether or not the agent declares them, and each block carries every parameter of its widget."""
-    values = values_in_force(contract, domains, kept)
-
-    def _typed(declared: AgentSetting | AskValue) -> dict[str, Any]:
-        of_domains = {"default": list(domains), "options": list(domains)}
-        return declared.model_dump() | (of_domains if declared.type == "domains" else {})
-
+    """The agent's page as whatever draws it reads it, for the person of :func:`describe`: each
+    setting with its value, and the blocks, each with every parameter of its widget."""
+    values = values_in_force(settings, domains, kept)
     return {
-        "settings": [{**_typed(s), "value": values[s.name]} for s in contract.settings],
-        "ask": [
-            AskValue(name=QUESTION, type="text", required=True).model_dump(),
-            *(_typed(v) for v in contract.ask),
-        ],
-        "answer": [p.model_dump() for p in contract.parts()],
-        "page": "own" if contract.layout else "plain",
+        "settings": [{**_typed(s, domains), "value": values[s.name]} for s in settings],
+        "page": "own" if layout else "plain",
         "layout": [
             {
                 "widget": b.widget,
@@ -445,6 +711,6 @@ def describe(
                 "parameters": {p.name: p.default for p in _WIDGETS[b.widget].parameters}
                 | b.parameters,
             }
-            for b in contract.layout or _plain_layout(contract)
+            for b in layout or _plain_layout(contract, settings)
         ],
     }

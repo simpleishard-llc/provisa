@@ -31,7 +31,13 @@ from pydantic import (
     model_validator,
 )
 
-from provisa.agents.contract import AgentContract
+from provisa.agents.contract import (
+    AgentContract,
+    AgentSetting,
+    LayoutBlock,
+    layout_refusal,
+    settings_refusal,
+)
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
 from provisa.core.source_registry import (
@@ -2316,23 +2322,31 @@ class Metric(BaseModel):  # REQ-1317
 class Agent(BaseModel):  # REQ-2465
     """A named setup of the MCP server for one subject: the domain it sits in, the roles granted
     its use, and what it brings to a conversation. It names what it uses -- other domains,
-    commands, skills -- and holds no code and no tables; it grants no right to data."""
+    commands, skills -- and holds no code and no tables; it grants no right to data.
+
+    It has four parts, kept apart: its governance, its contract, its behaviour and its
+    presentation. Only a change of the contract can break a caller."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    # Governance: the domain whose stewards own it, and the roles granted its use, each by its id;
+    # there is no agent open to every role.
     domain_id: str = Field(min_length=1)
-    other_domains: list[str] = Field(default_factory=list)
-    # The roles granted its use, each by its id; there is no agent open to every role.
     roles: list[str] = Field(min_length=1)
+    # Contract: what it asks and the results it returns; none is a question answered in text.
+    contract: AgentContract | None = None
+    # Behaviour.
+    other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
     skills: list[str] = Field(default_factory=list)
+    settings: list[AgentSetting] = Field(default_factory=list)
+    # Presentation: whether it has a page, how that is laid out, and what it opens with.
+    chat_page: bool = False
+    layout: list[LayoutBlock] = Field(default_factory=list)
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
-    chat_page: bool = False
-    # Its settings, what it asks, what it answers and its page; none is a question answered in text.
-    contract: AgentContract | None = None
 
     @field_validator("name")
     @classmethod
@@ -2355,6 +2369,16 @@ class Agent(BaseModel):  # REQ-2465
             raise ValueError(
                 f"agent {self.name!r}: {self.domain_id!r} is its own domain, not another one"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _parts_hold_together(self) -> "Agent":
+        contract = self.contract or AgentContract()
+        refusal = settings_refusal(self.settings, contract) or layout_refusal(
+            self.layout, contract, self.settings
+        )
+        if refusal is not None:
+            raise ValueError(f"agent {self.name!r}: {refusal}")
         return self
 
 
