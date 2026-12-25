@@ -50,7 +50,7 @@ roles:
 - id: staff
   parents: [analyst]
   description: "The fund's staff: every allocation, the providers it paid and what each spent."
-  capabilities: [data_product_read, glossary_read, query_development]
+  capabilities: [data_product_read, glossary_read, chat, query_development]
   domain_access:
   - opioids
 # The public, and the council: the dashboard and the counties, never an allocation.

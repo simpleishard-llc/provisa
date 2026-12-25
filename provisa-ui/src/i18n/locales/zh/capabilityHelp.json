@@ -4,6 +4,7 @@
     "table_registration": "注册来源中的表，并更改或移除它们。",
     "create_relationship": "定义表之间的关系。",
     "access_config": "配置行规则和其他访问设置。",
+    "chat": "使用 Provisa 的聊天，聊天会消耗组织的 AI 模型。其他 AI 客户端不需要此权限。",
     "query_development": "使用查询开发功能。读取数据不需要此项。",
     "approve_view": "批准视图。",
     "full_results": "获取完整结果，而不是样本。",

@@ -4,6 +4,7 @@
     "table_registration": "Tabellen aus einer Quelle registrieren, ändern oder entfernen.",
     "create_relationship": "Beziehungen zwischen Tabellen definieren.",
     "access_config": "Zeilenregeln und andere Zugriffseinstellungen konfigurieren.",
+    "chat": "Die Chats von Provisa nutzen, die das KI-Modell der Organisation verbrauchen. Andere KI-Clients benötigen dies nicht.",
     "query_development": "Die Funktionen der Abfrageentwicklung nutzen. Zum Lesen von Daten nicht erforderlich.",
     "approve_view": "Views genehmigen.",
     "full_results": "Vollständige Ergebnisse statt einer Stichprobe erhalten.",

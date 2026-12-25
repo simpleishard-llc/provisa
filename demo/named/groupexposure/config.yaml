@@ -50,7 +50,7 @@ roles:
 - id: risk
   parents: [analyst]
   description: "The bank's credit risk team: every facility, the bank's capital and the groups its borrowers belong to."
-  capabilities: [data_product_read, glossary_read, query_development]
+  capabilities: [data_product_read, glossary_read, chat, query_development]
   domain_access:
   - groupexposure
 server:

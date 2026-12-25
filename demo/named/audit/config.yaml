@@ -50,6 +50,7 @@ roles:
   parents: [analyst]
   description: "The engagement partner: every client of the firm."
   capabilities:
+  - chat
   - query_development
   domain_access:
   - audit
@@ -58,6 +59,7 @@ roles:
   parents: [analyst]
   description: "The Vermont engagement team: its own clients only."
   capabilities:
+  - chat
   - query_development
   domain_access:
   - audit
@@ -65,6 +67,7 @@ roles:
   parents: [analyst]
   description: "The New Hampshire engagement team: its own clients only."
   capabilities:
+  - chat
   - query_development
   domain_access:
   - audit
@@ -72,6 +75,7 @@ roles:
   parents: [analyst]
   description: "The Maine engagement team: its own clients only."
   capabilities:
+  - chat
   - query_development
   domain_access:
   - audit

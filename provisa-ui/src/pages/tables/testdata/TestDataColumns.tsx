@@ -14,6 +14,8 @@ import { Dices, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchFakeCatalog, proposeFakes, type FakeCatalog } from "../../../api/fakes";
+import { ListPager } from "../../../components/list/ListTable";
+import { useListPage } from "../../../components/list/useListSortGroup";
 import type { RegisteredTable } from "../../../types/admin";
 import { ColumnFakeDialog } from "./ColumnFakeDialog";
 import { Tip } from "../../../components/Tip";
@@ -28,15 +30,26 @@ type Update = (i: number, key: string, value: string | string[] | boolean | Mask
 export function TestDataColumns({
   table,
   updateEditCol,
+  refusedColumn,
 }: {
   table: RegisteredTable;
   updateEditCol: Update;
+  /** The column the last Save was refused over, a new object per refusal: its page opens. */
+  refusedColumn?: { column: string } | null;
 }) {
   const { t } = useTranslation();
   const [catalog, setCatalog] = useState<FakeCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [filled, setFilled] = useState<string | null>(null);
+  // REQ-2367: one page of the columns is drawn. Fill from profile acts on every one of them.
+  const page = useListPage(table.columns, "testdata-columns", {
+    of: table.id,
+    open: refusedColumn && {
+      key: refusedColumn,
+      index: table.columns.findIndex((c) => c.columnName === refusedColumn.column),
+    },
+  });
   // REQ-1494: Fill from profile proposes for every column that declares neither a fake nor a rule;
   // the proposals fill the form, which saves as any edit.
   const fill = () => {
@@ -110,70 +123,75 @@ export function TestDataColumns({
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {table.columns.map((c, i) => (
-            <Table.Tr key={c.id} data-testid={`testdata-row-${c.columnName}`}>
-              <Table.Td>
-                {c.columnName}
-                {c.isPii && !c.fake && (
-                  <Badge
-                    ml="xs"
+          {page.rows
+            .map((c, at) => ({ c, i: page.first + at }))
+            .map(({ c, i }) => (
+              <Table.Tr key={c.id} data-testid={`testdata-row-${c.columnName}`}>
+                <Table.Td>
+                  {c.columnName}
+                  {c.isPii && !c.fake && (
+                    <Badge
+                      ml="xs"
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      data-testid={`testdata-pii-${c.columnName}`}
+                    >
+                      {t("testData.piiNoFake")}
+                    </Badge>
+                  )}
+                </Table.Td>
+                <Table.Td>
+                  <TextInput
                     size="xs"
-                    color="red"
-                    variant="light"
-                    data-testid={`testdata-pii-${c.columnName}`}
-                  >
-                    {t("testData.piiNoFake")}
-                  </Badge>
-                )}
-              </Table.Td>
-              <Table.Td>
-                <TextInput
-                  size="xs"
-                  aria-label={t("testData.fake")}
-                  placeholder={t("testData.realValue")}
-                  value={c.fake || ""}
-                  onChange={(e) => {
-                    updateEditCol(i, "fake", e.target.value);
-                    if (c.fakeStable && catalog && stableBlock(catalog, e.target.value))
-                      updateEditCol(i, "fakeStable", false);
-                  }}
-                  rightSection={dialogButton(i, t("testData.openDialog"))}
-                  data-testid={`testdata-fake-${c.columnName}`}
-                />
-              </Table.Td>
-              <Table.Td>
-                <TextInput
-                  size="xs"
-                  aria-label={t("testData.syntheticRule")}
-                  value={c.syntheticRule || ""}
-                  onChange={(e) => updateEditCol(i, "syntheticRule", e.target.value)}
-                  rightSection={dialogButton(i, t("testData.openDialog"))}
-                  data-testid={`testdata-rule-${c.columnName}`}
-                />
-              </Table.Td>
-              <Table.Td>
-                {(() => {
-                  // Unknown until the catalog is read: held until then.
-                  const blocked = catalog ? stableBlock(catalog, c.fake) : null;
-                  return (
-                    <Tip text={blocked && t(...stableReasonKey(blocked))}>
-                      <span data-testid={`testdata-stable-tip-${c.columnName}`}>
-                        <Checkbox
-                          aria-label={t("testData.stable")}
-                          checked={!!c.fakeStable && catalog !== null && blocked === null}
-                          disabled={catalog === null || blocked !== null}
-                          onChange={(e) => updateEditCol(i, "fakeStable", e.currentTarget.checked)}
-                          data-testid={`testdata-stable-${c.columnName}`}
-                        />
-                      </span>
-                    </Tip>
-                  );
-                })()}
-              </Table.Td>
-            </Table.Tr>
-          ))}
+                    aria-label={t("testData.fake")}
+                    placeholder={t("testData.realValue")}
+                    value={c.fake || ""}
+                    onChange={(e) => {
+                      updateEditCol(i, "fake", e.target.value);
+                      if (c.fakeStable && catalog && stableBlock(catalog, e.target.value))
+                        updateEditCol(i, "fakeStable", false);
+                    }}
+                    rightSection={dialogButton(i, t("testData.openDialog"))}
+                    data-testid={`testdata-fake-${c.columnName}`}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  <TextInput
+                    size="xs"
+                    aria-label={t("testData.syntheticRule")}
+                    value={c.syntheticRule || ""}
+                    onChange={(e) => updateEditCol(i, "syntheticRule", e.target.value)}
+                    rightSection={dialogButton(i, t("testData.openDialog"))}
+                    data-testid={`testdata-rule-${c.columnName}`}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  {(() => {
+                    // Unknown until the catalog is read: held until then.
+                    const blocked = catalog ? stableBlock(catalog, c.fake) : null;
+                    return (
+                      <Tip text={blocked && t(...stableReasonKey(blocked))}>
+                        <span data-testid={`testdata-stable-tip-${c.columnName}`}>
+                          <Checkbox
+                            aria-label={t("testData.stable")}
+                            checked={!!c.fakeStable && catalog !== null && blocked === null}
+                            disabled={catalog === null || blocked !== null}
+                            onChange={(e) =>
+                              updateEditCol(i, "fakeStable", e.currentTarget.checked)
+                            }
+                            data-testid={`testdata-stable-${c.columnName}`}
+                          />
+                        </span>
+                      </Tip>
+                    );
+                  })()}
+                </Table.Td>
+              </Table.Tr>
+            ))}
         </Table.Tbody>
       </Table>
+      <ListPager state={page.state} />
       {open !== null && catalog && (
         <ColumnFakeDialog
           table={table}

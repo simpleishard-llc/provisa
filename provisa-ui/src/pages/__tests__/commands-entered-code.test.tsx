@@ -124,7 +124,7 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
     role: "admin",
     selectedRoles: ["admin"],
     actingRoles: "admin",
-    capabilities: ["admin", "table_registration"],
+    capabilities: ["chat", "query_development", "admin", "table_registration"],
     domainAccess: ["*"],
     activeOrgId: "acme",
   }),
