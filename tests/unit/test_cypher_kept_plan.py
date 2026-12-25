@@ -226,6 +226,22 @@ def test_a_new_generation_drops_the_previous_generations_label_maps(builds):
     assert len(state.cypher_label_maps) == 1
 
 
+def test_a_new_model_in_force_drops_the_label_maps_of_the_one_it_replaces():
+    """REQ-2149: a label map holds the context it was built from, a whole names table with it.
+    Kept until the next Cypher read, a replaced model's stayed for as long as none came. A
+    statement a rebuild overtook puts its map where no later request looks."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(org_id="kept_label_maps")
+    replaced = runtime.cypher_label_maps
+    replaced[("analyst", ("*",), True, False)] = "the replaced model's"
+    with runtime.building():
+        assert runtime.cypher_label_maps is replaced  # in force until the new model is
+        runtime.publish_model()
+    replaced[("admin", ("*",), True, False)] = "a statement's it overtook"
+    assert runtime.cypher_label_maps == {}
+
+
 def test_no_label_map_is_kept_while_the_schema_is_rebuilding(builds, monkeypatch):
     state = _state()
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: True)
