@@ -302,6 +302,18 @@ def _replicas(record: dict[str, Any]) -> list[dict[str, Any]]:
     return record["data_age"]["replicas"]
 
 
+def _refreshed(boot: WorkerBoot, records: Records, built_at: str, *asked: Any, **how: Any) -> None:
+    """Ask until the rows are of another build of the replica than ``built_at``'s."""
+
+    def newer() -> bool:
+        records.settled()
+        _ask(boot, *asked, **how)
+        [replica] = _replicas(records.take(2)[0])
+        return replica["built_at"] != built_at
+
+    _until(newer, boot)
+
+
 def _alike(boot: WorkerBoot, records: Records, *asked: Any, **how: Any) -> Answer:
     """The adapter's answer to ``asked``, which is Python's to the byte, and leaves the records
     Python's own leaves."""
@@ -334,8 +346,8 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
         _ask(server, query, variables, role=role)
         kept = records.take(2)
         assert _replicas(kept[0]) == _replicas(kept[1])
-        built.add(_replicas(kept[0])[0]["built_at"])
-        time.sleep(_BRIEF_TTL + 0.5)
+        built.add(built_at := _replicas(kept[0])[0]["built_at"])
+        _refreshed(server, records, built_at, query, variables, role=role)
         _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
         records.settled()
     assert len(built) == 3, built
@@ -355,8 +367,8 @@ def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(keyed_s
     for _ in range(4):
         _alike(server, records, query, variables)
         _ask(server, query, variables)
-        built.add(_replicas(records.take(2)[0])[0]["built_at"])
-        time.sleep(_BRIEF_TTL + 0.5)
+        built.add(built_at := _replicas(records.take(2)[0])[0]["built_at"])
+        _refreshed(server, records, built_at, query, variables)
         _until(lambda: _served_after(server, query, variables) == 1, server)
         records.settled()
     assert len(built) == 4, built
