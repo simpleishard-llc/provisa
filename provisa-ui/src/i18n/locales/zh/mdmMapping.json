@@ -37,7 +37,7 @@
       "unknown_key": "没有行具有这些键",
       "several_rows": "有多行具有这些键"
     },
-    "uncovered": "未包含：这些系统不是 {{entity}} 的已注册表",
+    "uncovered": "未包含：这些系统未映射到 {{entity}} 的任何表",
     "uncoveredRow": "{{location}}：{{rows}}（例如 {{samples}}）",
     "noLocation": "（无位置）",
     "otherEntities": "指向其他实体的行",

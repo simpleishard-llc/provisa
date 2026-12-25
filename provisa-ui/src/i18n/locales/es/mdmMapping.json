@@ -37,7 +37,7 @@
       "unknown_key": "ninguna fila tiene estas claves",
       "several_rows": "varias filas tienen estas claves"
     },
-    "uncovered": "Quedan fuera: estos sistemas no son una tabla registrada de {{entity}}",
+    "uncovered": "Quedan fuera: estos sistemas no están asignados a ninguna tabla de {{entity}}",
     "uncoveredRow": "{{location}}: {{rows}} (por ejemplo {{samples}})",
     "noLocation": "(sin ubicación)",
     "otherEntities": "Filas que nombran otra entidad",

@@ -37,7 +37,7 @@
       "unknown_key": "沒有列具有這些鍵",
       "several_rows": "有多列具有這些鍵"
     },
-    "uncovered": "未包含：這些系統不是 {{entity}} 的已註冊資料表",
+    "uncovered": "未包含：這些系統未對應到 {{entity}} 的任何資料表",
     "uncoveredRow": "{{location}}：{{rows}}（例如 {{samples}}）",
     "noLocation": "（無位置）",
     "otherEntities": "指向其他實體的列",

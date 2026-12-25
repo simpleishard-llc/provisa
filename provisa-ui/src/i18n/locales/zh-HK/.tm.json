@@ -4987,7 +4987,7 @@
   "zh-HK/mdmMapping.json::mdmMapping.startsWith": "{{column}} starts with {{prefix}}",
   "zh-HK/mdmMapping.json::mdmMapping.table": "Table",
   "zh-HK/mdmMapping.json::mdmMapping.title": "Translate {{table}} into the canonical MDM crosswalk table",
-  "zh-HK/mdmMapping.json::mdmMapping.uncovered": "Left out: these systems are no registered table of {{entity}}",
+  "zh-HK/mdmMapping.json::mdmMapping.uncovered": "Left out: these systems are mapped to no table of {{entity}}",
   "zh-HK/mdmMapping.json::mdmMapping.uncoveredRow": "{{location}}: {{rows}} (for example {{samples}})",
   "zh-HK/mdmMapping.json::mdmMapping.where": "Rows",
   "zh-HK/mermaidDiagram.json::mermaidDiagram.canvasLabel": "Query plan diagram",

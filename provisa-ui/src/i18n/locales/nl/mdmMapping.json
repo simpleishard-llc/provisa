@@ -37,7 +37,7 @@
       "unknown_key": "geen rij heeft deze sleutels",
       "several_rows": "meerdere rijen hebben deze sleutels"
     },
-    "uncovered": "Weggelaten: deze systemen zijn geen geregistreerde tabel van {{entity}}",
+    "uncovered": "Weggelaten: deze systemen zijn aan geen enkele tabel van {{entity}} gekoppeld",
     "uncoveredRow": "{{location}}: {{rows}} (bijvoorbeeld {{samples}})",
     "noLocation": "(geen locatie)",
     "otherEntities": "Rijen die een andere entiteit noemen",

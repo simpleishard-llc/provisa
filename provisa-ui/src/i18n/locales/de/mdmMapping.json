@@ -37,7 +37,7 @@
       "unknown_key": "Keine Zeile hat diese Schlüssel",
       "several_rows": "Mehrere Zeilen haben diese Schlüssel"
     },
-    "uncovered": "Ausgelassen: Diese Systeme sind keine registrierte Tabelle von {{entity}}",
+    "uncovered": "Ausgelassen: Diese Systeme sind keiner Tabelle von {{entity}} zugeordnet",
     "uncoveredRow": "{{location}}: {{rows}} (zum Beispiel {{samples}})",
     "noLocation": "(kein Ort)",
     "otherEntities": "Zeilen, die eine andere Entität nennen",

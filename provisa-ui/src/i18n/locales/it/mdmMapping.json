@@ -37,7 +37,7 @@
       "unknown_key": "nessuna riga ha queste chiavi",
       "several_rows": "più righe hanno queste chiavi"
     },
-    "uncovered": "Esclusi: questi sistemi non sono una tabella registrata di {{entity}}",
+    "uncovered": "Esclusi: questi sistemi non sono associati a nessuna tabella di {{entity}}",
     "uncoveredRow": "{{location}}: {{rows}} (per esempio {{samples}})",
     "noLocation": "(nessuna posizione)",
     "otherEntities": "Righe che indicano un'altra entità",

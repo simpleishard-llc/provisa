@@ -4987,7 +4987,7 @@
   "ja/mdmMapping.json::mdmMapping.startsWith": "{{column}} starts with {{prefix}}",
   "ja/mdmMapping.json::mdmMapping.table": "Table",
   "ja/mdmMapping.json::mdmMapping.title": "Translate {{table}} into the canonical MDM crosswalk table",
-  "ja/mdmMapping.json::mdmMapping.uncovered": "Left out: these systems are no registered table of {{entity}}",
+  "ja/mdmMapping.json::mdmMapping.uncovered": "Left out: these systems are mapped to no table of {{entity}}",
   "ja/mdmMapping.json::mdmMapping.uncoveredRow": "{{location}}: {{rows}} (for example {{samples}})",
   "ja/mdmMapping.json::mdmMapping.where": "Rows",
   "ja/mermaidDiagram.json::mermaidDiagram.canvasLabel": "Query plan diagram",

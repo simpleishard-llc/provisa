@@ -37,7 +37,7 @@
       "unknown_key": "אין שורה עם המפתחות האלה",
       "several_rows": "כמה שורות עם המפתחות האלה"
     },
-    "uncovered": "נותרו בחוץ: המערכות האלה אינן טבלה רשומה של {{entity}}",
+    "uncovered": "נותרו בחוץ: המערכות האלה אינן ממופות לאף טבלה של {{entity}}",
     "uncoveredRow": "{{location}}: {{rows}} (לדוגמה {{samples}})",
     "noLocation": "(אין מיקום)",
     "otherEntities": "שורות שמציינות ישות אחרת",

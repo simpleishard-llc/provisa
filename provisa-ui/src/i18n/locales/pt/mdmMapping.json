@@ -37,7 +37,7 @@
       "unknown_key": "nenhuma linha tem estas chaves",
       "several_rows": "várias linhas têm estas chaves"
     },
-    "uncovered": "Ficam de fora: estes sistemas não são uma tabela registrada de {{entity}}",
+    "uncovered": "Ficam de fora: estes sistemas não estão mapeados para nenhuma tabela de {{entity}}",
     "uncoveredRow": "{{location}}: {{rows}} (por exemplo {{samples}})",
     "noLocation": "(sem local)",
     "otherEntities": "Linhas que nomeiam outra entidade",

@@ -37,7 +37,7 @@
       "unknown_key": "このキーを持つ行がありません",
       "several_rows": "このキーを持つ行が複数あります"
     },
-    "uncovered": "対象外: これらのシステムは {{entity}} の登録済みテーブルではありません",
+    "uncovered": "対象外: これらのシステムは {{entity}} のどのテーブルにも対応付けられていません",
     "uncoveredRow": "{{location}}: {{rows}} (例: {{samples}})",
     "noLocation": "(場所なし)",
     "otherEntities": "別のエンティティを示す行",

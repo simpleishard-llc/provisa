@@ -37,7 +37,7 @@
       "unknown_key": "aucune ligne n'a ces clés",
       "several_rows": "plusieurs lignes ont ces clés"
     },
-    "uncovered": "Laissés de côté : ces systèmes ne sont pas une table enregistrée de {{entity}}",
+    "uncovered": "Laissés de côté : ces systèmes ne correspondent à aucune table de {{entity}}",
     "uncoveredRow": "{{location}} : {{rows}} (par exemple {{samples}})",
     "noLocation": "(aucun emplacement)",
     "otherEntities": "Lignes qui nomment une autre entité",

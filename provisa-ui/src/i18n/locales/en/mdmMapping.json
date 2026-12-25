@@ -37,7 +37,7 @@
       "unknown_key": "no row has these keys",
       "several_rows": "several rows have these keys"
     },
-    "uncovered": "Left out: these systems are no registered table of {{entity}}",
+    "uncovered": "Left out: these systems are mapped to no table of {{entity}}",
     "uncoveredRow": "{{location}}: {{rows}} (for example {{samples}})",
     "noLocation": "(no location)",
     "otherEntities": "Rows that name another entity",

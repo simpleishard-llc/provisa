@@ -63,6 +63,8 @@ INTERNAL: dict[str, str] = {
     "provisa/api/admin/discovery_dimension.py": "builds a dimension view's SQL to register it",
     "provisa/api/admin/domain_guard.py": "save: the domains a definition reads",
     "provisa/api/admin/entity_golden_router.py": "builds a golden-record view's SQL to register it",
+    "provisa/api/admin/mdm_mapping.py": "writes a new view's SQL; a marked view's own is read only "
+    "for the tables it names",
     "provisa/api/admin/modeling_register.py": "builds a modeling view's SQL to register it",
     "provisa/api/admin/schema_common.py": "save: MV registration and checks",
     "provisa/api/admin/schema_helpers.py": "builds RegisteredTableType; trimmed by _trim_table",

@@ -136,7 +136,7 @@ Press **Review the view** to see:
 - how each system's keys read, with an example. Provisa handles leading zeros, a fixed text in front, several key columns in one text, and the system's name written into the key
 - the SQL, which you can edit
 - how many rows find their record, and samples of those that do not
-- the systems in the MDM that are no registered table of the entity
+- the systems in the MDM that are mapped to no table of the entity
 
 If a system's keys fit two tables equally well, Provisa shows both and you choose. If you edit the SQL, press **Count again** before you create the view. **Create view** saves it in the MDM table's domain with **MDM mapping** switched on. The entity's next build reads it.
 
