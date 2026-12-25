@@ -747,8 +747,6 @@ export interface NavBarLink extends CapabilityRequirement {
   apart?: boolean;
   /** Pages the link's page opens, each at its own address and gated as its route is. */
   pages?: readonly NavBarPage[];
-  /** The right with which the app may open on this page, where the page itself asks for less. */
-  landing?: CapabilityRequirement;
 }
 
 /** A page opened from a link's own page. */
@@ -798,16 +796,16 @@ export const NAV_BAR: NavBarEntry[] = [
     apart: true,
   },
   { kind: "group", group: group("explore") },
-  // REQ-2465: Agents, a peer of Products and Explore. The page asks no right: an agent is reached at
-  // its MCP address by whoever may use it, chat or not. Without the chat right it may hold nothing,
-  // so the app opens on it only with it. The general chat is its first entry.
+  // REQ-2465: Agents, a peer of Products and Explore, shown to whoever may chat or may define an
+  // agent, so it is never empty; a visitor who has signed in nowhere is offered no agent. The
+  // general chat is its first entry.
   {
     kind: "link",
     to: "/agents",
     labelKey: "navBar.itemAgents",
     tour: "nav-agents",
-    capability: EVERY_MEMBER,
-    landing: { capability: "chat" },
+    capability: "chat",
+    anyOf: ["agent_rw"],
     pages: [{ to: "/explore", labelKey: "agents.generalTitle", capability: "chat" }], // REQ-2469
   },
   { kind: "group", group: group("security"), apart: true },
@@ -852,8 +850,6 @@ export function landingPath(capabilities: string[], commercial = true): string {
   // Sources to opens on it; any other role opens on its first page in bar order. The first page
   // the rights open, never a remembered page, so Sources is always the page opened on.
   for (const entry of NAV_BAR) {
-    if (entry.kind === "link" && entry.landing && !meetsRequirement(capabilities, entry.landing))
-      continue;
     const target =
       entry.kind === "link"
         ? barEntryTarget(entry, capabilities, commercial)

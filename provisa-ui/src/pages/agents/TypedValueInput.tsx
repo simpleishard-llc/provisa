@@ -12,6 +12,7 @@
 
 import { NumberInput, Switch, TextInput } from "@mantine/core";
 import type { AgentValue, AgentValueType } from "../../api/agents";
+import { FormChecks, FormField, FormLayout } from "../../components/form/FormLayout";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { readable } from "./agentPage";
@@ -51,13 +52,19 @@ export function TypedValueInput({
   } as const;
   if (type === "boolean")
     return (
-      <Switch
-        label={label}
-        checked={value === true}
-        disabled={disabled}
-        onChange={(e) => onChange(e.currentTarget.checked)}
-        data-testid={testId}
-      />
+      <FormLayout>
+        <FormChecks>
+          <FormField size="short">
+            <Switch
+              label={label}
+              checked={value === true}
+              disabled={disabled}
+              onChange={(e) => onChange(e.currentTarget.checked)}
+              data-testid={testId}
+            />
+          </FormField>
+        </FormChecks>
+      </FormLayout>
     );
   if (type === "number")
     return (

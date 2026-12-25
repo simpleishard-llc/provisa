@@ -44,6 +44,7 @@ import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Coll
 import { CopyButton } from "../../components/CopyButton";
 import { MarkdownLink } from "../../components/DocsLink";
 import { MultiSelect } from "../../components/MultiSelect";
+import { RelativeTime } from "../../components/RelativeTime";
 import { RoleSelector } from "../../components/RoleSelector";
 import { useAuth } from "../../context/AuthContext";
 import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
@@ -319,7 +320,7 @@ function ranFor({ made_by }: AgentResultValue): string | null {
 }
 
 function AnswerHeading({ block, of }: BlockProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { version } = of;
   if (version === null) return null;
   const results = Object.values(version.results);
@@ -328,10 +329,6 @@ function AnswerHeading({ block, of }: BlockProps) {
     block.parameters.rows &&
       made.length > 0 &&
       t("nlPage.rowCount", { count: made.reduce((n, m) => n + m.total_rows, 0) }),
-    block.parameters.time &&
-      new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(
-        new Date(version.at),
-      ),
     block.parameters.route && [...new Set(results.map(ranFor).filter(Boolean))].join(", "),
   ].filter(Boolean);
   return (
@@ -341,6 +338,12 @@ function AnswerHeading({ block, of }: BlockProps) {
       </Text>
       <Text size="sm" c="dimmed">
         {facts.join(" · ")}
+        {block.parameters.time === true && (
+          <>
+            {facts.length > 0 && " · "}
+            <RelativeTime value={version.at} />
+          </>
+        )}
       </Text>
     </Stack>
   );

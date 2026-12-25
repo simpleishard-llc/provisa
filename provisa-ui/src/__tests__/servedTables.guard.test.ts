@@ -31,6 +31,13 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "api/accessRequests.ts": ["requestAccess"],
   // A request for a fix (REQ-2467), which changes nothing itself.
   "api/improvementRequests.ts": ["sendDraft", "referRequest", "setRequestKind", "acceptRequest"],
+  // An agent, which holds no table: its definition, its page, a person's settings (REQ-2465).
+  "api/agents.ts": [
+    "saveAgentSettings",
+    "saveAgentDefinition",
+    "previewAgentPage",
+    "deleteAgentDefinition",
+  ],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
   // The AI models' settings.

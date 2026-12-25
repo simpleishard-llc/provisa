@@ -46,6 +46,7 @@ import {
 } from "../../api/agents";
 import {
   FieldGroup,
+  FormChecks,
   FormEntry,
   FormField,
   FormIdentifiers,
@@ -166,14 +167,16 @@ function DefinitionFields(props: FieldsProps) {
           onChange={(commands) => onChange({ commands })}
         />
       </FormField>
-      <FormField size="short" help={t("agents.chatPageHelp")}>
-        <Switch
-          label={t("agents.chatPage")}
-          checked={agent.chatPage}
-          onChange={(e) => onChange({ chatPage: e.currentTarget.checked })}
-          data-testid="agent-chat-page"
-        />
-      </FormField>
+      <FormChecks>
+        <FormField size="short" help={t("agents.chatPageHelp")} docs="commands/">
+          <Switch
+            label={t("agents.chatPage")}
+            checked={agent.chatPage}
+            onChange={(e) => onChange({ chatPage: e.currentTarget.checked })}
+            data-testid="agent-chat-page"
+          />
+        </FormField>
+      </FormChecks>
       <FormField size="full">
         <Textarea
           label={t("agents.openingMessage")}
@@ -251,7 +254,12 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
     onChange({ skills: agent.skills.map((s, i) => (i === at ? skill : s)) });
   return (
     <>
-      <FormField size="full" hint={t("agents.instructionsHint")}>
+      <FormField
+        size="full"
+        hint={t("agents.instructionsHint")}
+        help={t("agents.instructionsHelp")}
+        docs="commands/"
+      >
         <Textarea
           label={t("agents.instructions")}
           autosize
@@ -421,11 +429,7 @@ function TypedFields<T extends Typed>({
           />
         </FormField>
       )}
-      {value.type !== "domains" && (
-        <FormField size="medium">
-          <DefaultInput value={value} onChange={setDefault} />
-        </FormField>
-      )}
+      {value.type !== "domains" && <DefaultInput value={value} onChange={setDefault} />}
     </>
   );
 }
@@ -437,45 +441,57 @@ function DefaultInput({ value, onChange }: { value: Typed; onChange: (v: AgentVa
   const options = value.options.filter((o) => o.trim() !== "");
   if (value.type === "boolean")
     return (
-      <Switch
-        label={label}
-        checked={value.default === true}
-        onChange={(e) => onChange(e.currentTarget.checked)}
-      />
+      <FormChecks>
+        <FormField size="medium">
+          <Switch
+            label={label}
+            checked={value.default === true}
+            onChange={(e) => onChange(e.currentTarget.checked)}
+          />
+        </FormField>
+      </FormChecks>
     );
   if (value.type === "number")
     return (
-      <NumberInput
-        label={label}
-        value={(value.default ?? "") as number | string}
-        onChange={(v) => onChange(v === "" ? null : Number(v))}
-      />
+      <FormField size="medium">
+        <NumberInput
+          label={label}
+          value={(value.default ?? "") as number | string}
+          onChange={(v) => onChange(v === "" ? null : Number(v))}
+        />
+      </FormField>
     );
   if (value.type === "choice")
     return (
-      <Select
-        label={label}
-        data={options}
-        value={value.default as string | null}
-        onChange={onChange}
-      />
+      <FormField size="medium">
+        <Select
+          label={label}
+          data={options}
+          value={value.default as string | null}
+          onChange={onChange}
+        />
+      </FormField>
     );
   if (value.type === "choices")
     return (
-      <MultiSelect
-        label={label}
-        options={options.map(same)}
-        value={(value.default ?? []) as string[]}
-        onChange={onChange}
-      />
+      <FormField size="medium">
+        <MultiSelect
+          label={label}
+          options={options.map(same)}
+          value={(value.default ?? []) as string[]}
+          onChange={onChange}
+        />
+      </FormField>
     );
   return (
-    <TextInput
-      label={label}
-      type={value.type === "date" ? "date" : "text"}
-      value={(value.default ?? "") as string}
-      onChange={(e) => onChange(e.currentTarget.value || (value.type === "date" ? null : ""))}
-    />
+    <FormField size="medium">
+      <TextInput
+        label={label}
+        type={value.type === "date" ? "date" : "text"}
+        value={(value.default ?? "") as string}
+        onChange={(e) => onChange(e.currentTarget.value || (value.type === "date" ? null : ""))}
+      />
+    </FormField>
   );
 }
 
@@ -555,15 +571,17 @@ function ContractFields({ agent, onChange }: FieldsProps) {
             needsDefault={false}
             onChange={(next) => put({ ask: at(contract.ask, i, next) })}
           />
-          <FormField size="short">
-            <Checkbox
-              label={t("agents.required")}
-              checked={v.required}
-              onChange={(e) =>
-                put({ ask: at(contract.ask, i, { ...v, required: e.currentTarget.checked }) })
-              }
-            />
-          </FormField>
+          <FormChecks>
+            <FormField size="short">
+              <Checkbox
+                label={t("agents.required")}
+                checked={v.required}
+                onChange={(e) =>
+                  put({ ask: at(contract.ask, i, { ...v, required: e.currentTarget.checked }) })
+                }
+              />
+            </FormField>
+          </FormChecks>
           <Remove
             what={v.name || String(i + 1)}
             onRemove={() => put({ ask: without(contract.ask, i) })}

@@ -1180,7 +1180,8 @@
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
-      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}"
+      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

@@ -27,7 +27,7 @@ import {
   Text,
   VisuallyHidden,
 } from "@mantine/core";
-import { Pencil, Plus, RefreshCw } from "lucide-react";
+import { Pencil, RefreshCw, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
@@ -44,6 +44,7 @@ import { ChatConversation } from "../../components/ChatConversation";
 import type { ChatAuthor } from "../../components/chatAuthor";
 import { ChatChoice, ChatDialogs } from "../../components/ChatRequests";
 import { MarkdownLink } from "../../components/DocsLink";
+import { RelativeTime } from "../../components/RelativeTime";
 import { RoutePageHelp } from "../../components/RoutePageHelp";
 import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { useChatSession } from "../../hooks/useChatSession";
@@ -77,7 +78,7 @@ export function AgentOpen({
   /** Its form, for a person who may define it. */
   editTo: { to: string; state: unknown } | null;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { offer, page, ask } = opened;
   const [view, setView] = useState<AgentView>(() => openingView(offer.name, page));
   const [version, setVersion] = useState<ResultsVersion | null>(null);
@@ -179,9 +180,6 @@ export function AgentOpen({
     conversation,
   };
 
-  const inTime = (at: string) =>
-    new Intl.DateTimeFormat(i18n.language, { timeStyle: "short" }).format(new Date(at));
-
   /** An update of the results, a line of its own under the reply that made it: what it changed, the
    *  way to them, and the results as they were then. */
   function under(message: ChatMsg): ReactNode {
@@ -266,7 +264,7 @@ export function AgentOpen({
           busy
             ? { label: t("agents.stateWorking"), color: "blue" }
             : version !== null
-              ? { label: t("agents.stateAsOf", { time: inTime(version.at) }), color: "green" }
+              ? { label: t("agents.stateReadyResults"), color: "green" }
               : { label: t("agents.stateReady"), color: "gray" }
         }
         action={
@@ -297,7 +295,7 @@ export function AgentOpen({
             <Button
               size="xs"
               variant="default"
-              leftSection={<Plus size={14} aria-hidden />}
+              leftSection={<RotateCcw size={14} aria-hidden />}
               disabled={messages.length === 0 || busy}
               onClick={startOver}
               data-testid="agent-new-conversation"
@@ -371,7 +369,7 @@ export function AgentOpen({
                 {older && (
                   <>
                     <Text size="sm" c="dimmed">
-                      {t("agents.earlier", { time: inTime(version.at) })}
+                      {t("agents.earlier")} · <RelativeTime value={version.at} />
                     </Text>
                     <Button
                       size="compact-xs"

@@ -89,7 +89,7 @@ describe("the chat and the Explore pages", () => {
 
   it("opens the app on Agents only for a holder of chat with no page before it", () => {
     expect(landingPath(["chat"], false)).toBe("/agents");
-    expect(landingPath([], false)).toBe("/docs");
+    expect(landingPath([], false)).toBe("/admin/my-secrets");
   });
 
   it("does not change the page the app opens on", () => {

@@ -30,6 +30,7 @@ import {
   ListTable,
 } from "../../components/list/ListTable";
 import { EmptyState } from "../../components/list/EmptyState";
+import { PanelBody, PanelStrip } from "../../components/list/PanelBody";
 import { PanelDelete } from "../../components/list/PanelDelete";
 import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { PanelActions } from "../../components/list/SplitPane";
@@ -213,15 +214,17 @@ function SectionTabs({
 }) {
   const { t } = useTranslation();
   return (
-    <Tabs value={value} onChange={(v) => v && onChange(v as AgentSection)}>
-      <DetailTabList aria-label={t("agents.sections")}>
-        {AGENT_SECTIONS.map((section) => (
-          <Tabs.Tab key={section} value={section} data-testid={`agent-section-${section}`}>
-            {t(`agents.section_${section}`)}
-          </Tabs.Tab>
-        ))}
-      </DetailTabList>
-    </Tabs>
+    <PanelStrip>
+      <Tabs value={value} onChange={(v) => v && onChange(v as AgentSection)}>
+        <DetailTabList aria-label={t("agents.sections")}>
+          {AGENT_SECTIONS.map((section) => (
+            <Tabs.Tab key={section} value={section} data-testid={`agent-section-${section}`}>
+              {t(`agents.section_${section}`)}
+            </Tabs.Tab>
+          ))}
+        </DetailTabList>
+      </Tabs>
+    </PanelStrip>
   );
 }
 
@@ -267,7 +270,7 @@ export function AgentPanel({
       />
     );
   return (
-    <Stack gap="sm" data-testid="agent-read">
+    <PanelBody data-testid="agent-read">
       {tabs}
       {section === "command" && (
         <Group gap="xs">
@@ -325,7 +328,7 @@ export function AgentPanel({
           />
         </Group>
       </PanelActions>
-    </Stack>
+    </PanelBody>
   );
 }
 
@@ -364,26 +367,28 @@ function AgentEdit({
     }
   };
   return (
-    <Stack component="form" id="agent-form" gap="sm" onSubmit={save} data-testid="agent-form">
-      {tabs}
-      <FormLayout>
-        <FormSections active={section} fallback="command" onSections={noSections}>
-          <AgentFields
-            agent={draft}
-            onChange={(change) => setDraft((was) => ({ ...was, ...change }))}
-            choices={choices}
-          />
-        </FormSections>
-      </FormLayout>
-      <FormFooter
-        panel
-        submit
-        form="agent-form"
-        saving={saving}
-        problem={problem}
-        onCancel={onDone}
-        saveProps={{ "data-testid": "agent-save" }}
-      />
-    </Stack>
+    <form id="agent-form" onSubmit={save} data-testid="agent-form">
+      <PanelBody>
+        {tabs}
+        <FormLayout>
+          <FormSections active={section} fallback="command" onSections={noSections}>
+            <AgentFields
+              agent={draft}
+              onChange={(change) => setDraft((was) => ({ ...was, ...change }))}
+              choices={choices}
+            />
+          </FormSections>
+        </FormLayout>
+        <FormFooter
+          panel
+          submit
+          form="agent-form"
+          saving={saving}
+          problem={problem}
+          onCancel={onDone}
+          saveProps={{ "data-testid": "agent-save" }}
+        />
+      </PanelBody>
+    </form>
   );
 }

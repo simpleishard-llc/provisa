@@ -1180,7 +1180,8 @@
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
-      "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}"
+      "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

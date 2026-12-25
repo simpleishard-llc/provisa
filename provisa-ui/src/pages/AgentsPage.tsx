@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { fetchMcpServer } from "../api/admin";
 import { fetchAgentDefinitions, fetchAgents, type AgentOffer } from "../api/agents";
+import { EntityLink } from "../components/EntityLink";
 import { FilterInput } from "../components/admin/FilterInput";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { CopyButton } from "../components/CopyButton";
@@ -77,7 +78,9 @@ function AgentCard({
         </Text>
         {domain !== null && (
           <Badge variant="light" color="gray" style={{ flexShrink: 0 }}>
-            {domain}
+            <EntityLink kind="domain" id={domain}>
+              {domain}
+            </EntityLink>
           </Badge>
         )}
       </Group>
