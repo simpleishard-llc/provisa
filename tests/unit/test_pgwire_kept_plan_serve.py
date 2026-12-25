@@ -139,14 +139,38 @@ async def test_another_value_or_text_is_planned_in_full(planning):
     assert served_plan.served(kept_at, "u-1", POINT_LOOKUP) is None
 
 
+def _hot_place(*, every_read: bool):  # type: ignore[no-untyped-def]
+    """A place of the hot tier that has just been given a table's rows."""
+    from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, _Place
+
+    place = _Place(stamp=1)
+    place.candidates[1] = HotTableCandidate(
+        1, "orders", "id", "pg", "public", {}, every_read=every_read
+    )
+    place.put(HotTableEntry(1, "orders", "pg", "public", "id", [{"id": 1}]))
+    return place
+
+
 async def test_any_change_a_plan_rests_on_plans_it_in_full_again(planning):
     await _planned(planning)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
     # The hot tier (and everything else model_epochs stands for): its rows change.
-    from provisa.cache.hot_tables import _Place
-
-    _Place(stamp=1).empty()
+    place = _hot_place(every_read=True)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+    await _planned(planning)
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    place.empty()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_rows_held_for_the_engine_leave_a_direct_read_its_plan(planning):
+    """REQ-236: a statement sent straight to its source is given no rows held for the engine's
+    reads alone, so their change plans nothing again."""
+    await _planned(planning)
+    place = _hot_place(every_read=False)
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    place.empty()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
 
 
 async def test_a_new_model_plans_in_full_again(planning):
