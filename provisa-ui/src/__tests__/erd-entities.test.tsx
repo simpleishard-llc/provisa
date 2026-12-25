@@ -282,12 +282,29 @@ describe("the requirement's scenario", () => {
       tables: ENTITY_TABLES.tables.filter((tb) => tb.id !== IDS.accounts),
       loading: false,
     };
-    const { container } = open("/context/entities?view=erd&expanded=customer");
+    const { container } = open("/context/entities?view=erd");
+    await shows("e:customer");
+    fireEvent.click(await toggleOf("e:customer"));
     await shows(SOURCES[0]);
+    // The box is there, round the two it may read.
+    expect(has(["e:customer"])).toEqual(["e:customer"]);
     expect(has(SOURCES)).toEqual(t("customers", "visitors"));
     expect(container).not.toHaveTextContent(/accounts|billing/);
     await exported();
     expect(JSON.stringify(await exported())).not.toMatch(/accounts|billing/);
+  });
+
+  it("draws no box for an entity none of whose tables, its hub included, the reader may read", async () => {
+    const hidden: number[] = [IDS.customers, IDS.accounts, IDS.visitors, IDS.customerHub];
+    reader.hidden = hidden;
+    answers.tables = {
+      tables: ENTITY_TABLES.tables.filter((tb) => !hidden.includes(tb.id)),
+      loading: false,
+    };
+    open("/context/entities?view=erd");
+    await shows("e:pet");
+    expect(nodes().filter((id) => id.includes("customer"))).toEqual([]);
+    expect(JSON.stringify(await exported())).not.toMatch(/"customer"|visitors|accounts/);
   });
 
   it("opens in Entities from the Entities page", async () => {

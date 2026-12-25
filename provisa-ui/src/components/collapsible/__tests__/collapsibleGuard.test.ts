@@ -27,8 +27,6 @@ const NOT_PANELS: Readonly<Record<string, string>> = {
   "components/graph/GraphSidebar.tsx": "an explorer's tree of labels and keys",
   "components/sql-modeling/SchemaSidebar.tsx": "an explorer's schema tree",
   "pages/sql/SchemaBrowser.tsx": "an explorer's schema tree",
-  "components/provisa-graph/BoxToggles.tsx":
-    "a diagram's box, expanded into the nodes it stands for on the canvas (REQ-2459)",
   "components/list/ListTable.tsx": "a list's group headings",
   "components/relationships/RelationshipRow.tsx": "a list row's selection",
   "pages/DataProductsPage.tsx": "a list row's expansion",

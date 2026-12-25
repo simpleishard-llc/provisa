@@ -34,6 +34,7 @@ from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin.catalog_scope import catalog_scope
 from provisa.api.admin.view_domains import in_view, selection
 from provisa.api.admin.capabilities import (
     allowed_domains_request,
@@ -509,7 +510,6 @@ async def entity_tables(request: Request) -> dict:
     table there. A table the caller does not read is left out and not counted, and so is an entity
     none of whose tables, its hub included, the caller reads. The ERD is drawn for people with no
     access to the Entities domain too: they are answered no entity, so theirs has none to show."""
-    from provisa.api.admin.catalog_scope import catalog_scope
     from provisa.api.app import state
     from provisa.entities.diagram import entity_tables as tables_of
     from provisa.entities.served import served_ids

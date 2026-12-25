@@ -113,10 +113,10 @@ for (const width of [1280, 1900]) {
     // Its box, by the control that expands it to its tables.
     const box = page.getByTestId("graph-box-toggle-e:party");
     await expect(box).toBeVisible({ timeout: 90_000 });
-    await expect(box).toHaveAttribute("aria-expanded", "false");
+    await expect(box).toHaveAccessibleName(/^Expand /);
     await page.screenshot({ path: testInfo.outputPath(`entity-erd-${width}.png`) });
     expect(await overflow(page), "the ERD is wider than the window").toBeLessThanOrEqual(0);
     await box.click();
-    await expect(box).toHaveAttribute("aria-expanded", "true");
+    await expect(box).toHaveAccessibleName(/^Collapse /);
   });
 }

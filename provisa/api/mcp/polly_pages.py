@@ -125,7 +125,7 @@ PAGES: dict[str, PollyPage] = {
     "/security/roles": PollyPage("roles", tags=True),
     "/security/rls": PollyPage("row-level security rules", tags=True),
     "/query": PollyPage("GraphQL explorer", "state.query", "editor"),
-    "/schema": PollyPage("the schema explorer"),
+    "/schema": PollyPage("the schema explorer: the ERD, as on /tables with view=erd"),
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
@@ -432,7 +432,7 @@ PAGES: dict[str, PollyPage] = {
         "as a request"
         + CUT
         + ". View ERD (entities-erd-toggle) draws the entities and the relationships between them in "
-        "the list's place: the one ERD that Tables, Relationships and the Schema show, opened here in "
+        "the list's place: the one ERD that the Tables and Relationships pages show, opened here in "
         "its Entities view, narrowed to the entity whose panel is open. erd-view-switch changes "
         "between Tables and Entities. In Entities one box stands for the tables whose rows are an "
         "entity, across sources and domains; graph-box-toggle-e:<entity> expands it to those tables "
@@ -616,7 +616,7 @@ SYSTEM_SECTION = (
     "data calls to (the address chosen in the NavBar's data address control), or null when the "
     "UI is not coordinator-served. " + EVERY_PAGE + " A navigate "
     "with state or query parameters on these reads the screen back before it answers. On the "
-    "ERD (/tables, /relationships or /context/entities with view=erd, and /schema) a table's "
+    "ERD (/tables, /relationships or /context/entities with view=erd) a table's "
     "panel, the focus, the view (erd-view-switch: every table, or each entity as one box for its "
     "tables; erdView=<tables or entities> in a link), the entities it is narrowed to "
     "(entities=<names>) and expanded (expanded=<names or all>), the collapsed "

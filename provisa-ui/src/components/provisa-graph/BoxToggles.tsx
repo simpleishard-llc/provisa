@@ -93,7 +93,6 @@ export function BoxToggles({
             }}
             className="pg-box-toggle"
             aria-label={label}
-            aria-expanded={b.expanded}
             onClick={() => onToggle(b.id)}
             data-testid={`graph-box-toggle-${b.id}`}
           >
