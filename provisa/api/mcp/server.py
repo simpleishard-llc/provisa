@@ -42,6 +42,7 @@ from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.env_routing import EnvironmentRefused
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.core import request_deadline
 from provisa.core.request_context import (
     require_current_org,
@@ -1815,6 +1816,17 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
     """
     import json as _json
 
+    async def _send_503(send: Any, detail: str) -> None:
+        body = _json.dumps({"error": "unavailable", "detail": detail}).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 503,
+                "headers": [(b"content-type", b"application/json")],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
     async def _send_401(send: Any, detail: str) -> None:
         from provisa.security.redaction import client_redact
 
@@ -1900,6 +1912,9 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             # Token present but rejected (bad/expired/malformed token, or no mapped role) — fail
             # closed. A session JWT that does not decode raises the JWT library's own error.
             await _send_401(send, str(exc))
+            return
+        except DirectoryUnreachable:
+            await _send_503(send, DIRECTORY_NOT_ASKED)  # REQ-2440: what the caller holds is unknown
             return
         except (OrgResolutionError, EnvironmentRefused) as exc:
             # Authenticated but not resolvable to one permitted org, or to an environment of it
