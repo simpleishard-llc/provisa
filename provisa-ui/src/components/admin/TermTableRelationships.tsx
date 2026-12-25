@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import type { TableRelationship, TableRelationshipEnd } from "../../api/glossary";
 import { servedTableName } from "../../lib/servedNames";
 import { EntityLink } from "../EntityLink";
+import { BreakableName } from "../list/BreakableName";
 import { ListPager } from "../list/ListTable";
 import { useListPage } from "../list/useListSortGroup";
 import { detailHref } from "../list/useDetailParam";
@@ -38,7 +39,7 @@ export function TermTableRelationships({
     if (term === null)
       return (
         <EntityLink kind="table" id={table.table_id}>
-          {servedTableName(table)}
+          <BreakableName name={servedTableName(table)} />
         </EntityLink>
       );
     if (term.id === termId) return term.name;
@@ -73,7 +74,7 @@ export function TermTableRelationships({
         withRowBorders={false}
         verticalSpacing={4}
         horizontalSpacing="xs"
-        style={{ width: "fit-content", maxWidth: "100%", overflowWrap: "anywhere" }}
+        style={{ width: "fit-content", maxWidth: "100%" }}
       >
         <Table.Tbody>
           {page.rows.map((r) => (
@@ -84,7 +85,7 @@ export function TermTableRelationships({
               <Table.Td>
                 <Text size="sm">
                   <EntityLink kind="relationship" id={r.id}>
-                    {r.name}
+                    <BreakableName name={r.name} />
                   </EntityLink>
                 </Text>
               </Table.Td>
@@ -95,7 +96,7 @@ export function TermTableRelationships({
                 <Text size="xs" c="dimmed">
                   {t("glossaryTab.tableRelationshipFrom")}{" "}
                   <EntityLink kind="table" id={r.from.table_id}>
-                    {servedTableName(r.from)}
+                    <BreakableName name={servedTableName(r.from)} />
                   </EntityLink>
                 </Text>
               </Table.Td>
