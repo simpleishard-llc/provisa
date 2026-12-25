@@ -125,14 +125,6 @@ function EntitiesTabs() {
         testId="entities-filter"
       />
       <PageActions>
-        <PageCommand description={t("entitiesPage.erdHelp")} docs="ontology/#entity-map">
-          <ErdToggle
-            page="entities"
-            label={t("entitiesPage.viewErd")}
-            // REQ-2459: narrowed to the entity chosen, where one is.
-            focusing={chosen === null ? undefined : focusOnEntity(chosen)}
-          />
-        </PageCommand>
         {/* Hidden while a form is open in the panel (it ends in Save, Cancel). */}
         {state?.can_create && form === null && (
           <PageCommand description={t("pageCommands.addEntity")} docs="ontology/#entity-settings">
@@ -143,6 +135,14 @@ function EntitiesTabs() {
             />
           </PageCommand>
         )}
+        <PageCommand description={t("entitiesPage.erdHelp")} docs="ontology/#entity-map">
+          <ErdToggle
+            page="entities"
+            label={t("entitiesPage.viewErd")}
+            // REQ-2459: narrowed to the entity chosen, where one is.
+            focusing={chosen === null ? undefined : focusOnEntity(chosen)}
+          />
+        </PageCommand>
       </PageActions>
     </div>
   );

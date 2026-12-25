@@ -27,8 +27,8 @@ export function ErdLineChoice({
 }) {
   const { t } = useTranslation();
   return (
-    <Stack gap={4} className="erd-stage__tray" data-testid="erd-line-choice">
-      <Group gap="xs" wrap="nowrap" justify="space-between">
+    <Stack gap={4} align="flex-start" className="erd-stage__tray" data-testid="erd-line-choice">
+      <Group gap="xs" wrap="nowrap" justify="space-between" w="100%">
         <Text size="xs" fw={600}>
           {t("erdModal.lineChoice", { count: relationships.length })}
         </Text>
@@ -39,7 +39,6 @@ export function ErdLineChoice({
           key={r.id}
           size="compact-xs"
           variant="default"
-          justify="flex-start"
           onClick={() => onChoose(String(r.id))}
           data-testid={`erd-line-choice-${r.id}`}
         >

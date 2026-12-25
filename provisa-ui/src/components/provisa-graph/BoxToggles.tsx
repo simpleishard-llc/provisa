@@ -14,6 +14,7 @@
 
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { UnstyledButton } from "@mantine/core";
 import type { CyInstance } from "../graph/cytoscape-types";
 
 /** A box that expands: its node while collapsed, or its group while expanded. */
@@ -84,13 +85,12 @@ export function BoxToggles({
           name: b.name,
         });
         return (
-          <button
+          <UnstyledButton
             key={b.id}
             ref={(el) => {
               if (el) buttons.current.set(b.id, el);
               else buttons.current.delete(b.id);
             }}
-            type="button"
             className="pg-box-toggle"
             aria-label={label}
             aria-expanded={b.expanded}
@@ -98,7 +98,7 @@ export function BoxToggles({
             data-testid={`graph-box-toggle-${b.id}`}
           >
             {b.expanded ? "\u2212" : "+"}
-          </button>
+          </UnstyledButton>
         );
       })}
     </>
