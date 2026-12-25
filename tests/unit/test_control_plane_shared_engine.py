@@ -227,7 +227,7 @@ class _FakePgConn:
         os.write(self._w, b"n")
 
     def notifies(self, *, timeout: float | None = None):
-        assert timeout == 0  # the listener only drains what select() reported readable
+        assert timeout == 0  # the listener only drains what poll() reported readable
         os.read(self._r, 4096)
         with self._lock:
             arrived, self._pending = self._pending, []
@@ -377,7 +377,7 @@ def _is_open(fd: int) -> bool:
 async def test_a_listener_whose_thread_has_not_ended_keeps_its_descriptors_and_says_so(
     monkeypatch,
 ) -> None:
-    """The listener thread select()s and reads the wake pipe. Closed while that thread still ran,
+    """The listener thread polls and reads the wake pipe. Closed while that thread still ran,
     its descriptor numbers went to the next socket the process opened, and the thread then read
     that socket's bytes. So the pipe is closed only once the thread has ended; a thread that has
     not ended in time is named, and nothing it uses is closed."""

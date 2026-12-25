@@ -392,6 +392,28 @@ def test_a_relayed_socket_is_writable_only_with_room_for_a_whole_send():
     try:
         relay._bound_sends(a)  # noqa: SLF001
         assert a.getsockopt(_socket.SOL_SOCKET, _socket.SO_SNDLOWAT) == relay._SEND_CHUNK  # noqa: SLF001
+        # _wait_writable keeps to the mark: once it waits, less than one whole send fits
+        measured = threading.Event()
+
+        def _fill() -> None:
+            while True:
+                relay._wait_writable(a)  # noqa: SLF001
+                if measured.is_set():
+                    return
+                a.send(b"x" * 4096, _socket.MSG_DONTWAIT)
+
+        filler = threading.Thread(target=_fill, daemon=True)
+        filler.start()
+        filler.join(timeout=1)
+        assert filler.is_alive()  # the peer reads nothing, so the last wait has not returned
+        so_nwrite = 0x1024  # XNU: bytes held in the send buffer
+        held = a.getsockopt(_socket.SOL_SOCKET, so_nwrite)
+        room = a.getsockopt(_socket.SOL_SOCKET, _socket.SO_SNDBUF) - held
+        assert 4096 < room < relay._SEND_CHUNK  # noqa: SLF001
+        measured.set()
+        b.close()  # ends the wait
+        filler.join(timeout=5)
+        assert not filler.is_alive()
     finally:
         a.close()
         b.close()
