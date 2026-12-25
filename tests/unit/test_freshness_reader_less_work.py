@@ -21,8 +21,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import threading
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import delete, insert, update
@@ -293,6 +295,28 @@ async def test_a_change_of_the_model_publishes_a_record_again_though_its_row_did
     assert worker.read(pets) == freshness.PYTHON
 
 
+@contextlib.contextmanager
+def _another_thread_gives_way(worker: _Worker):
+    """A thread with an event loop of its own that calls ``asyncio.sleep(0)`` throughout, as the
+    audit writer's does. Yields the event it sets once it has while the reader held a connection."""
+    done, while_held = threading.Event(), threading.Event()
+
+    async def give_way() -> None:
+        while not done.is_set():
+            held = worker.db.held
+            await asyncio.sleep(0)
+            if held:
+                while_held.set()
+
+    thread = threading.Thread(target=lambda: asyncio.run(give_way()))
+    thread.start()
+    try:
+        yield while_held
+    finally:
+        done.set()
+        thread.join()
+
+
 async def test_the_reader_gives_way_to_requests_between_a_few_records_and_holds_no_connection(
     wiring,  # noqa: F811
     plane,  # noqa: F811
@@ -306,14 +330,25 @@ async def test_the_reader_gives_way_to_requests_between_a_few_records_and_holds_
     for table in worker.tables:
         assert worker.read(table) == freshness.OLD
     gave_way = []
-    real = asyncio.sleep
+    this_pass = asyncio.current_task()
 
-    async def sleep(seconds, *args):
-        gave_way.append((seconds, worker.db.held))
-        await real(seconds, *args)
+    async def sleep(seconds):
+        if asyncio.current_task() is this_pass:
+            gave_way.append((seconds, worker.db.held))
+        await asyncio.sleep(seconds)
 
-    monkeypatch.setattr(asyncio, "sleep", sleep)
-    await worker.tick()
+    # In the reader's module alone, which uses no more of asyncio: replaced in asyncio itself, it
+    # would record the sleeps of every other thread's loop as the reader's.
+    monkeypatch.setattr(replica_state_view, "asyncio", SimpleNamespace(sleep=sleep))
+    with _another_thread_gives_way(worker) as while_held:
+        read_many = replica_state.read_many
+
+        async def once_the_other_has(conn, keys):
+            assert while_held.wait(30)
+            return await read_many(conn, keys)
+
+        monkeypatch.setattr(replica_state, "read_many", once_the_other_has)
+        await worker.tick()
     assert [len(keys) for keys in records_built] == [8]  # in one statement, three at a time
     assert gave_way == [(replica_state_view.GIVE_WAY_S, 0)] * 3
     for table in worker.tables:
