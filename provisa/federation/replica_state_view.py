@@ -120,9 +120,8 @@ class _Declared:
     stamp: int | None  #: the stamp of the model
     #: The columns a build would land now; None while one has no resolved type.
     columns: list[tuple[str, str]] | None
-    kept_by: (
-        str | None
-    )  #: the landing filter it would land under (``replica_converge.filter_digest``)
+    #: The landing filter it would land under (``replica_converge.filter_digest``).
+    kept_by: str | None
 
 
 def _at(value: Any) -> float | None:
@@ -594,9 +593,9 @@ def answers_model(
 ) -> bool:
     """Whether the copy ``record`` describes can answer what the model loaded at ``stamp``, which
     declares ``columns`` of it (None: one has no resolved type) and the landing filter of digest
-    ``kept_by``, asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
-    no resolved type is not judged, as convergence does not judge it, and one that declares no
-    column asks nothing of its copy.
+    ``kept_by``, asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A
+    table with a column of no resolved type is not judged, as convergence does not judge it, and one
+    that declares no column asks nothing of its copy.
 
     A copy built for a newer model than this process has loaded is not judged by the older one: a
     build could make no other, so to refuse it would ask for builds until this process loads that

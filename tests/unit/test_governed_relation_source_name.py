@@ -69,6 +69,8 @@ def _served(rule: str | None, mask: MaskingRule | None):
                 {
                     "column_name": column,
                     "data_type": data_type,
+                    "embedding": False,
+                    "native_type": None,
                     "visible_to": ["owner" if column == "held" else "analyst"],
                 }
                 for column, data_type in columns

@@ -124,12 +124,24 @@ def two(pipeline):  # noqa: F811
     state = pipeline.state
     for name in ("region", "note"):
         state.tables[0]["columns"].append(
-            {"column_name": name, "data_type": "varchar", "visible_to": ["analyst"]}
+            {
+                "column_name": name,
+                "data_type": "varchar",
+                "embedding": False,
+                "native_type": None,
+                "visible_to": ["analyst"],
+            }
         )
     payments = copy.deepcopy(state.tables[0])
     payments.update(id=2, table_name="payments")
     payments["columns"] = [
-        {"column_name": c, "data_type": "integer", "visible_to": ["analyst"]}
+        {
+            "column_name": c,
+            "data_type": "integer",
+            "embedding": False,
+            "native_type": None,
+            "visible_to": ["analyst"],
+        }
         for c in ("id", "amount")
     ]
     state.tables.append(payments)

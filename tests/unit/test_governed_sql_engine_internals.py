@@ -54,7 +54,15 @@ _TABLES = [
         "schema_name": "sales",
         "table_name": "orders",
         "domain_id": "sales",
-        "columns": [{"column_name": "id", "data_type": "integer", "visible_to": ["analyst"]}],
+        "columns": [
+            {
+                "column_name": "id",
+                "data_type": "integer",
+                "embedding": False,
+                "native_type": None,
+                "visible_to": ["analyst"],
+            }
+        ],
     }
 ]
 

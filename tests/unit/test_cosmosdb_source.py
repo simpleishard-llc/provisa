@@ -203,16 +203,24 @@ def _state_table(query: str | None, *params: tuple[str, str, str]) -> dict:
         "table_name": "big_orders" if query else "orders",
         "query_template": query,
         "columns": [
-            {"column_name": "id", "data_type": "text", "native_filter_type": None, "path": None},
+            {
+                "column_name": "id",
+                "data_type": "text",
+                "embedding": False,
+                "native_filter_type": None,
+                "path": None,
+            },
             {
                 "column_name": "total",
                 "data_type": "numeric",
+                "embedding": False,
                 "native_filter_type": None,
                 "path": None,
             },
             {
                 "column_name": "placed",
                 "data_type": "date",
+                "embedding": False,
                 "native_filter_type": None,
                 "path": "meta.placed",
             },
@@ -220,6 +228,7 @@ def _state_table(query: str | None, *params: tuple[str, str, str]) -> dict:
                 {
                     "column_name": f"_nf_{n}",
                     "data_type": t,
+                    "embedding": False,
                     "native_filter_type": k,
                     "native_filter_required": False,
                     "required_by_steward": False,

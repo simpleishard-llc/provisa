@@ -43,6 +43,7 @@ def _column(name: str, data_type: str, kind: str | None = None) -> dict:
     return {
         "column_name": name,
         "data_type": data_type,
+        "embedding": False,
         "native_type": None,
         "native_filter_type": kind,
         "native_filter_required": False,

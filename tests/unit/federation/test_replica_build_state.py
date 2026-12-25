@@ -126,6 +126,7 @@ async def test_a_distrusted_copy_is_still_known_by_its_landing_filter(conn):
     """REQ-2062: what rows it lacks stays true wherever they were read from."""
     from provisa.federation.replica_converge import built_at_place, built_filter
 
+    await build_state.request_build(conn, KEY, build_state.REASON_MODEL)
     await _complete(conn, KEY, definition_hash="place:rest:filter")
     await build_state.distrust(conn, KEY, now=datetime.now(UTC))
     forgotten = (await build_state.read(conn, KEY)).definition_hash

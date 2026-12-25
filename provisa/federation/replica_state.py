@@ -1444,9 +1444,9 @@ async def distrust(conn: "Connection", key: ReplicaKey, *, now: datetime) -> Non
     """The source of the replica ``key`` changed connection as the replica was built: the rows it
     holds are of where the source was, whichever of its settings changed (REQ-1914). What it was
     built from is forgotten, but for the rows its landing filter left out
-    (``replica_converge.forget_built_from``), so the next build copies the table whole and swaps it in whatever it
-    reads: no delta from the cursor kept, no "unchanged" by the hash kept. That build is asked for
-    here, and the failure recorded after this (:func:`record_failed`) does not drop it: a runner
+    (``replica_converge.forget_built_from``), so the next build copies the table whole and swaps it
+    in whatever it reads: no delta from the cursor kept, no "unchanged" by the hash kept. That build
+    is asked for here, and the failure recorded after this (:func:`record_failed`) does not drop it: a runner
     makes it once the wait has passed, and the convergence of the model read with the change,
     finding no place recorded, at once. Until then the replica stays readable, as that of a
     source moved between two builds does."""

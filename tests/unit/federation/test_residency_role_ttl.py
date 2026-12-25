@@ -71,6 +71,7 @@ def _tbl(name, sid="s", cache_ttl=60, role_ttl=None, **kw):
         load_protected=None,
         region=None,  # REQ-1921
         read_wait=None,  # REQ-2224
+        landing_filter=None,  # REQ-2062
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -362,6 +363,7 @@ def wiring(monkeypatch):
             model_stamp=1,
             # Of the one table here that declares any (_no_rows_table): as its build records them.
             built_columns=[["id", "integer"], ["note", "text"]],
+            definition_hash="place:rest",
             exists_in=lambda store: at is not None,
         )
 

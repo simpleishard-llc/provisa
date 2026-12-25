@@ -189,17 +189,31 @@ def _state_table(search: str | None = _SEARCH, *params: tuple[str, str, bool]) -
         "query_template": search,
         "change_signal": None,
         "columns": [
-            {"column_name": "id", "data_type": "text", "native_filter_type": None, "path": "@id"},
+            {
+                "column_name": "id",
+                "data_type": "text",
+                "embedding": False,
+                "native_filter_type": None,
+                "path": "@id",
+            },
             {
                 "column_name": "score",
                 "data_type": "double",
+                "embedding": False,
                 "native_filter_type": None,
                 "path": "@score",
             },
-            {"column_name": "title", "data_type": "text", "native_filter_type": None, "path": None},
+            {
+                "column_name": "title",
+                "data_type": "text",
+                "embedding": False,
+                "native_filter_type": None,
+                "path": None,
+            },
             {
                 "column_name": "published",
                 "data_type": "timestamp",
+                "embedding": False,
                 "native_filter_type": None,
                 "path": "meta.published",
             },
@@ -207,6 +221,7 @@ def _state_table(search: str | None = _SEARCH, *params: tuple[str, str, bool]) -
                 {
                     "column_name": f"_nf_{n}",
                     "data_type": t,
+                    "embedding": False,
                     "native_filter_type": "query_arg",
                     "native_filter_required": req,
                     "path": None,

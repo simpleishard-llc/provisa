@@ -532,9 +532,8 @@ class _HomeAsk:
     key: ReplicaKey
     #: The columns a build there would land for this model; None while one has no resolved type.
     columns: list[tuple[str, str]] | None
-    kept_by: (
-        str | None
-    )  #: the landing filter it would land under (``replica_converge.filter_digest``)
+    #: The landing filter it would land under (``replica_converge.filter_digest``).
+    kept_by: str | None
     stamp: int | None  #: the stamp of the model the read runs under
     retry: RetryPolicy
 

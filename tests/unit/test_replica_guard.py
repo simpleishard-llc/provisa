@@ -275,7 +275,11 @@ async def test_a_table_whose_replica_cannot_be_reconciled_is_not_read(monkeypatc
             (other, "public", "customers", [("id", "integer")], ["id"], None),
         ]
 
+    async def _none_recorded(_state):
+        return {}
+
     monkeypatch.setattr(replica_routing, "landing_worklist", _worklist)
+    monkeypatch.setattr(replica_routing, "standing_replicas", _none_recorded)
     backend = NativeEngineBackend(build_engine("pg"))
     monkeypatch.setattr(backend, "_runtime_for", lambda state: _Runtime())
     state = SimpleNamespace(org_id="acme")
