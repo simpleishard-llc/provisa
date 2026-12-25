@@ -255,6 +255,18 @@ class _Tables:
 # -- the terms ----------------------------------------------------------------------------------
 
 
+def _reached(start: Sequence[int], onward: Mapping[int, Collection[int]]) -> list[int]:
+    """``start``, then every term reached from it over ``onward``, nearest first."""
+    found = dict.fromkeys(start)
+    queue = list(found)
+    for here in queue:  # grows as it is read
+        for t in onward.get(here, ()):
+            if t not in found:
+                found[t] = None
+                queue.append(t)
+    return queue
+
+
 @dataclass
 class _Ontology:
     """The ontology as the question may draw on it. ``usable`` are the terms that may be matched:
@@ -270,10 +282,17 @@ class _Ontology:
     usable: dict[int, Term] = field(default_factory=dict)
     _synonyms: dict[int, list[int]] = field(default_factory=dict)
     _kinds: dict[int, list[int]] = field(default_factory=dict)
+    _rooted: frozenset[int] = frozenset()
+    _down: Mapping[int, Collection[int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        from provisa.core.glossary import EQUIVALENCE_EDGE_TYPES
+        from provisa.core.glossary import EQUIVALENCE_EDGE_TYPES, agent_down
 
+        self._rooted = frozenset(self.bound) | frozenset(self.measured)
+        # A path ends at the first term holding data, so none goes on from one.
+        self._down = {
+            t: sorted(d) for t, d in agent_down(self.view).items() if t not in self._rooted
+        }
         for a, b, rel_type in self.view.edges:
             if a not in self.readable or b not in self.readable:
                 continue
@@ -288,27 +307,16 @@ class _Ontology:
 
     def same(self, term_id: int) -> list[int]:
         """``term_id``, then the readable terms meaning the same, over synonym edges either way."""
-        found = [term_id]
-        for here in found:  # grows as it is read
-            found.extend(t for t in dict.fromkeys(self._synonyms.get(here, ())) if t not in found)
-        return found
+        return _reached([term_id], self._synonyms)
 
     def kinds(self, term_id: int) -> list[int]:
         """The readable terms that are a kind of ``term_id``, to any depth, nearest first."""
-        found = self.same(term_id)
-        start = len(found)
-        for here in found:
-            found.extend(t for t in dict.fromkeys(self._kinds.get(here, ())) if t not in found)
-        return found[start:]
+        same = self.same(term_id)
+        return _reached(same, self._kinds)[len(same) :]
 
     def _ends(self, term_id: int) -> list[int]:
         """The terms holding the data ``term_id`` leads to: itself, else those its paths end at."""
-        from provisa.core.glossary import agent_paths
-
-        rooted = self.bound.keys() | self.measured.keys()
-        if term_id in rooted:
-            return [term_id]
-        return list(dict.fromkeys(path[-1] for path in agent_paths(self.view, rooted, term_id)))
+        return [t for t in _reached([term_id], self._down) if t in self._rooted]
 
     def carrying(self, term_id: int) -> tuple[TermTable, ...]:
         ends = dict.fromkeys(end for t in self.same(term_id) for end in self._ends(t))
