@@ -193,7 +193,7 @@ describe("what the invite list reports", () => {
     listed = [invite({ token: "tok-spent", uses: 3, max_uses: 3 })];
     renderTeamPage();
     expect(await screen.findByText("Fully redeemed")).toBeTruthy();
-    expect(screen.queryByText("Copy")).toBeNull();
+    expect(screen.queryByRole("button", { name: /copy/i })).toBeNull();
     expect(screen.queryByText("Revoke")).toBeNull();
   });
 
