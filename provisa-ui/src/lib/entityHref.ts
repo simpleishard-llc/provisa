@@ -22,6 +22,8 @@ export type EntityKind =
   | "product"
   | "command"
   | "table"
+  // REQ-1318: a view, on the Views page.
+  | "view"
   | "column"
   | "domain"
   | "source"
@@ -84,6 +86,8 @@ export function entityHref(
       return detailHref("commands", id);
     case "table":
       return detailHref("tables", id);
+    case "view":
+      return detailHref("views", id);
     case "column":
       return detailHref("tables", table ?? "", "columns", { column: String(id) });
     case "checker":

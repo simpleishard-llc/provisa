@@ -180,14 +180,20 @@ OF_THE_RUN = frozenset(
 
 
 def check_answer(
-    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+    plan: Any,
+    *,
+    cached: bool,
+    probed: bool = False,
+    hit_planned: bool = False,
+    sessions: bool = False,
 ) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
     against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
     fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
     cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
-    plan which session variables decide it (``session_read``)."""
+    plan which session variables decide it (``session_read``). ``sessions``: the front binds each
+    caller's own value of a session variable the statement reads, or refuses it by name."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -198,6 +204,8 @@ def check_answer(
         if not getattr(plan, name) or (cached and name in OF_THE_RUN):
             continue
         if name == "cache_hit" and cached and hit_planned:
+            continue
+        if name == "reads_session" and sessions:
             continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
@@ -354,22 +362,22 @@ def run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers named here. Any other is Python's, request and all. The MySQL family's is
-    the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
-    from provisa.executor.drivers.mysql import MySQLDriver
-    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
-    from provisa.executor.drivers.oracle import OracleDriver
-    from provisa.executor.drivers.sqlserver import SQLServerDriver
+    Server, whose drivers say so (``DirectDriver.runs_kept_reads``). Any other is Python's, request
+    and all. The MySQL family's is the Rust driver (REQ-2415), whose statements Python calls as it
+    called PyMySQL's. The driver is asked, never compared with another source's: importing that one
+    costs the first request its client library (REQ-2403), which an install without that source may
+    lack (REQ-229)."""
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) in (MySQLDriver, MySQLRustDriver, OracleDriver, SQLServerDriver)
+    return isinstance(driver, DirectDriver) and driver.runs_kept_reads
 
 
 def read_from_file(driver: Any) -> bool:
     """Whether ``driver``'s source is a SQLite file, which the adapter reads with a SQLite driver
     of its own (REQ-2444, rust/ops/sqliteexec)."""
-    from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) is SQLAlchemyDriver and driver.reads_sqlite_file
+    return isinstance(driver, DirectDriver) and driver.adapter_reads_file
 
 
 def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec.File:

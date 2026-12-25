@@ -83,6 +83,7 @@ def _state(dbs, harness: Session | None = None) -> SimpleNamespace:
         model_db=model_db,
         tenant_db=state_db,
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"]}},
+        held_entitlements={},
         role_build_inputs={
             "tables": [
                 {

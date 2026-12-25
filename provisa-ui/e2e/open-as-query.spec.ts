@@ -78,7 +78,9 @@ const sameRead = (q: string, viewed: string) =>
   ontologyRead(q) && print(parse(q)) === print(parse(viewed));
 
 /** Both Include options on: the view draws every table it read, so its query is its read. With one
- * off, the query leaves out the tables the view does (REQ-2174, maintainer 2026-12-23). */
+ * off, the query leaves out the tables the view does (REQ-2174, maintainer 2026-12-23). The graph
+ * shown holds a parameterized table and a view: with none of a kind it has no option for it
+ * (amended 2026-12-24). */
 async function includeEveryTable(page: Page) {
   for (const what of ["parameterized", "views"]) {
     const option = page.getByTestId(`ontology-include-${what}`);
@@ -196,13 +198,17 @@ test.describe("Open as query", () => {
     await expect(page.locator('[data-testid="ontology-stage"][data-ready]')).toBeVisible({
       timeout: 60_000,
     });
+    // clinic's graph has no view and no parameterized table, so no Include option (REQ-2174, amended
+    // 2026-12-24): both are turned on where the term animal breed's has them, and stay on.
+    await page.getByTestId("glossary-search").fill("animal breed");
+    await includeEveryTable(page);
     // REQ-2143: the search is the query's root filter. REQ-2174 (amended 2026-11-26): its
     // neighbourhood is nested under it, both ways, one root field read in one round trip. "clinic"
     // has a neighbourhood whatever else the org holds: the config makes it PART_OF referral, and
     // this suite's beforeEach relates it to specialty.
     const viewed = await nextRead(
       page,
-      (q) => ontologyRead(q) && q.includes("ilike"),
+      (q) => ontologyRead(q) && q.includes("%clinic%"),
       () => page.getByTestId("glossary-search").fill("clinic"),
     );
     expect(viewed.query).toContain('ilike: "%clinic%"');
@@ -213,8 +219,8 @@ test.describe("Open as query", () => {
     expect(terms.map((t) => t.name)).toContain("clinic");
     // The neighbourhood is nested in the one read: a term a step from clinic is answered in it.
     expect(strings(viewed.data)).toContain("referral");
-
-    await includeEveryTable(page);
+    for (const what of ["parameterized", "views"])
+      await expect(page.getByTestId(`ontology-include-${what}`)).toHaveCount(0);
 
     // Open as query is offered once the search's read is in: what it opens is what it read.
     await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled({ timeout: 60_000 });

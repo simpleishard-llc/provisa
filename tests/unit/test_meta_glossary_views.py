@@ -65,7 +65,7 @@ CREATE TABLE tag_assignments (
     id TEXT PRIMARY KEY, tag_id TEXT, base_tag_id TEXT, object_type TEXT, source_id TEXT,
     table_id INTEGER, column_name TEXT, relationship_id TEXT, command_name TEXT,
     object_key TEXT, reason TEXT, expires_on TEXT, tenant_id TEXT, product_id TEXT,
-    term_id INTEGER);
+    term_id INTEGER, domain_id TEXT);
 CREATE TABLE lineage_edges (
     target_table_id INTEGER, target_column_name TEXT,
     passthrough BOOLEAN NOT NULL DEFAULT 0);

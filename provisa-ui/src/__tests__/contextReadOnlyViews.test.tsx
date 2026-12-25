@@ -13,6 +13,7 @@
 // does not read is counted, never named; a tag shows what depends on it; a link to another page is
 // drawn only when the viewer holds that page's right.
 
+import { noMetricLinks } from "../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -82,6 +83,7 @@ const METRICS: Metric[] = [
     domains: ["sales"],
     owners: [],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
   },
 ];
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
@@ -100,6 +102,7 @@ const USES = {
     {
       id: "pii",
       usages: [{ tableId: 2, tableRef: "crm.public.customers", column: "email" }],
+      domains: [],
       hiddenUsages: 3,
       rowFilters: 0,
       classificationKinds: [
@@ -110,6 +113,7 @@ const USES = {
     {
       id: "finance",
       usages: [{ tableId: 1, tableRef: "erp.public.ledger", column: null }],
+      domains: [],
       hiddenUsages: 0,
       rowFilters: 2,
       classificationKinds: [],
