@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
-      "coordinator_updating": "De omgeving wordt bijgewerkt. Deze is binnenkort weer beschikbaar."
+      "coordinator_updating": "De omgeving wordt bijgewerkt. Deze is binnenkort weer beschikbaar.",
+      "coordinator_out_of_hours": "Deze omgeving draait een beperkt aantal uren per dag, en die van vandaag zijn op. De omgeving gaat weer open rond {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Goedkeuring geweigerd voor '{{name}}': {{reason}}",

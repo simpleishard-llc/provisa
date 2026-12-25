@@ -500,6 +500,7 @@
   "zh-HK/agents.json::agents.newHelp": "Define an agent: its domain, who may use it, and what it is told.",
   "zh-HK/agents.json::agents.noModel": "The chat cannot run: {{reason}}",
   "zh-HK/agents.json::agents.noModelMcp": "An MCP client can still use this agent at",
+  "zh-HK/agents.json::agents.noModelUnsaid": "The chat cannot run: no AI model is set up.",
   "zh-HK/agents.json::agents.noQueries": "No {{language}} query was run for these results.",
   "zh-HK/agents.json::agents.noSteps": "The agent made these results without a plan.",
   "zh-HK/agents.json::agents.none": "There is no agent you may use yet.",
@@ -2506,6 +2507,8 @@
   "zh-HK/dbtFormSection.json::dbtFormSection.warehouseId": "New source ID",
   "zh-HK/dbtFormSection.json::dbtFormSection.warehouseMissing": "No registered source reads the {{adapter}} database {{database}}. Create one:",
   "zh-HK/dbtFormSection.json::dbtFormSection.warehouseUser": "Username",
+  "zh-HK/dbtFormSection.json::dbtFormSection.warehousesCreated": "Warehouse sources created with {{source}}",
+  "zh-HK/dbtFormSection.json::dbtFormSection.warehousesCreatedOpen": "Open one to register its tables:",
   "zh-HK/dbtPublicProducts.json::dbtPublicProducts.alreadyRegistered": "already registered",
   "zh-HK/dbtPublicProducts.json::dbtPublicProducts.columns": "Promised columns: {{columns}}",
   "zh-HK/dbtPublicProducts.json::dbtPublicProducts.confirm_one": "Register and create {{count}} draft product",
@@ -8820,6 +8823,7 @@
   "zh-HK/serverErrors.json::serverErrors.files.bad_name": "{{name}} cannot be the name of an uploaded file: use letters, digits, '.', '_' and '-'.",
   "zh-HK/serverErrors.json::serverErrors.files.not_a_file_source": "A {{type}} source is not given a file by upload.",
   "zh-HK/serverErrors.json::serverErrors.files.too_large": "The file is larger than the {{limit}} bytes an upload may be.",
+  "zh-HK/serverErrors.json::serverErrors.front_door.coordinator_out_of_hours": "This environment runs a limited number of hours a day, and today's are used up. It opens again at about {{opens_at, localTime}}.",
   "zh-HK/serverErrors.json::serverErrors.front_door.coordinator_updating": "The environment is being updated. It will be back shortly.",
   "zh-HK/serverErrors.json::serverErrors.front_door.coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
   "zh-HK/serverErrors.json::serverErrors.functions.approval_denied": "Approval denied for '{{name}}': {{reason}}",
@@ -13333,6 +13337,5 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data",
-  "zh-HK/agents.json::agents.noModelUnsaid": "The chat cannot run: no AI model is set up."
+  "zh-HK/yourData.json::yourData.title": "Your data"
 }

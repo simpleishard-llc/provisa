@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "環境を起動しています。約 5 分で準備が整います。",
-      "coordinator_updating": "環境を更新しています。まもなく利用できるようになります。"
+      "coordinator_updating": "環境を更新しています。まもなく利用できるようになります。",
+      "coordinator_out_of_hours": "この環境は 1 日の稼働時間が限られており、本日分は使い切りました。再開予定: {{opens_at, localTime}} ごろ。"
     },
     "functions": {
       "approval_denied": "'{{name}}' の承認が拒否されました: {{reason}}",

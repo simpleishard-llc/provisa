@@ -87,6 +87,12 @@ def raising(sqlstate: str, message_sql: str) -> str:
     return f"error('{MARK} {sqlstate}: ' || {message_sql} || '{END}')"
 
 
+def raised_text(sqlstate: str, message: str) -> str:
+    """The text an engine's own raise carries for PostgreSQL's error ``sqlstate`` with the constant
+    ``message``, which :func:`from_engine` reads back."""
+    return f"{MARK} {sqlstate}: {message}{END}"
+
+
 #: Where ClickHouse's message of an error starts writing the statement it ran, and where DuckDB's
 #: conversion error starts writing the expression it cast: a mark past it is the statement's text,
 #: not what was raised (run 43410717058 read one as a refusal, run 46215941437 another). Read

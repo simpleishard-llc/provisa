@@ -500,6 +500,7 @@
   "de/agents.json::agents.newHelp": "Define an agent: its domain, who may use it, and what it is told.",
   "de/agents.json::agents.noModel": "The chat cannot run: {{reason}}",
   "de/agents.json::agents.noModelMcp": "An MCP client can still use this agent at",
+  "de/agents.json::agents.noModelUnsaid": "The chat cannot run: no AI model is set up.",
   "de/agents.json::agents.noQueries": "No {{language}} query was run for these results.",
   "de/agents.json::agents.noSteps": "The agent made these results without a plan.",
   "de/agents.json::agents.none": "There is no agent you may use yet.",
@@ -2506,6 +2507,8 @@
   "de/dbtFormSection.json::dbtFormSection.warehouseId": "New source ID",
   "de/dbtFormSection.json::dbtFormSection.warehouseMissing": "No registered source reads the {{adapter}} database {{database}}. Create one:",
   "de/dbtFormSection.json::dbtFormSection.warehouseUser": "Username",
+  "de/dbtFormSection.json::dbtFormSection.warehousesCreated": "Warehouse sources created with {{source}}",
+  "de/dbtFormSection.json::dbtFormSection.warehousesCreatedOpen": "Open one to register its tables:",
   "de/dbtPublicProducts.json::dbtPublicProducts.alreadyRegistered": "already registered",
   "de/dbtPublicProducts.json::dbtPublicProducts.columns": "Promised columns: {{columns}}",
   "de/dbtPublicProducts.json::dbtPublicProducts.confirm_one": "Register and create {{count}} draft product",
@@ -8820,6 +8823,7 @@
   "de/serverErrors.json::serverErrors.files.bad_name": "{{name}} cannot be the name of an uploaded file: use letters, digits, '.', '_' and '-'.",
   "de/serverErrors.json::serverErrors.files.not_a_file_source": "A {{type}} source is not given a file by upload.",
   "de/serverErrors.json::serverErrors.files.too_large": "The file is larger than the {{limit}} bytes an upload may be.",
+  "de/serverErrors.json::serverErrors.front_door.coordinator_out_of_hours": "This environment runs a limited number of hours a day, and today's are used up. It opens again at about {{opens_at, localTime}}.",
   "de/serverErrors.json::serverErrors.front_door.coordinator_updating": "The environment is being updated. It will be back shortly.",
   "de/serverErrors.json::serverErrors.front_door.coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
   "de/serverErrors.json::serverErrors.functions.approval_denied": "Approval denied for '{{name}}': {{reason}}",
@@ -13333,6 +13337,5 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data",
-  "de/agents.json::agents.noModelUnsaid": "The chat cannot run: no AI model is set up."
+  "de/yourData.json::yourData.title": "Your data"
 }
