@@ -607,7 +607,11 @@ def golden_relationships(
     source table of the entity through the link table its relationship to the hub (``forward``)
     goes through, from the hub on ``hub_key``, and the reverse of each. One a ``registered``
     relationship already makes is left out."""
-    from provisa.compiler.naming import active_gql_convention
+    from provisa.compiler.naming import (
+        active_gql_convention,
+        entity_relationship_type,
+        golden_record_relationship_type,
+    )
     from provisa.core.relationship_names import derive_graphql_alias
     from provisa.entities.relationships import GeneratedRelationship, joins
 
@@ -623,7 +627,7 @@ def golden_relationships(
             source_column="hub_key",
             target_table_id=view.table_id,
             target_column="hub_key",
-            alias=f"HAS_{label}",
+            alias=golden_record_relationship_type(words),
             cardinality="one-to-one",
             via_label_source=None,
             graphql_alias=field,
@@ -645,7 +649,7 @@ def golden_relationships(
             rel,
             id=golden_relationship_id(view, domain_of[rel.source_table_id], table_name),
             target_table_id=view.table_id,
-            alias=f"IS_{label}",
+            alias=entity_relationship_type(words),
         )
         for rel in forward
         if rel.source_table_id in tables

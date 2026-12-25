@@ -32,7 +32,15 @@ from provisa.api.admin.db_queries import fetch_tables
 from provisa.api.app_rebuild import _stored_alone
 from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
 from provisa.core.repositories import table as table_repo
-from provisa.core.schema_org import registered_tables, sources
+from provisa.core.models import Mask, MaskEntry
+from provisa.core.schema_org import (
+    glossary_term_refs,
+    registered_tables,
+    roles,
+    sources,
+    table_columns,
+    tag_assignments,
+)
 from provisa.entities import golden, served, store, views
 from provisa.entities.served import GOLDEN, HUB, LINKS, GoldenView
 from tests.unit import test_entity_names_withheld as withheld
@@ -93,6 +101,59 @@ async def test_an_attribute_added_later_is_a_column_of_the_next_registration(con
     assert "credit_limit" not in [c["column_name"] for c in before["columns"]]
     assert "credit_limit" in [c["column_name"] for c in after["columns"]]
     assert after["id"] == before["id"]
+
+
+async def _column_rows(conn, table_id: int) -> dict:
+    rows = await conn.execute_core(
+        select(table_columns).where(table_columns.c.table_id == table_id)
+    )
+    return {r.column_name: r for r in rows.fetchall() if not r.retired}
+
+
+@pytest.mark.asyncio
+async def test_its_columns_change_with_the_entity_and_keep_what_a_steward_set(control_plane):
+    """A new column is technical, seeds no term and is granted as every other; one a steward
+    narrowed or masked stays so; one whose attribute is gone goes."""
+    async with _conn(control_plane) as conn:
+        for role in ("auditor", "clerk"):
+            await conn.execute_core(insert(roles).values(id=role, description="reads"))
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view_id = (await _golden(conn))["id"]
+        mask = MaskEntry(mask=Mask(type="constant", value="hidden")).model_dump()
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id == view_id, table_columns.c.column_name == "email")
+            .values(visible_to=["auditor"], masks=[mask])
+        )
+        accounts = await _table(conn, "accounts", "id", "holder", "credit_limit", cls=customer)
+        await _ground(conn, customer, accounts, "holder", "name")
+        assert await views.sync(conn)
+        columns = await _column_rows(conn, view_id)
+        assert set(columns["credit_limit"].visible_to) == set(columns["phone"].visible_to)
+        assert {"auditor", "clerk"} <= set(columns["credit_limit"].visible_to)
+        assert columns["email"].visible_to == ["auditor"]
+        # Each entry also records who decided it and when.
+        assert [{**m, "why": None} for m in columns["email"].masks] == [mask]
+        technical = await conn.execute_core(
+            select(tag_assignments.c.column_name).where(
+                tag_assignments.c.table_id == view_id,
+                tag_assignments.c.base_tag_id == "technical",
+            )
+        )
+        assert {r.column_name for r in technical.fetchall() if r.column_name} == set(columns)
+        refs = await conn.execute_core(
+            select(glossary_term_refs.c.column_name).where(glossary_term_refs.c.table_id == view_id)
+        )
+        assert refs.fetchall() == []
+        assert not await views.sync(conn)
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == users)
+            .values(class_term_id=None)
+        )
+        assert await views.sync(conn)
+        assert "phone" not in await _column_rows(conn, view_id)
 
 
 def test_two_values_of_one_column_hold_up_no_other_view(caplog):

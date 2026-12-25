@@ -182,6 +182,12 @@ def entity_relationship_type(entity_name: str) -> str:  # REQ-2281
     return "IS_" + re.sub(r"[^A-Za-z0-9]+", "_", entity_name).strip("_").upper()
 
 
+def golden_record_relationship_type(view_words: str) -> str:  # REQ-2281
+    """The Cypher type of the relationship from an entity's hub to a golden record view of it:
+    ``HAS_`` and the view's words in upper snake case (party_golden is ``HAS_PARTY_GOLDEN``)."""
+    return "HAS_" + entity_relationship_type(view_words).removeprefix("IS_")
+
+
 def entity_stage_name(entity_name: str, part: str) -> str:  # REQ-2361
     """The name of one stage of an entity's build: the entity's name, ``__`` and the stage's part
     (``party__obs``)."""

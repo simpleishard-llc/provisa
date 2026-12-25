@@ -440,6 +440,40 @@ async def _record_generated(
     return True
 
 
+#: What a steward sets on a view's column that a new definition of the view leaves as it is, beside
+#: its readers.
+_STEWARDED = ("alias", "description", "encrypted", "required_by_steward", "scope")
+
+
+async def _as_governed(
+    conn: "Connection", table_id: int, registration: Any, role_ids: list[str]
+) -> Any:
+    """``registration``, the new definition of the registered view ``table_id``, governed as the
+    view is (REQ-2281): a column it already has keeps its readers -- less a role gone from the
+    org, with one new to it -- its masks and what else a steward set on it; a column it gains is
+    granted to every role but one a steward took off every column."""
+    from provisa.core.models import MaskEntry
+    from provisa.core.repositories import table as table_repo
+
+    new = set(role_ids) - _known_roles(await _granted_roles(conn, table_id), role_ids)
+    removed = await _removed(conn, table_id, role_ids)
+    held = {c["column_name"]: c for c in await table_repo.load_columns(conn, table_id)}
+    columns = []
+    for column in registration.columns:
+        kept = held.get(column.name)
+        if kept is None:
+            changes: dict[str, Any] = {"visible_to": [r for r in role_ids if r not in removed]}
+        else:
+            readers = set(kept["visible_to"] or []) | new
+            changes = {
+                "visible_to": [r for r in role_ids if r in readers],
+                "masks": [MaskEntry.model_validate(m) for m in kept["masks"] or []],
+                **{name: kept[name] for name in _STEWARDED},
+            }
+        columns.append(column.model_copy(update=changes))
+    return registration.model_copy(update={"columns": columns})
+
+
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
     """The registration of ``view``, each column granted to every role of ``role_ids``."""
     from provisa.core.models import Column, Table
@@ -538,11 +572,10 @@ async def sync(conn: "Connection") -> bool:
                 await _record_generated(conn, row["id"], d.view, row["generated_kind"]) or changed
             )
             continue
-        # A role a steward took off every column of the view stays off its new registration.
-        removed = await _removed(conn, row["id"], role_ids) if row is not None else set()
-        table_id = await table_repo.upsert(
-            conn, _registration(d.view, d.sql, [r for r in role_ids if r not in removed])
-        )
+        registration = _registration(d.view, d.sql, role_ids)
+        if row is not None:
+            registration = await _as_governed(conn, row["id"], registration, role_ids)
+        table_id = await table_repo.upsert(conn, registration)
         if table_id is None:
             raise RuntimeError(f"entity view {name} was not registered")
         await table_repo.record_granted_roles(conn, table_id, role_ids)

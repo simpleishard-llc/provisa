@@ -46,6 +46,25 @@ The join is by value. If two accounts share a name but belong to different recor
 
 All of these are ordinary governed tables. They follow your domain and table rights, and a value read from a source you may not see in full is withheld from you.
 
+### Relationships to the golden record
+
+Provisa relates each source table to the hub and to the golden record through the link table, and relates the hub to the golden record. Each relationship has its reverse. GraphQL, Cypher and SPARQL follow them like any other:
+
+```cypher
+MATCH (a:Crm:Accounts)-[:IS_COMPANY_GOLDEN]->(g) RETURN a.name, g.displayName
+```
+
+The SQL query opened from a source table's relationship to the hub or the golden record names its columns:
+
+- the source row's columns;
+- `rung`, `match`, `score` and `seen_at` from the link table, which say how the row matched;
+- the golden record's columns, each with the prefix `golden_`, such as `golden_email`;
+- `first_seen`, `last_seen` and `retired` from the hub.
+
+The golden columns are empty for a row whose record is retired or excluded. The hub's columns still show its dates and whether it is retired.
+
+A role sees a relationship only when it can read both ends and the link table, and it reads through the golden record only the names and values it can read in the hub and the values table.
+
 ## How records match
 
 Provisa tries the strongest evidence first. A later step can add an unmatched record to a group, but it never joins two groups that an earlier step formed.
@@ -275,23 +294,6 @@ The MDM's master table holds the names its stewards chose. To put them on your g
 The master record is then tied to the same hub record as the records it stands for, and gives them its name. Its [alias columns](ontology.md#alias-columns) work as they do on any other source.
 
 ## Find and check a record
-
-### Relationships to the golden record
-
-Provisa relates each source table to the hub and to the golden record through the link table, and relates the hub to the golden record. Each relationship has its reverse. GraphQL, Cypher and SPARQL follow them like any other:
-
-```cypher
-MATCH (a:Crm:Accounts)-[:IS_COMPANY_GOLDEN]->(g) RETURN a.name, g.display_name
-```
-
-The SQL query opened from a source table's relationship to the hub or the golden record names its columns:
-
-- the source row's columns;
-- `rung`, `match`, `score` and `seen_at` from the link table, which say how the row matched;
-- the golden record's columns, each with the prefix `golden_`, such as `golden_email`;
-- `first_seen`, `last_seen` and `retired` from the hub.
-
-The golden and hub columns are empty for a row whose record is no longer in service. A role sees a relationship only when it can read both ends and the link table, and it reads through the golden record only the names and values it can read in the hub and the values table.
 
 Open **Context**, then **Entities**, and choose an entity. Its panel opens on **Records**, which counts the entity's records and the source rows behind them. A steward also sees how many aliases wait for review. **Find a record** searches by name, alias or identifier.
 
