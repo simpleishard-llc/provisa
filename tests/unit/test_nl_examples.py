@@ -34,6 +34,7 @@ from provisa.cache.store import NoopCacheStore, RedisCacheStore
 from provisa.core.models import Metric
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.llm.client import Completion
+from provisa.llm.limits import Limits
 from tests.unit.test_nl_reads_context import org  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
 pytestmark = pytest.mark.asyncio
@@ -66,12 +67,20 @@ class _Model:
         self.reply = json.dumps({"examples": [COUNT, LINKED, LIST]})
         self.missing_key: str | None = None
         self.down = False
+        self.allowed: list[int] = []
+        self.output_limit = 128_000
+
+    def limits(self) -> Limits:
+        return Limits(1_000_000, self.output_limit, "known")
 
     def key_problem(self) -> str | None:
         return self.missing_key
 
-    async def complete_detailed(self, prompt: str, system: str = "", **_asked) -> Completion:
+    async def complete_detailed(
+        self, prompt: str, system: str = "", max_tokens: int = 1024, **_asked
+    ) -> Completion:
         self.sent.append(f"{system}\n{prompt}")
+        self.allowed.append(max_tokens)
         if self.down:
             raise ConnectionError("refused by sk-secret")
         return Completion(self.reply, self.vendor, self.model, usage=None, cut_off=False)
@@ -294,6 +303,14 @@ async def test_a_failed_call_is_refused_by_name_and_not_kept(page, why):
     page.model.down = False
     page.model.replies(COUNT, LINKED, LIST)
     assert await page.shown() == GOOD
+
+
+async def test_a_model_that_reasons_first_has_room_to_answer_within_its_own_limit(page):
+    """gpt-5.5 spent the default 1,024 tokens on reasoning and wrote nothing (storefront demo)."""
+    await page.shown()
+    page.model.output_limit = 4_096
+    await page.shown(language="de")
+    assert page.model.allowed == [8_192, 4_096]
 
 
 async def test_without_the_right_to_ask_the_model_is_not_reached(page):

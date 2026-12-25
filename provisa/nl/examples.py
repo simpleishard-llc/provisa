@@ -47,6 +47,10 @@ EXAMPLES = 3
 MAX_TABLES = 40
 #: The most ontology terms looked up for the Context block, approved ones first.
 MAX_TERM_NAMES = 200
+#: The most tokens a reply may take. The questions take a few hundred; the rest is for a model that
+#: reasons before it writes on a wire with no switch for it (OpenAI's gpt-5.5 spent 1,024 and
+#: wrote nothing).
+ANSWER_TOKENS = 8_192
 #: Seconds the questions are kept. A changed model is another key, so this only bounds how long
 #: those of a model no longer loaded take up room.
 KEPT_S = 30 * 24 * 3600
@@ -271,6 +275,7 @@ async def _written(
         answer = await llm.complete_detailed(
             f"{asked}\n\nDATA:\n{reach.described}",
             system=_SYSTEM,
+            max_tokens=min(ANSWER_TOKENS, llm.limits().output_tokens),
             json_schema=_ANSWER,
             json_name="example_questions",
         )
@@ -279,7 +284,13 @@ async def _written(
         raise ExamplesNotWritten from exc
     items = read_answer_list(answer.text, answer.cut_off).items
     if items is None:
-        log.error("NL examples: %s:%s answered no list: %s", llm.vendor, llm.model, answer.text)
+        log.error(
+            "NL examples: %s:%s answered no list (cut off: %s): %s",
+            llm.vendor,
+            llm.model,
+            answer.cut_off,
+            answer.text,
+        )
         raise ExamplesNotWritten
     questions: list[str] = []
     for item in items:
