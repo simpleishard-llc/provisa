@@ -317,6 +317,34 @@ def test_operations_reads_the_totals_of_the_postings_it_may_read(nodes):
     assert read == {key: value for key, value in every.items() if key[1] != "staff"}
 
 
+def test_operations_reads_the_totals_as_reported_at_an_earlier_close(nodes):
+    """REQ-2131: every close was built under the one definition the totals have had, so a role
+    whose row rule filters them reads them as recorded at any of them."""
+
+    def figures(role: str, as_recorded: str) -> dict[tuple, tuple]:
+        rows = _sql(
+            nodes["warehouse"],
+            "SELECT e.branch, e.product, e.currency, e.posting_count, e.net_movement "
+            f'FROM "banking"."view_eod_totals"(as_recorded => \'{as_recorded}\') AS e '
+            "WHERE e.business_date = DATE '2026-10-01'",
+            role,
+        )
+        return {
+            (r["branch"], r["product"], r["currency"]): (
+                int(r["posting_count"]),
+                Decimal(str(r["net_movement"])),
+            )
+            for r in rows
+        }
+
+    then, now = figures("ops_analyst", _OCT_1_CLOSE), figures("ops_analyst", _LAST_CLOSE)
+    assert then and then != now  # the payment reversed on 6 October
+    for read, at in ((then, _OCT_1_CLOSE), (now, _LAST_CLOSE)):
+        every = figures(_ADMIN, at)
+        assert any(product == "staff" for _, product, _ in every), every
+        assert read == {key: value for key, value in every.items() if key[1] != "staff"}
+
+
 def test_the_analyst_reads_the_totals_and_no_posting(nodes):
     refused = httpx.post(
         f"{nodes['warehouse'].base_url}/data/sql",
