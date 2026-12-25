@@ -73,6 +73,20 @@ async function stubLibrary(page: Page): Promise<string[][]> {
       );
     if (path === "/documents/3/cited-by")
       return route.fulfill(json({ terms: [], drifted: 0, tags: [], tag_assignments: [] }));
+    if (path === "/documents/3/terms")
+      return route.fulfill(
+        json({
+          state: "done",
+          reason: null,
+          step: null,
+          batch: null,
+          batches: null,
+          scan_id: null,
+          found: 0,
+          waiting: 0,
+          terms: [],
+        }),
+      );
     if (path === "/documents/3/domain-request") {
       requested.push(route.request().postDataJSON().domains);
       return route.fulfill(json({ id: 41, status: "pending" }));
