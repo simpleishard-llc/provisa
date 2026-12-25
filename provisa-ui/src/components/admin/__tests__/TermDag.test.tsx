@@ -76,6 +76,7 @@ const term: GlossaryTermDetail = {
   ],
   edges_in: [{ term_id: 2, rel_type: "KIND_OF", name: "Buyer", domains: [] }],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [{ term_id: 3, rel_type: "PART_OF", name: "Party", domains: [] }],
   experts: [],

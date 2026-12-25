@@ -30,6 +30,7 @@ import { RelationshipListCount } from "../relationships/RelationshipListCount";
 import { GroundingGuideLink, RelTypeOptionView } from "./relTypeGuide";
 import { ListPager } from "../list/ListTable";
 import { useListPage } from "../list/useListSortGroup";
+import { TermTableRelationships } from "./TermTableRelationships";
 import { edgeKey } from "./termDraft";
 import { detailHref } from "../list/useDetailParam";
 import { termLabel, type TermOption } from "./termLabel";
@@ -262,6 +263,8 @@ export function GlossaryRelationships({
       ),
     },
   });
+  // REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what the data says is read, never edited.
+  const fromData = relEditMode ? [] : detail.table_relationships;
   const outgoing = page.rows.flatMap((r) => (r.side === "out" ? [r.edge] : []));
   const incoming = page.rows.flatMap((r) => (r.side === "in" ? [r.edge] : []));
   const uncovered = page.rows.flatMap((r) => (r.side === "uncovered" ? [r.u] : []));
@@ -497,10 +500,17 @@ export function GlossaryRelationships({
         </Table.Tbody>
       </Table>
       <ListPager state={page.state} />
-      {detail.edges_out.length === 0 && edgesIn.length === 0 && uncoveredOnly.length === 0 && (
+      {listed.length === 0 && fromData.length === 0 && (
         <Text size="xs" c="dimmed">
           {t("glossaryTab.noEdges")}
         </Text>
+      )}
+      {fromData.length > 0 && (
+        <TermTableRelationships
+          termId={detail.id}
+          relationships={fromData}
+          navigateToTerm={navigateToTerm}
+        />
       )}
       {/* REQ-2281 rule 2: the proposals a steward rejected, read nowhere else, each restorable to
           a proposal by a curator. */}

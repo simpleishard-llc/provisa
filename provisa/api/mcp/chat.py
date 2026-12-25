@@ -50,6 +50,7 @@ import re
 from importlib import resources
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from urllib.parse import urlsplit
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
@@ -72,7 +73,8 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.mcp import code_upload, polly_plan
+from provisa.api.admin.improvement_requests import ANONYMOUS
+from provisa.api.mcp import code_upload, improvement_tools, polly_plan
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
@@ -1314,6 +1316,7 @@ _CLIENT_TOOLS: list[Any] = [
             "required": ["files", "summary"],
         },
     },
+    improvement_tools.CHAT_TOOL,  # REQ-2467
     # REQ-2115: what the user is looking at, read in their own browser session.
     {
         "name": "read_screen",
@@ -1614,8 +1617,12 @@ _GUIDANCE = (
     "search_reference_library, answer from the passages it returns and cite each one you use by "
     "its path (document > part > chapter > section), with its page when it has one, and only "
     "those you use. "
+    # REQ-2467: a wrong or missing answer, fixed at its source.
+    + CUT
+    + improvement_tools.GUIDANCE
+    + CUT
     # REQ-2114: the product docs, read by Polly herself.
-    "THE PRODUCT DOCS: a question about Provisa itself -- code resolver annotations, tags "
+    + "THE PRODUCT DOCS: a question about Provisa itself -- code resolver annotations, tags "
     "and types, a source type's setup, table registration, relationships, a setting, a query "
     "surface's syntax -- is answered from the product documentation, which you read yourself: "
     "call search_docs in the user's language, then read_doc for the sections you will use, "
@@ -2149,9 +2156,11 @@ def _system_prompt(
     *,
     person: Person,
     tools: list[dict],
+    news: str | None = None,
 ) -> str:
     """The guidance on what ``person`` may do and the ``tools`` this turn offers, who the person
-    is (REQ-2246), and the frontend's current route, when it sent one (REQ-1800).
+    is (REQ-2246), the frontend's current route, when it sent one (REQ-1800), and the ``news`` of
+    their improvement requests (REQ-2467), last, since it is told once.
 
     There is no tool for "what page is the user on" — the browser already knows its own route on
     every turn, so the frontend just sends it (ChatPanel.tsx) rather than the model spending a
@@ -2169,7 +2178,7 @@ def _system_prompt(
         system = f"{system}\n\nThe user is currently viewing the app at route: {current_route!r}."
     # REQ-2114: the files attached in this chat, named so she reads them with read_attachment.
     listing = polly_files.prompt_listing(attachments)
-    return system if listing is None else f"{system}\n\n{listing}"
+    return "\n\n".join(part for part in (system, listing, news) if part is not None)
 
 
 def _helper_turn(person: Person, *, hosted: bool) -> tuple[list[dict], str]:
@@ -2998,7 +3007,181 @@ def _openai_message_to_wire_blocks(message: Any) -> list[dict]:
         except (ValueError, TypeError):
             args = {}
         blocks.append({"type": "tool_use", "id": tc.id, "name": tc.function.name, "input": args})
+    items = getattr(message, "output_items", None)
+    if items:
+        blocks.append({"type": _OPENAI_ITEMS, "items": items})
     return blocks
+
+
+# REQ-1797: the OpenAI models Polly reaches through OpenAI's Responses API. Read 2026-12-25 from the
+# model pages (developers.openai.com/api/docs/models/<id>) and the GPT-6 and GPT-6.2 guides.
+_OPENAI_RESPONSES_MODELS = frozenset(
+    {
+        # Chat Completions answers these, but refuses them function tools whatever else is sent.
+        # OpenAI's pages say so of each but gpt-6.3-astra, whose page is silent: its own refusal
+        # does (a real call, 2026-12-25).
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        # Chat Completions does not serve these at all.
+        "gpt-5.2-pro",
+        "gpt-5.4-pro",
+        "gpt-5.5-pro",
+        "gpt-5.3-codex",
+        "gpt-5.6-cyber",
+        "gpt-6-cyber",
+        "gpt-6.2-cyber",
+    }
+)
+# A model's dated snapshot (gpt-5.5-pro-2026-04-23), or its healthcare edition, which OpenAI's
+# model list names and its pages do not: gpt-6-astra-healthcare refuses tools as gpt-6-astra does.
+_OPENAI_MODEL_EDITION = re.compile(r"(-healthcare)?(-\d{4}-\d{2}-\d{2})?$")
+
+# The wire block that carries a Responses reply's own output items, as OpenAI sent them, beside the
+# text and tool_use blocks every vendor's reply becomes. A reasoning model's reasoning has to go
+# back with its tool calls' results, unchanged, and the turn may pause for the browser in between.
+_OPENAI_ITEMS = "openai_items"
+
+
+def _needs_responses_api(model: str) -> bool:
+    """Whether OpenAI's own ``model`` calls tools only through the Responses API."""
+    return _OPENAI_MODEL_EDITION.sub("", model, count=1) in _OPENAI_RESPONSES_MODELS
+
+
+def _without_openai_items(convo: list[Any]) -> list[Any]:
+    """``convo`` without the blocks only OpenAI's Responses API reads: Anthropic refuses a block
+    it does not know, and the browser resends a conversation after its vendor changed."""
+    return [
+        m
+        if isinstance(m["content"], str)
+        else {**m, "content": [b for b in m["content"] if b.get("type") != _OPENAI_ITEMS]}
+        for m in convo
+    ]
+
+
+def _wire_convo_to_responses_input(convo: list[dict]) -> list[dict]:
+    """The wire conversation -> the Responses API's input items (REQ-1797). A reply that API gave
+    goes back as the items it was; another vendor's is written from its text and tool calls."""
+    out: list[dict] = []
+    for msg in convo:
+        role, content = msg["role"], msg["content"]
+        if isinstance(content, str):
+            out.append({"role": role, "content": content})
+            continue
+        if role == "user":
+            text = _result_text([b for b in content if b["type"] == "text"])
+            out.extend(
+                {
+                    "type": "function_call_output",
+                    "call_id": b["tool_use_id"],
+                    "output": _result_text(b.get("content")),
+                }
+                for b in content
+                if b["type"] == "tool_result"
+            )
+            if text:
+                out.append({"role": role, "content": text})
+            continue
+        calls = [b for b in content if b["type"] == "tool_use"]
+        kept = [item for b in content if b["type"] == _OPENAI_ITEMS for item in b["items"]]
+        if kept:
+            # The ids are the tool_use blocks': polly_tool_ids may have rewritten one, with its
+            # result's.
+            ids = iter([c["id"] for c in calls])
+            out.extend(
+                {**item, "call_id": next(ids)} if item["type"] == "function_call" else item
+                for item in kept
+            )
+            continue
+        text = "\n".join(b["text"] for b in content if b["type"] == "text")
+        if text:
+            out.append({"role": role, "content": text})
+        out.extend(
+            {
+                "type": "function_call",
+                "call_id": c["id"],
+                "name": c["name"],
+                "arguments": json.dumps(c["input"]),
+            }
+            for c in calls
+        )
+    return out
+
+
+def _responses_create(
+    client: Any, model: str, system: str, convo: list[dict], tools: list[dict], *, last_round: bool
+) -> Any:
+    """One model call through OpenAI's Responses API, answered in the shape of a Chat Completions
+    reply, so the loop reads its text, calls, stop reason and usage as any other vendor's. The
+    message's ``output_items`` are the reply's own items (see _OPENAI_ITEMS)."""
+    from aisuite.provider import LLMError
+
+    messages = _wire_convo_to_responses_input(convo)
+    if last_round:
+        messages.append(_LAST_ROUND_INSTRUCTION)
+    try:
+        resp = client.responses.create(
+            model=model,
+            # The system prompt is the first message, not `instructions`: from GPT-6.2 on, those
+            # are placed after the input and never read from the prompt cache.
+            input=[{"role": "developer", "content": system}, *messages],
+            tools=[
+                {
+                    "type": "function",
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["input_schema"],
+                    # Unsaid, this API rewrites a schema to its strict form, where every optional
+                    # argument is required; Chat Completions does not.
+                    "strict": False,
+                }
+                for t in tools
+            ],
+            # The last round calls no tool. The definitions stay: a changed prefix loses the
+            # prompt cache and, from GPT-6.2 on, the reasoning.
+            tool_choice="none" if last_round else "auto",
+            max_output_tokens=_MAX_TOKENS,
+            store=False,  # this API keeps a reply for 30 days unless told not to
+        )
+    except Exception as e:
+        # As aisuite's provider raises a Chat Completions call's.
+        raise LLMError(f"An error occurred: {e}") from e
+    if resp.status not in ("completed", "incomplete"):
+        why = resp.error.message if resp.error is not None else f"status {resp.status!r}"
+        raise LLMError(f"An error occurred: {why}")
+    calls = [item for item in resp.output if item.type == "function_call"]
+    if resp.status == "incomplete":
+        # Cut short, so a call in it may be the start of one: not "tool_calls", and never run.
+        reason = resp.incomplete_details.reason
+        finish_reason = "length" if reason == "max_output_tokens" else reason
+    else:
+        finish_reason = "tool_calls" if calls else "stop"
+    message = SimpleNamespace(
+        content="\n".join(
+            part.text if part.type == "output_text" else part.refusal
+            for item in resp.output
+            if item.type == "message"
+            for part in item.content
+        ),
+        tool_calls=[
+            SimpleNamespace(
+                id=c.call_id, function=SimpleNamespace(name=c.name, arguments=c.arguments)
+            )
+            for c in calls
+        ],
+        output_items=[item.model_dump(mode="json", exclude_unset=True) for item in resp.output],
+    )
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)],
+        usage=SimpleNamespace(
+            prompt_tokens=resp.usage.input_tokens,
+            completion_tokens=resp.usage.output_tokens,
+            prompt_tokens_details=resp.usage.input_tokens_details,
+        ),
+    )
 
 
 def _unquoted_note(error: str) -> str:
@@ -3613,6 +3796,7 @@ async def _run_chat_anthropic(
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
+    news: str | None = None,
 ) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797.
@@ -3628,7 +3812,7 @@ async def _run_chat_anthropic(
     )
     model = await _resolve_model(state)
     assert model is not None  # _llm_configured() guarantees this for vendor == "anthropic"
-    convo = polly_tool_ids.accepted_ids(convo, "anthropic", model)
+    convo = polly_tool_ids.accepted_ids(_without_openai_items(convo), "anthropic", model)
     refused = await _budget_refusal(budget, model)
     if refused is not None:
         yield refused
@@ -3638,7 +3822,7 @@ async def _run_chat_anthropic(
         tools, system = _helper_turn(person, hosted=True)
     else:
         tools = _tools_for(person, hosted=True)
-        system = _system_prompt(current_route, attachments, person=person, tools=tools)
+        system = _system_prompt(current_route, attachments, person=person, tools=tools, news=news)
     # REQ-1850: rounds that finish entirely server-side (server tool called, result fed back)
     # before a later round pauses on a CLIENT tool must still reach the frontend's resumed
     # `convo` — otherwise the model resumes having "forgotten" every tool call it made earlier
@@ -3829,6 +4013,11 @@ async def _run_chat_anthropic(
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
+        # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
+        drafted, undrafted = await improvement_tools.proposed(
+            state, role, raw_blocks, convo, request
+        )
+        proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
         # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, raw_blocks, request) | refused | unproposed
@@ -4000,6 +4189,7 @@ async def _run_chat_aisuite(
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
+    news: str | None = None,
 ) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
@@ -4010,6 +4200,9 @@ async def _run_chat_aisuite(
     Speaks the SAME wire format as the Anthropic path (Anthropic-shaped content blocks) for every
     SSE event and for `convo` itself — see _wire_convo_to_openai_messages/
     _openai_message_to_wire_blocks — so useMcpChat.ts on the frontend needs no vendor awareness.
+
+    An OpenAI model that calls tools only through the Responses API is called through it, on the
+    same provider's client (_responses_create); the rest of the loop is the same.
 
     Calls the aisuite PROVIDER directly (``ProviderFactory.create_provider`` + its own
     ``chat_completions_create``), not ``aisuite.Client().chat.completions.create()`` — verified
@@ -4042,11 +4235,17 @@ async def _run_chat_aisuite(
     # An endpoint is routed with its base_url; a named vendor with its key alone.
     at_endpoint = "base_url" in provider_configs.get(provider_key, {})
     cap = output_cap(provider_key, custom_endpoint=at_endpoint)
+    # An endpoint keeps Chat Completions whatever its model is called: that is what it speaks.
+    through_responses = (
+        provider_key == "openai" and not at_endpoint and _needs_responses_api(model_name)
+    )
     if helper:
         tools, system_text = _helper_turn(person, hosted=False)
     else:
         tools = _tools_for(person, hosted=False)
-        system_text = _system_prompt(current_route, attachments, person=person, tools=tools)
+        system_text = _system_prompt(
+            current_route, attachments, person=person, tools=tools, news=news
+        )
     openai_tools = [_to_openai_tool(t) for t in tools]
     # REQ-2012: an Anthropic model behind an OpenAI-wire gateway (OpenRouter) caches only where a
     # block says so; a breakpoint on the system prompt caches it and the tool definitions ahead of
@@ -4091,36 +4290,47 @@ async def _run_chat_aisuite(
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
-        oa_messages = [system_message, *_wire_convo_to_openai_messages(convo)]
-        if last_round:
-            oa_messages.append(_LAST_ROUND_INSTRUCTION)
-        if model_name.startswith(_GATEWAY_CACHED_MODELS):
-            oa_messages = _with_openai_cache_breakpoint(oa_messages)
-        # REQ-1838: the last round calls no tool (see the Anthropic loop). It is sent with no
-        # tools at all: OpenRouter's Gemini and Qwen routes answered tool_choice "none" with more
-        # tool calls (bake-off run 38630859730), and an OpenAI-wire call takes a history of tool
-        # calls without their definitions. Anthropic requires the definitions whenever the
-        # history holds tool_use blocks, so an Anthropic-wire endpoint keeps them, with
-        # tool_choice none.
-        tooling: dict[str, Any] = (
-            {"tools": openai_tools}
-            if not last_round
-            else {"tools": openai_tools, "tool_choice": {"type": "none"}}
-            if provider_key == "anthropic"
-            else {}
-        )
-        if "tools" in tooling and provider_key == "openai" and not at_endpoint:
-            tooling |= openai_tool_reasoning(model_name)
-        # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
-        # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
-        resp = await asyncio.to_thread(
-            provider.chat_completions_create,
-            model_name,
-            oa_messages,
-            **tooling,
-            **cap,
-            **extra,
-        )
+        if through_responses:
+            resp = await asyncio.to_thread(  # off the event loop, as below
+                _responses_create,
+                provider.client,
+                model_name,
+                system_text,
+                convo,
+                tools,
+                last_round=last_round,
+            )
+        else:
+            oa_messages = [system_message, *_wire_convo_to_openai_messages(convo)]
+            if last_round:
+                oa_messages.append(_LAST_ROUND_INSTRUCTION)
+            if model_name.startswith(_GATEWAY_CACHED_MODELS):
+                oa_messages = _with_openai_cache_breakpoint(oa_messages)
+            # REQ-1838: the last round calls no tool (see the Anthropic loop). It is sent with no
+            # tools at all: OpenRouter's Gemini and Qwen routes answered tool_choice "none" with more
+            # tool calls (bake-off run 38630859730), and an OpenAI-wire call takes a history of tool
+            # calls without their definitions. Anthropic requires the definitions whenever the
+            # history holds tool_use blocks, so an Anthropic-wire endpoint keeps them, with
+            # tool_choice none.
+            tooling: dict[str, Any] = (
+                {"tools": openai_tools}
+                if not last_round
+                else {"tools": openai_tools, "tool_choice": {"type": "none"}}
+                if provider_key == "anthropic"
+                else {}
+            )
+            if "tools" in tooling and provider_key == "openai" and not at_endpoint:
+                tooling |= openai_tool_reasoning(model_name)
+            # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
+            # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
+            resp = await asyncio.to_thread(
+                provider.chat_completions_create,
+                model_name,
+                oa_messages,
+                **tooling,
+                **cap,
+                **extra,
+            )
         usage = usage + polly_usage.from_openai(resp.usage)
         call_cost = getattr(resp.usage, "cost", None)
         if call_cost is not None:
@@ -4203,6 +4413,11 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
+        # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
+        drafted, undrafted = await improvement_tools.proposed(
+            state, role, client_calls, convo, request
+        )
+        proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
         # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, client_calls, request) | refused | unproposed
@@ -4407,6 +4622,8 @@ async def run_chat(
     from provisa.security import llm_budget
 
     budget = llm_budget.guard(state, role, state.model_db)
+    # REQ-2467: what became of the person's own requests, told in this turn if it answers them.
+    news = await improvement_tools.News.of(state, None if request is None else _asker(request))
     impl = (
         _run_chat_anthropic(
             state,
@@ -4419,6 +4636,7 @@ async def run_chat(
             request=request,
             current_route=current_route,
             attachments=attachments,
+            news=news.prompt(),
         )
         if vendor == "anthropic"
         else _run_chat_aisuite(
@@ -4433,9 +4651,11 @@ async def run_chat(
             request=request,
             current_route=current_route,
             attachments=attachments,
+            news=news.prompt(),
         )
     )
     turn_log = _TurnLog(vendor, role)
+    answered = True
     try:
         # Closed with the turn, so an answer stopped as an event is sent stops its lookups too.
         async with contextlib.aclosing(impl) as events:
@@ -4444,6 +4664,7 @@ async def run_chat(
                     turn_log.round(event)
                     continue
                 turn_log.see(event)
+                answered &= event["type"] not in ("awaiting_client_tools", "error")
                 if event["type"] == "usage":
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
@@ -4451,6 +4672,20 @@ async def run_chat(
         turn_log.finish(failure)
         raise
     turn_log.finish()
+    if answered:
+        await news.told()
+
+
+def _asker(request: Any) -> str | None:
+    """Whose requests a turn may tell of: the signed-in person's, or the one caller's of a
+    deployment with no sign-in."""
+    from provisa.api.admin.capabilities import person_or_none
+
+    person = person_or_none(request)
+    if person is not None:
+        return person
+    caller = getattr(getattr(request.state, "identity", None), "user_id", None)
+    return caller if caller == ANONYMOUS else None
 
 
 def _event_usage(event: dict) -> Any:

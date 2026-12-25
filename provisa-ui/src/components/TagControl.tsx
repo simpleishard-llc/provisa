@@ -27,7 +27,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import { Info, Pencil, Tag as TagIcon } from "lucide-react";
 import type { MutationResult, Tag, TagAssignment, TagObjectType, TagTarget } from "../types/admin";
-import { TAG_PARAM_SEPARATOR, baseTagId } from "../types/admin";
+import { TAG_PARAM_SEPARATOR, baseTagId, isTechnicalThroughDomain } from "../types/admin";
 import {
   useAssignTag,
   useOfferedTags,
@@ -152,10 +152,7 @@ export function TagControl({
   // membership, unless a person took technical off it.
   const { technicalScope } = useTechnicalScope(objectType === "table" && domainId !== undefined);
   const technicalVia =
-    objectType === "table" &&
-    domainId !== undefined &&
-    technicalScope.domains.includes(domainId) &&
-    !technicalScope.removedTableIds.includes(tableId as number)
+    objectType === "table" && isTechnicalThroughDomain(technicalScope, domainId, tableId)
       ? domainId
       : null;
   const inheritedTechnical = (tag: Tag) => tag.id === TECHNICAL_TAG_ID && technicalVia !== null;

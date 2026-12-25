@@ -198,6 +198,7 @@ describe("a term's relationships", () => {
               (i) => ({ term_id: 9000 + i, name: `u${i}`, count: 1, relationships: [] }),
               100,
             ),
+            table_relationships: [],
             edges_rejected: many((i) => ({ ...edge(i + 3000), direction: "out" })),
           } as unknown as GlossaryTermDetail
         }

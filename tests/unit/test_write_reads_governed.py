@@ -358,7 +358,7 @@ def shop(request, embedded_postgres, pg, tmp_path, bind_org, monkeypatch):
             conn.execute(statement)
     pool = SourcePool()
     where = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
-    name = "test_write_reads_governed" if on_pg else path
+    name = pg.database if on_pg else path
     state = _state(request.param, pool)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
 
