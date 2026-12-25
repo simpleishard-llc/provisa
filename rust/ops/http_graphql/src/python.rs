@@ -1430,7 +1430,7 @@ mod here {
                     }
                     Untold::File(failure) => {
                         let driver = py.import("provisa.executor.drivers.sqlite_file")?;
-                        driver.call_method1("failed_file_statement", (failure.class(), failure.said))?
+                        driver.call_method1("failed_file_statement", (failure.said,))?
                     }
                 };
                 error.str()?.extract()

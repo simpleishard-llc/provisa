@@ -86,17 +86,13 @@ impl Failure {
     pub fn ended(&self) -> bool {
         self.code == INTERRUPT
     }
-
-    /// The class of Python's sqlite3 module that is raised for it.
-    pub fn class(&self) -> &'static str {
-        if DAMAGED.contains(&self.code) { "DatabaseError" } else { "OperationalError" }
-    }
 }
 
 impl fmt::Display for Failure {
     /// As Python's sqlite3 module names it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(sqlite3.{}) {}", self.class(), self.said)
+        let class = if DAMAGED.contains(&self.code) { "DatabaseError" } else { "OperationalError" };
+        write!(f, "(sqlite3.{class}) {}", self.said)
     }
 }
 
