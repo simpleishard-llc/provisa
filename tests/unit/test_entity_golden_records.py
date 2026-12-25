@@ -114,6 +114,7 @@ _BODY = {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 9
 _ADOPTER = {
     "id": "adopter",
     "capabilities": ["create_view"],
+    "own_domain_access": ["entities", "crm"],
     "domain_access": ["entities", "crm"],
 }
 

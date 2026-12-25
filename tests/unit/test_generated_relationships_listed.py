@@ -121,7 +121,7 @@ CUSTOMERS, CUSTOMERS_BACK = "entity:party:customers", "entity-source:party:crm:c
 ACCOUNTS, ACCOUNTS_BACK = "entity:party:accounts", "entity-source:party:billing:accounts"
 PARENT = "entity-edge:CHILD_OF:party:party:crm"
 #: REQ-2281 (amended 2026-12-25): the same source tables, and the hub, to the golden record.
-_GOLDEN = "party:entity_golden__party"
+_GOLDEN = f"party:{served.golden_table('party').table_name}"
 GOLDEN, GOLDEN_BACK = f"entity-golden:{_GOLDEN}", f"entity-golden-source:{_GOLDEN}"
 HUB_ENDS = {GOLDEN, GOLDEN_BACK}
 CUSTOMERS_GOLDEN = {f"{GOLDEN}:crm:customers", f"{GOLDEN_BACK}:crm:customers"}
