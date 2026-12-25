@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import networkx as nx
 import pytest
+from fastapi.responses import JSONResponse
 
 from provisa.api import graph_session
 from provisa.api.rest import cypher_session
@@ -380,6 +381,26 @@ async def test_over_http_each_statement_is_undone_alone(dbs, monkeypatch):
     assert held["statements"] == 2
     script = bytes((await cypher_session.script(_request())).body).decode()
     assert script == "CREATE (:Note {t: 'a'});\nCREATE (:Note {t: 'c'});\n"
+
+
+async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monkeypatch):
+    from provisa.api.rest import cypher_router
+
+    _http(dbs, monkeypatch)
+    real, written = cypher_router._answer, []
+
+    async def answer(body, request, stats, *, internal=False, written_by=None):
+        if internal and writes_in(body.query):
+            written.append(body.query)
+            return JSONResponse(content={"columns": [], "rows": []})
+        return await real(body, request, stats, internal=internal, written_by=written_by)
+
+    monkeypatch.setattr(cypher_router, "_answer", answer)
+    query = "CREATE (p:Person {id: 9, name: 'New'}), (m:Note {n: 2}) RETURN 1 AS boom"
+    (failed,) = _body(await _sent(query, "each"))["results"]
+    assert len(written) == 1 and failed["status"] == 400
+    assert failed["body"]["model_part_kept"] is True
+    assert failed["body"]["detail"] == f"Binder Error {graph_session.MODEL_PART_KEPT}"
 
 
 async def test_over_bolt_and_mcp_a_failed_return_leaves_nothing(ada, dbs, monkeypatch):

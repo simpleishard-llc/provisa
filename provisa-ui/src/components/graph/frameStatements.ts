@@ -12,6 +12,7 @@
 // "results": "each"): each one's drawing, rows, or why it failed, the frame showing one at a time.
 
 import { toResultRedirect } from "../../api/admin";
+import i18n from "../../i18n";
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
 import { drawnElements } from "./graph-drawing";
 import type { FrameData, FrameStatement } from "./graph-model";
@@ -37,6 +38,8 @@ export interface CypherErrorBody {
   message?: string;
   detail?: string;
   violations?: { code: string; message: string }[];
+  /** The statement wrote model data before it failed, which stays written (REQ-2176). */
+  model_part_kept?: boolean;
 }
 
 /** What a frame shows of a refused statement: the reason, and each violation under it. */
@@ -44,7 +47,12 @@ export function cypherError(
   body: CypherErrorBody,
   status: number,
 ): { error: string; violations?: string[] } {
-  const error = serverMessage(body, requestFailed("cypher", status));
+  const reason = serverMessage(body, requestFailed("cypher", status));
+  // The server's text says it at its end; wording by the error's code does not.
+  const error =
+    body.model_part_kept && reason !== body.detail
+      ? `${reason} ${i18n.t("serverErrors.cypher._modelPartKept")}`
+      : reason;
   return body.violations && body.violations.length > 0
     ? { error, violations: body.violations.map((v) => v.message) }
     : { error };

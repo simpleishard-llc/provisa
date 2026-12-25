@@ -735,6 +735,7 @@
       "invalid_limit": "LIMIT {{value}} पंक्तियों की पूर्ण संख्या नहीं है: LIMIT 0 या उससे अधिक की गिनती लेता है, जैसे LIMIT 10।",
       "invalid_skip": "SKIP {{value}} पंक्तियों की पूर्ण संख्या नहीं है: SKIP 0 या उससे अधिक की गिनती लेता है, जैसे SKIP 10।",
       "engine_refused": "इंजन ने क्वेरी अस्वीकार कर दी: {{error}}",
+      "_modelPartKept": "विफल होने से पहले इस स्टेटमेंट ने जो मॉडल डेटा लिखा, वह रखा गया है; ग्राफ़ सत्र में इसने जो लिखा, उसे पूर्ववत कर दिया गया है।",
       "no_variables": "{{clause}} {{variable}} को पढ़ता है, लेकिन कथन कोई वेरिएबल नहीं बाँधता: वेरिएबल MATCH पैटर्न, WITH, UNWIND या CALL से बँधता है।",
       "undefined_variable_property": "{{clause}} {{variable}} को पढ़ता है, जिसे कथन में कुछ भी बाँधता नहीं: वेरिएबल MATCH पैटर्न, WITH, UNWIND या CALL से बँधता है। यहाँ बँधे: {{bound}}। क्या आपका मतलब {{suggestion}} था? {{owner}} :{{label}} से बँधा है, जिसकी एक प्रॉपर्टी {{variable}} है।",
       "undefined_variable_properties": "{{clause}} {{variable}} को पढ़ता है, जिसे कथन में कुछ भी बाँधता नहीं: वेरिएबल MATCH पैटर्न, WITH, UNWIND या CALL से बँधता है। यहाँ बँधे: {{bound}}। क्या आपका मतलब {{suggestions}} था? प्रत्येक ऐसे लेबल से बँधा है जिसकी एक प्रॉपर्टी {{variable}} है।",

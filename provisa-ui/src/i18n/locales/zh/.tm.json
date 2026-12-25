@@ -8362,6 +8362,7 @@
   "zh/serverErrors.json::serverErrors.cypher.command_call_refused": "{{reason}}",
   "zh/serverErrors.json::serverErrors.cypher.count_unknown": "A count could not be made, so the total is unknown: {{statement}}: {{reason}}",
   "zh/serverErrors.json::serverErrors.cypher.engine_refused": "The engine refused the query: {{error}}",
+  "zh/serverErrors.json::serverErrors.cypher._modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
   "zh/serverErrors.json::serverErrors.cypher.integer_overflow": "{{value}} is outside the range of an integer, -9223372036854775808 to 9223372036854775807.",
   "zh/serverErrors.json::serverErrors.cypher.invalid_limit": "LIMIT {{value}} is not a whole number of rows: LIMIT takes a count of 0 or more, e.g. LIMIT 10.",
   "zh/serverErrors.json::serverErrors.cypher.invalid_regex": "The pattern \"{{pattern}}\" in {{expression}} is not a valid regular expression: {{reason}}. =~ takes a regular expression, e.g. \".*{{word}}.*\", or use CONTAINS \"{{word}}\".",

@@ -660,7 +660,11 @@ async def _each_statement(
             Exception
         ) as exc:  # allow-ble: answered as this statement's error, by the app's own handler for it
             await graph_session.undo(state)
-            results.append({"statement": statement, **await error_answer(request, exc)})
+            failed = await error_answer(request, exc)
+            if graph_session.MODEL_PART_KEPT in str(exc):
+                # Beside the text: a client that words the error by its code says this too.
+                failed["body"]["model_part_kept"] = True
+            results.append({"statement": statement, **failed})
             continue
         results.append(
             {

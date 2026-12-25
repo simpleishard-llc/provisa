@@ -56,6 +56,7 @@ def model_part_said(response: Response) -> Response:
     written and that what it wrote in the graph session does not."""
     content = loads(bytes(response.body))
     content["detail"] = f"{content['detail']} {graph_session.MODEL_PART_KEPT}"
+    content["model_part_kept"] = True
     return JSONResponse(content=content, status_code=response.status_code)
 
 
