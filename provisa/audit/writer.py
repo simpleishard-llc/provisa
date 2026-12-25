@@ -83,7 +83,6 @@ import hashlib
 import json
 import logging
 import os
-import sys
 import threading
 import time
 from collections import Counter
@@ -514,18 +513,16 @@ async def _erased(control_plane: Any, user_ids: "set[str]") -> dict[str, datetim
 def _control_plane() -> Any | None:
     """The application's. A process that never loaded it (a tool with a writer of its own) has none,
     and the thread that looks at the folder, which asks from its start, loads none."""
-    if "provisa.api.app" not in sys.modules:
-        return None
-    from provisa.api.app import state
-
-    return state.admin_db
+    state = kept_files.application_state()
+    return None if state is None else state.admin_db
 
 
 def _is_served(record_db: Any) -> bool:
     """Whether an org runtime of this process writes its log to ``record_db``."""
-    from provisa.api.app import state
-
-    return any(rt.record_db is record_db for rt in state.org_registry.every_runtime())
+    state = kept_files.application_state()
+    return state is not None and any(
+        rt.record_db is record_db for rt in state.org_registry.every_runtime()
+    )
 
 
 async def _mark_used(db: Any, user_id: str, role_ids: list[str]) -> None:

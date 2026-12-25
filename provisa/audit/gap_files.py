@@ -51,6 +51,7 @@ import functools
 import json
 import logging
 import os
+import sys
 import tempfile
 import time
 import uuid
@@ -429,11 +430,24 @@ def left_in(at: Path) -> "tuple[dict[str, list[Path]], int]":
     return found, sum(name.suffix == ".damaged" for name in names)
 
 
+def application_state() -> Any | None:
+    """The state of the application this process loaded; None in a process that never loaded it (a
+    tool with a writer of its own), which serves no org and has no control plane. The writer's own
+    threads ask, and they never load it: an import begun on one of them would run beside whatever
+    the process does meanwhile, which would find the module half made."""
+    if "provisa.api.app" not in sys.modules:
+        return None
+    from provisa.api.app import state
+
+    return state
+
+
 def served_record_db(schema: str) -> Any | None:
     """The record store of the org environment whose log is in ``schema``, once this process serves
     it; None until then. An org nobody has asked for yet has its entries when it is first served."""
-    from provisa.api.app import state
-
+    state = application_state()
+    if state is None:
+        return None
     for runtime in state.org_registry.every_runtime():
         if runtime.record_db is not None and runtime.record_db.search_path == schema:
             return runtime.record_db
@@ -442,8 +456,7 @@ def served_record_db(schema: str) -> Any | None:
 
 async def org_is_gone(schema: str, left: Left) -> bool | None:
     """Whether the org or environment whose log was in ``schema`` has been deleted. None: that cannot
-    be told yet, for the application is still starting."""
-    from provisa.api.app import state
+    be told yet, for the application is still starting, or is not loaded in this process."""
     from provisa.audit.query_log import log_schema_exists
     from provisa.audit.store_call import CALL_S, store_call
     from provisa.core import process_region
@@ -455,6 +468,9 @@ async def org_is_gone(schema: str, left: Left) -> bool | None:
     region = process_region.region()
     if left.region != region or left.org_id is None:
         return False  # another region's log: that region's servers say
+    state = application_state()
+    if state is None:
+        return None
     if region == DEFAULT_REGION:
         # The log is in the control plane's tenant database, and its schema goes with its org.
         if state.tenant_engine is None:
