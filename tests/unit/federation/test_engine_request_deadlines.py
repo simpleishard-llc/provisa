@@ -181,8 +181,9 @@ def test_clickhouse_http_backend_kills_its_query_id() -> None:
     assert killed == [seen["qid"]]
 
 
-def test_clickhouse_http_backend_kills_its_commands_query_id() -> None:
-    """An engine write is a command, and is held to the request's deadline as a read is."""
+def test_clickhouse_http_backend_kills_its_writes_query_id() -> None:
+    """An engine write is a command held to the request's deadline as a read is; a landing's own
+    command is not, for one stopped halfway leaves the replica empty."""
     from provisa.federation.clickhouse_runtime import MAX_QUERY_SIZE, _ServerBackend
 
     b = _Blocker()
@@ -202,7 +203,7 @@ def test_clickhouse_http_backend_kills_its_commands_query_id() -> None:
         b.cancel()
 
     be._kill = _kill  # type: ignore[method-assign]
-    _expect_deadline_cancel(lambda: be.command("INSERT INTO t SELECT 1"), b)
+    _expect_deadline_cancel(lambda: be.write("INSERT INTO t SELECT 1"), b)
     assert killed == [seen["query_id"]]
     assert seen["max_query_size"] == str(MAX_QUERY_SIZE)
 

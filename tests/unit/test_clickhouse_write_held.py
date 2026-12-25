@@ -45,6 +45,10 @@ class _Backend:
 
     def command(self, sql: str, params: dict | None = None) -> None:
         del params
+        self.ran.append(sql)
+
+    def write(self, sql: str, params: dict | None = None) -> None:
+        del params
         self._answer(sql)
 
     def _answer(self, sql: str) -> pa.Table:
@@ -75,7 +79,6 @@ def _runtime() -> tuple[ClickHouseFederationRuntime, _Backend]:
     backend = _Backend()
     runtime = ClickHouseFederationRuntime(backend)
     backend.ran.clear()
-    backend.running.clear()
     return runtime, backend
 
 

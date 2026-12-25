@@ -143,34 +143,47 @@ async def test_an_ordered_string_agg_is_postgresqls(server):
     assert answers == ORDERED
 
 
+#: Each domain's table and its rows (id, email, name). The two of crm named Ada Lee hold different
+#: addresses, so their one name joins them to no hub row (REQ-2373); billing's Bob is crm's by his
+#: address, whatever he is called there.
+GROUNDED = {
+    "crm": (
+        "customers",
+        "(1, 'Bob@X.com', 'Bob Smith'), (2, 'ada@x.com', 'Ada Lee'), (3, 'lee@y.com', 'Ada Lee')",
+    ),
+    "billing": ("accounts", "(10, 'bob@x.com', 'Robert Smith')"),
+}
+
+
 async def test_an_entity_is_built_end_to_end(server):
-    """Two domains' customers of one e-mail address and one of another: two hub rows, each
-    domain's links naming them, and a second refresh replaces the links it wrote."""
+    """Two refreshes: the hub, its links and the vetoed pair are those of the sources, and the
+    second updates the hub's rows and replaces the links."""
     from provisa.entities.build import Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
-    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan, veto_table
     from provisa.entities.served import hub_table, link_table
 
     grounded = []
-    for at, (domain, table, rows) in enumerate(
-        (
-            ("crm", "customers", "(1, 'Bob@X.com'), (2, 'eve@x.com')"),
-            ("billing", "accounts", "(10, 'bob@x.com')"),
+    for domain, (table, rows) in GROUNDED.items():
+        server.command(
+            f'CREATE TABLE "{SOURCE}".{table} (id Int32, email String, name String) ENGINE = Memory'
         )
-    ):
-        server.command(f'CREATE TABLE "{SOURCE}".{table} (id Int32, email String) ENGINE = Memory')
         server.command(f'INSERT INTO "{SOURCE}".{table} VALUES {rows}')
-        grounding = Grounding(
-            domain,
-            table,
-            exp.table_(table, db=SOURCE, quoted=True),
-            "email",
-            "identifier",
-            "email_address",
-            key_columns=("id",),
-        )
-        grounded.append(GroundedColumn(at, "ch", "public", grounding))
+        for column, role, kind in (
+            ("email", "identifier", "email_address"),
+            ("name", "name", None),
+        ):
+            grounding = Grounding(
+                domain,
+                table,
+                exp.table_(table, db=SOURCE, quoted=True),
+                column,
+                role,
+                kind,
+                key_columns=("id",),
+            )
+            grounded.append(GroundedColumn(len(grounded), "ch", "public", grounding))
     plan = EntityPlan(3, Entity(name="party"), grounded, [])
     store = EngineStore(server.runtime, catalog=None, reason="test")
     book = ScanBook()
@@ -178,30 +191,37 @@ async def test_an_entity_is_built_end_to_end(server):
     async def _no_signal(domain_id, tagged):
         return None
 
-    def stored(table) -> str:
-        return store.node(table).sql("clickhouse")
+    def rows_of(columns: str, table) -> list[tuple]:
+        return server.rows(f"SELECT {columns} FROM {store.node(table).sql('clickhouse')}")
 
     for moment in ("2026-12-24 10:00:00", "2026-12-24 11:00:00"):
         await refresh_plan(plan, store, book=book, now=moment, signals=_no_signal)
         status = book.status("party")
         assert (status.state, status.error) == ("built", None)
         # Each refresh updates the hub's standing rows: first seen at the first, last at this one.
-        hub = server.rows(
-            "SELECT hub_key, display_reason, retired, toString(first_seen), toString(last_seen) "
-            f"FROM {stored(hub_table('party'))}"
+        hub = rows_of(
+            "hub_key, norm_name, retired, toString(first_seen), toString(last_seen)",
+            hub_table("party"),
         )
-        hubs = [row[0] for row in hub]
-        assert len(hubs) == len(set(hubs)) == 2
-        assert {row[1:] for row in hub} == {
-            ("no_name", False, "2026-12-24 10:00:00.000000", f"{moment}.000000")
+        assert sorted(row[1] for row in hub) == ["ada lee", "ada lee", "robert smith"]
+        assert {row[2:] for row in hub} == {
+            (False, "2026-12-24 10:00:00.000000", f"{moment}.000000")
         }
-        links = {
-            domain: dict(
-                server.rows(f"SELECT raw_value, hub_key FROM {stored(link_table(domain))}")
-            )
-            for domain in ("crm", "billing")
-        }
-        assert set(links["crm"]) == {"Bob@X.com", "eve@x.com"}
-        assert set(links["billing"]) == {"bob@x.com"}
-        assert links["crm"]["Bob@X.com"] == links["billing"]["bob@x.com"]
-        assert set(links["crm"].values()) == set(hubs)
+        crm = rows_of("raw_value, hub_key", link_table("crm"))
+        billing = rows_of("raw_value, hub_key", link_table("billing"))
+        assert sorted(value for value, _ in crm) == [
+            "Ada Lee",
+            "Ada Lee",
+            "Bob Smith",
+            "Bob@X.com",
+            "ada@x.com",
+            "lee@y.com",
+        ]
+        assert sorted(value for value, _ in billing) == ["Robert Smith", "bob@x.com"]
+        hub_of = dict(crm)
+        assert {key for _, key in crm} == {row[0] for row in hub}
+        assert hub_of["ada@x.com"] != hub_of["lee@y.com"]
+        assert {key for _, key in billing} == {hub_of["Bob@X.com"]}
+        ((*vetoed, score),) = rows_of("a_raw_value, b_raw_value, score", veto_table("crm"))
+        assert (sorted(vetoed), score) == (["ada@x.com", "lee@y.com"], 0.0)
+        assert rows_of("a_raw_value", veto_table("billing")) == []

@@ -19,13 +19,20 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from typing import Any
 
 import pyarrow as pa
 import pytest
 from sqlglot import parse_one
 
-from provisa.federation import clickhouse_runtime
-from provisa.federation.clickhouse_runtime import ChdbRefused, ClickHouseFederationRuntime
+from provisa.core.session_time_zone import StatementZone, bind_zone, reset_zone
+from provisa.federation.clickhouse_runtime import (
+    ChdbRefused,
+    ClickHouseFederationRuntime,
+    _ServerBackend,
+)
+from provisa.federation.clickhouse_store import land_clickhouse_native
+from provisa.federation.execution_auth import GovernedPlanAuth, asked_before_kept
 from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.transpile import transpile
 from tests.bound_statements import authored
@@ -102,6 +109,9 @@ class _CommandsOnly:
         self.commands: list[tuple[str, dict | None]] = []
 
     def command(self, sql: str, params: dict | None = None) -> None:
+        del sql, params  # the runtime's own DDL
+
+    def write(self, sql: str, params: dict | None = None) -> None:
         self.commands.append((sql, params))
 
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
@@ -123,7 +133,6 @@ class _CommandsOnly:
 def test_a_write_is_sent_as_a_command(terminal: str, sql: str) -> None:
     backend = _CommandsOnly()
     runtime = ClickHouseFederationRuntime(backend)  # pyright: ignore[reportArgumentType]
-    backend.commands.clear()
     statement = authored(sql, "clickhouse")
     answer = getattr(runtime, terminal)(statement)
     if terminal == "run":
@@ -135,26 +144,29 @@ def test_a_write_is_sent_as_a_command(terminal: str, sql: str) -> None:
 @pytest.fixture
 def hub(chdb) -> Iterator[ClickHouseFederationRuntime]:
     command = chdb._backend.command
+    command("CREATE DATABASE org_acme_replicas")
     command(
-        "CREATE TABLE string_agg.hub (k Nullable(Int32), v Nullable(String), n Nullable(Int32)) "
+        "CREATE TABLE org_acme_replicas.hub (k Nullable(Int32), v Nullable(String), n Nullable(Int32)) "
         "ENGINE = MergeTree ORDER BY tuple()"
     )
-    command("INSERT INTO string_agg.hub VALUES (1, 'old', 1), (2, 'old', 2), (NULL, 'old', 3)")
+    command(
+        "INSERT INTO org_acme_replicas.hub VALUES (1, 'old', 1), (2, 'old', 2), (NULL, 'old', 3)"
+    )
     yield chdb
-    command("DROP TABLE string_agg.hub")
+    command("DROP DATABASE org_acme_replicas")
 
 
 #: PostgreSQL's rows after each update of the three above, in order of ``n``.
 UPDATES = {
-    "UPDATE string_agg.hub SET v = 'new'": [(1, "new", 1), (2, "new", 2), (None, "new", 3)],
-    "UPDATE string_agg.hub SET v = 'new' WHERE k > 1": [
+    "UPDATE org_acme_replicas.hub SET v = 'new'": [(1, "new", 1), (2, "new", 2), (None, "new", 3)],
+    "UPDATE org_acme_replicas.hub SET v = 'new' WHERE k > 1": [
         (1, "old", 1),
         (2, "new", 2),
         (None, "old", 3),
     ],
     # A subquery of the row itself, as an entity's hub is updated by.
-    "UPDATE string_agg.hub SET v = (SELECT s.v FROM string_agg.s AS s WHERE s.k = "
-    "string_agg.hub.k), n = n + 10 WHERE k IN (SELECT k FROM string_agg.s)": [
+    "UPDATE org_acme_replicas.hub SET v = (SELECT s.v FROM string_agg.s AS s WHERE s.k = "
+    "org_acme_replicas.hub.k), n = n + 10 WHERE k IN (SELECT k FROM string_agg.s)": [
         (None, "old", 3),
         (1, "b", 11),
         (2, "c", 12),
@@ -165,26 +177,80 @@ UPDATES = {
 @pytest.mark.parametrize("update", UPDATES)
 def test_the_systems_update_writes_the_rows_postgresql_does(hub, update: str) -> None:
     asyncio.run(hub.execute(update, generated=True))
-    rows, _ = hub._backend.query("SELECT k, v, n FROM string_agg.hub ORDER BY n")
+    rows, _ = hub._backend.query("SELECT k, v, n FROM org_acme_replicas.hub ORDER BY n")
     assert rows == UPDATES[update]
-    tables, _ = hub._backend.query("SELECT name FROM system.tables WHERE database = 'string_agg'")
-    assert sorted(name for (name,) in tables) == ["hub", "s"], "the previous rows are dropped"
+    tables, _ = hub._backend.query(
+        "SELECT name FROM system.tables WHERE database = 'org_acme_replicas'"
+    )
+    assert tables == [("hub",)], "the previous rows are dropped"
 
 
 def test_an_update_that_fails_leaves_the_rows(hub) -> None:
     with pytest.raises(ValueError, match="'nowhere'"):
-        asyncio.run(hub.execute("UPDATE string_agg.hub SET nowhere = 1", generated=True))
+        asyncio.run(hub.execute("UPDATE org_acme_replicas.hub SET nowhere = 1", generated=True))
     with pytest.raises(ChdbRefused):
-        asyncio.run(hub.execute("UPDATE string_agg.hub SET v = nowhere", generated=True))
-    rows, _ = hub._backend.query("SELECT count() FROM string_agg.hub WHERE v = 'old'")
+        asyncio.run(hub.execute("UPDATE org_acme_replicas.hub SET v = nowhere", generated=True))
+    rows, _ = hub._backend.query("SELECT count() FROM org_acme_replicas.hub WHERE v = 'old'")
     assert rows == [(3,)]
 
 
-def test_a_governed_update_is_sent_as_it_is_written(hub, monkeypatch) -> None:
-    """Its table may have other writers, whose rows an exchange would lose."""
-    monkeypatch.setattr(clickhouse_runtime, "kept_write", lambda: lambda: None)
-    with pytest.raises(ChdbRefused, match="Lightweight updates are not supported"):
-        asyncio.run(hub.execute("UPDATE string_agg.hub SET v = 'new' WHERE k = 1", generated=True))
+def test_a_governed_update_is_sent_as_it_is_written(hub) -> None:
+    """Its table may have other writers, whose rows an exchange would lose. The runtime runs it on
+    a thread that does not see the call's own context."""
+    governed = GovernedPlanAuth(stamp="s", writes=True)
+    with (
+        asked_before_kept(governed),
+        pytest.raises(ChdbRefused, match="Lightweight updates are not supported"),
+    ):
+        asyncio.run(
+            hub.execute("UPDATE org_acme_replicas.hub SET v = 'new' WHERE k = 1", generated=True)
+        )
+
+
+def test_an_update_of_a_table_provisa_does_not_write_is_sent_as_it_is_written(chdb) -> None:
+    with pytest.raises(ChdbRefused, match="(?i)update"):
+        asyncio.run(chdb.execute("UPDATE string_agg.s SET v = 'new' WHERE k = 1", generated=True))
+
+
+class _Client:
+    """A clickhouse-connect client that records each command and its settings."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict | None]] = []
+
+    def command(self, sql: str, parameters: Any = None, settings: dict | None = None) -> None:
+        del parameters
+        self.sent.append((sql, settings))
+
+
+def test_only_a_requests_own_write_is_in_its_zone() -> None:
+    """A landing run on a request's thread keeps the instants it holds, whatever zone the request
+    is in; the statement the request sent reads its own zone."""
+    backend = _ServerBackend.__new__(_ServerBackend)
+    client = _Client()
+    backend._client = client  # type: ignore[attr-defined]
+    token = bind_zone(StatementZone("America/New_York", name="America/New_York"))
+    try:
+        land_clickhouse_native(
+            backend,
+            parts=("org_acme_replicas", "t"),
+            columns=[("at", "timestamp")],
+            rows=[{"at": "2026-12-24 10:00:00"}],
+            shape="replace",
+        )
+        landed = list(client.sent)
+        backend.write("INSERT INTO t SELECT now()")
+    finally:
+        reset_zone(token)
+    assert [settings for _, settings in landed] == [None, None]
+    settings = client.sent[-1][1]
+    assert settings is not None and settings["session_timezone"] == "America/New_York"
+
+
+def test_a_show_is_a_read() -> None:
+    runtime = ClickHouseFederationRuntime(_CommandsOnly())  # pyright: ignore[reportArgumentType]
+    with pytest.raises(pa.ArrowInvalid, match="SHOW TABLES"):
+        runtime.run_arrow(authored("SHOW TABLES", "clickhouse"))
 
 
 def test_a_read_is_not_sent_as_a_command() -> None:
