@@ -501,6 +501,7 @@ export function RegisterTableForm({
         }
       : undefined;
 
+  const [refusedColumn, setRefusedColumn] = useState<{ column: string } | null>(null);
   const updateCol = (
     i: number,
     key: keyof ColumnForm,
@@ -577,6 +578,7 @@ export function RegisterTableForm({
     // REQ-1426: a design is not complete until every column carries a data type.
     const untyped = selectedCols.filter((c) => !c.dataType).map((c) => c.name);
     if (untyped.length > 0) {
+      setRefusedColumn({ column: untyped[0] });
       setError(t("registerTableForm.errorUntypedColumns", { columns: untyped.join(", ") }));
       return;
     }
@@ -1105,7 +1107,7 @@ export function RegisterTableForm({
             )}
             {!isChecker && columns.length > 0 && (
               <RegisterColumnsField
-                {...{ columns, updateCol, roles, irTypes, sourceType, setError }}
+                {...{ columns, updateCol, roles, irTypes, sourceType, setError, refusedColumn }}
                 loadingColumns={false}
                 describeColumn={unregistered && ((column) => describeColumn(unregistered, column))}
               />

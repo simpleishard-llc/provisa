@@ -278,7 +278,7 @@ roles:
 - id: customer_success
   parents: [analyst]
   description: "Customer success: reads every system's customer records, the customer master and the renewal risk."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - customer360
 # Reruns entity resolution from Provisa, and the one role that may delete bridge rows, which

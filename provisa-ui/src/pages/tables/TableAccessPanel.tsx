@@ -17,6 +17,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Loader, Table, Text } from "@mantine/core";
 import { Select } from "../../components/Select";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { FormField, FormLayout } from "../../components/form/FormLayout";
 import { fetchTableAccess, type TableAccess } from "../../api/roleRights";
 import { AccessCells, AccessHeads } from "../security/AccessCells";
@@ -41,6 +43,12 @@ export function TableAccessPanel({ tableId }: { tableId: number | null }) {
       live = false;
     };
   }, [tableId]);
+  const columns = read.access?.columns ?? [];
+  const chosen = columns.find((c) => c.name === (column ?? columns[0]?.name));
+  // REQ-2367: a column many roles reach draws one page of them.
+  const page = useListPage(chosen?.access ?? [], `table-access-${tableId}`, {
+    of: `${tableId}:${chosen?.name}`,
+  });
   if (tableId === null) {
     return (
       <Text size="sm" c="dimmed" data-testid="table-access-unsaved">
@@ -56,8 +64,6 @@ export function TableAccessPanel({ tableId }: { tableId: number | null }) {
     );
   }
   if (!read.access) return <Loader size="sm" data-testid="table-access-loading" />;
-  const columns = read.access.columns;
-  const chosen = columns.find((c) => c.name === (column ?? columns[0]?.name));
   return (
     <div data-testid="table-access">
       {/* REQ-1921: a withdrawn table's access is read by a caller holding the right its preview
@@ -92,33 +98,36 @@ export function TableAccessPanel({ tableId }: { tableId: number | null }) {
             {t("roleRights.accessNone")}
           </Text>
         ) : (
-          <Table data-testid="table-access-roles">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>{t("roleRights.role")}</Table.Th>
-                <AccessHeads />
-                <Table.Th>{t("roleRights.reach")}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {chosen.access.map((a) => (
-                <Table.Tr key={a.role} data-testid={`table-access-role-${a.role}`}>
-                  <Table.Td>
-                    <Text component="span" size="sm" ff="monospace">
-                      {entityName("role", a.role)}
-                    </Text>
-                    {a.standard && (
-                      <Badge size="xs" variant="light" ml={6}>
-                        {t("roleRights.kind_standard")}
-                      </Badge>
-                    )}
-                  </Table.Td>
-                  <AccessCells access={a} />
-                  <Table.Td>{t(`roleRights.reach_${a.reach}`)}</Table.Td>
+          <>
+            <Table data-testid="table-access-roles">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{t("roleRights.role")}</Table.Th>
+                  <AccessHeads />
+                  <Table.Th>{t("roleRights.reach")}</Table.Th>
                 </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+              </Table.Thead>
+              <Table.Tbody>
+                {page.rows.map((a) => (
+                  <Table.Tr key={a.role} data-testid={`table-access-role-${a.role}`}>
+                    <Table.Td>
+                      <Text component="span" size="sm" ff="monospace">
+                        {entityName("role", a.role)}
+                      </Text>
+                      {a.standard && (
+                        <Badge size="xs" variant="light" ml={6}>
+                          {t("roleRights.kind_standard")}
+                        </Badge>
+                      )}
+                    </Table.Td>
+                    <AccessCells access={a} />
+                    <Table.Td>{t(`roleRights.reach_${a.reach}`)}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+            <ListPager state={page.state} />
+          </>
         ))}
     </div>
   );

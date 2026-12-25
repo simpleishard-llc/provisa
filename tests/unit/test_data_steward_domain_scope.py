@@ -49,6 +49,7 @@ from tests.unit.gate_identity import serve_every_column
 STEWARD_RIGHTS = [
     "command_execution",  # REQ-870, through analyst
     "dq_read",  # REQ-2155 (amended 2026-11-20), through analyst
+    "chat",  # REQ-2469, through viewer
     "environment_switch",  # REQ-2155 (amended 2026-11-20), through viewer
     "catalog_read",
     "access_config",
