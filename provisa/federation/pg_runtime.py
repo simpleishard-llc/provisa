@@ -482,10 +482,11 @@ _ADBC_FORMS: dict[int, str] = {
     23: "CAST({col} AS BIGINT)",  # int4
     26: "CAST({col} AS BIGINT)",  # oid
     700: "CAST(CAST({col} AS TEXT) AS DOUBLE PRECISION)",  # float4
-    # timetz, money and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives
-    # their wire bytes (a money its cents).
+    # timetz and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives their
+    # wire bytes.
     1266: "CAST({col} AS TEXT)",
-    790: "CAST({col} AS TEXT)",
+    # money: its number, a numeric's exact text here as 1700's; ADBC gives its cents.
+    790: "CAST({col} AS NUMERIC)",
 }
 #: Any type psycopg2 has no reader of is read by it as PostgreSQL's text: a uuid, an inet, an enum,
 #: a composite, an array of a type it does not read.
@@ -524,8 +525,8 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 
 
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
-#: what each is read as: a numeric ADBC's exact text of it, a timetz PostgreSQL's text.
-_DECIMAL_OID = 1700
+#: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
+_DECIMAL_OIDS = frozenset({1700, 790})
 _TIMETZ_OID = 1266
 _TIMESTAMPTZ_OID = 1184
 
@@ -554,7 +555,7 @@ def _psycopg2_time(text: str) -> time_of_day:
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
-    if oid == _DECIMAL_OID:
+    if oid in _DECIMAL_OIDS:
         return [None if v is None else Decimal(v) for v in values]
     if oid == _TIMETZ_OID:
         return [None if v is None else _psycopg2_time(v) for v in values]

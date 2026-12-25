@@ -22,6 +22,7 @@ N-Triples or JSON-LD. A CONSTRUCT's triples are a graph, so each is kept once.
 from __future__ import annotations
 
 import io
+import json
 from typing import TYPE_CHECKING, Any
 
 from rdflib import XSD, Graph, Literal, URIRef, Variable
@@ -104,8 +105,10 @@ def rdf_term(
         # REQ-2163: a glossary term of ontology._axioms, named by its vocabulary IRI.
         return URIRef(term_iri(base, value["term"]))
     datatype = value.get("datatype")
+    held = value["literal"]
     return Literal(
-        value["literal"],
+        # REQ-2135: a JSON value an expression made is its JSON text, never Python's text of it.
+        json.dumps(held, ensure_ascii=False) if isinstance(held, (dict, list)) else held,
         lang=value.get("lang"),
         datatype=URIRef(datatype) if datatype and not value.get("lang") else None,
     )

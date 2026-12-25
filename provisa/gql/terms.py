@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_types import is_json_type
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import (
     AxiomObject,
@@ -55,6 +56,7 @@ from provisa.gql.ir import CypherAST, MatchClause, Predicate, TriplePattern, Tri
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping, is_session_node
 from provisa.gql.path_functions import _apply_hop
 from provisa.gql.translator_types import CypherTranslateError, GraphVarKind
+from provisa.transpiler.json_member import JSON_TEXT, member_marker
 
 
 def _col(name: str, table: str | None = None, quoted: bool = False) -> exp.Column:
@@ -123,16 +125,37 @@ def literal_term(
     value: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     datatype: str | None = None,
     lang: str | None = None,
+    held: exp.Expression | None = None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``value`` as a literal, NULL where ``held``, the column it is written from (itself where it
+    is written from none), is."""
     pairs: dict[str, exp.Expression] = {"literal": value}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if datatype is not None:
         pairs["datatype"] = exp.Literal.string(datatype)
     if lang is not None:
         pairs["lang"] = exp.Literal.string(lang)
     return exp.Case(
-        ifs=[exp.If(this=exp.Is(this=value.copy(), expression=exp.null()), true=exp.null())],
+        ifs=[
+            exp.If(
+                this=exp.Is(this=(value if held is None else held).copy(), expression=exp.null()),
+                true=exp.null(),
+            )
+        ],
         default=_json(**pairs),
     )
+
+
+def _literal_value(nm: NodeMapping, prop: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``value``, a read of ``nm``'s ``prop``, as the literal's value: a json column its text and
+    money its number on every engine (``transpiler.json_member``'s forms), any other as it is."""
+    if is_session_node(nm) or prop in nm.map_properties:
+        return value
+    if prop in nm.number_properties:
+        return member_marker(value, "money")
+    data_type = dict(nm.property_types).get(prop)
+    if data_type is not None and is_json_type(data_type):
+        return member_marker(value, JSON_TEXT)
+    return value
 
 
 def subject_key(nm: NodeMapping) -> list[str]:
@@ -263,7 +286,12 @@ class TermsMixin:  # REQ-2135
             bound = self._var_table.get(value.name)
             if bound is not None and bound[1] is not None:
                 return node_term(bound[0], bound[1])
-        return literal_term(self._lower_expr(value), node.datatype, node.lang)
+        held = written = self._lower_expr(value)
+        if isinstance(value, Property) and isinstance(value.obj, Variable):
+            bound = self._var_table.get(value.obj.name)
+            if bound is not None and bound[1] is not None:
+                written = _literal_value(bound[1], value.name, held)
+        return literal_term(written, node.datatype, node.lang, held)
 
     # --- variable predicates -----------------------------------------------------------------
 
@@ -342,15 +370,16 @@ class TermsMixin:  # REQ-2135
             column = nm.properties.get(p.property)
             if column is None:
                 raise CypherTranslateError(f"{nm.label} has no property {p.property}")
-            value = _col(column, "_s", quoted=True)
+            held = _col(column, "_s", quoted=True)
+            value = _literal_value(nm, p.property, held)
             return [
                 exp.select(
                     *s_id,
                     exp.alias_(iri_term(p.iri), alias="p"),
-                    exp.alias_(literal_term(value, p.datatype), alias="o"),
+                    exp.alias_(literal_term(value, p.datatype, held=held), alias="o"),
                 )
                 .from_(_table(nm, "_s"))
-                .where(exp.Not(this=exp.Is(this=value.copy(), expression=exp.null())))
+                .where(exp.Not(this=exp.Is(this=held.copy(), expression=exp.null())))
             ]
         rels = [
             r

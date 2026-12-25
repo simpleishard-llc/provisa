@@ -56,6 +56,12 @@ KINDS = frozenset(
 )
 
 
+#: REQ-2135: a json or jsonb column as an RDF literal, which is its text: the text the column holds,
+#: a string inside the JSON of the term, never its parsed members (whose digits a reader loses). An
+#: engine with no form here holds the column as text already or hands over the JSON itself.
+JSON_TEXT = "json_text"
+
+
 #: REQ-2171 (JSON FORM SETTINGS): a decimal answered as the JSON number of its exact digits. Only
 #: PostgreSQL's own JSON writes them all (and a NaN or an infinity as its string), so it formats
 #: nothing; an engine that would round them or drop a trailing zero hands them over as its string
@@ -315,6 +321,7 @@ FORMS: dict[str, dict[str, str]] = {
     "postgres": {
         "numeric": "CAST(__v AS TEXT)",
         "money": "CAST(__v AS NUMERIC)",
+        JSON_TEXT: "CAST(__v AS TEXT)",
         "timetz": r"regexp_replace(CAST(__v AS TEXT), '([+-]\d\d)$', '\1:00')",
         "interval": _interval(
             "CAST(__v AS INTERVAL)",
@@ -347,6 +354,7 @@ FORMS: dict[str, dict[str, str]] = {
                 r"* 0.000001 AS VARCHAR), '\.?0+$', '')",
             ),
         ),
+        JSON_TEXT: _DUCKDB_TEXT,
         "bytea": _duckdb_typed("typeof(__v) = 'BLOB'", r"'\x' || lower(hex(__v))"),
     },
     "trino": {

@@ -91,20 +91,6 @@ _BOUNDED_ARRAYS = tuple(
 )
 
 
-def read_as_postgresql_writes(scope: Any) -> None:
-    """``scope``, a cursor or a connection, reading a value as PostgreSQL's own text of it, where psycopg2 would not."""
-    for bounded in _BOUNDED_ARRAYS:
-        psycopg2.extensions.register_type(bounded, scope)
-    psycopg2.extensions.register_type(_RANGES_AS_TEXT, scope)
-    psycopg2.extensions.register_type(_XML_ARRAY, scope)
-    psycopg2.extensions.register_type(_JSON_AS_TEXT, scope)
-    psycopg2.extensions.register_type(_JSON_ARRAY, scope)
-    psycopg2.extensions.register_type(_INTERVAL, scope)
-    # After the bounded arrays, so it takes 1187 from theirs: an interval[] with its own bounds
-    # is not read as one on this engine; its elements are each read as an interval.
-    psycopg2.extensions.register_type(_INTERVAL_ARRAY, scope)
-
-
 def _money(text: str | bytes | None, _cur: Any) -> Decimal | None:
     """money's text, as PostgreSQL writes it, as its numeric value: every JSON surface writes
     money as its number (REQ-2171, amended 2026-11-29)."""
@@ -112,6 +98,24 @@ def _money(text: str | bytes | None, _cur: Any) -> Decimal | None:
 
 
 _MONEY = psycopg2.extensions.new_type((790,), "PG_MONEY", _money)
+
+
+def read_as_postgresql_writes(scope: Any) -> None:
+    """``scope``, a cursor or a connection, reading a value as PostgreSQL's own text of it, where
+    psycopg2 would not, and money as its number, as the DIRECT driver reads it (REQ-2320: the row
+    answers the same number by either path)."""
+    for bounded in _BOUNDED_ARRAYS:
+        psycopg2.extensions.register_type(bounded, scope)
+    psycopg2.extensions.register_type(_RANGES_AS_TEXT, scope)
+    psycopg2.extensions.register_type(_XML_ARRAY, scope)
+    psycopg2.extensions.register_type(_JSON_AS_TEXT, scope)
+    psycopg2.extensions.register_type(_JSON_ARRAY, scope)
+    psycopg2.extensions.register_type(_INTERVAL, scope)
+    psycopg2.extensions.register_type(_MONEY, scope)
+    # After the bounded arrays, so it takes 1187 from theirs: an interval[] with its own bounds
+    # is not read as one on this engine; its elements are each read as an interval.
+    psycopg2.extensions.register_type(_INTERVAL_ARRAY, scope)
+
 
 _FRACTION_ZEROS = re.compile(r"(?:(\.\d*?[1-9])|\.)0+(?!\d)")
 
@@ -177,8 +181,8 @@ _TEMPORAL = (
 
 
 def read_as_held(con: Any) -> None:
-    """``con`` reading every value as the IR value it is: :func:`read_as_postgresql_writes`, money
-    as its number, and every date and time PostgreSQL holds."""
+    """``con`` reading every value as the IR value it is: :func:`read_as_postgresql_writes`,
+    and every date and time PostgreSQL holds."""
     read_as_postgresql_writes(con)
-    for caster in (_MONEY, *_TEMPORAL):
+    for caster in _TEMPORAL:
         psycopg2.extensions.register_type(caster, con)

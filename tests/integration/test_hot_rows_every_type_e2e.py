@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -242,20 +243,11 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
         "sql": by_http["data"]["sql"],
         "graphql": sorted(by_graphql["data"][f"s__{table}"], key=lambda r: r["id"]),
         "pgwire": by_pgwire,
-        "grpc": _wip(_over_grpc, boot, table),
-        "bolt": _wip(_over_bolt, boot, table),
-        "sparql": _wip(_over_sparql, boot, table),
-        "flight": _wip(_over_flight_sql, boot, table),
+        "grpc": _over_grpc(boot, table),
+        "bolt": _over_bolt(boot, table),
+        "sparql": _over_sparql(boot, table),
+        "flight": _over_flight_sql(boot, table),
     }
-
-
-def _wip(read, boot, table):
-    import traceback
-
-    try:
-        return read(boot, table)
-    except Exception:  # noqa: BLE001
-        return traceback.format_exc()[-1500:]
 
 
 def _over_grpc(boot: WorkerBoot, table: str) -> dict[str, Any]:
@@ -369,29 +361,72 @@ def _over_flight_sql(boot: WorkerBoot, table: str) -> dict[str, Any]:
         ) as conn,
         conn.cursor() as cursor,
     ):
-        cursor.execute(_sql(table))
+        columns = ", ".join(f"t.{c}" for c in _OVER_WIRES[table])
+        cursor.execute(
+            f"SELECT {columns}, l.name FROM sales.{table} t "
+            f"JOIN sales.{_LABELS[table]} l ON l.id = t.id ORDER BY t.id"
+        )
         read = cursor.fetch_arrow_table()
+    assert read["name"].to_pylist() == ["one", "two"], read
     return {c: (str(read.schema.field(c).type), read[c].to_pylist()) for c in _OVER_WIRES[table]}
 
 
-def _money_and_json(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """What each surface answered of the money and JSON columns, by surface and column."""
-    typed, spans = answers["typed"], answers["spans"]
-    out: dict[str, Any] = {}
-    for table, of in (("typed", typed), ("spans", spans)):
+def _money_and_json(answers: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What each surface answered of the money and JSON columns, by column and surface: the row that
+    holds a value, and, over a wire that says one, the column's type."""
+    out: dict[str, dict[str, Any]] = {}
+    for table, columns in _OVER_WIRES.items():
+        of = answers[table]
         described, rows = of["pgwire"]
         places = {name: at for at, (name, _oid) in enumerate(described)}
-        for c in _OVER_WIRES[table]:
-            for surface in ("sql", "graphql", "bolt"):
-                out[f"{surface} {c}"] = [row[c] for row in of[surface]]
-            out[f"pgwire {c}"] = (
-                described[places[c]][1],
-                [row[places[c]] for row in rows],
-            )
-            out[f"sparql {c}"] = [row.get(c) for row in of["sparql"]]
-            for surface in ("grpc", "flight"):
-                out[f"{surface} {c}"] = of[surface][c]
+        for c in columns:
+            nulls = [
+                *(of[surface][1][c] for surface in ("sql", "graphql", "bolt")),
+                rows[1][places[c]],
+                of["sparql"][1].get(c),
+                *(of[surface][c][1][1] for surface in ("grpc", "flight")),
+            ]
+            assert nulls == [None] * len(nulls), (c, nulls)
+            literal = of["sparql"][0][c]
+            out[c] = {
+                **{surface: of[surface][0][c] for surface in ("sql", "graphql", "bolt")},
+                "pgwire": (described[places[c]][1], rows[0][places[c]]),
+                "sparql": (literal["datatype"].rsplit("#", 1)[1], literal["value"]),
+                **{
+                    surface: (of[surface][c][0], of[surface][c][1][0])
+                    for surface in ("grpc", "flight")
+                },
+            }
     return out
+
+
+def _money(number: str, shown: str) -> dict[str, Any]:
+    """What each surface answers of a money: its number, but PostgreSQL's own type and text over
+    pgwire. Bolt has no decimal and says its digits, as many as the engine holds it with."""
+    return {
+        "sql": float(number),
+        "graphql": float(number),
+        "bolt": Decimal(number),
+        "pgwire": (790, shown),
+        "sparql": ("decimal", number),
+        "grpc": ("TYPE_STRING", number),
+        "flight": ("decimal128(21, 4)", Decimal(number)),
+    }
+
+
+def _json(text: str) -> dict[str, Any]:
+    """What each surface answers of a JSON value: PostgreSQL's text of it, or the value where the
+    surface has one."""
+    value = json.loads(text)
+    return {
+        "sql": text,
+        "graphql": value,
+        "bolt": value,
+        "pgwire": (114, value),
+        "sparql": ("string", text),
+        "grpc": ("TYPE_STRING", json.dumps(value, separators=(",", ":"))),
+        "flight": ("string", text),
+    }
 
 
 def _held(worker: Worker) -> set[str]:
@@ -418,8 +453,17 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
         of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
         assert _held(worker) == set()
         worker.conn.close()
-    first = of_the_source
-    print("OBSERVED", first)
+    read = _money_and_json(of_the_source)
+    for c in ("cmoney", "cprice"):
+        assert isinstance(read[c]["bolt"], str)
+        read[c]["bolt"] = Decimal(read[c]["bolt"])
+    # cmoney is configured as its plain numeric, cprice as money: one answer of either (REQ-2320).
+    assert read == {
+        "cjsonb": _json(_TYPED["cjsonb"][2]),
+        "cmoney": _money("12.34", "$12.34"),
+        "cprice": _money("-1234.56", "-$1,234.56"),
+        "cjson": _json(_SPANS["cjson"][2]),
+    }
 
     with _booted(engine, threshold=1000) as boot:
         worker = Worker(boot.ports["http"])
@@ -432,7 +476,6 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
             _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
             assert _answers(boot, worker, table) == of_the_source[table]
         worker.conn.close()
-    assert first == {}
 
 
 def test_a_json_column_is_json_over_pgwire_whichever_reads_it(engine):

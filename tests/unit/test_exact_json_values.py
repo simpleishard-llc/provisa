@@ -659,6 +659,18 @@ class TestPostgresJsonIsText:
         pg_cursor.execute(f"SELECT {literals.replace(pg_type, f'{pg_type}::text')}", _PG_JSON_TEXTS)
         assert got == pg_cursor.fetchone()  # what PostgreSQL itself writes for each value
 
+    def test_the_pg_engine_reads_money_as_its_number(self, pg_cursor):
+        """REQ-2320, REQ-2171: as the DIRECT driver reads it, so the row answers one number."""
+        from provisa.federation.psycopg2_reads import read_as_postgresql_writes
+        from tests.unit.pgwire import wire_cells as wire
+        from buenavista.core import BVType
+
+        read_as_postgresql_writes(pg_cursor)
+        pg_cursor.execute("SELECT '-1234.56'::money, NULL::money")
+        held, none = pg_cursor.fetchone()
+        assert (held, none) == (Decimal("-1234.56"), None)
+        assert wire.text(BVType.MONEY, held, "money") == "-$1,234.56"
+
     def test_the_pg_engine_reads_a_json_array_as_postgresqls_texts(self, pg_cursor):
         from provisa.federation.psycopg2_reads import read_as_postgresql_writes
 
