@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "תרשים ישויות-קשרים (ERD)",
+    "viewLabel": "מה התרשים מצייר",
+    "viewTables": "טבלאות",
+    "viewEntities": "ישויות",
     "domains": "דומיינים",
     "domainsTooltip": "הצגה / הסתרה של דומיינים",
     "columnDetailLabel": "פירוט עמודות",
@@ -28,20 +31,27 @@
     "downloadJpeg": "הורדת JPEG",
     "downloadJson": "הורד את הדיאגרמה כ-JSON (טבלאות, עמודות, קשרים)",
     "hint": "לחיצה על קבוצת דומיין מכווצת / מרחיבה · קווים מקווקווים מחברים דומיינים מכווצים",
+    "hintEntities": "כל ישות היא תיבה אחת עבור הטבלאות שמכילות אותה, והלחצן שעל התיבה מרחיב אותה אליהן · טבלה מקווקוות רק מפנה לישות · לחיצה על קבוצת דומיין מכווצת / מרחיבה",
     "resizeHandle": "שינוי גודל תיבת הדומיין ({{corner}})",
     "focus": "מיקוד",
     "addToFocus": "הוספה למיקוד",
     "focusDomains": "דומיינים: {{names}}",
     "focusTables": "טבלאות: {{names}}",
+    "focusEntities": "ישויות: {{names}}",
     "focusMissing": "לא נמצא: {{names}}",
     "showAll": "הצגת הכול",
     "showWithdrawn": "הצגת פריטים שנמשכו",
     "filterPlaceholder": "סינון טבלאות לפי שם, דומיין, מקור או תגית",
     "overCap": "הבחירה כוללת {{tables}} טבלאות, יותר מ-{{cap}} שהתרשים מצייר. בחרו פחות דומיינים, או סננו את הטבלאות.",
+    "overCapEntities": "הבחירה כוללת {{boxes}} ישויות וטבלאות, יותר מ-{{cap}} שהתרשים מצייר. בחרו פחות דומיינים, או סננו.",
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון טבלאות",
     "cardJoin": "צירוף",
     "cardState": "מצב",
-    "cardNeedsReview": "לבדיקה"
+    "cardNeedsReview": "לבדיקה",
+    "lineChoice_one": "קשר אחד ({{count}})",
+    "lineChoice_two": "{{count}} קשרים",
+    "lineChoice_other": "{{count}} קשרים",
+    "lineChoiceClose": "סגירת רשימת הקשרים"
   }
 }

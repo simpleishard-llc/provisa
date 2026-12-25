@@ -35,7 +35,6 @@ vi.mock("../api/erdLayouts", () => {
     name,
     updatedBy: "ada",
     updatedAt: "2026-11-04T10:00:00Z",
-    entities: [],
   });
   return {
     fetchErdLayouts: async () => ({
@@ -43,7 +42,6 @@ vi.mock("../api/erdLayouts", () => {
         name,
         updatedBy: "ada",
         updatedAt: "2026-11-04T10:00:00Z",
-        entities: [],
       })),
     }),
     fetchErdLayout: async (name: string) => structuredClone(store.layouts.get(name)),

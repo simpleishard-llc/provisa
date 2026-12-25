@@ -272,7 +272,7 @@ export function ErdView({
     saved.arrange();
   };
   const viewSwitch = <ErdViewSwitch view={asked} onView={chooseView} />;
-  if (setsError !== null) {
+  if (setsError !== null && needed) {
     return (
       <Stack p="md" gap="sm" align="flex-start" data-testid="erd-entities-problem">
         {viewSwitch}

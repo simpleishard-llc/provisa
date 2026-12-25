@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Diagramma entità-relazioni",
+    "viewLabel": "Che cosa disegna il diagramma",
+    "viewTables": "Tabelle",
+    "viewEntities": "Entità",
     "domains": "Domini",
     "domainsTooltip": "Mostra / nascondi domini",
     "columnDetailLabel": "Dettaglio colonne",
@@ -28,20 +31,27 @@
     "downloadJpeg": "Scarica JPEG",
     "downloadJson": "Scarica il diagramma come JSON (tabelle, colonne, relazioni)",
     "hint": "Fare clic su un gruppo di dominio per comprimerlo / espanderlo · le linee tratteggiate collegano i domini compressi",
+    "hintEntities": "Ogni entità è un riquadro che rappresenta le tabelle che la contengono, e il pulsante del riquadro la espande · una tabella tratteggiata fa solo riferimento a un'entità · fare clic su un gruppo di dominio per comprimerlo / espanderlo",
     "resizeHandle": "Ridimensiona riquadro del dominio ({{corner}})",
     "focus": "Metti a fuoco",
     "addToFocus": "Aggiungi al fuoco",
     "focusDomains": "Domini: {{names}}",
     "focusTables": "Tabelle: {{names}}",
+    "focusEntities": "Entità: {{names}}",
     "focusMissing": "Non trovato: {{names}}",
     "showAll": "Mostra tutto",
     "showWithdrawn": "Mostra ritirati",
     "filterPlaceholder": "Filtra le tabelle per nome, dominio, origine o tag",
     "overCap": "La selezione contiene {{tables}} tabelle, oltre le {{cap}} che il diagramma disegna. Seleziona meno domini o filtra le tabelle.",
+    "overCapEntities": "La selezione contiene {{boxes}} entità e tabelle, oltre le {{cap}} che il diagramma disegna. Seleziona meno domini o filtra.",
     "overCapDomains": "Seleziona domini",
     "overCapFilter": "Filtra tabelle",
     "cardJoin": "Join",
     "cardState": "Stato",
-    "cardNeedsReview": "Da rivedere"
+    "cardNeedsReview": "Da rivedere",
+    "lineChoice_one": "{{count}} relazione",
+    "lineChoice_many": "{{count}} relazioni",
+    "lineChoice_other": "{{count}} relazioni",
+    "lineChoiceClose": "Chiudi l'elenco delle relazioni"
   }
 }

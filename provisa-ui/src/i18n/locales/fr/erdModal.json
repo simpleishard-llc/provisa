@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Diagramme entité-relation",
+    "viewLabel": "Ce que dessine le diagramme",
+    "viewTables": "Tables",
+    "viewEntities": "Entités",
     "domains": "Domaines",
     "domainsTooltip": "Afficher / masquer les domaines",
     "columnDetailLabel": "Détail des colonnes",
@@ -28,20 +31,27 @@
     "downloadJpeg": "Télécharger le JPEG",
     "downloadJson": "Télécharger le diagramme en JSON (tables, colonnes, relations)",
     "hint": "Cliquez sur un groupe de domaine pour le réduire / développer · les pointillés relient les domaines réduits",
+    "hintEntities": "Chaque entité est une boîte représentant les tables qui la contiennent, et le bouton de la boîte la développe · une table en pointillés fait seulement référence à une entité · cliquez sur un groupe de domaine pour le réduire / développer",
     "resizeHandle": "Redimensionner le cadre du domaine ({{corner}})",
     "focus": "Cibler",
     "addToFocus": "Ajouter à la cible",
     "focusDomains": "Domaines : {{names}}",
     "focusTables": "Tables : {{names}}",
+    "focusEntities": "Entités : {{names}}",
     "focusMissing": "Introuvable : {{names}}",
     "showAll": "Tout afficher",
     "showWithdrawn": "Afficher les éléments retirés",
     "filterPlaceholder": "Filtrer les tables par nom, domaine, source ou tag",
     "overCap": "La sélection contient {{tables}} tables, au-delà des {{cap}} que le diagramme affiche. Sélectionnez moins de domaines ou filtrez les tables.",
+    "overCapEntities": "La sélection contient {{boxes}} entités et tables, au-delà des {{cap}} que le diagramme affiche. Sélectionnez moins de domaines ou filtrez.",
     "overCapDomains": "Sélectionner des domaines",
     "overCapFilter": "Filtrer les tables",
     "cardJoin": "Jointure",
     "cardState": "État",
-    "cardNeedsReview": "À examiner"
+    "cardNeedsReview": "À examiner",
+    "lineChoice_one": "{{count}} relation",
+    "lineChoice_many": "{{count}} relations",
+    "lineChoice_other": "{{count}} relations",
+    "lineChoiceClose": "Fermer la liste des relations"
   }
 }

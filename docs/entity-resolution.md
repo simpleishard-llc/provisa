@@ -290,7 +290,7 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 ### The entity map
 
-The **Map** tab draws your entities and the table relationships that connect them, each under its own name. Choose an entity to see the terms, columns and tables behind it. Tables that feed the entity come first, drawn solid under **Sources**. A table that only refers to it, such as an order holding a customer's key, comes after, outlined and joined by a dashed line.
+**View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
 ### Entity tools for agents
 

@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Legenda",
+    "expandBox": "Expandir {{name}} para suas tabelas",
+    "collapseBox": "Recolher {{name}}",
     "hint": "Arraste para mover · role para percorrer · Ctrl/⌘ + rolagem para ampliar",
     "layingOut": "Organizando o layout…",
     "type": {
       "product": "Produto de dados",
+      "entity": "Entidade",
       "source": "Fonte",
       "domain": "Domínio",
       "group": "Grupo",

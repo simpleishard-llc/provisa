@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "GQLエイリアス（camelCase）",
     "domainLabel": "ドメイン",
     "domainAll": "すべて",
+    "junctionColumns": "ジャンクションテーブルの列",
     "tableLabel": "テーブル",
     "columnLabel": "カラム",
     "selectPlaceholder": "選択...",

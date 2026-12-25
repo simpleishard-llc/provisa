@@ -99,6 +99,8 @@ export const rel = (
     viaTypeValue: null,
     withdrawn: false,
     generated: false,
+    parameters: [],
+    properties: [],
     ...over,
   }) as unknown as Relationship;
 

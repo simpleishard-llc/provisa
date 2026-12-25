@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "GQL 別名 (camelCase)",
     "domainLabel": "領域",
     "domainAll": "全部",
+    "junctionColumns": "聯結資料表的欄",
     "tableLabel": "表格",
     "columnLabel": "欄",
     "selectPlaceholder": "選擇...",

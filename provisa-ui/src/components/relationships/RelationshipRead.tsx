@@ -160,29 +160,6 @@ export function RelationshipRead({
           },
         ]}
       />
-      {/* REQ-2459: a line drawn in place of its junction shows the junction, and its columns. */}
-      {junction !== undefined && (
-        <>
-          <ReadHeading>{t("addRelationshipForm.viaTableLabel")}</ReadHeading>
-          <DetailFields
-            testId="relationship-read-junction"
-            fields={[
-              {
-                label: t("relationshipRow.tableLabel"),
-                value: table(
-                  junction.id,
-                  junction.alias || junction.tableName,
-                  "relationship-read-junction-table",
-                ),
-              },
-              ...junction.columns.map((c) => ({
-                label: c.alias || c.columnName,
-                value: <code>{or(c.dataType)}</code>,
-              })),
-            ]}
-          />
-        </>
-      )}
       {/* REQ-2281: a generated one follows from the entities; it yields no edge of its own. */}
       {!isFunction && !r.generated && (
         <>
@@ -225,6 +202,19 @@ export function RelationshipRead({
               },
             ]}
           />
+          {/* REQ-2459: a line drawn in place of its junction shows the junction's columns too. */}
+          {junction !== undefined && (
+            <>
+              <ReadHeading>{t("relationshipRow.junctionColumns")}</ReadHeading>
+              <DetailFields
+                testId="relationship-read-junction-columns"
+                fields={junction.columns.map((c) => ({
+                  label: c.alias || c.columnName,
+                  value: <code>{or(c.dataType)}</code>,
+                }))}
+              />
+            </>
+          )}
         </>
       )}
     </div>

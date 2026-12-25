@@ -109,7 +109,7 @@
       "settings": "Settings"
     },
     "viewErd": "View ERD",
-    "erdHelp": "Shows your entities and the relationships between them as a diagram, in place of the list. Each entity is one box for the tables whose rows it is, and expands to them. A table that only refers to an entity stays a table beside it. With an entity open, the diagram shows that entity and everything it is related to.",
+    "erdHelp": "Shows your entities and the relationships between them as a diagram, in place of the list. Each entity is one box for the tables that hold it, and expands to them. A table that only refers to an entity stays a table beside it. With an entity open, the diagram shows that entity and what it is related to.",
     "panelTabs": "Entity sections",
     "panelTab": {
       "records": "Records",

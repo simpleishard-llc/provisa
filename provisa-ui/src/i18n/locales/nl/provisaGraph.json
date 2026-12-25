@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Legenda",
+    "expandBox": "{{name}} uitvouwen tot de tabellen",
+    "collapseBox": "{{name}} samenvouwen",
     "hint": "Sleep om te verschuiven · scroll om te bewegen · Ctrl/⌘ + scroll om te zoomen",
     "layingOut": "Indeling maken…",
     "type": {
       "product": "Dataproduct",
+      "entity": "Entiteit",
       "source": "Bron",
       "domain": "Domein",
       "group": "Groep",

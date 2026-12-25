@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "Alias GQL (camelCase)",
     "domainLabel": "Domínio",
     "domainAll": "Todos",
+    "junctionColumns": "Colunas da tabela de junção",
     "tableLabel": "Tabela",
     "columnLabel": "Coluna",
     "selectPlaceholder": "Selecionar...",
