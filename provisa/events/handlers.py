@@ -234,6 +234,9 @@ def make_source_build(
         del ctx, preprocess
         built = any((event.get("payload") or {}).get("built") for event in pending)
         probed = ["token" in (event.get("payload") or {}) for event in pending]
+        import logging
+
+        logging.getLogger(__name__).warning("WIPTRACE land %s %s forced=%s", key, pending, forced)
         async with db.acquire() as conn:
             record = await replica_state.read(conn, key)
             if built and record is not None and record.exists_in(store_of()):

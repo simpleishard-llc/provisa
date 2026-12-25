@@ -681,6 +681,14 @@ async def request_build(
     since (REQ-1915: two servers that see the declaration build the replica once)."""
     if reason not in REASONS:
         raise ValueError(f"unknown build reason {reason!r}; expected one of {REASONS}")
+    import traceback
+
+    __import__("logging").getLogger(__name__).warning(
+        "WIPTRACE request %s %s %s",
+        key,
+        reason,
+        " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_stack()[-9:-1])),
+    )
     at = now if now is not None else datetime.now(UTC)
     requested: dict[str, Any] = {
         "build_state": REQUESTED,
@@ -802,6 +810,7 @@ async def claim(
     """Move the row to ``building`` for ``holder``. Called only by the process that holds the
     replica's lock; False when the row is no longer a candidate (another runner completed it
     between this runner's selection and its lock, or the model stopped declaring it)."""
+    __import__("logging").getLogger(__name__).warning("WIPTRACE claim %s", key)
     result = await conn.execute_core(
         update(replica_state)
         .where(_is(key), _claimable(now, retry))

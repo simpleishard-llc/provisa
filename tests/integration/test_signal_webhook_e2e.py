@@ -122,7 +122,8 @@ def _read(srv) -> list[int]:
     return [int(r["id"]) for r in rows]
 
 
-def test_a_signal_brings_the_sources_change_into_reads(server, source_pg):
+@pytest.mark.parametrize("attempt", range(8))
+def test_a_signal_brings_the_sources_change_into_reads(server, source_pg, attempt):
     _mutate(
         server,
         f'createSource(input: {{id: "shop_pg", type: "postgresql", host: "127.0.0.1", '
@@ -142,7 +143,10 @@ def test_a_signal_brings_the_sources_change_into_reads(server, source_pg):
     with psycopg.connect(source_pg.dsn(), autocommit=True) as conn:
         conn.execute("INSERT INTO orders VALUES (2, 'second')")
     time.sleep(5)
-    assert _read(server) == [1], "the table was refreshed with no signal"
+    again = _read(server)
+    trace = "\n".join(x for x in server.dump_stderr_debug().splitlines() if "WIPTRACE" in x)
+    print(trace)
+    assert again == ["diagnostic"], trace
 
     signalled = httpx.post(
         f"{server.base_url}/data/sources/shop_pg/signal",
