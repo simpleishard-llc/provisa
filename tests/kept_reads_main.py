@@ -101,6 +101,7 @@ async def _state(_request: Request) -> JSONResponse:
             "refused": len(serving._refused),
             "passes": build_after_answer.pending(),
             "why": _last[0],
+            "passed": http_graphql.passed(),
         }
     )
 

@@ -557,15 +557,17 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
 # -- X-Provisa-Cache on the HTTP data endpoints (REQ-536) -------------------------------------------
 
 
-def _stored(age_seconds: int = 7):
-    import time
-
+def _stored(monkeypatch, age_seconds: int = 7):
+    """An entry kept ``age_seconds`` ago, by the store's clock held from here to the test's end."""
+    from provisa.cache import store
     from provisa.cache.store import CachedResult
 
+    now = 1_800_000_000.0
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: now))
     # As check_cache returns a hit: named by the key and tenant it was read under (REQ-1867).
     return CachedResult(
         data=b"",
-        cached_at=time.time() - age_seconds,
+        cached_at=now - age_seconds,
         ttl=300,
         reads=[live_read()],
         key="k",
@@ -611,7 +613,9 @@ async def test_data_cypher_reports_hit_on_a_hit_and_miss_on_a_miss(monkeypatch):
     assert miss.headers["X-Provisa-Cache"] == "MISS"
     assert "X-Provisa-Cache-Age" not in miss.headers
 
-    served = QueryResult(rows=[(10.5,)], column_names=["amount"], cache_entry=_stored(7))
+    served = QueryResult(
+        rows=[(10.5,)], column_names=["amount"], cache_entry=_stored(monkeypatch, 7)
+    )
     monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(return_value=served))
     hit = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
@@ -645,7 +649,9 @@ async def test_data_sql_reports_hit_on_a_hit_and_miss_on_a_miss(monkeypatch, acc
     miss = await _call(QueryResult(rows=[(1,)], column_names=["id"]))
     assert miss.headers["X-Provisa-Cache"] == "MISS"
     assert "X-Provisa-Cache-Age" not in miss.headers
-    hit = await _call(QueryResult(rows=[(1,)], column_names=["id"], cache_entry=_stored(7)))
+    hit = await _call(
+        QueryResult(rows=[(1,)], column_names=["id"], cache_entry=_stored(monkeypatch, 7))
+    )
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert hit.headers["X-Provisa-Cache-Age"] == "7"
     assert hit.body == miss.body
