@@ -2874,6 +2874,7 @@
   "fr/entitlements.json::entitlements.kind.columns": "Columns",
   "fr/entitlements.json::entitlements.kind.commands": "Commands",
   "fr/entitlements.json::entitlements.kind.data_products": "Data products",
+  "fr/entitlements.json::entitlements.kind.agents": "Agents",
   "fr/entitlements.json::entitlements.kind.domains": "Domains",
   "fr/entitlements.json::entitlements.kind.environments": "Environments",
   "fr/entitlements.json::entitlements.kind.metrics": "Metrics",

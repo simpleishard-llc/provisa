@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from provisa.entitlements.index import (
+    AGENT,
     COLUMN,
     COMMAND,
     DATA_PRODUCT,
@@ -51,7 +52,8 @@ _CAPABILITY_KINDS: dict[str, frozenset[str]] = {
     "traverse": frozenset({RELATIONSHIP}),
     "execute": frozenset({COMMAND}),
     "consume": frozenset({DATA_PRODUCT}),
-    "*": frozenset({TABLE, COLUMN, METRIC, RELATIONSHIP, COMMAND, DATA_PRODUCT}),
+    "use": frozenset({AGENT}),
+    "*": frozenset({TABLE, COLUMN, METRIC, RELATIONSHIP, COMMAND, DATA_PRODUCT, AGENT}),
 }
 
 #: The lists an object's reach passes through, nearest first.
@@ -62,6 +64,7 @@ _CHAIN: dict[str, tuple[str, ...]] = {
     RELATIONSHIP: ("relationships", "tables", "domains"),
     COMMAND: ("commands", "domains"),
     DATA_PRODUCT: ("data_products", "domains"),
+    AGENT: ("agents", "domains"),
 }
 
 
@@ -105,6 +108,10 @@ class EntitlementMask:
 
     def covers(self, kind: str, oid: str) -> bool:
         return self._has(self.index.bit_of(kind, oid))
+
+    def agents_outside(self) -> tuple[str, ...]:
+        """The agents granted to the role that the person is not entitled to (REQ-2465)."""
+        return tuple(o.oid for o in self.index.objects if o.kind == AGENT and not self._has(o.bit))
 
     def knows_table(self, table_id: int) -> bool:
         """Whether the index holds this table: a table the names table does not name (a built-in
@@ -163,7 +170,7 @@ def _member_reach(
             return o.table_id in tables_ok
         if o.kind in (COLUMN, METRIC):
             return o.table_id in tables_ok and allowed(LIST_OF[o.kind], o)
-        if o.kind in (COMMAND, DATA_PRODUCT):
+        if o.kind in (COMMAND, DATA_PRODUCT, AGENT):
             return domain_ok(o) and allowed(LIST_OF[o.kind], o)
         return True  # a relationship: judged below, once the tables it joins are settled
 

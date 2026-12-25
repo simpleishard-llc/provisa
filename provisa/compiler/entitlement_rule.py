@@ -18,10 +18,11 @@ reads it (:func:`entitlement_violations`). The mask itself is built above the co
 reads it through the methods this module calls.
 """
 
-# Requirements: REQ-2219
+# Requirements: REQ-2219, REQ-2465
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -45,7 +46,34 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
         narrowed[table_id] = frozenset(n for n in names if mask.has_column(table_id, n))
     gov.visible_columns = narrowed
     gov.entitlement_mask = mask
+    outside = mask.agents_outside()
+    if outside and gov.agent_rows:
+        rules = dict(gov.rls_rules)  # shared with the role's own context
+        for table_id, defined_in in gov.agent_rows.items():
+            rules[table_id] = exp.and_(
+                rules[table_id], _agent_rows_kept(outside, defined_in), copy=True
+            )
+        gov.rls_rules = rules
     return gov
+
+
+def _agent_rows_kept(outside: tuple[str, ...], defined_in: frozenset[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The rows of a tags relation a person reads who is not entitled to the agents ``outside``
+    (REQ-2465): every row but those naming one of them, unless they define agents in its domain."""
+
+    def among(column: str, values: Iterable[str]) -> exp.In:
+        return exp.In(
+            this=exp.column(column), expressions=[exp.Literal.string(v) for v in sorted(values)]
+        )
+
+    kept: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
+        exp.Is(this=exp.column("object_key"), expression=exp.Null()),  # it names no object
+        exp.NEQ(this=exp.column("object_kind"), expression=exp.Literal.string("agent")),
+        exp.Not(this=among("object_id", outside)),
+    ]
+    if defined_in:
+        kept.append(among("domain_id", defined_in))
+    return exp.paren(exp.or_(*kept, copy=False), copy=False)
 
 
 def _column_violation(
