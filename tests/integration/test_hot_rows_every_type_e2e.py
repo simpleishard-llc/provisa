@@ -54,7 +54,7 @@ _TYPED = {
 #: its money (REQ-2171).
 _SPANS = {
     "cinterval": ("interval", "interval", "14 mons 3 days 04:05:06.5"),
-    "cmoney": ("money", "numeric(21,4)", "12.34"),
+    "cmoney": ("money", "money", "12.34"),
     "ctimetz": ("timetz", "text", "01:02:03.000456+02"),
     "cjson": ("json", "json", '{"b": 1.50, "a": null}'),
 }

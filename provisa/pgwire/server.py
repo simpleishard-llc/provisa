@@ -1783,7 +1783,6 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
                 if declared in SUBTYPES:
                     self._types[i] = _sql_type_to_bvtype(declared)
                 _describe_typed_array(i, declared, self._types, self._type_oids, self._coerce)
-                _describe_json(i, declared, self._types, self._type_oids)
                 if declared == "xml":  # REQ-2171: held as its text, sent as xml_out writes it
                     self._coerce.append((i, xml_out))
             _describe_registered(
@@ -1809,6 +1808,9 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         for i, oid in enumerate(getattr(engine_result, "column_type_oids", None) or ()):
             if oid is not None:
                 self._type_oids[i] = oid
+        # After the OID the engine names: a PostgreSQL engine names the source's jsonb.
+        for i, (_name, declared) in enumerate(read_shape or ()):
+            _describe_json(i, declared, self._types, self._type_oids)
 
     def has_results(self) -> bool:
         return len(self._cols) > 0

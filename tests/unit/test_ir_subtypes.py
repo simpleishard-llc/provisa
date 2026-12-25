@@ -475,6 +475,30 @@ def test_a_json_column_asked_for_in_binary_is_not_forwarded_as_the_sources_bytes
     assert not _json_sent_in_binary(formats, None)
 
 
+def test_a_postgresql_engines_jsonb_is_sent_as_json_where_the_column_is_json():
+    """REQ-1965: a PostgreSQL engine names each result column's OID too (REQ-2190); the type told
+    and the form sent are one."""
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire.server import ProvisaQueryResult
+
+    def told(declared: str) -> tuple:
+        engine = QueryResult(
+            rows=[('{"a": 1}',)],
+            column_names=["prefs"],
+            column_types=["jsonb"],
+            column_type_oids=[3802],
+        )
+        statement = ClientStatement("SELECT prefs FROM net.hosts")
+        result = ProvisaQueryResult(
+            engine, statement, read_shape=[("prefs", registered_type(declared, None))]
+        )
+        wire_type = result.column(0)[1]
+        return result.column_type_oid(0) or BVTYPE_TO_OID[wire_type], BVTYPE_TO_OID[wire_type]
+
+    assert told("json") == (114, 114)
+    assert told("jsonb") == (3802, 3802)
+
+
 def test_a_statement_reading_a_json_column_derives_its_shape_for_the_wire():
     from provisa.pgwire._pipeline import _typed_by_model
 
