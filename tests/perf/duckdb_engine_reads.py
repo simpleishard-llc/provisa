@@ -27,8 +27,9 @@ the same reads over HTTP:
   (``STEPS``) by its innermost frame that names one. A step's CPU is its share of the ``cpu``
   samples times the CPU the matrix measured for the request threads (``thread_ms``), which has what
   DuckDB's own threads used beside it: ``table`` works it out. The frames are Python's.
-* ``native`` (not run unless named): py-spy's native stacks, at a rate the server bears, for what a
-  DuckDB call is doing. The interpreter's own symbols are stripped, so they do not join Python's.
+  Native frames cannot be had here: py-spy must pause every thread to read them, and at only 20
+  samples a second the server fell from about 100 requests a second to 5. What a DuckDB call is
+  made of is told by ``driver`` instead.
 * ``driver``: inside the DuckDB server, on the engine's own open database, the statements the server
   itself last ran for each read: the product's call through the Python driver, that call made
   leaner in Python, and a Rust driver bound to the DuckDB library already loaded (``DRIVER``).
@@ -1163,45 +1164,6 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
                     say("differs", {**cell, "duckdb": texts[0], "other": texts[1]}, results)
 
 
-#: What a native stack inside DuckDB is doing, by its innermost frame that names it.
-NATIVE: list[tuple[str, str]] = [
-    ("optimise", r"Optimizer|Rule::|Optimize|StatisticsPropagator|JoinOrder"),
-    ("bind", r"Binder|Bind|Catalog"),
-    ("parse", r"Parser|Parse|Tokeniz|Transform|PEG|Matcher"),
-    ("plan", r"PhysicalPlan|Planner|LogicalOperator|ColumnBinding|CreatePlan"),
-    ("Arrow", r"Arrow"),
-    ("execute", r"Pipeline|Physical|Executor|Expression|Scan|Vector|Sort|Aggregate|DataChunk"),
-    ("transaction", r"Transaction|Commit"),
-]
-
-
-def native(boot: Any, load: Load, args: Any, results: list[dict[str, Any]]) -> None:
-    """py-spy's native stacks at a rate the server bears (each sample pauses its every thread):
-    what the stacks that are in DuckDB were doing, on a thread of Python's or of DuckDB's."""
-    pid = boot.worker_pids()[0]
-    for shape, protocol, rows in cells(args.only):
-        checked(boot, "duckdb", shape, protocol, rows, True)
-        request = asked(shape, protocol, rows, True)
-        for kind, flags in (("cpu", []), ("gil", ["--gil"])):
-            out = args.out / f"{shape}-{protocol}-{rows}-1-native-{kind}.raw"
-            row = recorded(boot, load, request, 1, pid, [*flags, "--native"], 20, 60, out)
-            doing: collections.Counter[str] = collections.Counter()
-            leaves: collections.Counter[str] = collections.Counter()
-            everything = 0
-            for line in out.read_text().splitlines():
-                stack, _, count = line.rpartition(" ")
-                everything += int(count)
-                frames = [f for f in stack.split(";") if "duckdb::" in f]
-                if not frames or "ExecuteForever" in frames[-1]:
-                    continue
-                found = (n for f in reversed(frames) for n, at in NATIVE if re.search(at, f))
-                doing[next(found, "other")] += int(count)
-                leaves[re.sub(r"\(.*", "", frames[-1])[:90]] += int(count)
-            cell = {"shape": shape, "protocol": protocol, "rows": rows, "kind": kind}
-            told = {"doing": dict(doing.most_common()), "leaves": leaves.most_common(12)}
-            say("native", {**cell, "rps": row["rps"], "samples": everything, **told}, results)
-
-
 def py_spy() -> str:
     found = shutil.which("py-spy") or str(Path.home() / ".local/bin/py-spy")
     if not Path(found).exists():
@@ -1486,7 +1448,7 @@ def main() -> None:
         library = build_driver(args.out) if {"driver", "lifetime"} & set(parts) else None
         if "lifetime" in parts:
             lifetime(library, results)
-        if {"matrix", "profile", "native", "driver"} & set(parts):
+        if {"matrix", "profile", "driver"} & set(parts):
             with on_cpus(PG_CPUS):
                 postgres = start_local_postgres(fdws=True)
             try:
@@ -1503,8 +1465,6 @@ def main() -> None:
                         matrix(boots, load, args, results)
                     if "profile" in parts:
                         profile(boots["duckdb"], load, args, results)
-                    if "native" in parts:
-                        native(boots["duckdb"], load, args, results)
                     if "driver" in parts:
                         ablation(boots["duckdb"], library, args, results)
             finally:
