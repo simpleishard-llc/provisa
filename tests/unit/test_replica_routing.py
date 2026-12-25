@@ -420,6 +420,7 @@ async def test_a_table_kept_in_another_region_is_not_reconciled_here(monkeypatch
                 {
                     "column_name": "id",
                     "native_filter_type": None,
+                    "embedding": False,
                     "data_type": "integer",
                     "is_primary_key": True,
                 }
