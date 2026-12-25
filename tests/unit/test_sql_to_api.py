@@ -481,6 +481,8 @@ _JOIN_TABLES = {
             (13, None, "Persian", "open"),
             (14, 2, "Unknown", "open"),
             (15, 3, None, "done"),
+            # Its employee is no row of employees.
+            (16, 99, "Persian", "open"),
         ],
     ),
     "breeds": (
@@ -505,7 +507,21 @@ _JOIN_TABLES = {
         6,
         "pet_store",
         {"pet_id": "integer", "vet_id": "integer", "kind": "varchar"},
-        [(1, 1, "checkup"), (1, 2, "checkup"), (2, 1, "surgery"), (3, 1, "checkup")],
+        [
+            (1, 1, "checkup"),
+            (1, 2, "checkup"),
+            (1, 1, "checkup"),  # the pet's second by that vet
+            (1, 9, "checkup"),  # by no vet of vets
+            (2, 1, "surgery"),
+            (3, 1, "checkup"),
+        ],
+    ),
+    # It shares the name of its key, and of no other column, with pets.
+    "care": (
+        7,
+        "pet_store",
+        {"breed_name": "varchar", "food": "varchar"},
+        [("Beagle", "meat"), ("Manx", "fish")],
     ),
 }
 
@@ -546,6 +562,7 @@ def _joined_model(*more: dict):
             _relationship("assignments", "breeds.name", "assignments.breed_name", True),
             _relationship("pets", "breeds.name", "pets.breed_name", True),
             _relationship("parent", "pets.parent_id", "pets.id"),
+            _relationship("care", "pets.breed_name", "care.breed_name"),
             _relationship(
                 "checked_by",
                 "pets.id",
@@ -765,6 +782,126 @@ _JOINS = {
         "join pet_store.vets v on v.id = s.vet_id",
         "{ pets(where: {checked_by: {}}) { name checked_by { vet: name } } }",
     ),
+    "a_comma_join": (
+        "select a.id, e.name from shelter.assignments a, shelter.employees e "
+        "where a.employee_id = e.id and e.dept = 'cats'",
+        '{ assignments(where: {employee: {dept: {eq: "cats"}}}) { id employee { name } } }',
+    ),
+    "a_comma_list_joined_to_a_later_table": (
+        "select e.name, b.species, a.id from shelter.employees e, shelter.breeds b, "
+        "shelter.assignments a where a.employee_id = e.id and b.name = a.breed_name",
+        "{ breeds(where: {assignments: {employee: {}}}) { species "
+        "assignments(where: {employee: {}}) { id employee { name } } } }",
+    ),
+    "a_comma_item_with_a_join_of_its_own": (
+        "select a.id, p.name, c.food from shelter.assignments a, shelter.breeds b "
+        "right join pet_store.pets p on p.breed_name = b.name "
+        "left join pet_store.care c on c.breed_name = p.breed_name "
+        "where a.breed_name = b.name",
+        "{ assignments(where: {breed: {pets: {}}}) { id breed { pets { name care { food } } } } }",
+    ),
+    "a_cross_join": (
+        "select a.id, e.name from shelter.assignments a cross join shelter.employees e "
+        "where e.id = a.employee_id",
+        "{ assignments(where: {employee: {}}) { id employee { name } } }",
+    ),
+    "a_natural_join": (
+        "select p.id, breed_name, c.food from pet_store.pets p natural join pet_store.care c",
+        "{ pets(where: {care: {}}) { id breed_name care { food } } }",
+    ),
+    "a_natural_left_join": (
+        "select * from pet_store.pets p natural left join pet_store.care c",
+        "{ pets { id name breed_name parent_id care { food } } }",
+    ),
+    "a_join_within_parentheses": (
+        "select b.species, a.id, e.name from shelter.breeds b join (shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id) on a.breed_name = b.name",
+        "{ breeds(where: {assignments: {employee: {}}}) { species "
+        "assignments(where: {employee: {}}) { id employee { name } } } }",
+    ),
+    "parentheses_first": (
+        "select a.id, e.name, b.species from (shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id) "
+        "left join shelter.breeds b on a.breed_name = b.name",
+        "{ assignments(where: {employee: {}}) { id employee { name } breed { species } } }",
+    ),
+    # Each breed is kept; an assignment with no employee is no row of it.
+    "a_left_join_of_a_join_within_parentheses": (
+        "select b.name, a.id, e.name as employee from shelter.breeds b "
+        "left join (shelter.assignments a join shelter.employees e on a.employee_id = e.id) "
+        "on a.breed_name = b.name",
+        "{ breeds { name assignments(where: {employee: {}}) { id employee { employee: name } } } }",
+    ),
+    "a_left_joined_group_with_no_match": (
+        "select b.name from shelter.breeds b left join (shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id and e.dept = 'cats') "
+        "on a.breed_name = b.name where a.id is null",
+        '{ breeds(where: {_or: [{_not: {assignments: {employee: {dept: {eq: "cats"}}}}}, '
+        '{assignments: {_and: [{id: {is_null: true}}, {employee: {dept: {eq: "cats"}}}]}}]}) '
+        "{ name assignments(where: {_and: [{id: {is_null: true}}, "
+        '{employee: {dept: {eq: "cats"}}}]}) { __typename } } }',
+    ),
+    "a_right_join_that_is_not_first": (
+        "select b.name, a.id, e.name as employee from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id "
+        "right join shelter.breeds b on a.breed_name = b.name",
+        "{ breeds { name assignments(where: {employee: {}}) { id employee { employee: name } } } }",
+    ),
+    "a_condition_of_two_tables": (
+        "select a.id, e.name from shelter.assignments a "
+        "join shelter.employees e on a.employee_id = e.id where a.status = 'done' or e.id = 2",
+        '{ assignments(where: {_and: [{_or: [{status: {eq: "done"}}, '
+        "{employee: {id: {eq: 2}}}]}, {employee: {}}]}) { id employee { name } } }",
+    ),
+    # Of an employee with no dept, or an assignment with no employee, neither is TRUE.
+    "a_condition_of_two_tables_negated": (
+        "select a.id, e.name from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id "
+        "where not (a.status = 'open' and e.dept = 'cats')",
+        '{ assignments(where: {_or: [{_not: {status: {eq: "open"}}}, '
+        '{employee: {_not: {dept: {eq: "cats"}}}}]}) { id employee { name } } }',
+    ),
+    "a_condition_of_two_tables_met_by_no_row": (
+        "select a.id, e.name from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id "
+        "where a.status = 'done' or e.dept is null",
+        '{ assignments(where: {_or: [{status: {eq: "done"}}, {_or: [{_not: {employee: {}}}, '
+        "{employee: {dept: {is_null: true}}}]}]}) { id employee { name } } }",
+    ),
+    "a_condition_of_a_list_and_its_row": (
+        "select b.name, a.id from shelter.breeds b "
+        "join shelter.assignments a on a.breed_name = b.name "
+        "join shelter.employees e on a.employee_id = e.id where a.status = 'done' or e.id = 2",
+        '{ breeds(where: {assignments: {_and: [{_or: [{status: {eq: "done"}}, '
+        "{employee: {id: {eq: 2}}}]}, {employee: {}}]}}) { name "
+        'assignments(where: {_and: [{_or: [{status: {eq: "done"}}, {employee: {id: {eq: 2}}}]}, '
+        "{employee: {}}]}) { id } } }",
+    ),
+    # A breed is one row of each of its assignments, and not the other way.
+    "a_condition_of_the_many_side_and_the_one": (
+        "select b.species, a.id from shelter.breeds b join shelter.assignments a "
+        "on a.breed_name = b.name where b.species = 'cat' or a.id = 11",
+        '{ assignments(where: {_and: [{_or: [{breed: {species: {eq: "cat"}}}, '
+        "{id: {eq: 11}}]}, {breed: {}}]}) { id breed { species } } }",
+    ),
+    # The WHERE drops the unmatched employees, so the join is an inner one.
+    "a_left_join_a_condition_makes_inner": (
+        "select e.name, a.id from shelter.employees e "
+        "left join shelter.assignments a on a.employee_id = e.id where a.status = 'open'",
+        '{ assignments(where: {_and: [{status: {eq: "open"}}, {employee: {}}]}) '
+        "{ id employee { name } } }",
+    ),
+    "a_left_joined_junction": (
+        "select p.name, v.name as vet from pet_store.pets p left join (pet_store.visits s "
+        "join pet_store.vets v on v.id = s.vet_id) on s.pet_id = p.id and s.kind = 'checkup'",
+        "{ pets { name checked_by { vet: name } } }",
+    ),
+    "a_junction_left_joined_then_joined": (
+        "select p.name, v.name as vet from pet_store.pets p "
+        "left join pet_store.visits s on s.pet_id = p.id and s.kind = 'checkup' "
+        "join pet_store.vets v on v.id = s.vet_id",
+        "{ pets(where: {checked_by: {}}) { name checked_by { vet: name } } }",
+    ),
     "star": (
         "select * from shelter.assignments a join shelter.employees e on a.employee_id = e.id",
         "{ assignments(where: {employee: {}}) { id employee_id breed_name status "
@@ -859,6 +996,88 @@ def test_a_bare_order_key_is_the_column_selected_under_its_name(joined):
     assert (both.clause, both.reason) == ("id", "is a column of more than one of the tables")
 
 
+_AGGREGATES_OVER_A_JOIN = {
+    # A LEFT join along a to-one neither drops nor repeats an assignment.
+    "count": (
+        "select count(*) from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id where a.status = 'open'",
+        '{ assignments_aggregate(where: {status: {eq: "open"}}) { aggregate { count } } }',
+    ),
+    "group_by": (
+        "select a.status, count(*), max(a.id) from shelter.assignments a "
+        "left join shelter.employees e on a.employee_id = e.id "
+        "left join shelter.breeds b on a.breed_name = b.name "
+        "group by a.status having count(*) > 1 order by count(*) desc, a.status limit 5",
+        "{ assignments_group_by(by: [status], having: {count: {gt: 1}}, order_by: "
+        "[{aggregate: {count: desc}}, {groupKey: {status: asc}}], limit: 5) "
+        "{ groupKey aggregate { count max { id } } } }",
+    ),
+    "a_right_join": (
+        "select count(*) from shelter.employees e "
+        "right join shelter.assignments a on a.employee_id = e.id",
+        "{ assignments_aggregate { aggregate { count } } }",
+    ),
+    # A least and a greatest are the same of repeated rows.
+    "repeated_rows": (
+        "select min(b.name), max(b.name) from shelter.breeds b "
+        "left join pet_store.pets p on p.breed_name = b.name",
+        "{ breeds_aggregate { aggregate { min { name } max { name } } } }",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", _AGGREGATES_OVER_A_JOIN)
+def test_an_aggregate_over_a_join_that_keeps_each_row_once(joined, store, name):
+    from provisa.transpiler.transpile import transpile
+
+    sql, graphql = _AGGREGATES_OVER_A_JOIN[name]
+    assert _graphql(joined, sql) == graphql
+    document = parse_query(joined.schema, graphql, None, ctx=joined.ctx)
+    (compiled,) = compile_query(document, joined.ctx, None)
+    statement = transpile(compiled.sql, "duckdb", generated=True)
+    stated = store.execute(sql).fetchall()
+    assert stated
+    assert store.execute(statement, compiled.params or None).fetchall() == stated
+
+
+def test_a_natural_join_joins_every_shared_column(joined):
+    """An assignment and an employee share id, which is not the key they are related by."""
+    refused = _refused(
+        joined, "select a.status from shelter.assignments a natural join shelter.employees e"
+    )
+    assert refused.clause == "NATURAL JOIN shelter.employees AS e"
+    assert "no approved relationship" in refused.reason
+
+
+def test_a_junction_related_itself_is_read_by_its_own_relationships(store):
+    """A junction's own columns, and a visit by no vet of vets, where its two joins are each an
+    approved relationship."""
+    model = _joined_model(
+        _relationship("visits", "pets.id", "visits.pet_id", True),
+        _relationship("vet", "visits.vet_id", "vets.id"),
+    )
+    sql = (
+        "select p.name, s.kind, v.name as vet from pet_store.pets p "
+        "left join pet_store.visits s on s.pet_id = p.id left join pet_store.vets v "
+        "on v.id = s.vet_id"
+    )
+    graphql = "{ pets { name visits { kind vet { vet: name } } } }"
+    assert _graphql(model, sql) == graphql
+    answered = [tuple(r.values()) for r in _graphql_rows(model, store, graphql)]
+    assert sorted(map(repr, answered)) == sorted(map(repr, store.execute(sql).fetchall()))
+
+
+@pytest.mark.parametrize("request_of", [rest_request, jsonapi_request, grpc_request])
+@pytest.mark.parametrize("where", ["a.status = 'done' or e.id = 2", "not (a.id = 1 or e.id = 2)"])
+def test_a_surface_refuses_a_condition_of_two_tables(joined, request_of, where):
+    sql = (
+        "select a.id from shelter.assignments a left join shelter.employees e "
+        f"on a.employee_id = e.id where {where} limit 5"
+    )
+    with pytest.raises(NoEquivalent):
+        request_of(_read(joined, sql), joined.schema, joined.ctx)
+
+
 def test_using_a_column_no_relationship_joins_is_refused(joined):
     refused = _refused(
         joined, "select a.id from shelter.assignments a join pet_store.pets p using (breed_name)"
@@ -892,7 +1111,7 @@ def test_using_a_column_no_relationship_joins_is_refused(joined):
             "select e.name, a.id from shelter.employees e "
             "left join shelter.assignments a on a.employee_id = e.id",
             "LEFT JOIN shelter.assignments AS a ON a.employee_id = e.id",
-            "a field of a only",
+            "a field of a only; register the inverse relationship, from shelter.employees AS e",
         ),
         (
             "select b.name, p.id from shelter.breeds b "
@@ -904,19 +1123,93 @@ def test_using_a_column_no_relationship_joins_is_refused(joined):
             "select a.id from shelter.assignments a full join shelter.employees e "
             "on a.employee_id = e.id",
             "FULL JOIN shelter.employees AS e ON a.employee_id = e.id",
-            "only an inner",
+            "use a LEFT JOIN",
         ),
         (
-            "select a.id from shelter.assignments a, shelter.employees e "
-            "where a.employee_id = e.id",
+            "select a.id from shelter.assignments a, shelter.employees e where a.id = 1",
             ", shelter.employees AS e",
-            "in its ON",
+            "join them in ON or WHERE",
+        ),
+        (
+            "select a.id from shelter.assignments a cross join shelter.employees e",
+            "CROSS JOIN shelter.employees AS e",
+            "join them in ON or WHERE",
+        ),
+        (
+            "select a.id from shelter.assignments a, shelter.employees e where a.id = e.id",
+            "a.id = e.id",
+            "no approved relationship",
+        ),
+        (
+            "select a.id from shelter.assignments a, shelter.employees e, shelter.breeds b "
+            "where a.employee_id = e.id and a.breed_name = b.name and b.name = e.name",
+            "b.name = e.name",
+            "leave out the condition",
+        ),
+        (
+            "select j.id from (shelter.assignments a join shelter.employees e "
+            "on a.employee_id = e.id) as j",
+            "(shelter.assignments AS a JOIN shelter.employees AS e ON a.employee_id = e.id) AS j",
+            "name its tables instead",
+        ),
+        (
+            # A breed's own condition says which of its list's rows are read.
+            "select b.name, p.id from shelter.breeds b join pet_store.pets p "
+            "on b.name = p.breed_name where b.species = 'cat' or p.id = 1",
+            "b.species = 'cat' OR p.id = 1",
+            "register the inverse",
         ),
         (
             "select a.id from shelter.assignments a join shelter.employees e "
-            "on a.employee_id = e.id where a.id = 1 or e.id = 1",
-            "a.id = 1 OR e.id = 1",
-            "columns of one table",
+            "on a.employee_id = e.id where a.status < e.dept",
+            "a.status < e.dept",
+            "with a literal value",
+        ),
+        (
+            # A breed's own name is answered of it, whether or not the group matches.
+            "select a.id, b.species from shelter.assignments a left join (shelter.breeds b "
+            "join pet_store.pets p on p.breed_name = b.name) on a.breed_name = b.name",
+            "LEFT JOIN (shelter.breeds AS b JOIN pet_store.pets AS p ON p.breed_name = b.name) "
+            "ON a.breed_name = b.name",
+            "state the condition in WHERE",
+        ),
+        (
+            "select a.id from shelter.assignments a left join shelter.employees e "
+            "on a.employee_id = e.id and e.dept = 'cats' order by e.name",
+            "e.name",
+            "state the condition in WHERE",
+        ),
+        (
+            "select p.name, s.vet_id from pet_store.pets p join pet_store.visits s "
+            "on s.pet_id = p.id and s.kind = 'checkup' join pet_store.vets v on v.id = s.vet_id",
+            "s.vet_id",
+            "register the relationships to and from the junction",
+        ),
+        (
+            # The visit by no vet of vets is a row of the statement's.
+            "select p.name, v.name as vet from pet_store.pets p left join pet_store.visits s "
+            "on s.pet_id = p.id and s.kind = 'checkup' left join pet_store.vets v "
+            "on v.id = s.vet_id",
+            "LEFT JOIN pet_store.vets AS v ON v.id = s.vet_id",
+            "write LEFT JOIN (junction JOIN table",
+        ),
+        (
+            "select a.breed_name, count(*) from shelter.assignments a join shelter.breeds b "
+            "on a.breed_name = b.name group by a.breed_name",
+            "COUNT(*)",
+            "where takes no relationship",
+        ),
+        (
+            "select count(*) from shelter.breeds b left join pet_store.pets p "
+            "on p.breed_name = b.name",
+            "COUNT(*)",
+            "repeats a row",
+        ),
+        (
+            "select e.dept, count(*) from shelter.assignments a left join shelter.employees e "
+            "on a.employee_id = e.id group by e.dept",
+            "e.dept",
+            "registered view",
         ),
         (
             "select a.id, e.name from shelter.assignments a left join shelter.employees e "
