@@ -29,6 +29,8 @@ const NOT_SOURCE = new Set(["__tests__", "__mocks__", "__fixtures__", "test-util
 const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   // A request for access, which others decide.
   "api/accessRequests.ts": ["requestAccess"],
+  // A request for a fix (REQ-2467), which changes nothing itself.
+  "api/improvementRequests.ts": ["sendDraft", "referRequest", "setRequestKind", "acceptRequest"],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
   // The AI models' settings.
@@ -232,6 +234,7 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "nlToSql",
     "executeQuery",
     "submitNlQuery",
+    "fetchNlExamples",
     "importOssie", // proposals; each accepted one is registered by its own mutation
     "checkMasks",
     "generateEncryptionKey",

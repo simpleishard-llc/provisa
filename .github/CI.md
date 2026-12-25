@@ -57,6 +57,7 @@ and passes each leg the same `version` and `publish`.
 | tag `v*` | nothing: a tag tracks the stage, and Release: cut starts the release workflows on it |
 | push to `release/**` | Everything that gates a release: Unit Tests, UI Unit Tests, Lint, Requirements CI, CVE Audit, Docker Image, devcontainer-smoke, Integration suite, UI E2E Core, UI E2E Trino, UI E2E Swap, every Conformance suite |
 | nightly | Integration suite, CVE Audit |
+| 02:00 UTC (schedule, from `main`), ahead of the nightly on `main` | Demo bundles (every published demo whose newest bundle is older than it; a push that changes a named demo builds these too) |
 | hourly, and a push to `main` that changes the bundle or Trino plugin pins | pgwire bundle and Trino plugin cache (main's) |
 | push to `main` that changes `zaychik/` or its action | zaychik image (registry) |
 | 17:00 America/New_York (schedule, from `main`) | Release: alpha nightly, which starts the alpha's suites and dry-run build on the new `release/<version>` (a workflow token's push starts nothing) |

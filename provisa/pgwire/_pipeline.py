@@ -7525,11 +7525,13 @@ async def _org_secrets_bound(plan: _Plan, state: Any) -> AsyncIterator[None]:
 
 
 async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
+    from provisa.core.request_deadline import RequestTimedOut
     from provisa.federation.engine_wake import ensure_engine_awake
     from provisa.federation.live_concurrency import acquire_plan_permits
     from provisa.federation.query_residency import prepare_engine_residency
 
     engine = state.federation_engine
+    ended: RequestTimedOut | None = None
     try:
         if wakes_engine(state):
             await ensure_engine_awake(state)  # REQ-1448
@@ -7539,6 +7541,11 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
+            try:
+                handed_failure.raise_for_read()  # REQ-2404
+            except RequestTimedOut as exc:
+                ended = exc
+                raise
             async with _org_secrets_bound(plan, state):
                 stream = await asyncio.to_thread(
                     engine.execute_engine_sync,
@@ -7549,8 +7556,11 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         except BaseException:
             permits.release()
             raise
-    except Exception:
-        await finalize_audit(plan, 500, state)
+    except Exception as exc:
+        # REQ-2404: the deadline cancels this wait for the engine, which records no failed read, so
+        # neither does a kept read the deadline ended: the request's own record tells the timeout.
+        if exc is not ended:
+            await finalize_audit(plan, 500, state)
         raise
     stream = permits.wrap_stream(stream)
     return PlanRows(

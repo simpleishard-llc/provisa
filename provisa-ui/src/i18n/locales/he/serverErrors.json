@@ -1181,6 +1181,24 @@
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "היכנסו כדי לבקש תיקון.",
+      "text_required": "ציינו מה שגוי או חסר.",
+      "kind_unknown": "{{kind}} אינו דבר שבקשה יכולה לציין כטעון שינוי.",
+      "object_type_unknown": "בקשה אינה יכולה להיות בנושא {{type}}.",
+      "object_not_found": "אין {{name}} שאתם יכולים לראות.",
+      "agent_required": "ציינו את הסוכן שבהוראות, ב-Skill או בתבנית שלו מדובר.",
+      "object_required": "ציינו את האובייקט שבו מדובר, או את התחום שהנתונים שייכים אליו.",
+      "no_steward": "לתחום {{domain}} ולתחומים שמעליו אין Data Steward שיחליט בבקשה.",
+      "not_found": "אין בקשה #{{id}} שתוכלו לפעול בה.",
+      "not_pending": "בקשה #{{id}} כבר נשלחה או הוכרעה.",
+      "note_required": "ציינו בהערה מדוע היא שייכת לשם.",
+      "domain_not_found": "אין תחום {{domain}}.",
+      "change_unknown": "{{changes}} אינו שינוי שביצעתם מאז שנשלחה הבקשה."
+    },
+    "nl": {
+      "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
     }
   }
 }

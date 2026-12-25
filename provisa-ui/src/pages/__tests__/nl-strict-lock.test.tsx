@@ -35,6 +35,7 @@ const submitNlQuery = vi.fn();
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchNlMode: (role: string) => fetchNlMode(role),
+  fetchNlExamples: async () => [],
   submitNlQuery: (q: string, role: string, strict: boolean) => submitNlQuery(q, role, strict),
 }));
 
