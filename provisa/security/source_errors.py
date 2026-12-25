@@ -218,8 +218,9 @@ _CONNECTION_SAID = tuple(
     )
 )
 #: The clients, by their module, of a database whose SQL raises an error in a statement's own words
-#: (BigQuery's ``ERROR``, Spark's ``raise_error``) that nothing else on it tells apart.
-_RAISES = frozenset({"databricks", "google", "impala", "pyhive"})
+#: (BigQuery's ``ERROR``, Spark's ``raise_error``, Trino's ``fail``) that nothing else on it tells
+#: apart.
+_RAISES = frozenset({"databricks", "google", "impala", "pyathena", "pyhive", "trino"})
 #: Oracle's numbers of the same, read of its own driver's errors alone.
 _ORACLE_CONNECTION = re.compile(r"ORA-(?:12[0-9]{3}|01013|03113|03114|03135)|DPY-100[12]")
 _ORACLE_SENTENCES = {
@@ -456,7 +457,7 @@ _DUCKDB_SAYS = {
     "OutOfRangeException": "value out of range",
 }
 #: The types a cast's error may name: a database's own, without the size, whose digits a client's
-#: own words could take from a value.
+#: own words could take from a value. It is told in capitals, whatever the message has it in.
 _KNOWN_TYPE = re.compile(
     r"(?P<known>(?:u?(?:tiny|small|medium|big|huge)?int(?:eger)?(?:2|4|8|16|32|64|128|256)?"
     r"|bool(?:ean)?|bit|n?(?:var)?char2?|string|n?text|character|numeric|number"
@@ -703,7 +704,7 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     connection = _of_the_connection(exc, text)
     if connection is not None:
         return _made(exc, connection, driver_sqlstate(exc))
-    opening = None if _of_the_client(exc, text) else _NUMBER_OF_ORACLE.match(text)
+    opening = None if _in_any_words(exc, text) else _NUMBER_OF_ORACLE.match(text)
     said = _what_failed(exc, text, names)
     return _made(exc, (opening.group(0) if opening else "") + said, driver_sqlstate(exc))
 
@@ -771,10 +772,14 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     sqlstate = driver_sqlstate(exc)
     if _of_the_client(exc, text):
         return _condition(exc, sqlstate)
-    failed = _failed(text, sqlstate)
+    # A value DuckDB could not convert is quoted whole: no other failure is read there.
+    of_a_value = _is_duckdb(exc) and type(exc).__name__ == "ConversionException"
+    failed = _failed(text, sqlstate, "convert" if of_a_value else None)
     if failed is not None:
         return _said(_served(failed, names))
-    first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
+    first = None
+    if not _in_any_words(exc, text):
+        first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
     return first or _misplaced(text, names) or _condition(exc, sqlstate)
 
 
@@ -804,6 +809,12 @@ def _of_the_client(exc: Exception, text: str) -> bool:
     if _is_duckdb(exc):
         return type(exc).__name__ == "InvalidInputException"
     return _THROWN.search(text) is not None
+
+
+def _in_any_words(exc: Exception, text: str) -> bool:
+    """Whether the text of ``exc`` can start as its client chose: :func:`_of_the_client`, or its
+    database is one of :data:`_RAISES`."""
+    return _of_the_client(exc, text) or _root(exc) in _RAISES
 
 
 def _non_finite(text: str) -> bool:
@@ -853,7 +864,7 @@ def _of_the_connection(exc: Exception, text: str) -> str | None:
         number = _ORACLE_CONNECTION.match(text)
         if number is not None:
             return f"{number.group(0)}: {_ORACLE_SENTENCES.get(number.group(0), _LOST)}"
-    sentence = None if root in _RAISES else _sentence(text)
+    sentence = None if _in_any_words(exc, text) else _sentence(text)
     if sentence is None and root in ("psycopg", "psycopg2") and driver_sqlstate(exc) is None:
         # libpq's own: what the server answers a statement with has a SQLSTATE.
         if any(cls.__name__ == "OperationalError" for cls in type(exc).__mro__):
@@ -1118,6 +1129,17 @@ _SPARK_CLASSES = frozenset(
         "WRONG_NUM_ARGS",
     }
 )
+#: Those of a value, whose text quotes it: no name is read there.
+_SPARK_OF_A_VALUE = frozenset(
+    {
+        "ARITHMETIC_OVERFLOW",
+        "CAST_INVALID_INPUT",
+        "CAST_OVERFLOW",
+        "DIVIDE_BY_ZERO",
+        "INVALID_PARAMETER_VALUE",
+        "NUMERIC_VALUE_OUT_OF_RANGE",
+    }
+)
 _SPARK_CLASS = re.compile(r"\[?(?P<name>[A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)*)\b")
 #: The statuses of a call that reached no answer, which are no statement's, and what each is told as.
 _SPARK_CALL = {
@@ -1136,6 +1158,8 @@ def spark_said(code: str, details: str, sql: str) -> str:
     stated = _SPARK_CLASS.match(details)
     if stated is None or stated["name"] not in _SPARK_CLASSES:
         return "the source refused the statement"
+    if stated["name"] in _SPARK_OF_A_VALUE:
+        return f"[{stated['name']}]"
     quoted = dict.fromkeys(re.findall(r"`([^`]+)`", details))
     named = [f"`{name}`" for name in quoted if _names(sql.replace("`", ""), name)]
     return " ".join([f"[{stated['name']}]", ", ".join(named)]).strip()
@@ -1226,17 +1250,18 @@ def _starts_marked(text: exp.Expr) -> bool:
     return isinstance(text, exp.Literal) and text.name.startswith(MARK)
 
 
-def _failed(text: str, sqlstate: str | None) -> _Failed | None:
-    """What failed, read from a database's own words for it; None when none is known."""
+def _failed(text: str, sqlstate: str | None, only: str | None = None) -> _Failed | None:
+    """What failed, read from a database's own words for it, of the kind ``only`` when it is given;
+    None when none is known."""
     text = _ADDED.sub("", text)
     for kind, worded in _WORDED:
-        found = worded.search(text)
+        found = worded.search(text) if only in (None, kind) else None
         if found is not None:
             named = {k: v for k, v in found.groupdict().items() if v is not None}
             if "type" in named:
                 known = _KNOWN_TYPE.fullmatch(named.pop("type"))
                 if known is not None:
-                    named["type"] = known["known"]
+                    named["type"] = known["known"].upper()
             return _Failed(kind)._replace(**named)
     kind = _KIND_OF_STATE.get(sqlstate) if sqlstate is not None else None
     return None if kind is None else _Failed(kind)
@@ -1324,8 +1349,8 @@ def _covers_only_served(
         return False
     as_named = {phys for phys, named in published.items() if phys == named.lower()}
     if failed.kind == "check":
-        made = re.fullmatch(rf"{re.escape(meta.table_name)}_(.+)_check\d*", constraint)
-        return made is not None and made[1].lower() in as_named
+        # As it is spelled here: the message it is read from can hold a value in its place.
+        return constraint in {f"{meta.table_name}_{column}_check" for column in as_named}
     if failed.covers is None or not all(column.lower() in as_named for column in failed.covers):
         return False
     if failed.kind == "foreign_key" and (

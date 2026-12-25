@@ -77,7 +77,7 @@ _SAID = [
     (_Integrity(3819, "Check constraint 'ck_age' is violated."), "ck_age"),
     (
         _Data("Conversion failed when converting the varchar value 'hidden' to data type int."),
-        "int",
+        "INT",
     ),
     (
         _Integrity(
@@ -101,13 +101,13 @@ _SAID = [
         "ORA-00001: ",
     ),
     (_database("ProgrammingError")("Numeric value 'hidden' is not recognized"), None),
-    (_database("BadRequest")("400 Bad int64 value: hidden"), "int64"),
+    (_database("BadRequest")("400 Bad int64 value: hidden"), "INT64"),
     (
         _database("DatabaseError")(
             "Code: 6. DB::Exception: Cannot parse string 'hidden' as Int32: syntax error at begin"
             " of string. (CANNOT_PARSE_TEXT)"
         ),
-        "Int32",
+        "INT32",
     ),
     (
         _database("ServerOperationError")(
@@ -742,9 +742,7 @@ def test_a_statements_own_words_are_not_the_connections(words, written):
         (FederationError("USER_ERROR", "GENERIC_USER_ERROR", text, "q"), "generic user error"),
         (
             _of("google.api_core.exceptions", "BadRequest")(text),
-            "permission denied"
-            if text.lower().startswith("permission denied")
-            else "the source refused the statement",
+            "the source refused the statement",
         ),
     ):
         assert str(told(raised, _role("SELECT a FROM t"))) == said
@@ -778,6 +776,42 @@ def test_the_connections_words_are_told_in_one_spelling(words):
 def test_oracles_number_is_read_of_no_error_a_statement_raises(number):
     raised = FederationError("USER_ERROR", "GENERIC_USER_ERROR", number, "q")
     assert str(told(raised, _role("SELECT a FROM t"))) == "generic user error"
+    for module in ("google.api_core.exceptions", "pyathena.error", "databricks.sql.exc"):
+        said = str(told(_of(module, "DatabaseError")(number), _role("SELECT a FROM t")))
+        assert said == "the source refused the statement"
+
+
+@pytest.mark.parametrize("cut", ["\nLINE 1: ", "\nDETAIL: "])
+def test_a_type_is_told_in_one_spelling(cut):
+    """A value that ends the message where it chooses has its own word read as the type."""
+    said = set()
+    for spelled in ("integer", "InTeGeR", "INTEGER"):
+        with duckdb.connect() as connection:
+            connection.execute("CREATE TABLE t AS SELECT ? AS x", [f"x' to {spelled}{cut}y"])
+            sql = "SELECT CAST(x AS INT) FROM t"
+            with pytest.raises(duckdb.ConversionException) as raised, source_errors(_role(sql)):
+                connection.execute(sql).fetchall()
+        said.add(str(raised.value))
+    assert len(said) == 1
+
+
+def test_a_value_duckdb_could_not_convert_is_read_for_no_other_failure():
+    value = 'new row for relation "t" violates check constraint "t_x_check"'
+    raised = duckdb.ConversionException(
+        f"Conversion Error: Could not convert string '{value}' to INT32"
+    )
+    assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
+
+
+@pytest.mark.parametrize(
+    ("details", "said"),
+    [
+        ("[CAST_INVALID_INPUT] The value 'x `a`' of the type", "[CAST_INVALID_INPUT]"),
+        ("[UNRESOLVED_COLUMN] A column `a` cannot be resolved", "[UNRESOLVED_COLUMN] `a`"),
+    ],
+)
+def test_a_name_is_read_of_no_spark_error_of_a_value(details, said):
+    assert spark_said("INTERNAL", details, "SELECT a, b FROM t") == said
 
 
 @pytest.mark.parametrize(
@@ -1539,7 +1573,7 @@ def test_an_embedded_clickhouses_error_holds_no_value():
     finally:
         backend.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "Int32" in str(raised.value)
+    assert "INT32" in str(raised.value)
 
 
 @pytest.mark.parametrize(
