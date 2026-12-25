@@ -161,6 +161,8 @@ class _Job:
     grouped: bool = False
     # The other replicas the same read builds, each claimed like ``key``.
     siblings: list[ReplicaKey] = field(default_factory=list)
+    # The model the build was claimed under.
+    loaded: build_state.ModelLoaded | None = None
 
 
 class ReplicaRunner:
@@ -200,6 +202,8 @@ class ReplicaRunner:
         deferred_until: Callable[[ReplicaKey, datetime], Awaitable[datetime | None]] | None = None,
         build_indexes: Callable[[Any], Awaitable[None]] | None = None,
         changed: Callable[[ReplicaKey], None] | None = None,
+        model_stamp: Callable[[], int | None] | None = None,
+        converge: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._db = db
         self._org_id = org_id
@@ -232,6 +236,11 @@ class ReplicaRunner:
         # REQ-2054: told of each landing whose rows differ from the replica's last, after it is
         # recorded -- what runs the commands declared to run on the table's changes.
         self._changed = changed
+        # The stamp of the model this process builds under: a build asked for under a newer one is
+        # left until that one is loaded here. None: the builds are of no model.
+        self._model_stamp = model_stamp
+        # Bring the records in line with the model again, after a build during which it changed.
+        self._converge = converge
         self._holder = f"{socket.gethostname()}:{os.getpid()}"
         # Set when the process shuts down: no build is claimed or started after it, so nothing
         # rebuilds the engine's runtime after the engine has been closed.
@@ -240,6 +249,17 @@ class ReplicaRunner:
         self._running = 0
         # Each hold a requested build is waiting on, said once (_held) until it clears.
         self._holds: set[tuple[Any, ...]] = set()
+
+    def _loaded(self) -> build_state.ModelLoaded | None:
+        return None if self._model_stamp is None else build_state.ModelLoaded(self._model_stamp())
+
+    async def _model_moved_since(self, under: build_state.ModelLoaded | None) -> None:
+        """A build that was made ``under`` a model is recorded. When this process has loaded
+        another since, that model's convergence found the build running and could ask for none:
+        it runs again, now that the record says what was built. A model loaded after this has its
+        own convergence, which finds the build recorded."""
+        if self._converge is not None and self._loaded() != under:
+            await self._converge()
 
     def _held(self, hold: tuple[Any, ...], message: str, *args: Any) -> None:
         """A requested build waiting on ``hold``, said once at WARNING until the hold clears
@@ -381,16 +401,22 @@ class ReplicaRunner:
         async with self._db.acquire() as conn:
             return bool(
                 await build_state.candidates(
-                    conn, now=datetime.now(UTC), limit=1, retry=self._retry()
+                    conn,
+                    now=datetime.now(UTC),
+                    limit=1,
+                    retry=self._retry(),
+                    loaded=self._loaded(),
                 )
             )
 
     async def _claim_one(self) -> _Job | None:
         """Claim one build: the engine's slot, a replica's lock and row, its source's permit."""
         now = datetime.now(UTC)
+        # Taken before the build reads the model, which can only be newer than it says.
+        loaded = self._loaded()
         async with self._db.acquire() as conn:
             awaited, rest = await build_state.awaited_first(
-                conn, now=now, limit=_CANDIDATES_PER_PASS, retry=self._retry()
+                conn, now=now, limit=_CANDIDATES_PER_PASS, retry=self._retry(), loaded=loaded
             )
         if not awaited and not rest:
             return None
@@ -416,7 +442,7 @@ class ReplicaRunner:
                 return None
             self._cleared(("engine",))
             for key in keys:
-                job = await self._claim_key(claim, key, now)
+                job = await self._claim_key(claim, key, now, loaded)
                 if job is not None:
                     return job
             return None
@@ -424,7 +450,13 @@ class ReplicaRunner:
             if job is None:
                 claim.close()
 
-    async def _claim_key(self, claim: BuildClaim, key: ReplicaKey, now: datetime) -> _Job | None:
+    async def _claim_key(
+        self,
+        claim: BuildClaim,
+        key: ReplicaKey,
+        now: datetime,
+        loaded: build_state.ModelLoaded | None,
+    ) -> _Job | None:
         name = ".".join(key)
         if not claim.try_replica(self._org_id, key):
             self._held(
@@ -452,7 +484,12 @@ class ReplicaRunner:
         try:
             async with self._db.acquire() as conn:
                 if not await build_state.claim(
-                    conn, key, holder=self._holder, now=now, retry=self._retry()
+                    conn,
+                    key,
+                    holder=self._holder,
+                    now=now,
+                    retry=self._retry(),
+                    loaded=loaded,
                 ):
                     return None  # built by another runner since this pass selected it
                 cap = await self._source_cap(key)
@@ -475,20 +512,25 @@ class ReplicaRunner:
                     permit = (permit_key, token)
             started = True
             self._cleared(("lock", key), ("deferred", key), ("source", key))
-            siblings = await self._claim_siblings(claim, key, now)
+            siblings = await self._claim_siblings(claim, key, now, loaded)
             return _Job(
                 key=key,
                 claim=claim,
                 permit=permit,
                 grouped=siblings is not None,
                 siblings=siblings or [],
+                loaded=loaded,
             )
         finally:
             if not started:
                 claim.release_replica(self._org_id, key)
 
     async def _claim_siblings(
-        self, claim: BuildClaim, key: ReplicaKey, now: datetime
+        self,
+        claim: BuildClaim,
+        key: ReplicaKey,
+        now: datetime,
+        loaded: build_state.ModelLoaded | None,
     ) -> list[ReplicaKey] | None:
         """Claim the other replicas the read of ``key``'s source builds with it, so one read
         serves them all; None when ``key`` is a table read on its own. Every sibling is tried
@@ -509,7 +551,7 @@ class ReplicaRunner:
                 continue
             async with self._db.acquire() as conn:
                 claimed = await build_state.claim_sibling(
-                    conn, sibling, holder=self._holder, now=now
+                    conn, sibling, holder=self._holder, now=now, loaded=loaded
                 )
             if claimed:
                 taken.append(sibling)
@@ -636,6 +678,8 @@ class ReplicaRunner:
                 if len(done) == len(keys):
                     # One read, one source: its ``committed`` is the same on every outcome.
                     await self._committed(keys, done[0])
+                if done:
+                    await self._model_moved_since(job.loaded)
         finally:
             _builds_log.warning(
                 "replica build of %s %s in %.1f s", name, ended, time.monotonic() - began
@@ -719,6 +763,7 @@ class ReplicaRunner:
                 )
                 ended = f"built {outcome.rows_copied} rows"
                 await self._committed([job.key], outcome)
+                await self._model_moved_since(job.loaded)
         finally:
             _builds_log.warning(
                 "replica build of %s %s in %.1f s", name, ended, time.monotonic() - began

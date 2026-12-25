@@ -113,6 +113,9 @@ class _Backend:
         self.target = _Target(self.log, address, args)
         return self.target
 
+    async def republish_replica(self, state, *, source_id, schema_name, table_name):
+        self.log.append(f"republished {table_name}")
+
 
 class _Reader:
     caps = SourceCaps(frozenset({SourceRead.CURSOR}))
@@ -390,6 +393,7 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
         return SimpleNamespace(
             content_hash=first.content_hash,
             definition_hash=definition,
+            built_columns=first.built_columns,
             exists_in=lambda asked: asked == store,
         )
 
@@ -693,6 +697,40 @@ async def test_a_move_this_worker_has_not_heard_of_attaches_and_swaps_nothing(wi
     watched.watch.stored["s1"] = 5  # as its model was read with it
     await replica_builds.build_replica(_state(backend), key, _noop)
     assert "swap" in backend.log and watched.distrusted == [key]
+
+
+async def test_a_kept_source_is_connected_before_its_table_is_built_again(
+    wiring, watched, monkeypatch
+):
+    """REQ-2031: a source whose tables never expire and have all landed has no pool and no engine
+    catalog here. A build of one its model outgrew reads that source once more."""
+    connected: list = []
+    backend = _Backend()
+
+    async def _connect(_state, source_id):
+        assert backend.log == []
+        connected.append(source_id)
+
+    monkeypatch.setattr("provisa.api.model_reload.connect_kept_source", _connect)
+    watched.rt.kept_unconnected = {"s1"}
+    await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert connected == ["s1"] and "swap" in backend.log
+
+
+@pytest.mark.parametrize("built_columns", [None, "same", [["id", "bigint"]]])
+async def test_what_the_store_publishes_over_a_replica_follows_its_columns(wiring, built_columns):
+    backend = _Backend()
+    key = ("s1", "public", "events")
+    first = await replica_builds.build_replica(_state(backend), key, _noop)
+    assert "republished events" not in backend.log  # nothing stood there
+    wiring["record"] = SimpleNamespace(
+        built_columns=first.built_columns if built_columns == "same" else built_columns,
+        exists_in=lambda _store: False,
+        content_hash=None,
+        definition_hash=None,
+    )
+    await replica_builds.build_replica(_state(backend), key, _noop)
+    assert ("republished events" in backend.log) is isinstance(built_columns, list)
 
 
 @pytest.mark.parametrize("step", ["write", "swap"])

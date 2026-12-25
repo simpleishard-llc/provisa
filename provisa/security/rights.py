@@ -136,7 +136,8 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     DATA_PRODUCT_RW = "data_product_rw"
     # REQ-2465: create, edit and delete agents, in the domains of the role that carries it, and import
     # them. An agent's text reaches a model, so writing it is a right of its own; using an agent
-    # is the agent's grant to a role.
+    # takes an entitlement to it, within the roles it is granted to (entitlements.runtime.
+    # reaches_agent), and chatting with one the chat right too (REQ-2469).
     AGENT_RW = "agent_rw"
     # REQ-2219, OWNER KINDS: owning is a capability of its own, each scoped by the kind it owns
     # (provisa.entitlements.index.capability_scopes): a data product, a relationship, a domain (its
