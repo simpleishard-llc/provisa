@@ -86330,7 +86330,7 @@
     a demo template is ready only when its live-landed tables have landed and it holds every profile result
     relation its bundle carries, with their rows (lead, 2026-11-03: a template served as built that does
     not hold them is built again through the existing build). A sandbox never answers a read from data it
-    has not yet loaded. (Amended 2026-12-06, maintainer accepted recommendation: DEMO STORES LINGER is retired; the stores run from node start while the image holds them, and the sandbox.demo_stores_linger setting is removed.)'
+    has not yet loaded. (Amended 2026-12-06, maintainer accepted recommendation: DEMO STORES LINGER is retired; the stores run from node start while the image holds them, and the sandbox.demo_stores_linger setting is removed.) (Amended 2026-12-25, lead:) A push to main that changes a demo builds that demo''s bundle and every published bundle that is missing or older than its demo. The same check runs every night before the nightly build picks its commit. These runs wait for one another and are not cancelled by a later push.'
   use_case: The maintainer changes an example query of the weblogs demo and merges it; minutes later the live demos page's
     next sandbox and a solution engineer's next start-ui-install.sh --demo weblogs both have the change, with no release cut.
   scenario: 'Given the weblogs bundle is published
