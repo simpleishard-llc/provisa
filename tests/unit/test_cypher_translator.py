@@ -461,16 +461,17 @@ def test_with_node_var_and_aggregate_then_return_properties():
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
     assert "_w0" in sql
-    assert 'n."name"' not in sql.replace(" ", "")
+    assert 'n."name"' not in sql.split(") SELECT", 1)[1].replace(" ", "")
     import re
 
     assert re.search(r'_w0\."?name"?', sql, re.IGNORECASE)
 
 
-def test_with_bare_node_var_group_by_matches_select_star():
-    # Regression: GROUP BY for a bare node var (e.g. `WITH n, COUNT(m) AS c`) must group by
-    # `n.*`, the same expansion the SELECT list uses — grouping by a bare `n` column instead
-    # produces "Column 'n' cannot be resolved" at the engine since no such column exists.
+def test_with_bare_node_var_groups_by_the_columns_it_selects():
+    # Regression: GROUP BY for a bare node var (e.g. `WITH n, COUNT(m) AS c`) must group by the
+    # columns the SELECT list carries of it — grouping by a bare `n` column instead produces
+    # "Column 'n' cannot be resolved" at the engine since no such column exists, and PostgreSQL
+    # does not group by `n.*`.
     lm = _make_label_map()
     ast = parse_cypher(
         "MATCH (n:Person)<-[:KNOWS]-(m:Person) "
@@ -478,12 +479,11 @@ def test_with_bare_node_var_group_by_matches_select_star():
         "RETURN n.name AS nm, c ORDER BY c DESC"
     )
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
-    sql = sql_ast.sql(dialect="trino")
-    import re
-
-    group_by_clause = sql.split("GROUP BY", 1)[1].split("ORDER BY", 1)[0]
-    assert re.search(r"\bn\s*\.\s*\*", group_by_clause)
-    assert not re.search(r"GROUP BY\s+n\b(?!\s*\.)", sql)
+    carried = sql_ast.args["with_"].expressions[0].this
+    keys = {k.sql() for k in carried.args["group"].expressions}
+    selected = {e.sql() for e in carried.expressions if e.alias_or_name != "c"}
+    assert keys == selected
+    assert '"n"."name"' in keys and not any("*" in k for k in keys)
 
 
 def test_with_pipes_into_second_match():

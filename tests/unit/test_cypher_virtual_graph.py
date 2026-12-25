@@ -176,6 +176,16 @@ class TestTheCollapsedPath:
             assert (r["start"], r["end"]) == (p["id"], e["id"])
             assert (r["startNode"], r["endNode"]) == (p, e)
 
+    def test_ends_and_middles_of_no_label(self, run):
+        # The requirement's own statement.
+        rows = run(f"MATCH (p)-[:HAS]->()-[:TO]->(e) RETURN p, e, {CALL}")
+        assert sorted(_ends(r) for _, _, r in rows) == [
+            ("fido", "ada"),
+            ("rex", "ada"),
+            ("rex", "bo"),
+        ]
+        assert all((r["startNode"], r["endNode"]) == (p, e) for p, e, r in rows)
+
     def test_each_has_a_number_of_its_own(self, run):
         found = [r["identity"] for (r,) in run(CARED + f"RETURN {CALL} AS r")]
         assert len(set(found)) == 3
@@ -216,6 +226,13 @@ class TestTheCollapsedPath:
         assert [_ends(r) for r in bos] == [("rex", "bo")]
         assert all(r["virtual"] and isinstance(r["identity"], int) for r in [*adas, *bos])
 
+    def test_a_node_an_earlier_with_carries_is_grouped_by(self, run):
+        rows = run(
+            CARED + f"WITH e, collect({CALL}) AS rels WITH e, sum(size(rels)) AS n "
+            "RETURN e.name, n ORDER BY e.name"
+        )
+        assert rows == [["ada", 2], ["bo", 1]]
+
     def test_collected_and_unwound(self, run):
         made = "apoc.create.vRelationship(p, 'C', {of: a.id, duty: a.duty}, e)"
         rows = run(
@@ -236,6 +253,16 @@ class TestTheCollapsedPath:
             "RETURN count(r) AS n, count(DISTINCT r) AS d, collect(r) AS rels"
         )
         assert (n, distinct, len(rels)) == (3, 3, 3)
+
+    def test_its_values_order_as_what_they_are(self, run):
+        # Numbers by size, not by their text.
+        made = "apoc.create.vNode([], {n: a.id - 95})"  # 5, 6, 7
+        rows = run(
+            CARED + "WITH apoc.create.vNode([], {n: (a.id - 99) * 5}) AS v RETURN v.n ORDER BY v.n"
+        )
+        assert rows == [[5], [10], [15]]
+        rows = run(CARED + f"RETURN {made}.n ORDER BY {made}.n DESC")
+        assert rows == [[7], [6], [5]]
 
     def test_its_properties_aggregate(self, run):
         rows = run(

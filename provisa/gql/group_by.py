@@ -19,6 +19,7 @@ import sqlglot.expressions as exp
 
 from provisa.gql.ir import ReturnClause, ReturnItem
 from provisa.gql.expr_ast import CypherExpr, FunctionCall, MapLiteral, Variable, walk
+from provisa.gql.label_map import NodeMapping
 
 # Requirements: REQ-347
 
@@ -129,9 +130,23 @@ class GroupByMixin:  # REQ-653
                     for c in split[item.alias or expr.name]
                 )
                 continue
+            if (
+                isinstance(expr, Variable)
+                and expr.name in var_table
+                and isinstance(var_table[expr.name][1], NodeMapping)
+                and not self._is_carried_value(expr)
+            ):
+                keys.extend(self._row_columns(*var_table[expr.name]))
+                continue
             for key in _group_keys(expr):
                 keys.extend(self._group_by_exprs_for_item(key))
         return keys
+
+    def _is_carried_value(self, expr: CypherExpr) -> bool:
+        raise NotImplementedError
+
+    def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
 
     def _carried_columns(self, items: list[ReturnItem]) -> dict[str, list[str]]:
         raise NotImplementedError

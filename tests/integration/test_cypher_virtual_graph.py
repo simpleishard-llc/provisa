@@ -60,8 +60,13 @@ _PATH = (
 _EDGE = "apoc.create.vRelationship(p, 'CARED_FOR_BY', {duty: a.duty, contact: e.email}, e)"
 _STATEMENTS = {
     "return": _PATH + f"RETURN p, e, {_EDGE} AS r",
+    # The requirement's own statement: no label on an end or a middle.
+    "bare": "MATCH (p)-[:OF_BREED]->()<-[:FOR_BREED]-(a)-[:BY_EMPLOYEE]->(e) "
+    f"RETURN p, e, {_EDGE} AS r",
     "with": _PATH + f"WITH p, e, {_EDGE} AS r RETURN p, e, r",
     "collect": _PATH + f"RETURN p, e, collect({_EDGE}) AS r",
+    "with_collect": _PATH + f"WITH e, collect({_EDGE}) AS made UNWIND made AS r "
+    "RETURN startNode(r) AS p, e, r",
     "procedure": _PATH
     + "CALL apoc.create.vRelationship(p, 'CARED_FOR_BY', {duty: a.duty, contact: e.email}, e) "
     "YIELD rel RETURN p, e, rel AS r",
@@ -166,6 +171,10 @@ def _http(boot: WorkerBoot, role: str, query: str) -> dict:
     return answer.json()
 
 
+def _values(node: dict) -> list:
+    return list(node["properties"].values())
+
+
 def _contact(role: str, employee: str) -> str:
     return _MASK if role == _MASKED else f"{employee}@x"
 
@@ -191,20 +200,27 @@ def test_http_answers_the_collapsed_path(server, name, role):
         assert found == _CARED
         said = str(body)
         if role == _MASKED:
-            assert "@x" not in said and "900" not in said and "salary" not in said, said
+            assert "@x" not in said and "salary" not in said, said
+            assert not {9001, 9002} & {v for r in body["rows"] for v in _values(r["e"])}
 
 
 @pytest.mark.parametrize("role", _BOTH)
 @pytest.mark.parametrize("name", _STATEMENTS)
 def test_bolt_answers_the_collapsed_path(server, name, role):
     from neo4j import GraphDatabase
-    from neo4j.graph import Relationship
 
     with GraphDatabase.driver(
         f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(role, "")
     ) as driver:
         with driver.session() as session:
-            records = list(session.run(_STATEMENTS[name]))
+            asked = [list(session.run(_STATEMENTS[name])) for _ in range(3)]
+    for records in asked:  # made, then as the server keeps it
+        _drawn(records, name, role)
+
+
+def _drawn(records: list, name: str, role: str) -> None:
+    from neo4j.graph import Relationship
+
     found = set()
     for record in records:
         (edge,) = record["r"] if name == "collect" else [record["r"]]
@@ -238,6 +254,19 @@ def test_virtual_nodes_stand_as_ends_and_alone(server, role):
     assert [row["node"]["properties"] for row in alone["rows"]] == [{"x": 1}, {"x": 2}]
 
 
+@pytest.mark.parametrize("role", _BOTH)
+def test_a_paths_elements_in_turn(server, role):
+    query = (
+        "MATCH q = (p:Store:Pets)-[:OF_BREED]->(b:Store:Breeds) WHERE p.name = 'rex' "
+        "RETURN p, b, apoc.path.elements(q) AS parts"
+    )
+    for _ in range(3):  # made, then as the server keeps it
+        (row,) = _http(server, role, query)["rows"]
+        pet, edge, breed = row["parts"]
+        assert (pet["id"], breed["id"]) == (row["p"]["id"], row["b"]["id"])
+        assert (edge["type"], edge["start"], edge["end"]) == ("OF_BREED", pet["id"], breed["id"])
+
+
 def _counted(boot: WorkerBoot) -> dict[str, int]:
     """The rows of every table of the launch's database, the model's and the control plane's, that
     a write of a node or relationship could reach."""
@@ -267,10 +296,16 @@ def test_nothing_is_written(server):
         _http(server, _ALL, query)
     _http(server, _ALL, "RETURN apoc.create.vNode(['Carer'], {name: 'x'}) AS n")
     assert _counted(server) == before
-    after = httpx.post(
-        f"http://127.0.0.1:{server.ports['http']}/data/cypher",
-        json={"query": "MATCH (n:Carer) RETURN n"},
-        headers={"X-Provisa-Role": _ALL},
-        timeout=120,
-    )
-    assert after.status_code != 200 or after.json()["rows"] == [], after.text
+    for query, name in (
+        ("MATCH (n:Carer) RETURN n", "Carer"),
+        ("MATCH ()-[r:CARED_FOR_BY]->() RETURN r", "CARED_FOR_BY"),
+    ):
+        after = httpx.post(
+            f"http://127.0.0.1:{server.ports['http']}/data/cypher",
+            json={"query": query},
+            headers={"X-Provisa-Role": _ALL},
+            timeout=120,
+        )
+        # Nothing has the label or the type: the statement names one that is not there.
+        assert after.status_code == 400, after.text
+        assert f":{name}" in after.text

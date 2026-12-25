@@ -2736,7 +2736,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if (
                 isinstance(item.expression, Variable)
                 and item.expression.name in self._json_value_vars
-            ):
+            ) or (isinstance(target, Property) and self._temporal_context().is_json_value(target)):
                 # Values of several types, each its JSON, in openCypher's order (json_order_key).
                 inner = exp.Anonymous(this="json_order_key", expressions=[inner])
             exprs.append(exp.Ordered(this=inner, desc=item.descending, nulls_first=item.null_leads))
@@ -2890,9 +2890,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 cols.add(column)
         return sorted(c for c in cols if c)
 
+    def _is_carried_value(self, expr: CypherExpr) -> bool:
+        """Whether a WITH carries the variable ``expr`` as one value -- a triple's term, a node of
+        a read of every relationship -- not as its table's row."""
+        assert isinstance(expr, Variable)
+        return expr.name in self._term_vars or self._is_union_value(expr.name)
+
+    def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:
+        """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
+        return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
+
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
         split = self._carried_columns(items)
+        grouped = any(_has_aggregate(i.expression) for i in items)
         for item in items:
             expr = item.expression
             alias = item.alias
@@ -2991,6 +3002,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     exprs.append(
                         exp.alias_(self._parse_expr(expr), alias or expr_text, quoted=True)
                     )
+                    continue
+                if grouped and isinstance(meta, NodeMapping):
+                    exprs.extend(self._row_columns(held_in, meta))
                     continue
                 # The node's row goes on as its columns: a new name (WITH a AS b) is the
                 # variable's (_update_var_table_for_with), never an alias of the star, which an

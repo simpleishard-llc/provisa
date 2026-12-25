@@ -188,9 +188,10 @@ def test_a_path_collapsed_to_one_virtual_edge(instance):
     HTTP and Bolt; it is the pets' and employees' own values, and no write."""
     from neo4j import GraphDatabase
 
+    # The statement docs/commands.md gives.
     path = (
-        "MATCH (p:PetStore:Pets)-[:BREED_INFO]->(:Shelter:AnimalBreeds)-[:BREED_ASSIGNMENTS]->"
-        "(:Shelter:Assignments)-[:ASSIGNMENT_EMPLOYEE]->(e:Shelter:Employees) "
+        "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+        "(e:Employees) "
     )
     query = path + "RETURN DISTINCT p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r"
     wanted = {

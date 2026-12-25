@@ -2062,6 +2062,18 @@ def _pg_reduced(node: exp.Reduce) -> exp.Expression:  # pyright: ignore[reportPr
     return _pg_null_list(values, exp.Subquery(this=last))
 
 
+def _json_path_key(node: exp.Expr) -> exp.Expr | None:
+    """The key a JSON read's path computes, ``'$."' || k || '"'`` (keys() reading each of an
+    object's members, gql/expr_context._set_keys): PostgreSQL reads a member by its name."""
+    path = node.expression.unnest() if isinstance(node, exp.JSONExtract) else None
+    if not (isinstance(path, exp.DPipe) and isinstance(path.this, exp.DPipe)):
+        return None
+    opened, closed = path.this.this, path.expression
+    if not (opened == exp.Literal.string('$."') and closed == exp.Literal.string('"')):
+        return None
+    return path.this.expression.copy()
+
+
 def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     """``tree`` for a PostgreSQL server, which has none of the list functions a Cypher read names
     (gql/expr_visitor writes Trino's, _rewrite_list_functions_for_duckdb DuckDB's) nor lambdas:
@@ -2075,13 +2087,18 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     - ``range_step(s)`` is ``s``, raising where it is 0; ``type_refused('m')`` raises ``m`` where
       its branch is reached;
     - ``json_kind``, ``json_size``, ``json_order_key`` and ``json_list_compare`` read a JSON
-      value's text, as on the other engines.
+      value's text, as on the other engines;
+    - ``json_keys(v)`` is the list of an object's keys, each read by its name (_json_path_key).
 
     A map's key (``element_at(m, 'k')``) is not a list's index: it is postgres_maps'."""
 
     def _lowered(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Case):
             return _refused_branches(node)
+        if (key := _json_path_key(node)) is not None:
+            return exp.Anonymous(
+                this="json_extract_path", expressions=[node.this.transform(_lowered), key]
+            )
         if isinstance(node, exp.Transform):
             values = node.this.transform(_lowered)
             fn = node.expression
@@ -2096,6 +2113,10 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
                     **{k: v.transform(_lowered) for k, v in node.args.items() if v is not None}
                 )
             )
+        if isinstance(node, exp.JSONKeys):
+            value = node.this.transform(_lowered)
+            named = exp.Anonymous(this="json_object_keys", expressions=[_pg_json(value)])
+            return _pg_null_list(value, exp.Array(expressions=[exp.select(named)]))
         if not isinstance(node, exp.Anonymous) or node.name.upper() not in _PG_LIST_FUNCTIONS:
             return node
         # Recurse first: transform is pre-order and skips a replaced node's children.
@@ -2303,7 +2324,7 @@ _PG_LIST_FUNCTIONS = frozenset(
     }
 )
 _PG_LIST_CALLED = re.compile(
-    r"\b(?:%s|transform|reduce)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
+    r"\b(?:%s|transform|reduce|json_keys)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
     re.IGNORECASE,
 )
 
