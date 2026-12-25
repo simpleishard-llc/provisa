@@ -769,13 +769,23 @@ def reconnect_listeners() -> list[Callable[[], None]]:
     return [listener.reconnect for listener in list(_pg_listeners)]
 
 
+def _readable(descriptors: list[int], timeout_s: float) -> set[int]:
+    """The ``descriptors`` with something to read (or that have failed: the read then says how),
+    waiting up to ``timeout_s`` for the first. ``poll``, never ``select``: select refuses
+    descriptor numbers from 1024 up, which a busy worker reaches."""
+    waiting = select.poll()
+    for fd in descriptors:
+        waiting.register(fd, select.POLLIN)
+    return {fd for fd, _event in waiting.poll(timeout_s * 1000)}
+
+
 class _PgListener:
     """Delivers PostgreSQL NOTIFY payloads to registered callbacks.
 
     A LISTEN outlives the request that registered it, so it runs on a dedicated daemon thread over
     its own autocommit psycopg 3 connection (opened directly, not from the shared pool, which it
     would otherwise hold forever). The thread waits on the connection socket plus a wake pipe with
-    ``select()``, drains what arrived with ``conn.notifies(timeout=0)``, and hands each payload to
+    ``poll()``, drains what arrived with ``conn.notifies(timeout=0)``, and hands each payload to
     its callback on the event loop that registered it (``call_soon_threadsafe``) — the callbacks
     feed ``asyncio.Queue``s owned by that loop. LISTEN/UNLISTEN are issued on the listener thread
     (the only user of that connection), and ``subscribe`` returns only once the LISTEN is in
@@ -891,7 +901,7 @@ class _PgListener:
                 done.set()
 
     def _dispatch(self) -> None:
-        # timeout=0: consume what the socket already holds (select() reported it readable) and
+        # timeout=0: consume what the socket already holds (poll() reported it readable) and
         # return, so the loop goes back to waiting on the socket AND the wake pipe.
         for n in self._conn.notifies(timeout=0):
             with self._lock:
@@ -921,7 +931,7 @@ class _PgListener:
                     # A command that came while the connection was down: applied on the new one.
                     self._apply_commands()
                 sock = conn.fileno()
-                ready, _, _ = select.select([sock, self._wake_r], [], [], _LISTENER_RETRY_S)
+                ready = _readable([sock, self._wake_r], _LISTENER_RETRY_S)
                 if self._wake_r in ready:
                     os.read(self._wake_r, 4096)
                     self._apply_commands()
@@ -933,13 +943,12 @@ class _PgListener:
                 log.warning("LISTEN connection lost; connecting again", exc_info=True)
                 with self._lock:
                     self._reconnect = True
-                ready, _, _ = select.select([self._wake_r], [], [], _LISTENER_RETRY_S)
-                if ready:
+                if _readable([self._wake_r], _LISTENER_RETRY_S):
                     os.read(self._wake_r, 4096)
 
     def close(self) -> None:
         """Stop the listener thread, then close what it used: its connection and the wake pipe.
-        Closed under a thread still in ``select()`` or ``os.read()``, a descriptor number goes to
+        Closed under a thread still in ``poll()`` or ``os.read()``, a descriptor number goes to
         the next socket the process opens and the thread reads that socket's bytes -- so a thread
         that has not ended within ``_LISTENER_STOP_S`` is named and nothing is closed; a later
         call, once it has ended, closes them."""

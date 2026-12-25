@@ -227,7 +227,7 @@ class _FakePgConn:
         os.write(self._w, b"n")
 
     def notifies(self, *, timeout: float | None = None):
-        assert timeout == 0  # the listener only drains what select() reported readable
+        assert timeout == 0  # the listener only drains what poll() reported readable
         os.read(self._r, 4096)
         with self._lock:
             arrived, self._pending = self._pending, []
@@ -270,6 +270,30 @@ async def test_notify_is_delivered_on_the_registering_loop_by_the_listener_threa
         assert conn.executed[-1] == 'UNLISTEN "provisa_orders"'
         with pytest.raises(KeyError):
             listener.unsubscribe("provisa_orders", _cb)
+    finally:
+        listener.close()
+
+
+async def test_a_listener_with_many_open_descriptors_still_delivers(
+    monkeypatch, every_low_descriptor_taken
+) -> None:
+    """select() refuses descriptor numbers from 1024 up: a busy worker's listener thread ended on
+    its first wait, and from then on no LISTEN was applied and no NOTIFY delivered."""
+    import provisa.core.database as database
+
+    monkeypatch.setattr(database, "_POOL_WAIT_S", 5)
+    conn = _FakePgConn()
+    assert conn.fileno() >= 1024
+    listener = _PgListener(_fake_engine(conn))  # type: ignore[arg-type]
+    got: asyncio.Queue = asyncio.Queue()
+
+    def _cb(owner, pid, channel, payload) -> None:
+        got.put_nowait(payload)
+
+    try:
+        listener.subscribe("ch", _cb, object(), asyncio.get_running_loop())
+        conn.notify("ch", "x")
+        assert await asyncio.wait_for(got.get(), 5) == "x"
     finally:
         listener.close()
 
@@ -353,7 +377,7 @@ def _is_open(fd: int) -> bool:
 async def test_a_listener_whose_thread_has_not_ended_keeps_its_descriptors_and_says_so(
     monkeypatch,
 ) -> None:
-    """The listener thread select()s and reads the wake pipe. Closed while that thread still ran,
+    """The listener thread polls and reads the wake pipe. Closed while that thread still ran,
     its descriptor numbers went to the next socket the process opened, and the thread then read
     that socket's bytes. So the pipe is closed only once the thread has ended; a thread that has
     not ended in time is named, and nothing it uses is closed."""
