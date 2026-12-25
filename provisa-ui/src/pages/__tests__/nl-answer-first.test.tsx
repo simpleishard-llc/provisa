@@ -81,7 +81,16 @@ const how = (over: object = {}) => ({
       right: { table: "users", column: "id" },
     },
   ],
-  model_input: { tables_named: 9, tables_described: 2, attempts: 1, run_errors: 0 },
+  terms: [],
+  by_name_only: false,
+  model_input: {
+    tables_named: 9,
+    tables_described: 2,
+    attempts: 1,
+    run_errors: 0,
+    terms: 0,
+    passages: 0,
+  },
   row_security: { roles: ["analyst"], applied: false, tables: [] },
   ...over,
 });
@@ -257,9 +266,44 @@ describe("how this was answered", () => {
     expect(fact("security")).toHaveTextContent("No row rule for analyst applies here");
   });
 
+  it("names each term used and what it was taken to mean, and no list when none was", async () => {
+    await answeredHow();
+    expect(screen.queryByTestId("nl-how-terms")).not.toBeInTheDocument();
+    const term = {
+      name: "client",
+      status: "draft",
+      definition: "A party we serve.",
+      same_as: ["customer"],
+      narrower: ["active customer"],
+      tables: ["accounts"],
+    };
+    const sent = { ...how().model_input, terms: 2, passages: 1 };
+    await send({ ...answered("sql", BY_USER), how: how({ terms: [term], model_input: sent }) });
+    expect(fact("terms")).toHaveTextContent(
+      "client (proposed, not yet approved): A party we serve.",
+    );
+    expect(fact("terms")).toHaveTextContent("Same as customer");
+    expect(fact("terms")).toHaveTextContent("Includes active customer");
+    expect(fact("terms")).toHaveTextContent("Read from accounts");
+    expect(fact("sent")).toHaveTextContent("The definitions of 2 terms");
+    expect(fact("sent")).toHaveTextContent("1 passage of the reference library");
+  });
+
+  it("says when terms were matched by name only", async () => {
+    await answeredHow({ by_name_only: true });
+    expect(fact("terms")).toHaveTextContent("matched by name only");
+  });
+
   it("does not say no row data was sent once a failed run's error was", async () => {
     await answeredHow({
-      model_input: { tables_named: 9, tables_described: 2, attempts: 3, run_errors: 1 },
+      model_input: {
+        tables_named: 9,
+        tables_described: 2,
+        attempts: 3,
+        run_errors: 1,
+        terms: 0,
+        passages: 0,
+      },
     });
     expect(fact("sent")).toHaveTextContent("The errors of 2 earlier attempts");
     expect(fact("sent")).toHaveTextContent("can quote a value from your data");

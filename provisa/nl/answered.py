@@ -15,13 +15,16 @@ The first three are read from the statement the pipeline governed and from what 
 enforced; the last is counted where each prompt is sent. None of it is the model's account.
 """
 
-# Requirements: REQ-2427
+# Requirements: REQ-2427, REQ-2473
 
 from __future__ import annotations
 
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provisa.nl.context_terms import QuestionContext
 
 
 @dataclass
@@ -34,6 +37,8 @@ class ModelInput:
     # Attempts whose query failed as it ran. The next prompt carried the error, whose text is the
     # engine's and can quote a value of a row.
     run_errors: int = 0
+    # REQ-2473: the terms and cited passages the question was read with; None: none was sent.
+    context: QuestionContext | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -41,6 +46,8 @@ class ModelInput:
             "tables_described": self.tables_described,
             "attempts": self.attempts,
             "run_errors": self.run_errors,
+            "terms": 0 if self.context is None else len(self.context.terms),
+            "passages": 0 if self.context is None else len(self.context.passages),
         }
 
 
@@ -59,6 +66,13 @@ def note_described(tables: int) -> None:
     sent = _model_input.get()
     if sent is not None:
         sent.tables_described = tables
+
+
+def note_context(context: QuestionContext) -> None:
+    """The prompts being sent carry ``context``'s terms and passages."""
+    sent = _model_input.get()
+    if sent is not None:
+        sent.context = context
 
 
 def note_attempts(attempts: int) -> None:
@@ -95,6 +109,7 @@ class Account:
     joins: list[dict] = field(default_factory=list)
     row_rules: bool = False
     limited: list[dict] = field(default_factory=list)
+    named: dict[int, str] = field(default_factory=dict)  # each of ``tables`` by its id
 
     def add(self, plan: Any, statement: Any, app_state: Any) -> None:
         """Add ``statement``, the tree ``plan`` governed, as its asker wrote it: before governance
@@ -117,6 +132,7 @@ class Account:
         # alone, is named nowhere in the account.
         names = _names([served[tid] for tid in dict.fromkeys(read) if tid in served])
         _extend(self.tables, names.values())
+        self.named.update(names)
         _extend(self.joins, _joins(statement, ctx, table_map, names))
         enforced: Any = plan.audit.enforced
         # The summary itself, or what resolves it for the audit's writer.
@@ -140,12 +156,15 @@ class Account:
             ),
         )
 
-    def to_dict(self, sent: ModelInput) -> dict:
+    def to_dict(self, sent: ModelInput, query: str) -> dict:
+        """The account of ``query``, the statement run, for which ``sent`` was sent."""
         from provisa.security.rights import members_of
 
         return {
             "tables": self.tables,
             "joins": self.joins,
+            "terms": [] if sent.context is None else sent.context.used(self.named, query),
+            "by_name_only": sent.context is not None and sent.context.by_name_only,
             "model_input": sent.to_dict(),
             "row_security": {
                 "roles": list(members_of(self.role)),

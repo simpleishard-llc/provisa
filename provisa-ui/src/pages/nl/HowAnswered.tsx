@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2427 (5): how the answer was reached, as the NL job recorded it: the tables used, the joins
-// followed, what was sent to the model and the row security applied for the reader's role.
+// followed, the ontology terms used (REQ-2473), what was sent to the model and the row security applied for the reader's role.
 
 import type { ReactNode } from "react";
 import { Code, Paper, Stack, Text } from "@mantine/core";
@@ -31,7 +31,7 @@ function Fact({ label, testId, children }: { label: string; testId: string; chil
 
 export function HowAnswered({ how }: { how: NlHowAnswered }) {
   const { t, i18n } = useTranslation();
-  const { tables, joins, model_input: sent, row_security: security } = how;
+  const { tables, joins, terms, model_input: sent, row_security: security } = how;
   const list = (names: string[]) => new Intl.ListFormat(i18n.language).format(names);
   const role = list(security.roles);
   return (
@@ -49,6 +49,37 @@ export function HowAnswered({ how }: { how: NlHowAnswered }) {
         {t("nlPage.howTitle")}
       </Text>
       <Stack component="dl" gap="xs" m={0}>
+        {(terms.length > 0 || how.by_name_only) && (
+          <Fact label={t("nlPage.howTerms")} testId="nl-how-terms">
+            {terms.map((term, i) => (
+              <div key={i}>
+                <Text size="sm">
+                  <Text span fw={600} inherit>
+                    {term.name}
+                  </Text>
+                  {term.status === "draft" && ` (${t("nlPage.howTermProposed")})`}
+                  {term.definition !== null && `: ${term.definition}`}
+                </Text>
+                {term.same_as.length > 0 && (
+                  <Text size="xs" c="dimmed">
+                    {t("nlPage.howTermSame", { names: list(term.same_as) })}
+                  </Text>
+                )}
+                {term.narrower.length > 0 && (
+                  <Text size="xs" c="dimmed">
+                    {t("nlPage.howTermNarrower", { names: list(term.narrower) })}
+                  </Text>
+                )}
+                {term.tables.length > 0 && (
+                  <Text size="xs" c="dimmed">
+                    {t("nlPage.howTermTables", { tables: list(term.tables) })}
+                  </Text>
+                )}
+              </div>
+            ))}
+            {how.by_name_only && <Text size="sm">{t("nlPage.howTermsByName")}</Text>}
+          </Fact>
+        )}
         <Fact label={t("nlPage.howTables")} testId="nl-how-tables">
           <Text size="sm">{tables.length > 0 ? list(tables) : t("nlPage.howNone")}</Text>
         </Fact>
@@ -66,6 +97,12 @@ export function HowAnswered({ how }: { how: NlHowAnswered }) {
           <Text size="sm">{t("nlPage.howSentNames", { count: sent.tables_named })}</Text>
           {sent.tables_described > 0 && (
             <Text size="sm">{t("nlPage.howSentSchema", { count: sent.tables_described })}</Text>
+          )}
+          {sent.terms > 0 && (
+            <Text size="sm">{t("nlPage.howSentTerms", { count: sent.terms })}</Text>
+          )}
+          {sent.passages > 0 && (
+            <Text size="sm">{t("nlPage.howSentPassages", { count: sent.passages })}</Text>
           )}
           {sent.attempts > 1 && (
             <Text size="sm">{t("nlPage.howSentErrors", { count: sent.attempts - 1 })}</Text>
