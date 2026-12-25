@@ -25,7 +25,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.core.pg_error import MARK, PostgresError, from_engine
+from provisa.core.pg_error import MARK, PostgresError, from_engine, postgres_error
 from provisa.pgwire.cast_types import statement_casts
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.security.source_errors import source_errors
@@ -104,7 +104,7 @@ def test_an_engines_refusal_leaves_it_in_postgresqls_words(connection: Any, sql:
     with pytest.raises(duckdb.Error) as raised:
         with source_errors(statement):
             connection.execute(statement.text).fetchall()
-    error = from_engine(raised.value)
+    error = postgres_error(raised.value)
     assert error is not None, raised.value
     assert ("err", error.sqlstate, str(error)) == RECORDED[sql]
 

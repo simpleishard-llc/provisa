@@ -24,6 +24,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.federation.duckdb_pg_scalars import register
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb, transpile_to_trino
 
@@ -230,5 +231,6 @@ def test_money_divided_by_a_float_rounds_the_double_on_clickhouse(name: str, cal
     written = transpile(
         f"{_money(call)} LIMIT 1001", "clickhouse", generated=False, engine_kind="clickhouse"
     )
-    assert written == (_CLICKHOUSE_WRITTEN / f"{name}.sql").read_text().rstrip("\n")
+    kept = (_CLICKHOUSE_WRITTEN / f"{name}.sql").read_text().rstrip("\n")
+    assert as_any_process_writes(written) == kept
     assert "AS Nullable(Decimal))" not in written

@@ -581,6 +581,12 @@ def test_a_clients_words_are_told_of_no_database(words):
         assert not any(held in str(told(raised)) for held in ("zqhidden", "4111222"))
 
 
+def test_oracles_own_word_of_its_connection_is_told():
+    said = "ORA-12541: TNS:no listener"
+    listener = type("DatabaseError", (Exception,), {"__module__": "oracledb.exceptions"})
+    assert str(told(listener(said))) == said
+
+
 @pytest.mark.parametrize("name", ["fail", "error", "throwif", "other"])
 def test_a_function_of_the_source_named_as_a_raise_is_is_a_function_of_the_source(name):
     """It can read a table, whatever its name and its arguments are."""
