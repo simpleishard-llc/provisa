@@ -2866,8 +2866,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _node_columns(self, nm: NodeMapping) -> list[str]:
         """Every column of ``nm``'s table a later clause can read: its properties, its keys and
         the join columns of the relationships that reach it."""
-        cols = {*nm.properties.values(), *nm.physical_properties.values(), nm.id_column}
-        cols.update(nm.pk_columns)
+        cols = {*nm.properties.values(), nm.id_column, *map(nm.read_as, nm.pk_columns)}
         if is_session_node(nm):
             # A graph session's node: its graph identity, its identity in an answer and its
             # labels (REQ-2176).
@@ -2878,8 +2877,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         ]
         for rel in rels:
             for end, column, expr in (
-                (rel.source_label, rel.join_source_column, rel.source_expr),
-                (rel.target_label, rel.join_target_column, rel.target_expr),
+                (rel.source_label, rel.source_read, rel.source_expr),
+                (rel.target_label, rel.target_read, rel.target_expr),
             ):
                 if end not in (nm.label, nm.type_name):
                     continue

@@ -579,10 +579,10 @@ class TranslatorExprContext:
                 via_alias, via_map = via_bound
                 col_name = via_map.attributes.get(name)
                 if col_name is not None:
-                    return _via_column(via_alias, col_name)
+                    return _via_column(via_alias, via_map.read_as(col_name))
                 if via_map.type_column is not None and name == via_map.type_attribute:
                     # The row's own type, as the junction stores it.
-                    return _via_column(via_alias, via_map.type_column)
+                    return _via_column(via_alias, via_map.read_as(via_map.type_column))
                 # A property the relationship has not is null, as a node's is.
                 return exp.Null()
             if var in t._rel_var_types:
@@ -1585,7 +1585,7 @@ class TranslatorExprContext:
                     if prop_name == SESSION_REL_ID:
                         continue  # a session relationship's id, read while a rest runs
                     via_exprs.append(exp.Literal.string(prop_name))
-                    via_exprs.append(_via_column(via_alias, col_name))
+                    via_exprs.append(_via_column(via_alias, via_map.read_as(col_name)))
                 return exp.Anonymous(this="JSON_OBJECT", expressions=via_exprs)
             return exp.Anonymous(this="JSON_OBJECT", expressions=[])
         return None
@@ -2055,10 +2055,10 @@ class TranslatorExprContext:
         if rel.source_constant is not None:
             src_ref: exp.Expression = cast("exp.Expression", exp.convert(rel.source_constant))
         else:
-            src_ref = _col(rel.join_source_column, src_alias)
+            src_ref = _col(rel.source_read, src_alias)
         join_cond: exp.Expression = exp.EQ(
             this=src_ref,
-            expression=_col(rel.join_target_column, tgt_alias),
+            expression=_col(rel.target_read, tgt_alias),
         )
         where = join_cond if pred is None else exp.And(this=join_cond, expression=pred)
         select = exp.select(proj).from_(exp.alias_(tgt_table, tgt_alias)).where(where)

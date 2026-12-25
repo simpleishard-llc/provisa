@@ -249,6 +249,7 @@ class RowOrder:  # REQ-202
             self.table.table_id,
             self.ctx.exposed_to_physical,
             related=self._related_terms,
+            written=self.ctx.written,
         )
 
     def _related_terms(self, field: str, order_by: dict) -> list[exp.Ordered]:
@@ -275,7 +276,15 @@ class RowOrder:  # REQ-202
 
     def _join(self, join_meta: JoinMeta, rows: RowOrder) -> exp.Join:
         target = table_node(join_meta.target, self.use_catalog, rows.alias)
-        hop = junction_hop(join_meta, self.alias, rows.alias, self.use_catalog, self.sources)
+        hop = junction_hop(
+            join_meta,
+            self.alias,
+            rows.alias,
+            self.use_catalog,
+            self.sources,
+            self.ctx,
+            self.table.table_id,
+        )
         if hop is not None:
             beside = hop.from_joins()
             keys = [(inner.copy(), outer.copy()) for inner, outer in hop.source_keys]
@@ -379,6 +388,10 @@ def _lateral_join(
     args = _field_args(field_node, variables)
     _tid = join_meta.target.table_id
     _e2p = exposed_to_physical or {}
+
+    def written(table_id: int, stored: str) -> str:
+        return stored if relationships is None else relationships.ctx.written(table_id, stored)
+
     # REQ-202: the target's rows are read beside those of the related objects they are ordered by.
     related_order = None
     if order_names_relationship(args.get("order_by")):
@@ -390,11 +403,14 @@ def _lateral_join(
     # Beside another table, a bare column could be that table's: the target's are qualified.
     qualifier = join_alias if hop is not None or related_order is not None else None
     if join_meta.target_expr is not None:
-        _lat_tgt_expr = aliased(join_meta.target_expr, join_alias)
+        side = join_meta.target_expr
+        if relationships is not None:
+            side = relationships.ctx.written_side(_tid, side)
+        _lat_tgt_expr = aliased(side, join_alias)
     else:
         _lat_tgt_expr = join_column(
             qualifier,
-            join_meta.target_column,
+            written(_tid, join_meta.target_column),
             join_meta.target_column_type,
             join_meta.source_column_type,
         )
@@ -413,7 +429,7 @@ def _lateral_join(
         distinct_cols = args["distinct_on"]
         if isinstance(distinct_cols, str):
             distinct_cols = [distinct_cols]
-        distinct = [col(_e2p.get((_tid, c), c), qualifier) for c in distinct_cols]
+        distinct = [col(written(_tid, _e2p.get((_tid, c), c)), qualifier) for c in distinct_cols]
     star = exp.Star() if qualifier is None else star_of(join_alias)
     if hop is not None:
         joins = hop.from_joins()
@@ -434,6 +450,7 @@ def _lateral_join(
             array_types,
             postgraphile_tables,
             where_values,
+            written,
         )
         condition = exp.And(this=condition, expression=exp.Paren(this=where))
     order: list[exp.Ordered] = []
@@ -445,7 +462,9 @@ def _lateral_join(
             order = related_order.terms(order_by_val)
             joins += related_order.joins()
         else:
-            order = _order_items(order_by_val, qualifier, _tid, exposed_to_physical)
+            order = _order_items(
+                order_by_val, qualifier, _tid, exposed_to_physical, written=written
+            )
     carried = related_order.carried(order)[0] if related_order is not None else []
     if distinct:
         # The key ends the order; only a caller that gives no compilation context names none.
@@ -547,7 +566,15 @@ def _build_rel_json_kv(
                 sub_alias,
                 sub_src,
                 sub_tgt,
-                junction_hop(sub_join_meta, table_alias, sub_alias, use_catalog, sources),
+                junction_hop(
+                    sub_join_meta,
+                    table_alias,
+                    sub_alias,
+                    use_catalog,
+                    sources,
+                    ctx,
+                    table_meta.table_id,
+                ),
                 use_catalog,
                 alias_counter,
                 sources,
@@ -672,14 +699,15 @@ def _distinct_columns(
         return []
     names = [given] if isinstance(given, str) else given
     table_id = join_meta.target.table_id
-    return [col(ctx.exposed_to_physical.get((table_id, n), n), alias) for n in names]
+    return [
+        col(ctx.written(table_id, ctx.exposed_to_physical.get((table_id, n), n)), alias)
+        for n in names
+    ]
 
 
 def table_key(ctx: CompilationContext, table_id: int, alias: str | None) -> list[exp.Expr]:
     """The table's primary key columns, read under ``alias``; none for a table with no key."""
-    return [
-        col(ctx.physical_to_sql.get((table_id, pk), pk), alias) for pk in ctx.pk_columns[table_id]
-    ]
+    return [col(ctx.written(table_id, pk), alias) for pk in ctx.pk_columns[table_id]]
 
 
 def distinct_order(
@@ -914,6 +942,7 @@ def grouped_read(
             ctx.array_columns,
             ctx.postgraphile_tables,
             ctx.where_values,
+            ctx.written,
         )
     inner_joins: list[exp.Join] = []
     kv_pairs, alias_counter = _build_rel_json_kv(
@@ -1114,7 +1143,15 @@ def _collect_nested_columns(
             src_expr = _source_side(nested_join_meta, parent_alias, parent_table.table_id, ctx)
             tgt_expr = _target_side(nested_join_meta, nested_alias, ctx)
             # REQ-1586: a junction-backed relationship reaches its rows through its junction.
-            hop = junction_hop(nested_join_meta, parent_alias, nested_alias, use_catalog, sources)
+            hop = junction_hop(
+                nested_join_meta,
+                parent_alias,
+                nested_alias,
+                use_catalog,
+                sources,
+                ctx,
+                parent_table.table_id,
+            )
             nested_joined = (
                 hop.joined
                 if hop is not None

@@ -70,10 +70,13 @@ from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
     approved_join_key,
+    key_name,
+    bind_fields,
     flatten_leftmost_join_groups,
     parenthesised_join_message,
     parenthesised_join_tables,
-    registered_name,
+    names_read,
+    read_name,
 )
 from provisa.security.rights import (
     TRAVERSABLE_DOMAINS,
@@ -331,6 +334,7 @@ def _validate_sql(
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
+    bind_fields(written, gov_ctx, structured=True)  # as stage 2 does: a field reads its column
     # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
     try:
         bind_written_columns(written, model_columns(gov_ctx))
@@ -1228,7 +1232,8 @@ def tables_outside_relationships(  # REQ-603
         return unrelated_tables(
             tree,
             resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
-            columns_of=lambda table_id: {c for c, _ in gov_ctx.all_columns.get(table_id, [])},
+            columns_of=lambda table_id: names_read(gov_ctx, table_id),
+            stored_name=lambda table_id, name: key_name(gov_ctx, table_id, name),
             registered=along.pairs,
             exempt_table=exempt,
             same_remote_source=same_remote_source,
@@ -1376,7 +1381,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
             # Refuse when no governance data (key absent = fail closed) OR when the role's
             # visible set exists and excludes this column (REQ-2226, REQ-039).
             if (tid not in gov_ctx.visible_columns) or (
-                vis is not None and registered_name(gov_ctx, tid, col_name) not in vis
+                vis is not None and read_name(gov_ctx, tid, col_name) not in vis
             ):
                 violations.append(
                     ValidationViolation(
@@ -1478,7 +1483,7 @@ def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContex
     else whether one of those that have it hides it."""
     held = False
     for tid in am.values():
-        reg = registered_name(gov_ctx, tid, name)
+        reg = read_name(gov_ctx, tid, name)
         vis = gov_ctx.visible_columns.get(tid)
         registered = {c for c, _ in gov_ctx.all_columns.get(tid, [])}
         if reg in registered or (vis is not None and reg in vis):
@@ -1658,7 +1663,7 @@ def _unqualified_column_refused(  # REQ-039, REQ-2190
     does not serve is never passed through."""
     holders: list[int] = []
     for tid in am.values():
-        name = registered_name(gov_ctx, tid, col_name)
+        name = read_name(gov_ctx, tid, col_name)
         vis = gov_ctx.visible_columns.get(tid)
         registered = {c for c, _ in gov_ctx.all_columns.get(tid, [])}
         if name in registered or (vis is not None and name in vis):
@@ -1694,7 +1699,7 @@ def _hidden_join_keys(  # REQ-039
     for join in select.args.get("joins") or []:
         for key in join.args.get("using") or []:
             if any(
-                registered_name(gov_ctx, tid, key.name) in _hidden_columns(tid, gov_ctx)
+                read_name(gov_ctx, tid, key.name) in _hidden_columns(tid, gov_ctx)
                 for tid in am.values()
             ):
                 violations.append(
@@ -1816,7 +1821,7 @@ def _filters_plaintext(gov_ctx: GovernanceContext, tid: int, col_name: str) -> b
     column's predicates read its fake -- the faked projection of its table -- never the real value
     (REQ-1494), so it may be filtered on. So may an entity's name withheld by its source
     (REQ-2281, amended 2026-12-23): the governed relation gives the name or NULL."""
-    entry = gov_ctx.masking_rules.get((tid, registered_name(gov_ctx, tid, col_name)))
+    entry = gov_ctx.masking_rules.get((tid, read_name(gov_ctx, tid, col_name)))
     if entry is None:
         return False
     from provisa.security.masking import MaskType, withholds
@@ -1902,7 +1907,7 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
                     # Refuse when no governance data (key absent = fail closed) OR when the role's
                     # visible set exists and excludes this column (REQ-039).
                     if (tid not in gov_ctx.visible_columns) or (
-                        vis is not None and registered_name(gov_ctx, tid, col.name) not in vis
+                        vis is not None and read_name(gov_ctx, tid, col.name) not in vis
                     ):
                         violations.append(
                             ValidationViolation(
