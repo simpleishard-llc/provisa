@@ -339,8 +339,7 @@ def _get_limits(boot) -> dict:
 
 
 def test_the_request_timeout_is_each_transports_own():
-    """REQ-1905. On one server with a 6M-row table whose scan the source itself holds for 6 s (a
-    second at each millionth row), so that no machine reads it within the 2 s set here:
+    """REQ-1905. On one server with a 6M-row table:
 
     * as shipped, Flight has 3600 s and pgwire 300 s; everything else the 60 s default;
     * with the DEFAULT lowered to 2 s, a GraphQL scan is cut at 2 s naming graphql and the
@@ -371,22 +370,15 @@ def test_the_request_timeout_is_each_transports_own():
     try:
         own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with own.connect() as conn:
-            # No pause until the server is up: its own reads of the table are not slowed.
-            conn.execute(sa.text("CREATE TABLE public.scan_pause (seconds integer)"))
-            conn.execute(sa.text("INSERT INTO public.scan_pause VALUES (0)"))
             conn.execute(
                 sa.text(
-                    "CREATE VIEW public.big AS SELECT id, 'region-' || (id % 50) AS region "
-                    "FROM (SELECT generate_series(1, 6000000) AS id) g "
-                    "WHERE id % 1000000 <> 0 "
-                    "OR pg_sleep((SELECT seconds FROM public.scan_pause)) IS NOT NULL"
+                    "CREATE TABLE public.big AS SELECT g AS id, 'region-' || (g % 50) AS region "
+                    "FROM generate_series(1, 6000000) g"
                 )
             )
+        own.dispose()
         boot.start()
         boot.wait_all_ready(timeout=300)
-        with own.connect() as conn:
-            conn.execute(sa.text("UPDATE public.scan_pause SET seconds = 1"))
-        own.dispose()
 
         shipped = _get_limits(boot)
         assert shipped["request_timeout"] == 60.0
@@ -434,11 +426,16 @@ def test_the_request_timeout_is_each_transports_own():
             assert 1.5 < elapsed < 8.0, f"{elapsed:.1f}s"
             assert _flight("SELECT id, region FROM sales.big").num_rows == 6_000_000
 
+            for _ in range(6):
+                started = time.monotonic()
+                _flight("SELECT id, region FROM sales.big")
+                print(f"PROBE whole scan {time.monotonic() - started:.2f}s")
+
             # Flight's own value at 2 s: the Flight scan is cut, naming Flight's setting.
             _put_settings(boot, {"limits": {"request_timeouts": {"flight": 2}}})
             started = time.monotonic()
             with pytest.raises(fl.FlightServerError) as raised:
-                _flight("SELECT id, region FROM sales.big")
+                _flight("SELECT id, region FROM sales.big WHERE id <= 600000")
             elapsed = time.monotonic() - started
             assert "flight request exceeded its 2s request deadline" in str(raised.value)
             assert "limits.request_timeouts.flight" in str(raised.value)
