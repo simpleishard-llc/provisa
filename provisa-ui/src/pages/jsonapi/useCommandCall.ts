@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavPayload } from "../../hooks/useNavPayload";
 import { useBringDomains } from "../../hooks/useQueryDomains";
-import { serverMessage } from "../../i18n/serverMessage";
+import { requestFailed, serverMessage } from "../../i18n/serverMessage";
 import type { JsonApiDocument } from "./document";
 
 /** What a command's Query it line hands over. */
@@ -129,7 +129,7 @@ export function useCommandCall(roleId: string, notJson: (name: string) => string
       const res = await fetch(url, init);
       const json = await res.json();
       if (!res.ok) {
-        setError(serverMessage(json.errors?.[0], JSON.stringify(json)));
+        setError(serverMessage(json.errors?.[0] ?? json, requestFailed("JSON:API", res.status)));
         setDoc(null);
       } else {
         setDoc(json);

@@ -78,10 +78,10 @@ def _stored_target(state: Any, row: dict) -> tuple[str, str, str]:
     """Where the registered view ``row``'s build stores it: the store the active engine
     materializes into, under the view's one stored name (``view_table_name``); an entity view
     (REQ-2281, amended 2026-12-01) where the entity build writes it (``views.stored_target``)."""
-    from provisa.entities.served import view_of
+    from provisa.entities.served import stored_view_of
     from provisa.entities.views import stored_target
 
-    entity = view_of(row)
+    entity = stored_view_of(row)
     if entity is not None:
         return stored_target(state, entity)
     catalog, schema = state.federation_engine.materialize_store_target(state.active_org_id)
@@ -189,7 +189,7 @@ def _defined_sql(row: dict) -> str:
 def _stored_alone(row: dict, transforms: set[str], code_commands: set[str]) -> bool:
     """Whether the registered view ``row`` is landed, declared materialized or not, and read from
     its stored table alone."""
-    from provisa.entities.served import view_of
+    from provisa.entities.served import stored_view_of
     from provisa.mv.view_read import lands_stored_read
     from provisa.reference_library.domain_tables import owned_kind
 
@@ -199,7 +199,7 @@ def _stored_alone(row: dict, transforms: set[str], code_commands: set[str]) -> b
         # tables alone, as tables the domain owns (mv.view_read: owned views).
         or owned_kind(row) is not None
         # REQ-2281: an entity view's rows are its build's, in its stored table alone.
-        or view_of(row) is not None
+        or stored_view_of(row) is not None
     )
 
 
@@ -319,7 +319,7 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
-        from provisa.entities.served import view_of as _entity_view_of
+        from provisa.entities.served import stored_view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
         # The view map and the bitemporal reads are built aside too, from copies, and published in

@@ -211,6 +211,7 @@
     "pickOpenTerm": "शब्द खोलें",
     "pickNoTerm": "कोई शब्द उपयुक्त नहीं? एंटिटी के लिए पहले एक शब्द चाहिए।",
     "pickCreate": "शब्दावली में शब्द बनाएँ",
-    "pickCreateNamed": "शब्दावली में \"{{name}}\" शब्द बनाएँ"
+    "pickCreateNamed": "शब्दावली में \"{{name}}\" शब्द बनाएँ",
+    "goldenRelationships": "इसके साथ बनाए गए संबंध:"
   }
 }

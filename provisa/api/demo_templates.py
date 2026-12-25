@@ -335,7 +335,7 @@ async def entity_views_unbuilt(org_id: str) -> list[str]:
     from provisa.api.demo_template_views import _unbuilt
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.core.view_builds import view_build_id
-    from provisa.entities.served import VIEW_SCHEMA
+    from provisa.entities.served import VIEW_SCHEMA, stored_view_of
     from provisa.entities.views import registered
 
     declared = demo_entities(template_seed(org_id))
@@ -344,7 +344,11 @@ async def entity_views_unbuilt(org_id: str) -> list[str]:
         assert state.model_db is not None, "a template's model store is bound with its runtime"
         async with state.model_db.acquire() as conn:
             held = await registered(conn)
-        ids = {view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]}
+        ids = {
+            view_build_id(VIEW_SCHEMA, name)
+            for name, row in held.items()
+            if not row["retired"] and stored_view_of(row) is not None
+        }
         if declared and not ids:
             return [f"no view is registered of its entities: {', '.join(declared)}"]
         return await _unbuilt(state, ids, {})

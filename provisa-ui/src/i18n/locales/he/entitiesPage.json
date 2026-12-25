@@ -213,6 +213,7 @@
     "pickCreate": "יצירת מונח במילון",
     "pickCreateNamed": "יצירת המונח \"{{name}}\" במילון",
     "linkCount_two": "{{count}} קישורים",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
+    "goldenRelationships": "קשרים שנוצרו איתה:"
   }
 }

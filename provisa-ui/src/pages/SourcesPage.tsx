@@ -83,6 +83,7 @@ import { hasSetupFlow } from "./sources/descriptor";
 import { salesforceMappingJson } from "./sources/salesforce";
 import { quickbooksMappingJson } from "./sources/quickbooks";
 import { useDbtSourceForm, warehousesToCreate } from "./sources/dbt";
+import { DbtWarehousesNotice, type DbtWarehousesCreated } from "./sources/DbtWarehousesNotice";
 import { cloudopsMappingJson } from "./sources/cloudops";
 import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
@@ -157,6 +158,7 @@ import { PanelWorking } from "./sources/PanelWorking";
 import { SourceSetupStepper } from "./sources/SourceSetupStepper";
 import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
+import { usePanelLeave } from "../components/list/panelLeave";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
@@ -437,6 +439,7 @@ export function SourcesPage() {
       { replace: true },
     );
   };
+  const leave = usePanelLeave();
   const updateExpanded = (v: string | null) => (v === null ? detail.close() : detail.open(v));
 
   // A new source's description is filled from what it is until one is typed; a registered source
@@ -1131,6 +1134,8 @@ export function SourcesPage() {
   const [refreshingSourceId, setRefreshingSourceId] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [keptTables, setKeptTables] = useState<KeptTable[]>([]);
+  // REQ-2234: the warehouse sources the last dbt source created beside itself, each set up in turn.
+  const [dbtWarehouses, setDbtWarehouses] = useState<DbtWarehousesCreated | null>(null);
 
   // OpenAPI-specific state
   const [openapiSpecPath, setOpenapiSpecPath] = useState("");
@@ -1240,7 +1245,8 @@ export function SourcesPage() {
     e.preventDefault();
     setError(null);
     try {
-      for (const warehouse of warehousesToCreate(dbt.preview, dbt.fills)) {
+      const warehouses = warehousesToCreate(dbt.preview, dbt.fills);
+      for (const warehouse of warehouses) {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
@@ -1264,6 +1270,9 @@ export function SourcesPage() {
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
+      if (warehouses.length > 0) {
+        setDbtWarehouses({ dbtSource: form.id.trim(), warehouses: warehouses.map((w) => w.id) });
+      }
       if (created) await openCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1529,12 +1538,17 @@ export function SourcesPage() {
     rssUseSsl,
     setRssUseSsl,
     // REQ-1780/1783: kaggle has no createSource of its own to run on the outer form's submit (it
-    // is not a real SourceType) — KaggleFormSection stages+registers its own csv/parquet
-    // Sources/Tables and calls this when done, same close+refresh handleOpenapiRegister/
-    // handleGrpcRegister already do for their own server-side-registration types.
-    onKaggleSourcesRegistered: () => {
+    // is not a real SourceType) — KaggleFormSection stages the dataset, creates its one `files`
+    // source and calls this when done: the form closes and that source's setup opens (REQ-2234),
+    // as for every other type.
+    onKaggleSourceCreated: async (sourceId) => {
       handleCancelForm();
       load();
+      try {
+        await openCreated(sourceId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     },
   };
 
@@ -1693,6 +1707,8 @@ export function SourcesPage() {
       // REQ-2234: no way back of its own: Finish later is in the setup's command bar (the head).
       <div className="split-pane__working">
         <SourceSetupStepper
+          // One source's setup opened from another's starts afresh.
+          key={selectedSource.id}
           sourceId={selectedSource.id}
           outcomes={selectedSource.setupOutcomes}
           open
@@ -1959,15 +1975,27 @@ export function SourcesPage() {
     showForm && !editingSourceId
       ? t("sourcesPage.panelNewSource")
       : (selectedSource?.id ?? discoverSourceId ?? mappingSourceId ?? "");
-  const closePanel = () => {
+  // What the panel is working on, dropped: its source's read is what is left.
+  const endPanelWork = () => {
     setSetup(null);
     setDiscoverSourceId(null);
     setDiscoverSourceType(null);
     setMappingSourceId(null);
     setMappingSourceType(null);
     if (showForm || editingSourceId) handleCancelForm();
+  };
+  const closePanel = () => {
+    endPanelWork();
     updateExpanded(null);
   };
+  /** Another source's setup, opened from a link outside the panel: as a row, it asks first when
+   *  what the panel holds would be lost. */
+  const openSetupOf = (id: string) =>
+    leave.guard(() => {
+      endPanelWork();
+      updateExpanded(id);
+      setSetup({ sourceId: id, step: null });
+    });
 
   return (
     <div className="page page-sticky-head">
@@ -2042,9 +2070,15 @@ export function SourcesPage() {
         </Alert>
       )}
       <KeptTablesNotice kept={keptTables} onClose={() => setKeptTables([])} />
+      <DbtWarehousesNotice
+        created={dbtWarehouses}
+        onOpen={openSetupOf}
+        onClose={() => setDbtWarehouses(null)}
+      />
 
       <SplitPane
         outOfList={detail.outOfList}
+        leave={leave}
         testId="sources-split"
         storageKey="provisa.sources.detailWidth"
         title={panelTitle}

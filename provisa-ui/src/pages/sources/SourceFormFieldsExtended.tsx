@@ -177,7 +177,7 @@ export function SourceFormFieldsExtended({
   setRssPollInterval,
   rssUseSsl,
   setRssUseSsl,
-  onKaggleSourcesRegistered,
+  onKaggleSourceCreated,
 }: SourceFormFieldsProps) {
   // A kind whose tables land cannot be created without its Cache TTL (sourceKind).
   const landsWithTtl = useCacheTtlRequired(form.type);
@@ -271,7 +271,7 @@ export function SourceFormFieldsExtended({
       {form.type === "kaggle" && (
         <KaggleFormSection
           sourceIdHint={form.id}
-          onSourcesRegistered={onKaggleSourcesRegistered ?? (() => {})}
+          onSourceCreated={onKaggleSourceCreated ?? (() => {})}
         />
       )}
       <BrandFields
