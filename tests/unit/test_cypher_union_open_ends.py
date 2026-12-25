@@ -255,7 +255,7 @@ def pg(embedded_postgres):
         ).fetchall():
             cur = held.execute(f"SELECT * FROM provisa_admin.{schema}.{table}")
             columns = ", ".join(
-                f"{d[0]} {'int' if d[1] == 'NUMBER' else 'text'}" for d in cur.description
+                f"{d[0]} {'text' if str(d[1]) == 'VARCHAR' else 'int'}" for d in cur.description
             )
             conn.execute(f"CREATE TABLE union_{schema}.{table} ({columns})".encode())
             marks = ", ".join("%s" for _ in cur.description)

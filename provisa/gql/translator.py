@@ -1303,6 +1303,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         #: Those of them an UNWIND gave, on through each WITH: a value of its own, made by the
         #: statement (REQ-2168) or not, whose properties no registered type says.
         self._value_rels: set[str] = set()
+        #: The values a CALL { } body's UNION returns that are a node in one part and a
+        #: relationship or path in another (correlated_call).
+        self._of_any_kind: set[str] = set()
         # node variables whose value is JSON_OBJECT({id,label,tableLabel,properties:{...}})
         self._all_rels_node_vars: set[str] = set()
         # What this statement names its unions of every relationship by: a statement read inside
@@ -3258,6 +3261,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     self._value_rels.add(key)
             else:
                 self._all_rels_node_vars.add(key)
+                if bare in self._of_any_kind:
+                    self._of_any_kind.add(key)
                 self._all_rels_ends[key] = list(self._all_rels_ends.get(bare, []))
                 if bare in self._keyed_ends:
                     self._keyed_ends[key] = self._keyed_ends[bare]

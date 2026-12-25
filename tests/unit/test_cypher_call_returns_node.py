@@ -22,6 +22,7 @@ from collections import Counter
 
 import pytest
 import sqlglot
+from psycopg.types.string import TextLoader
 from sqlglot import exp
 
 from provisa.cypher.parser import parse_cypher
@@ -193,6 +194,7 @@ STATEMENTS = {
         f"{_REL_UNION} MATCH (x)-[r]->(y) RETURN x, r, y",
         _whole(TERM_RELS),
     ),
+    "union's labels": (f"{_UNION} RETURN labels(n)", Counter({(("Domains",),): 2})),
     "union of paths": (f"{_PATH_UNION} RETURN p", _paths(TERM_RELS)),
     "union of a node and a relationship": (
         "CALL { MATCH (n:Domains) RETURN n UNION MATCH ()-[n:IN_DOMAIN]->() RETURN n } RETURN n",
@@ -209,6 +211,10 @@ STATEMENTS = {
         Counter((r[1], h[2]) for r in IN_DOMAIN for h in HAS_COLUMN if h[1] == r[2]),
     ),
     "each row's open end": (f"{_EACH_OPEN} RETURN a, r, b", _whole(TERM_RELS)),
+    "each row's open end's labels": (
+        f"{_EACH_OPEN} RETURN a, labels(b)",
+        Counter((r[1], (r[2].split("|")[0],)) for r in TERM_RELS),
+    ),
     "each open row's open end": (
         "MATCH (a) CALL { WITH a MATCH (a)-[r]->(b) RETURN r, b } RETURN a, r, b",
         _whole(ALL),
@@ -293,7 +299,11 @@ def test_postgresql_answers_the_same_rows(pg, name):  # noqa: F811
         if table.db:
             table.set("catalog", None)
             table.set("db", exp.to_identifier(f"union_{table.db}", quoted=True))
-    rows = pg.execute(tree.sql(dialect="postgres").encode()).fetchall()
+    # JSON as the server's own reads hand it on: its text.
+    with pg.cursor() as cur:
+        for held in ("json", "jsonb"):
+            cur.adapters.register_loader(held, TextLoader)
+        rows = cur.execute(tree.sql(dialect="postgres").encode()).fetchall()
     assert _counted(rows, kinds) == wanted
 
 

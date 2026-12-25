@@ -397,7 +397,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
         t = cast("_Translator", self)
         for held in (t._split_carried, t._union_columns, t._element_vars, t._all_rels_ends):
             held.pop(key, None)
-        for held in (t._all_rels_rel_vars, t._all_rels_node_vars, t._carried_paths):
+        for held in (t._all_rels_rel_vars, t._all_rels_node_vars, t._carried_paths, t._of_any_kind):
             held.discard(key)
         t._var_table[key] = (cte, None)
         t._cte_sources.add(key)
@@ -411,6 +411,8 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
             return
         # A column of several kinds is read as its JSON says, as an item of a path's elements is.
         t._all_rels_node_vars.add(key)
+        if kinds != {"node"}:
+            t._of_any_kind.add(key)
         t._all_rels_ends[key] = types
 
     def _note_elements(self, part: "_Translator", items: list[ReturnItem]) -> None:

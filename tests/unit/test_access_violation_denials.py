@@ -149,7 +149,7 @@ async def test_cypher_a_returns_blocks_are_refused_as_one_statement(served):
     )
     status, body = await _http(statement)
     assert (status, body["code"]) == (403, "cypher.access_violations")
-    _assert_denied(served, statement, [_PRODUCTS])
+    _assert_denied(served, statement, _BOTH)
 
 
 async def test_cypher_refused_again_is_recorded_again(served):
