@@ -32,7 +32,10 @@ entered until the store has ended that transaction.
 A file is written beside its place (``.part``) and then moved there. One cut off before the move is
 entered if it is whole, and otherwise set aside (``.damaged``) and reported.
 
-A folder that cannot be read or written, a file that cannot be entered and one whose org this process
+A denial names its user, and an account may be removed while the file waits: every process that looks
+at the folder gives such denials their tombstones (``AuditWriter._name_removed``).
+
+A folder that cannot be read or written, a lock that cannot be opened, a file that cannot be entered and one whose org this process
 does not serve are reported in the health report for as long as they last
 (:func:`provisa.audit.alerts.audit_warnings`).
 """
