@@ -598,6 +598,7 @@ export function GraphFrame({
               className="gf-run-inline-btn"
               onClick={() => handleRerun(frame.id, editQuery.trim())}
               aria-label={t("graphFrame.run")}
+              data-changes="true"
               data-testid="graph-frame-run-btn"
             >
               <span aria-hidden="true">▶</span>
