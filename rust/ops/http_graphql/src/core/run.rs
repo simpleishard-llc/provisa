@@ -9,6 +9,7 @@ use ops_pgexec::stop::{GRACE, LAST_ROWS};
 use ops_pgexec::{socket, After, Cancelled, Exchange, Failure, RawResult, Step, Stop, Wait};
 use tokio::io::unix::AsyncFd;
 use tokio::io::Interest;
+use tokio::sync::oneshot;
 use tokio::time::{sleep_until, timeout};
 
 /// The client a request came from, for as long as it is owed the answer.
@@ -59,6 +60,20 @@ impl AsRawFd for Socket {
     fn as_raw_fd(&self) -> RawFd {
         self.0
     }
+}
+
+/// What `work` gives, run on the module's shared pool (REQ-2445) while the event loop serves its
+/// other connections. None when it panicked, or no thread could take it.
+pub(crate) async fn on_the_pool<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (done, given) = oneshot::channel();
+    ops_runtime::submit(move || {
+        // All that `work` held is let go before its answer is given.
+        let answer = work();
+        // A request that has ended takes no answer.
+        let _ = done.send(answer);
+    })
+    .ok()?;
+    given.await.ok()
 }
 
 pub(crate) fn cut_off(why: Cancelled) -> Failure {
@@ -177,7 +192,37 @@ impl Running {
         if stop.asked().is_none() {
             return exchange.after();
         }
-        // It waits for the cancel request to have been sent.
-        tokio::task::spawn_blocking(move || exchange.after()).await.unwrap_or(After::Discard)
+        // It waits for the cancel request to have been sent, which the pool was given before this.
+        on_the_pool(move || exchange.after()).await.unwrap_or(After::Discard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn work_on_the_pool_lets_go_of_what_it_held_before_its_answer_is_given() {
+        struct Slow(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(50));
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let gone = std::sync::Arc::default();
+        let mut held = Slow(std::sync::Arc::clone(&gone));
+        let on = on_the_pool(move || {
+            let _held = &mut held;
+            std::thread::current().name().map(str::to_owned)
+        });
+        let on = on.await.flatten().expect("a named thread");
+        assert!(on.starts_with("provisa-pool"), "{on}");
+        assert!(gone.load(std::sync::atomic::Ordering::SeqCst), "still held");
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_gives_nothing() {
+        assert_eq!(on_the_pool(|| -> u8 { panic!("the work's panic") }).await, None);
     }
 }
