@@ -21,3 +21,19 @@ from main import app  # noqa: F401  (the ASGI app uvicorn serves)
 from tests import driver_sql_tap
 
 driver_sql_tap.install(os.environ["PROVISA_TEST_DRIVER_SQL_TAP"])
+
+# WIP, removed by the next commit: the start's check of the columns' types waits for the test's word.
+import asyncio  # noqa: E402
+
+from provisa.api import column_drift  # noqa: E402
+
+_check = column_drift._check_one_at_a_time
+
+
+async def _held(state):
+    while not os.path.exists(os.environ["PROVISA_TEST_DRIVER_SQL_TAP"] + ".go"):
+        await asyncio.sleep(0.05)
+    await _check(state)
+
+
+column_drift._check_one_at_a_time = _held
