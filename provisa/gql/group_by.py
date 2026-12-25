@@ -52,6 +52,9 @@ class GroupByMixin:  # REQ-653
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         raise NotImplementedError
 
+    def _edge_properties(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
+
     def _group_by_expr_for_item(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Match `_build_with_select_items`'s shape for a bare node/rel variable: the SELECT list
         expands it to `alias.*`, so GROUP BY must group by the same `alias.*`, not a bare column
@@ -80,8 +83,6 @@ class GroupByMixin:  # REQ-653
         its value column, an edge's own properties beside it, as the WITH carries them."""
         is_union_value = getattr(self, "_is_union_value", None)
         if isinstance(expr, Variable) and is_union_value is not None and is_union_value(expr.name):
-            from provisa.gql.translator_helpers import edge_properties_column
-
             var_table = getattr(self, "_var_table", {})
             held_in = (
                 var_table[expr.name][0]
@@ -90,7 +91,7 @@ class GroupByMixin:  # REQ-653
             )
             keys: list[exp.Expression] = [exp.column(expr.name, table=held_in)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if expr.name in getattr(self, "_all_rels_rel_vars", set()):
-                keys.append(exp.column(edge_properties_column(expr.name), table=held_in))
+                keys.append(self._edge_properties(expr.name, held_in))
             return keys
         return [self._group_by_expr_for_item(expr)]
 
