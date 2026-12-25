@@ -253,7 +253,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     """Write auth config for provider from env vars — no wizard required — and rebuild on it.
     For a running server (``/setup/status``); the boot writes it before its one build instead
     (``configure_idp_before_build``)."""
-    from provisa.api.admin._config_io import config_path, write_config
+    from provisa.api.admin._config_io import config_path
 
     update = _idp_config_update(provider)
     if update is None:
@@ -261,11 +261,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     cfg, fresh = update
     if fresh:
         await _seed_idp_accounts(provider, pool)
-    cfg_path = config_path()
-    write_config(cfg_path, cfg)
-    from provisa.api.app import _load_and_build
-
-    await _load_and_build(str(cfg_path))
+    await _build_configured(config_path(), cfg)
 
 
 def configure_idp_before_build(provider: str) -> bool:

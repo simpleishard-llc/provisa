@@ -11,8 +11,9 @@
 """Two writers of the model never wait on each other (REQ-1914).
 
 First-run setup answered 500 on a PostgreSQL deadlock: its cluster pass, storing one table's
-clusters, held the ``build`` stamp and waited for ``model``, while the check of the sources' column
-types held ``model`` and waited for ``build``. A writer holding its table's row while it waited for
+clusters, waited for a stamp that another writer held, which waited for what the pass held. The
+other writer's statement was not logged; one that takes ``model`` and then ``build``, as the check
+of the sources' column types did, crosses the pass that way. A writer holding its table's row while it waited for
 the stamp crossed a transaction that held the stamp and came to write that row in the same way.
 
 Every write of a model table takes the model's stamp before anything else, so of two writers the
@@ -159,8 +160,8 @@ def _stored_clusters(db: Database) -> set[tuple[Any, ...]]:
 
 
 def test_the_cluster_pass_and_a_writer_holding_the_models_stamp(model) -> None:
-    """The two of the failed setup: the check of the column types takes the model's stamp, then
-    writes what the build reads."""
+    """A writer that takes the model's stamp, as the check of the column types does, then writes
+    what the build reads."""
     db, ids = model
     hold = (
         sa.select(schema_org.config_stamp.c.stamp)

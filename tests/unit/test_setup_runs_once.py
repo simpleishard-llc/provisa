@@ -336,6 +336,22 @@ async def test_a_setup_whose_build_failed_is_run_again(real_store, body):
     assert len(set(real_store.seated)) == (0 if body["provider"] == "firebase" else 1)
 
 
+async def test_an_environment_configured_setup_whose_build_failed_is_run_again(
+    real_store, monkeypatch
+):
+    """PROVISA_IDP: the status the app loads first configures the deployment, and does so again."""
+    monkeypatch.setenv("PROVISA_IDP", "basic")
+    before = real_store.path.read_bytes()
+    with pytest.raises(RuntimeError, match="deadlock detected"):
+        await mod._setup_state()
+    assert real_store.path.read_bytes() == before
+    assert real_store.state.auth_config is None
+
+    assert (await mod._setup_state())["needs_setup"] is False
+    assert real_store.state.auth_config["provider"] == "basic"
+    assert len(real_store.seated) == 1
+
+
 async def test_a_setup_run_again_takes_over_nobodys_account(real_store):
     """The account the failed setup made is its maker's: another password is refused."""
     with pytest.raises(RuntimeError, match="deadlock detected"):
