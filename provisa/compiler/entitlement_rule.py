@@ -81,7 +81,7 @@ def _agent_rows_kept(covered: tuple[str, ...], defined_in: frozenset[str]) -> ex
 def _column_violation(
     col: exp.Column, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> ValidationViolation | None:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import read_name
 
     if col.table:
         tid = alias_to_tid.get(col.table)
@@ -90,13 +90,11 @@ def _column_violation(
         holders = [
             tid
             for tid in dict.fromkeys(alias_to_tid.values())
-            if any(
-                n == registered_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, [])
-            )
+            if any(n == read_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, []))
         ]
     # A table outside the mask is refused as a table; its columns need not be named too.
     holders = [t for t in holders if mask.knows_table(t) and mask.has_table(t)]
-    if holders and not any(mask.has_column(t, registered_name(gov, t, col.name)) for t in holders):
+    if holders and not any(mask.has_column(t, read_name(gov, t, col.name)) for t in holders):
         return ValidationViolation(
             "E002", f"Column {col.name!r} is outside this person's entitlements"
         )
@@ -114,7 +112,7 @@ def _scope(select: exp.Select, scopes: dict[int, dict[str, int]]) -> dict[str, i
 def _join_violations(
     select: exp.Select, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> list[ValidationViolation]:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import key_name
 
     out: list[ValidationViolation] = []
     conditions = [join.args.get("on") for join in select.args.get("joins") or []]
@@ -129,7 +127,7 @@ def _join_violations(
             a, b = alias_to_tid.get(left.table), alias_to_tid.get(right.table)
             if a is None or b is None:
                 continue
-            key = (a, b, registered_name(gov, a, left.name), registered_name(gov, b, right.name))
+            key = (a, b, key_name(gov, a, left.name), key_name(gov, b, right.name))
             if mask.knows_relationship(key) and not mask.has_relationship(*key):
                 out.append(
                     ValidationViolation(

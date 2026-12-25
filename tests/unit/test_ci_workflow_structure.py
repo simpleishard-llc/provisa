@@ -3518,7 +3518,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (
@@ -5605,17 +5609,41 @@ def test_every_lane_that_starts_the_trino_stack_loads_the_primed_zaychik_image()
     assert seen >= 4
 
 
-def test_a_job_that_runs_the_trino_stack_script_restores_the_zaychik_image_first():
-    def order(steps):
-        return [
-            ("restore" if _action_phase(s) == "restore" else "run")
-            for s in steps
-            if _action_phase(s) == "restore" or "trino-stack-prepare.sh" in (s.get("run") or "")
-        ]
+def test_a_job_that_runs_the_trino_stack_script_has_the_zaychik_image_first():
+    """Conformance (functions) run 51707165734: the trino.shard-3-of-3 leg uploaded the image it had
+    just pulled as the run's artifact and downloaded it 0.6 s later, which GitHub answered with "No
+    artifacts found for ID"; the leg measured nothing. `keep` leaves the image on the runner that
+    uses it, with no artifact between."""
+    steps = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
+    order = [
+        _action_phase(s) or "run"
+        for s in steps
+        if _action_phase(s) or "trino-stack-prepare.sh" in (s.get("run") or "")
+    ]
+    assert order == ["keep", "run"]
 
-    jobs = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
-    assert order(jobs) == ["restore", "run"]
-    assert [_action_phase(s) for s in jobs if _action_phase(s)] == ["prime", "restore"]
+
+def test_no_job_reads_back_the_run_artifact_it_primed_and_no_matrix_job_primes_one():
+    """A prime uploads one artifact for the other jobs of the run. A job that restores what it
+    primed waits on GitHub listing its own upload (run 51707165734), and each leg of a matrix that
+    primes deletes the artifact another leg uploaded (the same run's three trino shards). Both
+    want `keep`. ci-leaf-check.yml proves the round trip itself, so it alone does it in one job."""
+    primed = 0
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            phases: dict[str, set[str]] = {}
+            for step in body.get("steps") or []:
+                if step.get("uses") in _PRIMED_ARTIFACT:
+                    phases.setdefault(step["uses"], set()).add((step.get("with") or {})["phase"])
+            for action, ran in phases.items():
+                if "prime" not in ran:
+                    continue
+                primed += 1
+                where = f"{path.name}:{job} {action}"
+                assert "matrix" not in (body.get("strategy") or {}), f"{where}: a matrix job primes"
+                if path.name != "ci-leaf-check.yml":
+                    assert "restore" not in ran, f"{where}: restores what it primed"
+    assert primed, "no job primes an artifact"
 
 
 def test_the_nixos_lane_loads_the_primed_zaychik_image_into_the_guest():

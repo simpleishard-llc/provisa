@@ -127,6 +127,11 @@ impl<S: Servable + Send + Sync> Org<S> {
         self.cached.publish(epochs.clone());
     }
 
+    /// Ends the plans run on `sources`. A read the response cache answers runs on none.
+    pub fn end_sources(&self, sources: &[String]) {
+        self.plans.end_sources(sources);
+    }
+
     /// How many reads are kept.
     pub fn len(&self) -> usize {
         self.plans.len() + self.cached.len()

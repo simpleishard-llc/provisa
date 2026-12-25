@@ -32,6 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from provisa.core.ir_types import CalendarText, infinity_of
 from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
+from provisa.gql import virtual
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
 
@@ -41,21 +42,27 @@ class CypherAssemblyError(Exception):
 
 @dataclass
 class Node:  # REQ-350
-    id: str
+    id: str | int
     label: str
     table_label: str
     properties: dict[str, Any]
+    # REQ-2168: made by the statement (gql/virtual.py), its id its own number; and every label it
+    # was given.
+    virtual: bool = False
+    labels: list[str] | None = None
 
 
 @dataclass
 class Edge:  # REQ-350
-    id: str
+    id: str | int
     type: str
     start_node: Node
     end_node: Node
     properties: dict[str, Any]
     # REQ-1586: the junction table an edge's attributes were read from; None on an FK/PK edge.
     junction_table: str | None = None
+    # REQ-2168: made by the statement (gql/virtual.py), its id its own number.
+    virtual: bool = False
 
 
 @dataclass
@@ -193,12 +200,12 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if value is None:
         return None
     if kind == GraphVarKind.JSON_MAP:
-        return _json_maps(col, value)
+        return virtual.numbered(_json_maps(col, value))
     if kind == GraphVarKind.JSON_LIST:
-        return _json_list(col, value)
+        return virtual.numbered(_json_list(col, value))
     if kind == GraphVarKind.JSON_VALUE:
         try:
-            return json.loads(value) if isinstance(value, str) else value
+            return virtual.numbered(json.loads(value) if isinstance(value, str) else value)
         except json.JSONDecodeError as exc:
             raise CypherAssemblyError(f"Malformed JSON in column {col!r}: {exc}") from exc
     if kind == GraphVarKind.PROPERTIES:
@@ -243,7 +250,11 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
             data = json.loads(value)
         elif isinstance(value, dict):
             data = value
-        elif isinstance(value, list) and kind in (GraphVarKind.NODE, GraphVarKind.EDGE):
+        elif isinstance(value, list) and kind in (
+            GraphVarKind.NODE,
+            GraphVarKind.EDGE,
+            GraphVarKind.ELEMENT,
+        ):
             # A list of nodes or relationships the engine hands back as a list of JSON values (a
             # session walk's, REQ-751), each its text or decoded.
             data = [json.loads(v) if isinstance(v, str) else v for v in value]
@@ -329,6 +340,8 @@ def _parse_node(data: dict) -> Node | None:
     Neo4j does, never a node of nulls."""
     if data.get("id") is None:
         return None
+    if data.get("virtual") is True:
+        return _virtual_node(virtual.parts_read(data))
     raw_props = (
         data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
@@ -339,6 +352,21 @@ def _parse_node(data: dict) -> Node | None:
         label=str(data.get("label", "")),
         table_label=str(data.get("tableLabel", "")),
         properties={k: v for k, v in raw_props.items() if v is not None},
+    )
+
+
+def _virtual_node(data: dict) -> Node:  # REQ-2168
+    labels = data["labels"]
+    if labels is None:
+        # Made from a node that names its one label (a model node).
+        labels = [data["label"]]
+    return Node(
+        id=virtual.number_of(data["id"]),
+        label=data["label"],
+        table_label="",
+        properties={k: v for k, v in data["properties"].items() if v is not None},
+        virtual=True,
+        labels=labels,
     )
 
 
@@ -355,6 +383,8 @@ def _end_of(data: dict, keys: tuple[str, str], id_key: str | None) -> dict | Non
 
 
 def _parse_edge(data: dict) -> Edge | None:
+    if data.get("virtual") is True:
+        data = virtual.parts_read(data)
     # Support both Neo4j format (identity/start/end) and legacy format (id/startNode/endNode).
     has_neo4j = "identity" in data
     edge_id = str(data.get("identity", "")) if has_neo4j else str(data.get("id", ""))
@@ -364,6 +394,15 @@ def _parse_edge(data: dict) -> Edge | None:
     end_node = _parse_node(end_raw) if end_raw is not None else None
     if start_node is None or end_node is None:
         return None  # a relationship with a null end is null (an OPTIONAL MATCH matched nothing)
+    if data.get("virtual") is True:  # REQ-2168
+        return Edge(
+            id=virtual.number_of(data["identity"]),
+            type=data["type"],
+            start_node=start_node,
+            end_node=end_node,
+            properties={k: v for k, v in data["properties"].items() if v is not None},
+            virtual=True,
+        )
     raw_props = (
         data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
@@ -807,6 +846,8 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "label": obj.label,
             "tableLabel": obj.table_label,
             "properties": to_serializable(obj.properties, keep_values=keep_values),
+            # REQ-2168: omitted on any other node, so a consumer tests presence.
+            **({"labels": obj.labels, "virtual": True} if obj.virtual else {}),
         }
     if isinstance(obj, Edge):
         return {
@@ -819,6 +860,7 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "endNode": to_serializable(obj.end_node, keep_values=keep_values),
             # REQ-1586: omitted entirely on an FK/PK edge, so a consumer tests presence, not null.
             **({} if obj.junction_table is None else {"junctionTable": obj.junction_table}),
+            **({"virtual": True} if obj.virtual else {}),  # REQ-2168
         }
     if isinstance(obj, Path):
         return {

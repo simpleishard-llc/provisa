@@ -39,6 +39,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
+from provisa.gql import virtual
 from provisa.gql.translator_types import NODE_NUMBER
 from provisa.graph_analytics import nodes
 
@@ -121,7 +122,11 @@ async def numbered(
     if not columns or not rows:
         return rows
     held = {i for row in rows for c in columns for i in _marked(row.get(c))}
-    ids = await nodes.ids_of(state, held) if held else {}
+    # A virtual node (REQ-2168) is registered nowhere: its number is made from what it is.
+    ids = {i: virtual.number_of(i) for i in held if virtual.is_identity(i)}
+    registered = held - ids.keys()
+    if registered:
+        ids.update(await nodes.ids_of(state, registered))
 
     def value(column: str, given: Any) -> Any:
         if column not in columns:
