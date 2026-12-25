@@ -128,7 +128,12 @@ async def org(plane, monkeypatch):  # noqa: F811
     async def _refresh() -> None:
         return None
 
+    async def _rebuild(*, if_stale: bool) -> bool:
+        assert if_stale  # a change of an agent's text alone builds nothing
+        return False
+
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
+    monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
     _bind_person(monkeypatch)
     _serve_roles(monkeypatch)
     monkeypatch.setattr(

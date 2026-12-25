@@ -27,23 +27,26 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import sqlglot.expressions as exp
 from sqlalchemy import insert, text
 
+from provisa.api import app as appmod
+from provisa.api._meta_views import _META_TABLE_VIEWS, _OPS_REPORT_VIEWS
 from provisa.api.admin import agents_admin, schema_query
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity
 from provisa.compiler.entitlement_rule import narrow_governance
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.compiler.stage2 import build_governance_context, tag_row_predicate
+from provisa.compiler.stage2 import build_governance_context
 from provisa.core import config_stamp
+from provisa.core.models import Tag, TagAssignment
 from provisa.core.repositories import agent as agent_repo
+from provisa.core.repositories import tag as tag_repo
 from provisa.core.schema_org import agents, domains, user_role_assignments
 from provisa.entitlements import access_review, runtime, store
 from provisa.entitlements.effective import capability_views, preview_expiry
 from provisa.entitlements.index import KIND_ORDER, SEMANTIC_LISTS, names_tree
 from provisa.security.meta_role import meta_role_id
-from provisa.security.rights import OPS_DOMAIN_ID
+from provisa.security.rights import META_DOMAIN_ID, OPS_DOMAIN_ID
 from tests.unit.test_entitlement_lists import _ctx
 from tests.unit.test_entitlements_api import _set, api  # noqa: F401
 
@@ -305,72 +308,131 @@ class _NoRules:
     write_rules: dict = {}
 
 
-_TAG_ROWS = [
-    ("agent:sales_desk", "agent", "sales_desk", "sales"),
-    ("agent:refund_desk", "agent", "refund_desk", "sales"),
-    ("agent:tax_desk", "agent", "tax_desk", "finance"),
-    # Another kind of object of the same name, and a library row naming no object.
-    ("command:tax_desk", "command", "tax_desk", "finance"),
-    (None, None, None, None),
-]
+async def test_a_save_and_a_delete_serve_the_lists_the_agents_as_stored(org, monkeypatch):
+    """The flags and the names tree read the model's agents, so a save that adds one builds it."""
+    asked: list[bool] = []
+
+    async def _rebuild(*, if_stale: bool) -> bool:
+        asked.append(if_stale)
+        return False
+
+    monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
+    org.state.roles["viewer"]["capabilities"] = ["agent_rw"]
+    request = _request(_identity("alice", "viewer"))
+    body = agents_admin.AgentBody(domain_id="sales", roles=["viewer"])
+    await agents_admin.save_definition(request, "new_desk", body)
+    assert asked == [True]
+    await agents_admin.delete_definition(request, "new_desk")
+    assert asked == [True, True]
+
+
+async def _narrowed(org_, relation: str, domain: str, role: dict) -> tuple[Any, Any]:
+    """The row rule of ``relation``, the role's own and alice's."""
+    with runtime.entitlements_scope(_identity("alice", "viewer")):
+        mask = runtime.request_mask(org_.state, "viewer")
+    ctx = CompilationContext()
+    ctx.tables[relation] = TableMeta(
+        table_id=90,
+        # An ops table's field carries its schema's prefix.
+        field_name=f"op_{relation}" if domain == OPS_DOMAIN_ID else relation,
+        type_name=relation,
+        source_id="provisa-admin",
+        catalog_name="main",
+        schema_name="public",
+        table_name=relation,
+        domain_id=domain,
+    )
+    whole = build_governance_context("viewer", _NoRules(), {}, ctx, [], role)
+    before = whole.rls_rules[90].sql()
+    narrowed = narrow_governance(dataclasses.replace(whole), mask).rls_rules[90]
+    assert whole.rls_rules[90].sql() == before  # the role's own rules are not the person's
+    return whole.rls_rules[90], narrowed
+
+
+@pytest.fixture
+async def tagged(org):
+    """The org's agents and domains tagged and a document, with the relations made as served."""
+    async with org.db.acquire() as conn:
+        for name in ("derived_tags", "effective_column_tags", "tag_instances"):
+            await conn.execute_core(text(_META_TABLE_VIEWS[name]))
+        await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
+        for name in ("tag_citations", "policy_coverage"):
+            await conn.execute_core(text(_META_TABLE_VIEWS[name]))
+        on = ["agent", "domain"]
+        await tag_repo.upsert(conn, Tag(id="reviewed", description="Reviewed.", applies_to=on))
+        for name in AGENTS:
+            await tag_repo.assign(
+                conn, TagAssignment(tag_id="reviewed", object_type="agent", agent_name=name)
+            )
+        await tag_repo.assign(
+            conn, TagAssignment(tag_id="reviewed", object_type="domain", domain_id="sales")
+        )
+    return org
+
+
+async def _keys(db, relation: str, rule: Any) -> set[str]:
+    async with db.acquire() as conn:
+        read = await conn.execute_core(
+            text(f"SELECT object_key FROM {relation} WHERE {rule.sql(dialect='postgres')}")
+        )
+        return {r[0] for r in read.fetchall()}
 
 
 @pytest.mark.parametrize(
-    ("capabilities", "domain_access", "left_out"),
+    ("relation", "domain"), [("tag_instances", META_DOMAIN_ID), ("tags_report", OPS_DOMAIN_ID)]
+)
+@pytest.mark.parametrize(
+    ("ids", "capabilities", "domain_access", "named"),
     [
-        ([], ["*"], {"agent:refund_desk", "agent:tax_desk"}),
-        (["agent_rw"], ["finance"], {"agent:refund_desk"}),
-        (["agent_rw"], ["*"], set()),
+        (["sales.sales_desk"], [], ["*"], {"sales_desk"}),
+        ([], [], ["*"], set()),
+        # Whoever defines agents reads those of the domains they define them in.
+        (["sales.sales_desk"], ["agent_rw"], ["sales", "finance"], set(VIEWERS)),
+        (["sales.sales_desk"], ["agent_rw"], ["*"], set(AGENTS)),
     ],
 )
-async def test_the_tags_report_leaves_out_the_agents_a_person_is_not_entitled_to(
-    org, monkeypatch, capabilities, domain_access, left_out
+async def test_the_tag_relations_leave_out_the_agents_a_person_is_not_entitled_to(
+    tagged, relation, domain, ids, capabilities, domain_access, named
 ):
-    await _hold(org, ["sales.sales_desk"])
-    with runtime.entitlements_scope(_identity("alice", "viewer")):
-        mask = runtime.request_mask(org.state, "viewer")
+    await _hold(tagged, ids)
     role = {
         "id": "viewer",
         "capabilities": capabilities,
         "domain_access": domain_access,
         "acting_chain": ["viewer"],
     }
-    ctx = CompilationContext()
-    ctx.tables["tags_report"] = TableMeta(
-        table_id=90,
-        field_name="op_tags_report",
-        type_name="tags_report",
-        source_id="provisa-admin",
-        catalog_name="main",
-        schema_name="public",
-        table_name="tags_report",
-        domain_id=OPS_DOMAIN_ID,
-    )
-    whole = build_governance_context("viewer", _NoRules(), {}, ctx, [], role)
-    before = whole.rls_rules[90].sql()
-    readable = None if domain_access == ["*"] else frozenset(domain_access)
-    assert before == tag_row_predicate(role, readable).sql()
-    rule = narrow_governance(dataclasses.replace(whole), mask).rls_rules[90]
-    assert whole.rls_rules[90].sql() == before  # the role's own rules are not the person's
-    if not left_out:
-        assert rule.sql() == before
-        return
-    assert isinstance(rule, exp.And)
-    values = ", ".join(
-        "(" + ", ".join("CAST(NULL AS TEXT)" if v is None else f"'{v}'" for v in row) + ")"
-        for row in _TAG_ROWS
-    )
-    async with org.db.acquire() as conn:
-        read = (
-            await conn.execute_core(
-                text(
-                    f"SELECT object_key FROM (VALUES {values}) "
-                    f"t(object_key, object_kind, object_id, domain_id) "
-                    f"WHERE {rule.expression.sql(dialect='postgres')}"
-                )
-            )
-        ).fetchall()
-    assert {r[0] for r in read} == {row[0] for row in _TAG_ROWS} - left_out
+    _whole, rule = await _narrowed(tagged, relation, domain, role)
+    read = await _keys(tagged.db, relation, rule)
+    assert {k for k in read if k.startswith("agent:")} == {f"agent:{n}" for n in named}
+    assert "domain:sales" in read
+
+
+async def test_an_agent_the_model_does_not_hold_yet_is_left_out(tagged):
+    await _hold(tagged, ["sales.sales_desk"])
+    tagged.state.agent_refs = tuple(r for r in tagged.state.agent_refs if r[0] != "tax_desk")
+    role = {
+        "id": "viewer",
+        "capabilities": [],
+        "domain_access": ["*"],
+        "acting_chain": ["viewer"],
+    }
+    whole, rule = await _narrowed(tagged, "tags_report", OPS_DOMAIN_ID, role)
+    assert "agent:tax_desk" in await _keys(tagged.db, "tags_report", whole)
+    assert "agent:tax_desk" not in await _keys(tagged.db, "tags_report", rule)
+
+
+@pytest.mark.parametrize("relation", ["tag_citations", "policy_coverage"])
+async def test_a_library_relation_holds_what_the_rule_reads(tagged, relation):
+    await _hold(tagged, ["sales.sales_desk"])
+    role = {
+        "id": "viewer",
+        "capabilities": ["agent_rw"],
+        "domain_access": ["finance"],
+        "acting_chain": ["viewer"],
+    }
+    whole, rule = await _narrowed(tagged, relation, META_DOMAIN_ID, role)
+    assert rule.sql() != whole.sql()
+    await _keys(tagged.db, relation, rule)
 
 
 # --- the forms, the effective access and the review -----------------------------------------------

@@ -499,6 +499,8 @@ def reaches_agent(state: Any, role_id: str, agent: Mapping[str, Any]) -> bool:
     from the agent's row, so it holds from the save, whatever model is built, and for a role with
     no schema. Raises when no person is bound: an agent is offered to a person, and no person
     cannot be read as anyone."""
+    from provisa.security.meta_role import reader_chain  # noqa: PLC0415
+
     request = _current.get()
     if request is None:
         raise RuntimeError("no person is bound to this call: who may use an agent cannot be read")
@@ -507,7 +509,7 @@ def reaches_agent(state: Any, role_id: str, agent: Mapping[str, Any]) -> bool:
     index = agent_index(agent["name"], agent["domain_id"])
     acting = (*_members(role_id), *state.meta_qualifiers.get(role_id, ()))
     for member in dict.fromkeys(acting):
-        if not granted(agent, state.role_chains.get(member, [member])):
+        if not granted(agent, reader_chain(state, member)):
             continue
         # A derived role a request was named with has no definition of its own, so no defaults.
         role = state.roles.get(member)

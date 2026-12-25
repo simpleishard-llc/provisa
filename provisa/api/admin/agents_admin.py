@@ -234,6 +234,7 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                     kind=exc.kind,
                     names=", ".join(exc.unknown),
                 ) from exc
+    await _serve_agents_as_stored()
     return _answer(request, agent.model_dump())
 
 
@@ -249,7 +250,17 @@ async def delete_definition(request: Request, name: str) -> dict:
                 raise _not_found(name)
             require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
             await agent_repo.delete(conn, name)
+    await _serve_agents_as_stored()
     return {"deleted": name}
+
+
+async def _serve_agents_as_stored() -> None:
+    """Build the model again where what it holds of the agents changed: each one's name, domain and
+    roles, which the entitlement lists are read against (REQ-2219). A change of the rest (its text,
+    say) builds nothing (config_stamp.NOT_READ_BY_THE_BUILD)."""
+    from provisa.api.app import _rebuild_schemas
+
+    await _rebuild_schemas(if_stale=True)
 
 
 async def require_agents_importable(

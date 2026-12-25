@@ -109,9 +109,9 @@ class EntitlementMask:
     def covers(self, kind: str, oid: str) -> bool:
         return self._has(self.index.bit_of(kind, oid))
 
-    def agents_outside(self) -> tuple[str, ...]:
-        """The agents granted to the role that the person is not entitled to (REQ-2465)."""
-        return tuple(o.oid for o in self.index.objects if o.kind == AGENT and not self._has(o.bit))
+    def agents_covered(self) -> tuple[str, ...]:
+        """The agents the person is entitled to (REQ-2465)."""
+        return tuple(o.oid for o in self.index.objects if o.kind == AGENT and self._has(o.bit))
 
     def knows_table(self, table_id: int) -> bool:
         """Whether the index holds this table: a table the names table does not name (a built-in

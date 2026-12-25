@@ -46,20 +46,21 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
         narrowed[table_id] = frozenset(n for n in names if mask.has_column(table_id, n))
     gov.visible_columns = narrowed
     gov.entitlement_mask = mask
-    outside = mask.agents_outside()
-    if outside and gov.agent_rows:
+    if gov.agent_rows:
+        covered = mask.agents_covered()
         rules = dict(gov.rls_rules)  # shared with the role's own context
         for table_id, defined_in in gov.agent_rows.items():
             rules[table_id] = exp.and_(
-                rules[table_id], _agent_rows_kept(outside, defined_in), copy=True
+                rules[table_id], _agent_rows_kept(covered, defined_in), copy=True
             )
         gov.rls_rules = rules
     return gov
 
 
-def _agent_rows_kept(outside: tuple[str, ...], defined_in: frozenset[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """The rows of a tags relation a person reads who is not entitled to the agents ``outside``
-    (REQ-2465): every row but those naming one of them, unless they define agents in its domain."""
+def _agent_rows_kept(covered: tuple[str, ...], defined_in: frozenset[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The rows of a tags relation a person reads who is entitled to the agents ``covered``
+    (REQ-2465): of the rows naming an agent, those of these and of the domains they define agents
+    in. One the mask does not know is left out."""
 
     def among(column: str, values: Iterable[str]) -> exp.In:
         return exp.In(
@@ -69,8 +70,9 @@ def _agent_rows_kept(outside: tuple[str, ...], defined_in: frozenset[str]) -> ex
     kept: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
         exp.Is(this=exp.column("object_key"), expression=exp.Null()),  # it names no object
         exp.NEQ(this=exp.column("object_kind"), expression=exp.Literal.string("agent")),
-        exp.Not(this=among("object_id", outside)),
     ]
+    if covered:
+        kept.append(among("object_id", covered))
     if defined_in:
         kept.append(among("domain_id", defined_in))
     return exp.paren(exp.or_(*kept, copy=False), copy=False)
