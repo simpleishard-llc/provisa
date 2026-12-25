@@ -29667,3 +29667,13 @@ Maintainer 2026-12-25: agents are building blocks; an agent may be headless and 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2479 · MCP & AI Integration {#REQ-2479}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25: an agent could be deterministic and keep all its other properties, so that it can be inspected where a function cannot. (Lead, the detail:) (1) AN AGENT WITH A FIXED PLAN runs a list of steps and no model decides them. Each step is a command or a governed query with its parameters, taken from the ask, the settings or an earlier result; a text result is written once with its numbers named, and they are filled in on each run. (2) FIX THE PLAN is an action on an agent that has answered: the steps of a run become its plan, shown for the author to read and edit, with the values that came from the ask turned into parameters. A step that a model decided and that cannot be written this way is named, and the plan is not fixed until it is replaced. (3) EVERYTHING ELSE STAYS: the contract, the page, the entitlement, the steps shown in Chat and the lineage, so no caller notices. The author can let the agent reason again at any time, and both forms are kept as versions. (4) SIDE BY SIDE: before the change the author can run both on the same asks and see where their results differ. (5) THE HINT FOLLOWS FROM THE STEPS and is not declared: such an agent is deterministic when every command in its plan is declared so, and it is shown as using no model. (6) In Chat a person may still ask anything; a question outside the plan is answered by the model as before, says so, and changes no plan. This replaces the rule of [REQ-2478](#REQ-2478) that an agent always may vary.
+
+**Code:** —
+
+**Tests:** —
