@@ -396,6 +396,10 @@ _CREATE_ONLY = {
     ),
     "access_reviews": "id started_by started_at webhook_status webhook_error webhook_at",
     "admin_audit_log": "id action actor_id subject_id detail created_at",
+    "agents": (
+        "name domain_id other_domains roles commands instructions skills opening_message "
+        "suggested_questions chat_page"
+    ),
     "api_endpoints": "id source_id path method table_name columns ttl created_at",
     "api_sources": "id type base_url spec_url auth created_at",
     "calendars": (

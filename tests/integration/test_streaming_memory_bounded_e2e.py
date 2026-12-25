@@ -105,7 +105,7 @@ class _DirectPools(Handed):
     """A real ``SourcePool`` fronting a single asyncpg-backed PostgreSQL driver at id ``src`` — the
     airport DIRECT variant's ``source_pools``. ``warm()`` builds the pool from the raw DSN (pgserver
     uses a unix-socket URI, so the host/port ``add()`` path does not apply) and registers the driver so
-    ``has``/``supports_stream``/``open_stream`` behave exactly as in production."""
+    ``has``/``supports_stream``/``dialect_for``/``open_stream`` behave exactly as in production."""
 
     def __init__(self, dsn: str, loop: Any) -> None:
         self._dsn = dsn
@@ -127,6 +127,9 @@ class _DirectPools(Handed):
 
     def supports_stream(self, source_id: str) -> bool:
         return self._pool.supports_stream(source_id)
+
+    def dialect_for(self, source_id: str) -> str | None:
+        return self._pool.dialect_for(source_id)
 
     async def open_stream(self, source_id: str, statement: Any):  # noqa: ANN401 -- a BoundStatement
         return await self._pool.now("a test").open_stream(source_id, statement)

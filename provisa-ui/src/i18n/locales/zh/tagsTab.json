@@ -5,7 +5,6 @@
     "addTag": "标签",
     "closeForm": "关闭",
     "scope_source": "数据源",
-    "scope_domain": "域",
     "scope_table": "表",
     "scope_column": "列",
     "scope_relationship": "关系",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "行规则",
     "scope_role": "角色",
     "scope_metric": "指标",
+    "scope_agent": "代理",
     "scope_document": "文档",
     "scope_section": "文档章节",
     "idLabel": "标签 ID",
@@ -72,6 +72,7 @@
     "outsideBody": "保存后保留了这些分配。请从不再适用的对象上移除此标签。",
     "outsideItem": "{{kind}} {{name}}，位于 {{domains}}",
     "templateSection": "模板",
-    "noMatch": "没有符合筛选条件的标签"
+    "noMatch": "没有符合筛选条件的标签",
+    "scope_domain": "域"
   }
 }

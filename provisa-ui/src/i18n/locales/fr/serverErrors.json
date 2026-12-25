@@ -1073,6 +1073,13 @@
       "product_required": "Indiquez le produit de données.",
       "product_not_found": "Le domaine {{domain}} n'a pas de produit de données {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "Le plan de contrôle est injoignable",
+      "not_found": "Aucun agent nommé {{name}}",
+      "invalid": "L'agent n'est pas valide : {{reason}}",
+      "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
+      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}"
+    },
     "column_rules": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "right_not_everywhere": "Une règle de colonne s'applique à tous les domaines ; elle exige {{right}} dans tous les domaines",

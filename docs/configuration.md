@@ -875,6 +875,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `glossary_rw` | Edit the glossary within the role's domains. |
 | `org_glossary_rw` | Edit any glossary term in the organization. |
 | `data_product_rw` | Create, edit and delete data products. |
+| `agent_rw` | Create, edit and delete agents. |
 | `dq_read` | Read data quality checks and their results. |
 | `dq_rw` | Manage data quality checks, expectations and promises. |
 | `org_settings` | Read and change the organization's settings. |
