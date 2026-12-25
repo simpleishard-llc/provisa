@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_bind::{Inputs, Value};
+use ops_pgexec::Failure;
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source, Why};
+use crate::core::{bind, judged, pending, record, Client, Fault, Judged, Limits, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -43,7 +44,8 @@ pub enum Outcome {
     /// Python answers the request, as it was sent.
     Python,
     /// Python raises the failure named by this header line, which the request is given first.
-    Failed(String),
+    /// `left`: the failure is that its client left.
+    Failed { header: String, left: bool },
 }
 
 /// Adds to `held` each of `said` it does not hold yet.
@@ -107,7 +109,13 @@ impl Adapter {
                 started,
             }),
             Err(Short::Python(why)) => self.pass(why),
-            Err(Short::Failed(field, failure)) => Outcome::Failed(self.fail(field, failure)),
+            Err(Short::Failed(field, failure)) => {
+                let left = matches!(failure, Fault::Statement(Failure::ClientGone));
+                if left {
+                    self.passes.count(Why::Left);
+                }
+                Outcome::Failed { header: self.fail(field, failure), left }
+            }
         }
     }
 

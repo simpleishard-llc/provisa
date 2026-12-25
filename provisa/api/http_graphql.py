@@ -921,15 +921,16 @@ def _bind_failure(named: str) -> None:
         if kind == "raised":
             assert raised is not None  # the adapter gives the exception of every raised failure
             return raised
-        if kind == "deadline":
+        if kind in ("deadline", "left"):
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
-            return deadline.spent()
+            return deadline.spent() if kind == "deadline" else deadline.left()
         from provisa.executor.drivers.postgresql import failed_statement
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    handed_failure.bind(number, error)
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, error)
 
 
 # -- what may be kept -----------------------------------------------------------------------------
