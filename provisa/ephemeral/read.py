@@ -404,10 +404,10 @@ def _join_columns(key: str, model: Any, sql: exp.Expression, alias: str) -> list
     keys: set[str] = set()
     for rm in model.relationships.values():
         if rm.source_label == key:
-            keys.update(key_list(rm.join_source_column))
+            keys.update(key_list(rm.source_read))
             keys.update(_read_columns(rm.source_expr))
         if rm.target_label == key:
-            keys.update(key_list(rm.join_target_column))
+            keys.update(key_list(rm.target_read))
             keys.update(_read_columns(rm.target_expr))
     keys -= {NODE_ID, GRAPH_ID}
     if not keys:

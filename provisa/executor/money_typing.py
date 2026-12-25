@@ -196,7 +196,8 @@ def number_graph_values(
     from provisa.gql.assembler import Edge, Node, Path
 
     if isinstance(value, Node):
-        if not value.properties:  # an end stub of an edge's id: no registered label to read
+        # An end stub of an edge's id, or a virtual node (REQ-2168): no registered label to read.
+        if not value.properties or value.virtual:
             return value
         for prop in numbered[value.label].intersection(value.properties):
             value.properties[prop] = number_value(value.properties[prop])

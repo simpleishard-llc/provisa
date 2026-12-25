@@ -158,12 +158,12 @@ def _literal_kind(nm: NodeMapping, prop: str) -> str | None:
 
 
 def subject_key(nm: NodeMapping) -> list[str]:
-    """The columns a subject of ``nm`` is named by, refused, by the table's name and not the
+    """The columns a subject of ``nm`` is named by, as a read names them; refused, by the table's name and not the
     column's, where the role is not served the whole of its key: no IRI of it can be built without
     reading a column hidden from the role, and any other column would name another thing."""
     if not nm.key_readable:
         raise CypherTranslateError(f"{nm.table_name}'s key is not readable by this role")
-    return nm.pk_columns or [nm.id_column]
+    return [nm.read_as(column) for column in nm.pk_columns] or [nm.id_column]
 
 
 def node_term(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

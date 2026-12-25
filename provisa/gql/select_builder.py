@@ -67,7 +67,8 @@ def _variable_property(expr: CypherExpr) -> tuple[str, str] | None:
 #: A graph function whose aliased value the assembler reads back as edges or nodes.
 #: The graph kind of each item of a list of graph elements (translator._element_list_kind) whose
 #: items the answer reads as nodes or relationships.
-_ELEMENT_KINDS = {"node": "NODE", "rel": "EDGE"}
+#: "element" is one of a path's nodes and relationships, which its JSON says (REQ-2168).
+_ELEMENT_KINDS = {"node": "NODE", "rel": "EDGE", "element": "ELEMENT"}
 
 _GRAPH_FUNCTIONS = {
     "relationship": "EDGE",

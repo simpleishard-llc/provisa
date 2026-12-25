@@ -29,6 +29,7 @@ import pytest
 
 from provisa.audit.context import audit_identity_scope
 from provisa.core import model_epochs
+from provisa.core.source_indexes import SourceIndexes
 from provisa.pgwire import _pipeline, governed_plan, served_plan
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.router import Route
@@ -195,6 +196,29 @@ async def test_a_change_of_governance_settings_plans_in_full_again(planning, mon
 async def test_the_epoch_moving_plans_in_full_again(planning):
     await _planned(planning)
     model_epochs.moved()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_a_change_of_what_is_known_of_its_source_plans_in_full_again(planning):
+    """REQ-2404: of its own source alone (``source_indexes.turns``)."""
+    planning.source_indexes = SourceIndexes()
+    plan = await _planned(planning)
+    planning.source_indexes = SourceIndexes(turns={"another": 1})
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    planning.source_indexes = SourceIndexes(turns={"another": 1, plan.source_id: 1})
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_a_plan_its_source_changed_under_is_not_served(planning):
+    """Planned as what is known of its source changed, it may be by what was known before."""
+    planning.source_indexes = SourceIndexes()
+    kept_at = _slot(planning)
+    with audit_identity_scope("u-1", "pgwire"):
+        plan = await _pipeline.govern_pgwire_plan(
+            ClientStatement(POINT_LOOKUP), "analyst", None, [0], deliver=None
+        )
+    planning.source_indexes = SourceIndexes(turns={plan.source_id: 1})
+    served_plan.keep(kept_at, plan, planning)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
 
 

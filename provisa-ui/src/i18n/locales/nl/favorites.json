@@ -3,12 +3,13 @@
     "add": "Aan favorieten toevoegen",
     "added": "{{label}} aan favorieten toegevoegd",
     "title": "Favorieten",
-    "empty": "Nog geen favorieten. Voeg een query, view, metriek of rapport toe met de sterknop.",
+    "empty": "Nog geen favorieten. Voeg een query, view, metriek, rapport of diagram toe met de sterknop.",
     "kind": {
       "query": "Query's",
       "view": "Views",
       "metric": "Metrieken",
-      "report": "Rapporten"
+      "report": "Rapporten",
+      "diagram": "Diagrammen"
     },
     "unavailable": "Niet beschikbaar",
     "unavailableHint": "U kunt dit niet meer openen: het is verwijderd of valt buiten uw toegang.",

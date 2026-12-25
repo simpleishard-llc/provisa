@@ -518,7 +518,10 @@ def test_the_graphql_block_finds_a_metric_naming_its_table_by_alias():
 def test_the_graphql_block_finds_a_metric_naming_a_column_by_alias():
     given = _given("SUM(echo.points)")
     given.tables[0]["columns"][2]["alias"] = "points"
-    assert _block(given) == {1: 'SUM("score")'}
+    # Written by the name the column is published under, as every column of a compiled read is.
+    assert _block(given) == {1: 'SUM("points")'}
+    given.metrics[0]["expression"] = "SUM(echo.score)"
+    assert _block(given) == {1: 'SUM("points")'}
 
 
 def test_a_table_called_by_a_name_goes_before_one_whose_physical_name_it_is():
