@@ -31,7 +31,12 @@ from provisa.compiler.cte_utils import (
     relations_of,
     shown_to,
 )
-from provisa.core.pg_error import MARK, raising
+from provisa.core.cypher_refusal import (
+    LIST_COMPARE_DEPTH,
+    LIST_COMPARE_TOO_DEEP,
+    RANGE_STEP_ZERO,
+)
+from provisa.core.pg_error import MARK, raised_text, raising
 from provisa.transpiler import (
     bigquery_lists,
     bound_lists,
@@ -269,14 +274,22 @@ def _every_match_for_trino(tree: exp.Expr) -> exp.Expr:
     return tree
 
 
-#: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step, as the engine raises it.
-RANGE_STEP_ZERO = "range() takes a step other than 0"
+def _engine_raise(raise_with: str, sqlstate: str, message: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+    """The engine's own error (``raise_with``: DuckDB's error, Trino's fail) with ``message``, a
+    Cypher refusal's, under the mark that tells it is Provisa's (``pg_error.MARK``, REQ-2087)."""
+    return exp.Anonymous(
+        this=raise_with, expressions=[exp.Literal.string(raised_text(sqlstate, message))]
+    )
+
+
+#: The SQLSTATE each Cypher refusal is raised with, on every engine alike.
+_RANGE_REFUSED, _TYPE_REFUSED, _DEPTH_REFUSED = "22023", "42804", "54001"
 
 
 def _range_step(step: exp.Expression, raise_with: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """range_step(s), a range's step the query computes (expr_visitor): ``s``, or the engine's
     own error (``raise_with``: DuckDB's error, Trino's fail) where it is 0."""
-    failed = exp.Anonymous(this=raise_with, expressions=[exp.Literal.string(RANGE_STEP_ZERO)])
+    failed = _engine_raise(raise_with, _RANGE_REFUSED, RANGE_STEP_ZERO)
     return exp.Case(
         ifs=[exp.If(this=exp.EQ(this=step.copy(), expression=exp.Literal.number(0)), true=failed)],
         default=step,
@@ -287,7 +300,7 @@ def _type_refused(message: exp.Expression, raise_with: str) -> exp.Expression:  
     """type_refused('...'), a value of a kind a function refuses (expr_visitor: openCypher's
     TypeError): the engine's own error (``raise_with``: DuckDB's error, Trino's fail) with the
     message, raised where the branch holding it is reached."""
-    return exp.Anonymous(this=raise_with, expressions=[message.copy()])
+    return _engine_raise(raise_with, _TYPE_REFUSED, message.name)
 
 
 def _json_field(value: exp.Expression, key: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -399,11 +412,6 @@ def _json_kind(text: exp.Expression) -> exp.Expression:  # pyright: ignore[repor
     )
 
 
-#: Deepest list-in-list nesting json_list_compare compares; a deeper pair is refused by name.
-_LIST_COMPARE_DEPTH = 4
-LIST_COMPARE_TOO_DEEP = "list comparison: lists nested deeper than %d levels" % _LIST_COMPARE_DEPTH
-
-
 #: The holes of the json_list_compare and json_items templates, which the call's values take.
 _LEFT, _RIGHT, _VALUE = "provisa_left_", "provisa_right_", "provisa_value_"
 
@@ -425,6 +433,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
     scalar = "json_extract_string({}, '$')" if duck else "json_extract_scalar({}, '$')"
     items = "CAST({} AS JSON[])" if duck else "CAST({} AS ARRAY(JSON))"
     refuse = "error" if duck else "fail"
+    too_deep = raised_text(_DEPTH_REFUSED, LIST_COMPARE_TOO_DEEP)
 
     def kind(value: str) -> str:
         # REQ-913: template -- authored once per dialect, never of a request's values.
@@ -447,7 +456,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
             # Written over the pair, so the engine does not fold the refusal away before the
             # branch is reached (DuckDB evaluates a constant error() at plan time).
             # REQ-913: template -- authored once per dialect, never of a request's values.
-            nested = f"{refuse}('{LIST_COMPARE_TOO_DEEP}' || substr({text.format(a)}, 1, 0))"
+            nested = f"{refuse}('{too_deep}' || substr({text.format(a)}, 1, 0))"
         else:
             nested = lists(a, b, depth)
         # REQ-913: template -- authored once per dialect, never of a request's values.
@@ -488,7 +497,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
         # REQ-913: template -- authored once per dialect, never of a request's values.
         return f"element_at(concat({decided}, ARRAY[{shorter}]), 1)"
 
-    result = lists(_LEFT, _RIGHT, _LIST_COMPARE_DEPTH)
+    result = lists(_LEFT, _RIGHT, LIST_COMPARE_DEPTH)
     # REQ-913: template -- parsed once per dialect; its holes take the compared lists.
     return sqlglot.parse_one(f"NULLIF({result}, 2)", read=dialect)
 
@@ -1772,13 +1781,18 @@ def postgres_list_ranges(tree: exp.Expr) -> exp.Expr:  # REQ-345
 _SEQUENCE_CALLED = re.compile(r"\bsequence\s*\(", re.IGNORECASE)
 
 
-def _pg_raised(sqlstate: str, message: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+def _pg_raised(sqlstate: str, message: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """PostgreSQL's error ``sqlstate`` with ``message`` as its own text, where it is reached:
     provisa_raise, which the pg engine installs (pg_runtime), as an integer. It is volatile, so
-    it is never folded, and raised, when the statement is planned."""
+    it is never folded, and raised, when the statement is planned. The function raises the last
+    five of its first argument, so the mark that tells the error is Provisa's (``pg_error.MARK``,
+    REQ-2087) is in the message."""
     raised = exp.Anonymous(
         this=SERVER_FORM_RAISE,
-        expressions=[exp.Literal.string(marked_state(sqlstate)), message.copy()],
+        expressions=[
+            exp.Literal.string(marked_state(sqlstate)),
+            exp.Literal.string(raised_text(sqlstate, message)),
+        ],
     )
     return exp.Cast(this=raised, to=exp.DataType.build("INT"))
 
@@ -1849,7 +1863,7 @@ def _pg_sign(a: exp.Expression, b: exp.Expression) -> exp.Expression:  # pyright
 def _pg_json_list_compare(
     left: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
     right: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
-    depth: int = _LIST_COMPARE_DEPTH,
+    depth: int = LIST_COMPARE_DEPTH,
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """json_list_compare(a, b) on PostgreSQL, as _json_list_compare answers it on Trino and
     DuckDB: the first element pair (by position) that is not equal decides, else the shorter list
@@ -1882,7 +1896,7 @@ def _pg_json_list_compare(
         return exp.Cast(this=_pg_json_scalar(e), to=exp.DataType.build(to))
 
     if depth == 1:
-        nested = _pg_raised("54001", exp.Literal.string(LIST_COMPARE_TOO_DEEP))
+        nested = _pg_raised(_DEPTH_REFUSED, LIST_COMPARE_TOO_DEEP)
     else:
         nested = _pg_json_list_compare(ea.copy(), eb.copy(), depth - 1)
     pair = exp.Case(
@@ -2114,7 +2128,7 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             return _pg_matched(name, args[0], args[1] if len(args) > 1 else None)
         if name == "RANGE_STEP":
             (step,) = args
-            failed = _pg_raised("22023", exp.Literal.string(RANGE_STEP_ZERO))
+            failed = _pg_raised(_RANGE_REFUSED, RANGE_STEP_ZERO)
             return exp.Case(
                 ifs=[
                     exp.If(
@@ -2125,7 +2139,7 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             )
         if name == "TYPE_REFUSED":
             (message,) = args
-            return _pg_raised("42804", message)
+            return _pg_raised(_TYPE_REFUSED, message.name)
         if name == "JSON_KIND":
             (value,) = args
             return _json_kind(_pg_json_text(value))
@@ -2173,7 +2187,9 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             refused = branch.args.get("true")
             if isinstance(refused, exp.Anonymous) and refused.name.upper() == "TYPE_REFUSED":
                 (message,) = refused.expressions
-                raised = exp.EQ(this=_pg_raised("42804", message), expression=exp.Literal.number(0))
+                raised = exp.EQ(
+                    this=_pg_raised(_TYPE_REFUSED, message.name), expression=exp.Literal.number(0)
+                )
                 branch.set("this", exp.Case(ifs=[exp.If(this=branch.this, true=raised)]))
                 branch.set("true", exp.Null())
         return case

@@ -29,7 +29,11 @@ import secrets
 from provisa.security.redaction import note_live_credential
 
 #: What nobody but this process can write in a message: new in each, and in no text that leaves it.
-_SECRET = note_live_credential("error_mark", secrets.token_hex(16), platform=True)
+#: Starts with a letter: ClickHouse raises by casting the message to Int32, and its error leaves out
+#: a text whose leading digits are more than one holds.
+_SECRET = note_live_credential(
+    "error_mark", secrets.choice("abcdef") + secrets.token_hex(16)[1:], platform=True
+)
 #: Starts a message Provisa raises, before its SQLSTATE.
 MARK = f"{_SECRET}postgresql-error"
 #: Ends it: an engine writes its own words after it (a UDF's traceback, the statement), and a value
@@ -81,6 +85,12 @@ def raising(sqlstate: str, message_sql: str) -> str:
     """SQL raising PostgreSQL's error ``sqlstate`` with the text of ``message_sql`` (an SQL
     expression), usable where the engine expects a value of any type."""
     return f"error('{MARK} {sqlstate}: ' || {message_sql} || '{END}')"
+
+
+def raised_text(sqlstate: str, message: str) -> str:
+    """The text an engine's own raise carries for PostgreSQL's error ``sqlstate`` with the constant
+    ``message``, which :func:`from_engine` reads back."""
+    return f"{MARK} {sqlstate}: {message}{END}"
 
 
 #: Where ClickHouse's message of an error starts writing the statement it ran, and where DuckDB's
