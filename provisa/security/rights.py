@@ -164,6 +164,9 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     # REQ-870: run the commands the role is assigned, in the domains it lists. Alone it reads no
     # data (reads_data). The read-only catalog commands of meta stay under CATALOG_READ.
     COMMAND_EXECUTION = "command_execution"
+    # REQ-2469: use the chats Provisa runs, which spend the organization's AI model. It adds no
+    # other right: the tools, rows and changes of a chat are those of the person's other rights.
+    CHAT = "chat"
 
 
 # REQ-1132: the system domains and the capability that holds each, THE list every other reads.
@@ -424,7 +427,7 @@ def domain_access_for_claims(  # REQ-1530
     out: set[str] = set()
     for role_id in role_ids_from_claims(claims):
         role = (roles or {}).get(role_id)
-        if role is None or command_only(
+        if role is None or holds_only_unreading(
             role.get("capabilities")
         ):  # REQ-870: its reach is commands'
             continue
@@ -512,16 +515,20 @@ def reaches_domain(domain_access: Iterable[str] | None, domain_id: str) -> bool:
     return reaches_all_domains(domain_access) or domain_id in (domain_access or ())
 
 
+#: The rights that open no data by themselves: running the commands a role is assigned (REQ-870),
+#: whose domains are where its commands run, and chat, which widens nothing (REQ-2469).
+_READ_NOTHING = frozenset({Capability.COMMAND_EXECUTION.value, Capability.CHAT.value})
+
+
 def reads_data(capabilities: Iterable[str] | None) -> bool:
-    """Whether a role holding ``capabilities`` reads data: a right other than running commands.
-    A role with no capabilities reads nothing, and nor does one holding only command_execution,
-    whose domains are where its commands run (REQ-870)."""
-    return bool(set(capabilities or ()) - {Capability.COMMAND_EXECUTION.value})
+    """Whether a role holding ``capabilities`` reads data: it holds a right other than running
+    commands and chatting. A role with no capabilities reads nothing."""
+    return bool(set(capabilities or ()) - _READ_NOTHING)
 
 
-def command_only(capabilities: Iterable[str] | None) -> bool:
-    """Whether ``capabilities`` are command_execution and nothing else (REQ-870)."""
-    return set(capabilities or ()) == {Capability.COMMAND_EXECUTION.value}
+def holds_only_unreading(capabilities: Iterable[str] | None) -> bool:
+    """Whether ``capabilities`` are some, and none of them reads data (REQ-870, REQ-2469)."""
+    return bool(capabilities) and not reads_data(capabilities)
 
 
 #: On a meta-role only: the domains its commands run in, the reach of the members holding

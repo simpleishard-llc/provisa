@@ -39,6 +39,7 @@ import "./NlPage.css";
 import { Tip } from "../components/Tip";
 import { ShortcutActionIcon } from "../components/shortcut/ShortcutButton";
 import { shortcutLabel } from "../components/shortcut/shortcuts";
+import { CapabilityGate } from "../components/CapabilityGate";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { fetchNlMode, submitNlQuery, streamNlResult, type NlBranchEvent } from "../api/admin";
@@ -364,26 +365,29 @@ export function NlPage() {
                 }
               />
               <Group gap="xs" wrap="nowrap" className="nl-ask__send">
-                {/* Hand the same question to the MCP chat assistant, which runs it agentically. */}
-                <HelpBubble
-                  title={t("nlPage.mcpChatHelpTitle")}
-                  paragraphs={[t("nlPage.mcpChatTooltip")]}
-                  ariaLabel={t("nlPage.mcpChat")}
-                  testId="nl-mcp-chat-help"
-                  target={
-                    <Button
-                      variant="subtle"
-                      size="compact-sm"
-                      disabled={!question.trim()}
-                      onClick={() =>
-                        navigate("/explore", { state: { mcpQuestion: question.trim() } })
-                      }
-                      data-testid="nl-mcp-chat-button"
-                    >
-                      {t("nlPage.mcpChat")}
-                    </Button>
-                  }
-                />
+                {/* Hand the same question to the MCP chat assistant, which runs it agentically
+                    (REQ-2469: for a holder of the chat right). */}
+                <CapabilityGate capability="chat">
+                  <HelpBubble
+                    title={t("nlPage.mcpChatHelpTitle")}
+                    paragraphs={[t("nlPage.mcpChatTooltip")]}
+                    ariaLabel={t("nlPage.mcpChat")}
+                    testId="nl-mcp-chat-help"
+                    target={
+                      <Button
+                        variant="subtle"
+                        size="compact-sm"
+                        disabled={!question.trim()}
+                        onClick={() =>
+                          navigate("/explore", { state: { mcpQuestion: question.trim() } })
+                        }
+                        data-testid="nl-mcp-chat-button"
+                      >
+                        {t("nlPage.mcpChat")}
+                      </Button>
+                    }
+                  />
+                </CapabilityGate>
                 <Text size="xs" c="dimmed">
                   {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
                 </Text>

@@ -45,7 +45,7 @@ from typing import Any
 
 from provisa.entities.text.builtin import ADD, BY_KEY, BY_LABEL, IGNORE, REVIEW, TYPES, is_builtin
 from provisa.entities.text.matcher import MODEL, VALUE_TYPES, Detected, Mention
-from provisa.entities.text.patterns import ENTITY, PatternKey, hub_key, phrase_of
+from provisa.entities.text.patterns import ENTITY, PatternKey, phrase_of
 
 __all__ = [
     "ADD",
@@ -237,13 +237,30 @@ def handle(
     return out
 
 
-def added_mentions(
+def added_names(
     proposals: Iterable[Proposal],
     normalized: Mapping[tuple[str, str], str | None],
     rejected: frozenset[tuple[str, str]] = frozenset(),
+) -> dict[str, set[str]]:
+    """The normalized names :func:`added_mentions` links to, by entity: each needs its hub row's
+    key (REQ-2394)."""
+    out: dict[str, set[str]] = {}
+    for p in proposals:
+        norm = normalized[(p.entity, p.surface)] if p.handling == ADD else None
+        if norm is not None and (p.entity, norm) not in rejected:
+            out.setdefault(p.entity, set()).add(norm)
+    return out
+
+
+def added_mentions(
+    proposals: Iterable[Proposal],
+    normalized: Mapping[tuple[str, str], str | None],
+    keys: Mapping[tuple[str, str], str],
+    rejected: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[Mention]:
     """The links of the ``add`` proposals: each to the hub row of its normalized name (by the
-    type's name rules, ``normalized[(entity, surface)]``), scored by the model's confidence. A
+    type's name rules, ``normalized[(entity, surface)]``; its key ``keys[(entity, normalized)]``,
+    :func:`added_names`), scored by the model's confidence. A
     name that normalizes to nothing, and one a steward rejected (``rejected``: (entity,
     normalized)), is never linked."""
     out: list[Mention] = []
@@ -255,7 +272,7 @@ def added_mentions(
             continue
         out.append(
             Mention(
-                PatternKey(ENTITY, hub_key(p.entity, norm), entity=p.entity),
+                PatternKey(ENTITY, keys[(p.entity, norm)], entity=p.entity),
                 p.surface,
                 p.confidence,
                 p.span,

@@ -49,6 +49,24 @@
     "jobFailed": "無法回答此問題",
     "noRole": "尚未選擇角色。請在角色載入完成後重新提問。",
     "rowCount_one": "{{count}} 列",
-    "rowCount_other": "{{count}} 列"
+    "rowCount_other": "{{count}} 列",
+    "howTitle": "此回答的得出方式",
+    "howTables": "使用的資料表",
+    "howJoins": "使用的連接",
+    "howNone": "無",
+    "howJoinOther": "{{left}} 與 {{right}}，透過欄位相等以外的條件連接",
+    "howSent": "傳送給模型的內容",
+    "howSentNames_one": "你的問題和 {{count}} 個資料表的名稱",
+    "howSentNames_other": "你的問題和 {{count}} 個資料表的名稱",
+    "howSentSchema_one": "{{count}} 個資料表的欄位和關係",
+    "howSentSchema_other": "{{count}} 個資料表的欄位和關係",
+    "howSentErrors_one": "先前 {{count}} 次嘗試的錯誤",
+    "howSentErrors_other": "先前 {{count}} 次嘗試的錯誤",
+    "howSentNoRows": "未傳送行資料",
+    "howSentRunError": "先前一次嘗試在執行時失敗，其錯誤訊息可能引用你資料中的值。",
+    "howSecurity": "行級安全",
+    "howNoRules": "此處沒有適用於 {{role}} 的行規則",
+    "howRules": "此處套用了 {{role}} 的行規則",
+    "howRulesOn": "{{tables}} 套用了 {{role}} 的行規則"
   }
 }

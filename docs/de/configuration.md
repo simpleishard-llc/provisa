@@ -852,6 +852,7 @@ Eine Rolle ohne Capabilities kann nichts tun, auch nicht lesen, und führt keine
 | `glossary_read` | Liest das Business-Glossar. |
 | `data_product_read` | Sieht Datenprodukte. |
 | `usage` | Führt Abfragen auf regulierten Daten aus. |
+| `chat` | Die Chats von Provisa nutzen, die das KI-Modell der Organisation verbrauchen. Andere KI-Clients benötigen dies nicht. |
 | `query_development` | Nutzt die Funktionen der Abfrageentwicklung. Das Lesen von Daten braucht sie nicht. |
 | `full_results` | Erhält vollständige Ergebnisse statt einer Stichprobe. |
 | `write` | Schreibt Daten, wo die Rolle eine Schreibeinschränkung hat. |

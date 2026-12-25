@@ -14,11 +14,12 @@ its rows are given.
 A record is a hub row, the values kept for it (its golden record) and the source rows matched to
 it. Each is read by its own statement of one table, so the reader's role is applied to each by the
 governed pipeline and no join has to be approved. A source row is told by its links' ``row_key``,
-the hash of its key (``sql_tree.row_key_expr``): :func:`source_rows_sql` reads the rows holding the
-links' own values, and :func:`row_key` hashes each one's key to tell which of them the links name,
-so no source is asked to hash."""
+the random key the org holds for its locator (REQ-2394): :func:`source_rows_sql` reads the rows
+holding the links' own values, and :func:`row_key` makes each one's locator, by which the server
+looks up its key (``hub_keys.of_rows``) to tell which of them the links name. No source is asked to
+hash, and a locator is a digest of values, so it is in no answer."""
 
-# Requirements: REQ-2450, REQ-2281
+# Requirements: REQ-2450, REQ-2281, REQ-2394
 
 from __future__ import annotations
 
@@ -200,8 +201,9 @@ def source_rows_sql(
 
 
 def row_key(entity: str, table: str, key: Mapping[str, str | None]) -> str:
-    """The ``row_key`` of the row of ``table`` whose key columns hold ``key``, as the build hashes
-    it (``sql_tree.row_key_expr``): the columns by name, an empty one as no text."""
+    """The locator of the row of ``table`` whose key columns hold ``key``, as the build hashes it
+    (``sql_tree.row_key_expr``): the columns by name, an empty one as no text. What the org holds
+    the row's random key against, never told to a reader."""
     parts = "␟".join(key[c] or "" for c in sorted(key))
     return hashlib.md5(f"{entity}|{table}|{parts}".encode(), usedforsecurity=False).hexdigest()
 

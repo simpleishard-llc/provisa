@@ -12,7 +12,7 @@
 // it -- the counts before a search, the record chosen named in the address, Back to the search.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { GraphSpec } from "../../../components/provisa-graph/model";
@@ -213,6 +213,9 @@ const headsOf = (table: string) =>
 const linesOf = (table: string) =>
   within(screen.getByTestId(table)).getAllByRole("row").slice(1).map(cellsOf);
 
+const toPage = (pager: string, n: number) =>
+  fireEvent.click(within(screen.getByTestId(pager)).getByRole("button", { name: String(n) }));
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -345,6 +348,18 @@ describe("the golden record", () => {
     ]);
   });
 
+  it("draws 50 of 1,000 kept values, naming the attribute a page opens inside", async () => {
+    const [name, alias] = BOB.golden.values;
+    const aliases = Array.from({ length: 999 }, (_, i) => ({ ...alias, value: `alias ${i}` }));
+    await opened({ ...BOB, golden: { ...BOB.golden, values: [name, ...aliases] } });
+    expect(linesOf("entity-record-golden-table")).toHaveLength(50);
+    toPage("entity-record-golden-pager", 2);
+    const lines = linesOf("entity-record-golden-table");
+    expect(lines).toHaveLength(50);
+    expect(lines[0].slice(0, 2)).toEqual(["Other names", "alias 49"]);
+    expect(lines[1].slice(0, 2)).toEqual(["", "alias 50"]);
+  });
+
   it("cuts no value, however long", async () => {
     const value = "a value of many words ".repeat(20).trim();
     const [name] = BOB.golden.values;
@@ -424,6 +439,26 @@ describe("the source records", () => {
     expect(toggle).toHaveAccessibleName("Values of sales.users, id 7");
     await userEvent.click(toggle);
     expect(screen.queryByTestId("entity-record-source-values-r1")).toBeNull();
+  });
+
+  it("draws 50 of 1,000", async () => {
+    const [contact] = BOB.sources;
+    const sources = Array.from({ length: 1000 }, (_, i) => ({ ...contact, row: `s${i}` }));
+    await opened({ ...BOB, sources });
+    expect(linesOf("entity-record-sources-table")).toHaveLength(50);
+    toPage("entity-record-sources-pager", 2);
+    expect(linesOf("entity-record-sources-table")).toHaveLength(50);
+    expect(screen.getByTestId("entity-record-source-s50")).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-record-source-s49")).toBeNull();
+  });
+
+  it("draws no pager where the lines fit one page", async () => {
+    const [contact] = BOB.sources;
+    const sources = Array.from({ length: 50 }, (_, i) => ({ ...contact, row: `s${i}` }));
+    await opened({ ...BOB, sources });
+    expect(linesOf("entity-record-sources-table")).toHaveLength(50);
+    expect(screen.queryByTestId("entity-record-sources-pager")).toBeNull();
+    expect(screen.queryByTestId("entity-record-golden-pager")).toBeNull();
   });
 
   it("is open from the start where there is only one", async () => {

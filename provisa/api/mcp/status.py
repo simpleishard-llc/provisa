@@ -204,7 +204,7 @@ async def mcp_search_catalog(  # REQ-1008, REQ-2376
     actually holds it (never a raw, unverified header/body value) — and results
     are filtered to that role's accessible domains exactly as the MCP tool does.
     """
-    require_capability_request(request, "query_development")
+    require_capability_request(request, "chat")  # REQ-2469
     from provisa.api import search_commands
     from provisa.api.app import state
     from provisa.api.mcp import tool_commands
@@ -234,7 +234,7 @@ async def mcp_call_command(request: Request):  # REQ-2114
     and ``domains``, the ones the turn worked within, when the domain filter selected any. It runs
     as the caller's verified acting role, admitted and governed as every call of the command is.
     """
-    require_capability_request(request, "query_development")
+    require_capability_request(request, "chat")  # REQ-2469
     from fastapi.responses import Response
 
     from provisa.api.app import state
@@ -292,7 +292,7 @@ async def mcp_chat(request: Request):  # REQ-1008
     caller's verified identity (e.g. a capability check before bypassing a review queue) can use
     the SAME trust boundary the admin GraphQL mutations do, not the bare role string.
     """
-    require_capability_request(request, "query_development")
+    require_capability_request(request, "chat")  # REQ-2469
     import json as _json
 
     from fastapi.responses import StreamingResponse

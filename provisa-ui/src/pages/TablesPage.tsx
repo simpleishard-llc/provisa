@@ -70,7 +70,7 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAuth } from "../context/AuthContext";
 import { diffEditedColumns } from "./tables/columnDiff";
 import { namingConventionLabel } from "../hooks/useNamingConventions";
-import { buildTableUpdateInput, refusedAsStale } from "./tables/helpers";
+import { buildTableUpdateInput, refusedAsStale, refusedColumnOf } from "./tables/helpers";
 import { RegisterTableForm } from "./tables/RegisterTableForm";
 import { ListedNamesBlock } from "./tables/ListedNamesBlock";
 import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestions";
@@ -365,6 +365,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const [showViewForm, setShowViewForm] = useState(false);
   const [editingViewDef, setEditingViewDef] = useState<RegisteredTable | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // REQ-2367: the column the last Save was refused over; its page of the columns opens.
+  const [refusedColumn, setRefusedColumn] = useState<{ column: string } | null>(null);
   // REQ-2180 (amended 2026-11-24): each table's suggestion count, seen by its domain's stewards
   // and owners, and the table whose suggestions are open.
   const suggestionCounts = useSuggestionCounts(setError);
@@ -764,6 +766,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       const outcome = await createTable(editingTable, newRegistration, cacheTtl);
       if (outcome.refused) {
         setError(serverMessage(outcome.refused, outcome.refused.message));
+        setRefusedColumn(refusedColumnOf(outcome.refused));
         return;
       }
       // A table registered into a domain the filter has not seen (one with no tables until now)
@@ -932,6 +935,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       }
       if (!result.success) {
         setError(serverMessage(result, result.message));
+        setRefusedColumn(refusedColumnOf(result));
         if (refusedAsStale(result)) {
           // REQ-2307: the form shows the table as it is now, under what changed, for the edit to be
           // made again on top of it.
@@ -1038,6 +1042,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         cancelEditing={cancelEditing}
         handleSaveEdit={saved === null ? handleCreate : handleSaveEdit}
         problem={error}
+        refusedColumn={refusedColumn}
         // What the create step chose is lost on leaving, so a form creating a table is changed.
         dirty={
           saved === null ||

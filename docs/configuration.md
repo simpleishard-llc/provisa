@@ -852,6 +852,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `glossary_read` | Read the business glossary. |
 | `data_product_read` | See data products. |
 | `usage` | Run queries on governed data. |
+| `chat` | Use Provisa's chats, which spend the organization's AI model. Other AI clients do not need this. |
 | `query_development` | Use the query development features. Reading data does not need it. |
 | `full_results` | Get full results instead of a sample. |
 | `write` | Write data, where the role has a write restriction. |

@@ -21,6 +21,7 @@ import { convertSql } from "../../api/admin";
 import { FormFooter } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { GLYPH } from "../../components/relationships/queryGlyphs";
+import { useCapability } from "../../hooks/useCapability";
 import { convertedLinks, type Converted, type ConvertSurface } from "./convertLinks";
 
 const CODE_STYLE = { whiteSpace: "pre-wrap", wordBreak: "break-word" } as const;
@@ -45,6 +46,7 @@ export function ConvertToApiModal({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const chats = useCapability("chat");
   const [answer, setAnswer] = useState<Answer>({ kind: "loading" });
   const [tab, setTab] = useState<ConvertSurface>("graphql");
 
@@ -55,7 +57,11 @@ export function ConvertToApiModal({
       .then((conversion) => {
         if (!live) return;
         const mcpAsk = (tool: string, args: string) => t("commandQuery.mcpAsk", { tool, args });
-        setAnswer({ kind: "done", converted: convertedLinks(conversion, mcpAsk) });
+        setAnswer({
+          kind: "done",
+          // REQ-2469: the MCP chat is offered to a holder of the chat right.
+          converted: convertedLinks(conversion, mcpAsk).filter((c) => c.surface !== "mcp" || chats),
+        });
       })
       .catch((e: unknown) => {
         if (live) setAnswer({ kind: "error", message: e instanceof Error ? e.message : String(e) });
@@ -63,10 +69,11 @@ export function ConvertToApiModal({
     return () => {
       live = false;
     };
-  }, [sql, role, t]);
+  }, [sql, role, t, chats]);
 
   const surfaceName = (s: ConvertSurface) => t(`relationshipRow.queryLinks.surfaces.${s}`);
-  const inView = answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
+  const inView =
+    answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
   const shown = inView !== undefined && "text" in inView ? inView : undefined;
 
   return (

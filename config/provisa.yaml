@@ -296,6 +296,7 @@ roles:
   - dq_read
   - environment_switch
   - glossary_read
+  - chat
   - query_development
   - usage
   domain_access:

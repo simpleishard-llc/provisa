@@ -180,4 +180,25 @@ describe("RegisterTableForm on a neo4j source (REQ-1670)", () => {
       ["name", "text"],
     ]);
   });
+
+  // REQ-2367 (amended 2026-12-24): the refusal opens the page of the first column it names.
+  it("opens the page of a column left untyped when Register is refused over it", async () => {
+    preview.mockResolvedValue({
+      rows: [],
+      columns: Array.from({ length: 150 }, (_, i) => ({
+        name: `c_${i}`,
+        dataType: i === 120 ? "" : "text",
+      })),
+      error: null,
+    });
+    const { onContinue, setError } = renderForm();
+    const user = await pickSourceAndType();
+    await user.click(screen.getByTestId("register-table-neo4j-preview"));
+    await screen.findByTestId("register-table-col-selected-c_0");
+    expect(screen.queryByTestId("register-table-col-selected-c_120")).toBeNull();
+    fireEvent.click(screen.getByTestId("register-table-submit"));
+    expect(await screen.findByTestId("register-table-col-selected-c_120")).toBeInTheDocument();
+    expect(setError).toHaveBeenCalledWith(expect.stringContaining("c_120"));
+    expect(onContinue).not.toHaveBeenCalled();
+  });
 });

@@ -27,6 +27,7 @@
     "selectColumnRequired": "नाम वाला कम से कम एक कॉलम चुनें",
     "domainTableRequired": "डोमेन ID और टेबल नाम आवश्यक हैं",
     "selectAllColumns": "सभी कॉलम चुनें",
+    "selectedOfAll": "सभी पृष्ठों में {{total}} में से {{selected}} कॉलम चुने गए",
     "selectColumn": "कॉलम {{name}} चुनें",
     "colName": "नाम",
     "colType": "प्रकार",

@@ -14,6 +14,7 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import ctypes
 import logging
@@ -250,8 +251,18 @@ async def _egress(_request: Request) -> JSONResponse:
     return JSONResponse(_metered)
 
 
+async def _recorded(_request: Request) -> JSONResponse:
+    """Wait until every audit record this process has accepted is written: a request's, by either
+    path, are accepted before its answer ends."""
+    from provisa.audit import writer
+
+    written = await asyncio.to_thread(writer.flush_audit, 30.0)
+    return JSONResponse({"written": written, "status": writer.audit_writer_status()})
+
+
 _OWN = Router(
     [
+        Route("/test/recorded", _recorded),
         Route("/test/state", _state),
         Route("/test/settled", settled),
         Route("/test/hold", _hold),
