@@ -47,23 +47,25 @@ export interface LaidLine {
 }
 
 /** A name placed: its middle, how much of it lies on nodes and other names (model px squared), and
- * how many other lines run under it. */
+ * the other lines that run under it, by id. */
 export interface PlacedName {
   at: Pt;
   covered: number;
-  crossed: number;
+  crossed: string[];
 }
 
 /** The room kept between a name and a node (an arrowhead stands in it). */
 const NODE_ROOM = 8;
-/** The step between the places tried along a line. */
+/** The least step between the places tried along a line, and the most of them to either side of its
+ * middle. */
 const ALONG = 6;
+const PLACES = 12;
 /** The segments a bent line is measured in. */
 const SEGMENTS = 16;
 /** Half the width of the one loop above a node, at its control points. */
 const LOOP_HALF = 24;
 /** The step the nodes are spread by until every name has a clear place. */
-const SPREAD = 1.1;
+const SPREAD = 1.2;
 /** How far the nodes are spread to clear a name of the lines under it. Two lines that run along each
  * other keep crossing however far apart their nodes stand; past this a name need only be clear of
  * nodes and names. */
@@ -197,7 +199,8 @@ function places(path: Pt[]): Pt[] {
     return lengths[i] === 0 ? path[i] : between(path[i], path[i + 1], d / lengths[i]);
   };
   const out = [at(total / 2)];
-  for (let d = ALONG; d < total / 2; d += ALONG) out.push(at(total / 2 - d), at(total / 2 + d));
+  const step = Math.max(ALONG, total / 2 / PLACES);
+  for (let d = step; d < total / 2; d += step) out.push(at(total / 2 - d), at(total / 2 + d));
   return out;
 }
 
@@ -211,7 +214,14 @@ export function placeNames(
   laid: ReadonlyMap<string, LaidLine>,
 ): Map<string, PlacedName> {
   const out = new Map<string, PlacedName>();
-  const drawn = lines.map((k) => ({ k, ...(laid.get(k.id) as LaidLine) }));
+  const drawn = lines.map((k) => {
+    const line = laid.get(k.id) as LaidLine;
+    const xs = line.path.map((p) => p.x);
+    const ys = line.path.map((p) => p.y);
+    const [x1, x2] = [Math.min(...xs), Math.max(...xs)];
+    const [y1, y2] = [Math.min(...ys), Math.max(...ys)];
+    return { k, ...line, x1, x2, y1, y2 };
+  });
   const length = (path: Pt[]) =>
     path.slice(1).reduce((s, q, i) => s + Math.hypot(q.x - path[i].x, q.y - path[i].y), 0);
   const named = drawn
@@ -226,28 +236,35 @@ export function placeNames(
   }));
   for (const d of named) {
     const { w, h } = labelSize(d.k.label);
-    const measure = (at: Pt): PlacedName => {
+    const coveredAt = (at: Pt): number => {
       let covered = 0;
       for (const b of boxes) {
         const x = (w + b.w) / 2 - Math.abs(at.x - b.x);
         const y = (h + b.h) / 2 - Math.abs(at.y - b.y);
         if (x > 1e-6 && y > 1e-6) covered += Math.min(x, w, b.w) * Math.min(y, h, b.h);
       }
-      const crossed = drawn.filter(
-        (o) => o.k !== d.k && o.path.slice(1).some((q, i) => meets(o.path[i], q, at, w, h)),
-      ).length;
-      return { at, covered, crossed };
+      return covered;
     };
+    const crossedAt = (at: Pt): string[] =>
+      drawn
+        .filter(
+          (o) =>
+            o.k !== d.k &&
+            o.x1 < at.x + w / 2 &&
+            o.x2 > at.x - w / 2 &&
+            o.y1 < at.y + h / 2 &&
+            o.y2 > at.y - h / 2 &&
+            o.path.slice(1).some((q, i) => meets(o.path[i], q, at, w, h)),
+        )
+        .map((o) => o.k.id);
     let best: PlacedName | undefined;
     for (const at of d.loop === undefined ? places(d.path) : [d.anchor]) {
-      const here = measure(at);
-      if (
-        best === undefined ||
-        here.covered < best.covered ||
-        (here.covered === best.covered && here.crossed < best.crossed)
-      )
-        best = here;
-      if (best.covered === 0 && best.crossed === 0) break;
+      const covered = coveredAt(at);
+      if (best !== undefined && covered > best.covered) continue;
+      const crossed = crossedAt(at);
+      if (best === undefined || covered < best.covered || crossed.length < best.crossed.length)
+        best = { at, covered, crossed };
+      if (best.covered === 0 && best.crossed.length === 0) break;
     }
     const place = best as PlacedName;
     out.set(d.k.id, place);
@@ -273,10 +290,26 @@ export function spreadForNames(
     );
     const names = [...placeNames(apart, lines, layLines(apart, lines)).values()];
     if (names.some((n) => n.covered > 0)) continue;
-    if (names.every((n) => n.crossed === 0)) return apart;
+    if (names.every((n) => n.crossed.length === 0)) return apart;
     readable ??= apart;
   }
   throw new Error("spreadForNames: two nodes stand at one point");
+}
+
+/** The order each of ``names``' lines is drawn in, by id: over the lines that run under its name, so
+ * that none is drawn across it. Of two that run under each other's, one is drawn first. */
+export function drawOrder(names: ReadonlyMap<string, PlacedName>): Map<string, number> {
+  const out = new Map<string, number>();
+  const above = (id: string): number => {
+    const known = out.get(id);
+    if (known !== undefined) return known;
+    out.set(id, 0); // while the lines under it are ordered: one that comes back to it goes over it
+    const order = Math.max(-1, ...(names.get(id)?.crossed ?? []).map(above)) + 1;
+    out.set(id, order);
+    return order;
+  };
+  for (const id of names.keys()) above(id);
+  return out;
 }
 
 /** How long the force layout should draw a line named ``label``, side to side: its name's width, the
@@ -307,6 +340,7 @@ export function drawNames(cy: CyInstance, spread: boolean): void {
   }
   const laid = layLines(nodes, lines);
   const names = placeNames(nodes, lines, laid);
+  const order = drawOrder(names);
   laid.forEach((line, id) => {
     const name = names.get(id);
     cy.getElementById(id).style({
@@ -327,8 +361,7 @@ export function drawNames(cy: CyInstance, spread: boolean): void {
           }),
       "text-margin-x": name ? name.at.x - line.anchor.x : 0,
       "text-margin-y": name ? name.at.y - line.anchor.y : 0,
-      // A name another line runs under is drawn over it.
-      "z-index": name && name.crossed > 0 ? 1 : 0,
+      "z-index": order.get(id) ?? 0, // a line without a name is under them all
     });
   });
 }

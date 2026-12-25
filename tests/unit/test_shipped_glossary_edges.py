@@ -15,7 +15,7 @@ from a term to itself unless it is PART_OF, a hierarchy among the term's own mem
 rule 3, amended 2026-12-06; repositories.glossary.add_edge: "a term cannot relate to itself"); a
 refused edge fails the server's start. A term and an edge's target are the same term when their
 names are, trimmed and lowercased, as the load looks them up. The opioids demo shipped a refused
-one; realcustomers ships customer PART_OF customer (CHILD_OF)."""
+one; realcustomers ships customer PART_OF customer."""
 
 from __future__ import annotations
 

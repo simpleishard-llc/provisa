@@ -15,7 +15,14 @@ import { describe, expect, it } from "vitest";
 import cytoscape from "cytoscape";
 import type { CyInstance } from "../../graph/cytoscape-types";
 import { graphElements } from "../model";
-import { drawNames, layLines, placeNames, spreadForNames, type NamedLine } from "../names";
+import {
+  drawNames,
+  drawOrder,
+  layLines,
+  placeNames,
+  spreadForNames,
+  type NamedLine,
+} from "../names";
 import { labelSize } from "../pairs";
 import { graphStylesheet } from "../stylesheet";
 import { graphTokens } from "../tokens";
@@ -134,8 +141,19 @@ describe("the names of a force-laid graph's lines", () => {
   });
 
   it("have no other line under them where the nodes can stand clear", () => {
+    // The last case's line runs up through the loops above its node.
     for (const [, nodes, lines] of cases.slice(0, 6))
-      expect([...drawn(nodes, lines).names.values()].map((n) => n.crossed)).not.toContain(1);
+      expect([...drawn(nodes, lines).names.values()].flatMap((n) => n.crossed)).toEqual([]);
+  });
+
+  it("are drawn over the lines that cannot stand clear of them", () => {
+    // The line to the far node runs along the one to the near node, however far apart they stand.
+    const nodes = nodesOf(node("a", 0, 0), node("b", 200, 0, 90, 20), node("c", 400, 4));
+    const lines = [line("NEAR", "a", "b"), line("FAR", "a", "c")];
+    const { names } = drawn(nodes, lines);
+    expect(names.get("NEAR|a|b")?.crossed).toEqual(["FAR|a|c"]);
+    const order = drawOrder(names);
+    expect(order.get("NEAR|a|b")).toBeGreaterThan(order.get("FAR|a|c") as number);
   });
 
   it("are drawn where they are placed, and follow a node the reader moves without moving any", () => {
