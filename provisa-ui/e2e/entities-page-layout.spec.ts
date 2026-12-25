@@ -11,8 +11,8 @@
 // REQ-2281 (amended 2026-12-01), REQ-2277: Context > Entities lays its page out the way Context >
 // Classification does: the same page gutter on the left and right, and the same header row (no
 // title, maintainer 2026-12-15: the filter in its middle, the help at the foot of the section's
-// list) at the same height. Entities has no add button: an
-// entity is made from its term on the Ontology page. Its tabs and its list and "No entities yet."
+// list) at the same height. Amended 2026-12-24: Entities has its add button, + Entity, in the same
+// place as Classification's. Its tabs and its list and "No entities yet."
 // line start on that gutter too. Measured from bounding boxes at 1280 and 1900 wide. The entities
 // are the route's answer (none, the maintainer's empty state); Classification is the harness's own.
 
@@ -25,20 +25,20 @@ type Box = { left: number; right: number; top: number; bottom: number; middle: n
 type Layout = {
   head: Box;
   filter: Box;
-  add: Box | null;
+  add: Box;
   intro: Box;
   list: Box;
   firstRow: Box;
   overflow: number;
 };
 
-/** The boxes of a page's header row, intro and list, measured once ``readyTestId`` is drawn; the
- * add button's when it has one. */
+/** The boxes of a page's header row, add button, intro and list, measured once ``readyTestId`` is
+ * drawn. */
 async function measure(
   page: Page,
   route: string,
   readyTestId: string,
-  addTestId: string | null,
+  addTestId: string,
   listSelector: string,
 ) {
   await page.goto(route);
@@ -58,7 +58,7 @@ async function measure(
     return {
       head: box(".page-header"),
       filter: box(".page-header .search-wrap"),
-      add: addTestId === null ? null : box(`[data-testid='${addTestId}']`),
+      add: box(`[data-testid='${addTestId}']`),
       intro: box(".page-header + *"),
       // The list's pane: its box, not the table's, which is as wide as its columns need.
       list: box(".split-pane"),
@@ -93,13 +93,11 @@ for (const width of [1280, 1900]) {
     const ent = await measure(
       page,
       "/context/entities",
-      "entities-filter",
-      null,
+      "entities-add",
+      "entities-add",
       "[data-testid='entities-table']",
     );
     await expect(page.getByTestId("entities-empty")).toContainText("No entities yet.");
-    // No + Entity: an entity is made from its term on the Ontology page.
-    await expect(page.getByTestId("entities-add")).toHaveCount(0);
     await testInfo.attach(`entities-${width}.png`, {
       body: await page.screenshot({ path: testInfo.outputPath(`entities-${width}.png`) }),
       contentType: "image/png",
@@ -128,13 +126,18 @@ for (const width of [1280, 1900]) {
         `${name}: filter centred`,
       ).toBeLessThan(20);
     }
-    // Classification's add button sits on that line, off the right edge, the filter centred.
-    const add = cls.add!;
-    expect(width - add.right, "classification: add button off the right edge").toBeGreaterThan(8);
-    expect(
-      Math.abs(add.middle - cls.filter.middle),
-      "classification: add on the filter's line",
-    ).toBeLessThan(4);
+    // Each add button sits on that line, off the right edge, the filter centred.
+    for (const [name, l] of [
+      ["classification", cls],
+      ["entities", ent],
+    ] as const) {
+      expect(width - l.add.right, `${name}: add button off the right edge`).toBeGreaterThan(8);
+      expect(
+        Math.abs(l.add.middle - l.filter.middle),
+        `${name}: add on the filter's line`,
+      ).toBeLessThan(4);
+    }
+    expect(Math.abs(ent.add.right - cls.add.right), "add button right gutter").toBeLessThan(1);
 
     // Entities against Classification: the same gutters and the same header height.
     expect(Math.abs(ent.head.left - cls.head.left), "header left gutter").toBeLessThan(1);
