@@ -5187,20 +5187,20 @@ def test_a_deleted_branch_loses_every_cache_it_saved(tmp_path):
     assert deleted == [5, 7]
 
 
-_RELEASE = "refs/heads/release/v0.1.0-alpha.522"
+_REL_REF = "refs/heads/release/v0.1.0-alpha.522"
 _RELEASE_TAG = "refs/tags/v0.1.0-alpha.520"
 _FIX = "refs/heads/fix/otel-batch-drop"
 
 # The repository's store on 2026-12-25 (10.6 GB in 95 entries), its largest entries. No tag held
 # any that day: 101 and 102 are alpha.520's extension builds as of 2026-12-23, sizes rounded.
 _RECORDED_STORE = [
-    _cache(12724805310, _RELEASE, "buildkit-blob-1-a", 1945884039, "2026-12-25T03:28:11.930576Z"),
+    _cache(12724805310, _REL_REF, "buildkit-blob-1-a", 1945884039, "2026-12-25T03:28:11.930576Z"),
     _cache(12557268519, "refs/heads/main", "pgwire-X64", 1364469292, "2026-12-25T08:28:09.379860Z"),
     _cache(12690064619, "refs/heads/main", "pgwire-ARM", 1287013820, "2026-12-25T07:01:39.234953Z"),
     _cache(12559632916, "refs/heads/main", "trino-jars", 818277578, "2026-12-25T08:28:01.037067Z"),
-    _cache(12724644814, _RELEASE, "buildkit-blob-1-b", 781314654, "2026-12-25T03:21:18.708299Z"),
-    _cache(12724609730, _RELEASE, "buildkit-blob-1-c", 441591509, "2026-12-25T03:19:35.393330Z"),
-    _cache(12723260706, _RELEASE, "pgjdbc-gradle-f", 325407162, "2026-12-25T02:34:17.000507Z"),
+    _cache(12724644814, _REL_REF, "buildkit-blob-1-b", 781314654, "2026-12-25T03:21:18.708299Z"),
+    _cache(12724609730, _REL_REF, "buildkit-blob-1-c", 441591509, "2026-12-25T03:19:35.393330Z"),
+    _cache(12723260706, _REL_REF, "pgjdbc-gradle-f", 325407162, "2026-12-25T02:34:17.000507Z"),
     _cache(12728178125, _FIX, "cargo-registry-4", 26093891, "2026-12-25T05:15:29.749343Z"),
     _cache(101, _RELEASE_TAG, "pgext-v2-Linux-X64", 4000000000, "2026-12-23T04:00:00.000000Z"),
     _cache(102, _RELEASE_TAG, "vcpkg-Linux-X64", 3000000000, "2026-12-23T04:00:00.000000Z"),
