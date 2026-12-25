@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.entities.build import Grounding
 from provisa.entities.model import KEY_ROLE, Entity
+from tests.helpers import hub_key_of
 from tests.unit.test_entities_build import _links, _refresh
 
 
@@ -56,8 +57,8 @@ def con():
 
 
 def _key(con, value: str) -> str:
-    [(key,)] = con.execute("SELECT md5(?)", [f"inquiry|a|inquiries|{value}"]).fetchall()
-    return key
+    del con
+    return hub_key_of("inquiry", f"a|inquiries|{value}")
 
 
 def _hub(con) -> list[tuple]:

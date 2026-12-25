@@ -1090,6 +1090,7 @@ class _Directory(AuthProvider):
     def __init__(self, name: str, tokens: PersonalAccessTokenStore) -> None:
         self.provider_name = name
         self.pat_store = tokens
+        tokens.owners = self
         self.disabled = self.down = False
         self.asked = 0
 
@@ -1115,6 +1116,10 @@ class _Directory(AuthProvider):
     def token_validators(self) -> dict:
         """A password, or a bearer token: a personal access token or the directory's own."""
         return {"basic": self.validate_credential, "bearer": self.validate_credential}
+
+    async def owner_now(self, user_id: str) -> AuthIdentity:
+        assert user_id == WHO
+        return await self.reread(self._account())
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:
         from provisa.auth.models import DirectoryUnreachable
@@ -1211,15 +1216,26 @@ def test_what_the_credential_said_outlasts_the_directorys_answer(
     assert connection.asks() == "ended"
 
 
-def test_a_token_of_an_outside_directorys_account_is_held_by_its_row(
+def test_a_token_of_an_outside_directorys_account_follows_its_owners(
     plane, connect, directory, clock
 ):
-    """A personal access token is Provisa's own: its row is watched, the directory is not asked."""
+    """A personal access token reads no more than its owner (REQ-1263): the directory that holds the
+    owner's account is asked when the token signs in, and again as for the owner's own sign-in."""
     plane.grant("analyst")
     connection = connect(plane.token("analyst"))
-    clock[0] += 60
+    assert directory.asked == 1
+    clock[0] += 4.9
     assert connection.asks() == "served"
-    assert directory.asked == 0
+    assert directory.asked == 1
+    clock[0] += 0.1
+    assert connection.asks() == "served"
+    assert directory.asked == 2
+    clock[0] += 5
+    directory.down = True
+    assert connection.asks() == "refused"
+    directory.down = False
+    directory.disabled = True
+    assert connection.asks() == "ended"
 
 
 def test_an_outside_directory_is_asked_again_where_there_is_no_control_plane(clock):

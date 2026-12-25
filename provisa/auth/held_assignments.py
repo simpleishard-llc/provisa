@@ -30,7 +30,7 @@ only as a scope its owner still holds, on every transport, and a scope the owner
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -101,22 +101,15 @@ def live_scopes(identity: Any, held: Iterable[str]) -> list[str] | None:  # REQ-
     return [s for s in scopes if s in held]
 
 
-async def mirrored_claims(db_pool: Any, user_id: str) -> list[RoleAssignment]:  # REQ-1263
-    """The role claims ``user_id``'s identity provider sent at their last sign-in, as the org bound
-    now mirrors them (``user_idp_roles``; provisa.entitlements.roles.mirror_idp_roles). Where
-    roles come from the sign-in's claims, a personal access token carries no sign-in of its own:
-    these are what its owner holds."""
-    from sqlalchemy import select
+def owner_claims(identity: AuthIdentity) -> list[RoleAssignment]:  # REQ-1263
+    """The role claims the identity provider gives a personal access token's owner, as they stood
+    when the token was validated (``AuthProvider.with_owner_lists``): the provider's answer now, or
+    their last sign-in's. Where roles come from the sign-in's claims, a token carries no sign-in of
+    its own: these are what its owner holds."""
+    from provisa.auth.role_mapping import resolve_assignments
 
-    from provisa.core.schema_org import user_idp_roles
-
-    async with db_pool.acquire() as conn:
-        rows = await conn.execute_core(
-            select(user_idp_roles.c.role_id, user_idp_roles.c.domain_id)
-            .where(user_idp_roles.c.user_id == user_id)
-            .order_by(user_idp_roles.c.role_id, user_idp_roles.c.domain_id)
-        )
-        return [RoleAssignment(role_id=r.role_id, domain_id=r.domain_id) for r in rows.fetchall()]
+    assert identity.owner_roles is not None  # a token acts once its owner has been asked about
+    return resolve_assignments(replace(identity, roles=identity.owner_roles))
 
 
 async def read_held(
@@ -125,14 +118,14 @@ async def read_held(
     """What ``identity``'s principal holds in the org bound now, before :func:`settle`: from
     ``source`` (``auth.assignments_source``), the control plane's assignments or the sign-in's
     role claims. A personal access token's are its owner's: the same assignments, or the claims
-    the owner's last sign-in carried (:func:`mirrored_claims`)."""
+    their identity provider gives them (:func:`owner_claims`)."""
     from provisa.auth.role_mapping import resolve_assignments
 
     if source == PROVISA:
         return await read_assignments(db_pool, identity, default_assignments)
     if token_scopes(identity) is None:
         return resolve_assignments(identity)
-    return await mirrored_claims(db_pool, identity.user_id)
+    return owner_claims(identity)
 
 
 def dedup(assignments: list[RoleAssignment]) -> list[RoleAssignment]:

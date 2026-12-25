@@ -36,7 +36,8 @@ def credential_refusal(exc: BaseException) -> str:
 
     Every rejected credential reads the same on the wire: a caller must not learn from the
     response whether the credential was unknown, expired or revoked. A provider that accepts no
-    bearer credential is a fact about the deployment, not about the credential, and is said.
+    bearer credential is a fact about the deployment, not about the credential, and is said; so is
+    a known token whose owner's entitlement lists cannot be read (OwnerListsUnread).
     """
     if isinstance(exc, PermissionError):
         return str(exc)
