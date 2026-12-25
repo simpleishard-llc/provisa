@@ -155,9 +155,11 @@ class FileLock:
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            if self.in_place():
-                self.path.unlink()
-            self.release()
+            try:
+                if self.in_place():
+                    self.path.unlink()
+            finally:
+                self.release()
 
     def release(self) -> None:
         """Release the lock. A lock that is not held is left alone."""

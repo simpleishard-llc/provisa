@@ -83,6 +83,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from collections import Counter
@@ -173,6 +174,10 @@ _KEY_S = 1.0
 
 class RecordRefused(Exception):
     """A record no row can be made of, whenever it is tried: what it says of itself is wrong."""
+
+
+class OrgNotKnown(Exception):
+    """Whether a kept file's org still exists could not be asked."""
 
 
 class EnvironmentGone(RecordRefused):
@@ -498,6 +503,10 @@ async def _erased(control_plane: Any, user_ids: "set[str]") -> dict[str, datetim
 
 
 def _control_plane() -> Any | None:
+    """The application's. A process that never loaded it (a tool with a writer of its own) has none,
+    and the thread that looks at the folder, which asks from its start, loads none."""
+    if "provisa.api.app" not in sys.modules:
+        return None
     from provisa.api.app import state
 
     return state.admin_db
@@ -1893,7 +1902,9 @@ class AuditWriter:
                 continue
             try:
                 await self._ask_gone(files, schema, path)
-            except Exception as exc:  # the other files are asked about all the same
+            except OrgNotKnown:
+                raise  # as little known of the schema's other files: asked again with the next look
+            except Exception as exc:  # this file's own: the others are asked about all the same
                 if self._stopping.is_set():
                     return
                 why = f"{path}: {refusal(exc)}"
@@ -1910,7 +1921,10 @@ class AuditWriter:
         with kept_files.taken(path) as left:
             if left is None:
                 return
-            gone = await files.gone(schema, left)
+            try:
+                gone = await files.gone(schema, left)
+            except Exception as exc:
+                raise OrgNotKnown(refusal(exc)) from exc
             if gone is not None:
                 self._ask_at[path] = time.monotonic() + _STAY_S
             if gone is False and path not in self._waiting:

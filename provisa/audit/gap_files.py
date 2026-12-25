@@ -35,8 +35,9 @@ entered if it is whole, and otherwise set aside (``.damaged``) and reported.
 A denial names its user, and an account may be removed while the file waits: every process that looks
 at the folder gives such denials their tombstones (``AuditWriter._name_removed``).
 
-A folder that cannot be read or written, a lock that cannot be opened, a file that cannot be entered and one whose org this process
-does not serve are reported in the health report for as long as they last
+A folder that cannot be read or written, a lock that cannot be opened, a file that cannot be entered
+and one whose org this process does not serve are reported in the health report for as long as they
+last
 (:func:`provisa.audit.alerts.audit_warnings`).
 """
 
@@ -101,16 +102,19 @@ def _take(lock: Any) -> bool:
     """Take ``lock`` if nobody holds it. Its file may have been removed between its opening and its
     locking, by the holder before (:func:`_let_go`): then it is another file that is to be locked."""
     while True:
+        good = False
         try:
             if not lock.try_acquire():
                 return False
+            good = lock.in_place()
         except OSError as exc:
             if exc.errno != errno.ESTALE:  # how NFS says that the file was removed
                 raise
-            continue
-        if lock.in_place():
+        finally:
+            if not good:
+                lock.release()
+        if good:
             return True
-        lock.release()
 
 
 def _take_own(lock: Any) -> bool:

@@ -234,6 +234,51 @@ def test_a_file_whose_lock_cannot_be_opened_keeps_no_other_of_its_org_waiting(a,
     _until(lambda: not list(tmp_path.glob("org_a*")) and writer.kept_error is None)
 
 
+@_OTHERS_LOCK
+def test_a_lock_that_cannot_be_removed_is_let_go_and_removed_once_it_can_be(tmp_path):
+    lock = tmp_path / "org_a.0.lock"
+    lock.touch()
+    tmp_path.chmod(0o500)
+    try:
+        for _look in range(2):
+            (why,) = gap_files.clear_locks(tmp_path)
+            assert str(lock) in why
+    finally:
+        tmp_path.chmod(0o700)
+    assert gap_files.clear_locks(tmp_path) == [] and not lock.exists()
+
+
+def test_a_lock_that_cannot_be_looked_at_is_let_go(tmp_path, monkeypatch):
+    lock = host_lock.FileLock(tmp_path / "org_a.0.lock")
+    asked: list[int] = []
+
+    def in_place(_lock: Any) -> bool:
+        asked.append(1)
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(host_lock.FileLock, "in_place", in_place)
+    with pytest.raises(OSError, match="Input/output"):
+        gap_files._take(lock)  # noqa: SLF001
+    assert asked and not lock.held
+
+
+def test_a_control_plane_that_does_not_answer_is_asked_once_a_look(a, make, tmp_path):  # noqa: F811
+    """Each question may take as long as a call is given, and the other orgs' files wait behind it."""
+    asked: list[Any] = []
+
+    async def gone(_schema: str, left: Any) -> bool:
+        asked.append(left.path)
+        raise TimeoutError("no answer")
+
+    good = _kept(tmp_path / "one", 4, db=a, tenant="a")
+    for name in ("org_a.0.json", "org_a.1.json"):
+        (tmp_path / name).write_bytes(good.read_bytes())
+    writer = make(gap_files=_files(tmp_path, lambda _schema: None, gone))
+    _until(lambda: len(asked) >= 3)
+    assert {path.name for path in asked} == {"org_a.0.json"}
+    assert writer.kept_error is None  # nothing is wrong with the file
+
+
 def test_a_lock_whose_file_is_removed_as_it_is_opened_is_taken_again(a, monkeypatch, tmp_path):  # noqa: F811
     """One process opens the lock; before it locks it another enters the file and removes both."""
     path = _kept(tmp_path, 4, db=a, tenant="a")
