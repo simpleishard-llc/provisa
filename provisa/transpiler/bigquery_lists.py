@@ -83,6 +83,25 @@ def _counted(comparison: exp.Expr, every: bool, listed: exp.Expr) -> exp.Expr:
     return fill(_ALL if every else _ANY, test=test, list=listed, dialect="bigquery")
 
 
+def _each_cast(held: exp.Expr) -> exp.Expr:
+    """``held``, a bound list cast to a list of dates or times, as the list of its elements each
+    cast: BigQuery casts no array to one of another type, and the client may give each as text."""
+    if not isinstance(held, exp.Cast) or not isinstance(uncast(held), exp.Parameter):
+        return held
+    to = held.to.expressions[0]
+    if to.this == exp.DataType.Type.UUID:
+        return uncast(held)  # a STRING to BigQuery, as the client gives it
+    if to.this not in exp.DataType.TEMPORAL_TYPES:
+        return held
+    element = exp.Cast(this=exp.column("_element"), to=to.copy())
+    return fill(
+        "ARRAY(SELECT __element FROM UNNEST(__list) AS _element)",
+        element=element,
+        list=uncast(held),
+        dialect="bigquery",
+    )
+
+
 def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
     """A comparison with ANY or ALL as IN, as the comparisons with the elements written, or as the
     comparison with each element counted.
@@ -102,16 +121,17 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
     if isinstance(bound, exp.Null):
         return unknown()
     rows = query_of(held)
+    listed = _each_cast(held)
     if membership:
         of = (
-            {"unnest": exp.Unnest(expressions=[held.copy()])}
+            {"unnest": exp.Unnest(expressions=[listed.copy()])}
             if rows is None
             else {"query": exp.Subquery(this=rows.copy())}
         )
         form: exp.Expr = exp.In(this=node.this.copy(), **of)
         form = exp.Not(this=form) if every else form
     else:
-        listed = held if rows is None else exp.Array(expressions=[rows.copy()])
+        listed = listed if rows is None else exp.Array(expressions=[rows.copy()])
         form = _counted(node, every, listed)
     if rows is None and not isinstance(bound, exp.Parameter):
         told = exp.Not(this=exp.Is(this=held.copy(), expression=exp.Null()))

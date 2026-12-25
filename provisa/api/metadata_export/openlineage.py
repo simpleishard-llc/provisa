@@ -226,6 +226,7 @@ def _dataset_facets(
     snapshot: MetadataSnapshot,
     table: TableAsset,
     domain_owner: dict[str, str],
+    domain_tags: dict[str, tuple[str, ...]],
     products_by_table: dict[str, list[Any]],
 ) -> dict[str, Any]:
     facets: dict[str, Any] = {"schema": _schema_facet(table)}
@@ -249,7 +250,11 @@ def _dataset_facets(
     if steward is not None:
         facets["ownership"] = _ownership_facet(steward)
     if table.domain_id:
-        facets["provisa_domain"] = _custom_facet(domainId=table.domain_id)
+        tags = domain_tags[table.domain_id]
+        facets["provisa_domain"] = _custom_facet(
+            domainId=table.domain_id,
+            **({"tags": list(tags)} if tags else {}),  # REQ-1377
+        )
     # REQ-2261: the environment the dataset was published from and its stage, so a lineage
     # consumer can tell production assets from others.
     if snapshot.environment is not None:
@@ -365,6 +370,7 @@ def to_events(snapshot: MetadataSnapshot, *, event_time: datetime) -> list[Expor
     domain_owner = {
         domain.id: domain.steward.id for domain in snapshot.domains if domain.steward is not None
     }
+    domain_tags = {domain.id: domain.tags for domain in snapshot.domains}
     # REQ-1634: OpenLineage has no persistent entity for a data product — only per-event
     # dataset/run facets — so membership rides each member table's own facets, the same way
     # ``provisa_domain`` already does above.
@@ -374,7 +380,9 @@ def to_events(snapshot: MetadataSnapshot, *, event_time: datetime) -> list[Expor
             products_by_table.setdefault(member.fqn(), []).append(product)
 
     facets_by_name = {
-        _dataset_name(table): _dataset_facets(snapshot, table, domain_owner, products_by_table)
+        _dataset_name(table): _dataset_facets(
+            snapshot, table, domain_owner, domain_tags, products_by_table
+        )
         for table in snapshot.tables
     }
 

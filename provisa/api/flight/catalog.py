@@ -34,7 +34,7 @@ from provisa.core.modeling_tags import (
     append_modeling_tag,
     column_comment,
     tags_by_object,
-    with_generated_tag,
+    with_derived_tags,
 )
 from provisa.core.parameters import describe_limits
 
@@ -186,14 +186,13 @@ async def _build_catalog_tables_async(state, role_id: str | None = None) -> list
         # REQ-1320: same "[fact]"/"[dimension, scd2]" suffix as GraphQL docs and
         # pg_description, so MCP/Flight callers see the star shape too.
         # REQ-1415: the table's tag ids follow the role in the same suffix.
+        registered = [dict(cr) for cr in col_rows if cr["table_id"] == table_id]
         description = append_modeling_tag(
             # REQ-1986: a table that requires parameters says so, and what it cannot give.
-            describe_limits(
-                row["description"], [dict(cr) for cr in col_rows if cr["table_id"] == table_id]
-            ),
+            describe_limits(row["description"], registered),
             row["modeling_role"],
             row["modeling_history"],
-            with_generated_tag(table_tags.get(table_id, ()), row["generated_kind"]),
+            with_derived_tags(table_tags.get(table_id, ()), row["generated_kind"], registered),
         )
 
         columns: list[CatalogColumn] = []

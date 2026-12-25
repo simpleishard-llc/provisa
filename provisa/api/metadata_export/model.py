@@ -78,6 +78,8 @@ class DomainAsset:  # REQ-609, REQ-1070
     # REQ-1385: stable business-identity address (provisa:// scheme); the physical ref
     # exports alongside as the binding, so re-platforming preserves catalog identity.
     semantic_uri: str = ""
+    # REQ-1377: the registry tags on the domain itself, sorted; never put on its tables.
+    tags: tuple[str, ...] = ()
 
 
 @dataclass
