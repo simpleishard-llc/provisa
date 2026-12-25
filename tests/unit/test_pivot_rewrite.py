@@ -28,6 +28,7 @@ import sqlglot.expressions as exp
 import provisa.api.app as app_mod
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import TableMeta
+from provisa.compiler.introspect import ColumnMetadata
 from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
@@ -132,7 +133,13 @@ def _model(monkeypatch, rights: str):
         "entities.book": "SELECT hub_key, key_space, value FROM entities.customer__values"
     }
     st.contexts["analyst"].physical_to_sql = {
-        (SALES, column): served for column, served in _ALIASES.items()
+        (table_id, column): _ALIASES.get(column, column)
+        for (table_id, _name), (columns, _rows) in _TABLES.items()
+        for column, _kind in columns
+        if column not in _HIDDEN
+    }
+    st.contexts["analyst"].physical_to_sql |= {
+        (BOOK, column): column for column in ("hub_key", "key_space", "value")
     }
     st.role_build_inputs = {"withdrawn_tables": []}
     # Held to the relationships of the model, as any role is.
@@ -292,6 +299,38 @@ _SAME = {
 async def test_either_spelling_answers_the_same_for_every_role(ruled, form):
     short, plain = _SAME[form]
     assert await _answer(short) == await _answer(plain)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    # A statement that computes over a table with aliased columns has no description, either way.
+    "form",
+    [form for form, (_short, plain) in _SAME.items() if "entities.sales" not in plain],
+)
+async def test_either_spelling_is_described_the_same(model, form):
+    """What a pgwire and a Flight SQL client are told of the columns before the statement runs."""
+    from provisa.pgwire._pipeline import describe_pgwire_statement
+    from provisa.pgwire.client_statement import ClientStatement
+
+    types = {
+        table_id: [
+            ColumnMetadata(column_name=column, data_type=kind, is_nullable=True)
+            for column, kind in columns
+        ]
+        for (table_id, _name), (columns, _rows) in _TABLES.items()
+    }
+    types[BOOK] = types[VALUES][:3]
+    model.schema_build_cache = {"column_types": types}
+    short, plain = [
+        [
+            (name, exp.DataType.build(kind, dialect="postgres"))
+            for name, kind in (
+                await describe_pgwire_statement(ClientStatement(sql), "analyst")
+            ).shape
+        ]
+        for sql in _SAME[form]
+    ]
+    assert short and short == plain
 
 
 @pytest.mark.asyncio
