@@ -23,13 +23,14 @@ with (``replica_address.addressed_replicas``).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 import contextlib
 import contextvars
 import functools
 import asyncio
 import logging
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
@@ -290,6 +291,8 @@ class _Registry(NamedTuple):
     kept_for_good: frozenset[tuple[str, str, str]] = frozenset()
     #: REQ-2031: the sources every registered table of which is kept for good.
     kept_sources: frozenset[str] = frozenset()
+    #: The columns each replica of ``kept_for_good`` was built with, as its record has them.
+    kept_columns: Mapping[tuple[str, str, str], list | None] = MappingProxyType({})
 
 
 class _OneModelRead:
@@ -373,16 +376,27 @@ async def _registry(state: Any) -> _Registry:
     }
     async with tdb.acquire() as conn:
         promoted, serving = await promotion(conn, lambda: store_identity(state))
-        kept: frozenset[tuple[str, str, str]] = frozenset()
+        kept_columns: dict[tuple[str, str, str], list | None] = {}
         if never:  # the store is asked only then: a deployment with none may have no store
             here = store_identity(state)
-            built = {r.key for r in await read_all(conn) if r.exists_in(here)}
-            kept = frozenset(key for key in never if key in built)
+            built = {r.key: r.built_columns for r in await read_all(conn) if r.exists_in(here)}
+            kept_columns = {key: built[key] for key in never if key in built}
+    kept = frozenset(kept_columns)
     by_source: dict[str, set[tuple[str, str, str]]] = {}
     for reg in registered:
         by_source.setdefault(reg["source_id"], set()).add(_replica_key(reg))
     kept_sources = frozenset(sid for sid, keys in by_source.items() if keys <= kept)
-    return _Registry(registered, sources, serving, promoted, synthetic, bound, kept, kept_sources)
+    return _Registry(
+        registered,
+        sources,
+        serving,
+        promoted,
+        synthetic,
+        bound,
+        kept,
+        kept_sources,
+        kept_columns,
+    )
 
 
 async def kept_sources(state: Any) -> frozenset[str]:
@@ -392,11 +406,12 @@ async def kept_sources(state: Any) -> frozenset[str]:
     return (await _registry(state)).kept_sources
 
 
-async def kept_replicas(state: Any) -> frozenset[tuple[str, str, str]]:
-    """The tables that never expire and have landed in this engine's store (REQ-2031). A reconcile
-    leaves the copy of one as it stands: whether the model asks for another is convergence's to say
-    (``replica_converge.needs_build``), and until that one lands this is the only copy there is."""
-    return (await _registry(state)).kept_for_good
+async def kept_replicas(state: Any) -> Mapping[tuple[str, str, str], list | None]:
+    """The tables that never expire and are recorded landed in this engine's store (REQ-2031), each
+    with the columns it was built with. A reconcile leaves the copy of one as it stands: whether the
+    model asks for another is convergence's to say (``replica_converge.needs_build``), and until
+    that one lands this is the only copy there is."""
+    return (await _registry(state)).kept_columns
 
 
 def _replica_key(reg: dict) -> tuple[str, str, str]:

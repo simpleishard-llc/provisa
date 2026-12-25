@@ -52,6 +52,7 @@ from provisa.federation.replica_state import ReplicaKey
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.events.probe_baseline import Baseline
+    from provisa.federation.residency import LandingArgs
 
 log = logging.getLogger(__name__)
 
@@ -233,6 +234,19 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
     except SourceBeingRebuilt:
         await _distrust(state, [key])
         raise
+
+
+async def _republished(
+    state: Any, backend: Any, key: ReplicaKey, before: Any, args: "LandingArgs"
+) -> None:
+    """The replica ``key`` was swapped for one of ``args``: what its store publishes over it follows
+    when the copy ``before`` it had other columns."""
+    if before is None or before.built_columns is None:
+        return
+    if [tuple(c) for c in before.built_columns] != list(args.columns):
+        await backend.republish_replica(
+            state, source_id=key[0], schema_name=key[1], table_name=key[2]
+        )
 
 
 async def _connected(state: Any, read: "SourcesRead | None", source_id: str) -> None:
@@ -456,6 +470,7 @@ async def _build_whole_copy(
             from provisa.federation.store_writer import forget_ensured
 
             forget_ensured(address.schema, address.table)
+            await _republished(state, backend, key, record, args)
         await confirm_source_stayed(read, source.id)
         if captured and stopped is not None:
             await landed_offsets.record(
@@ -878,13 +893,14 @@ async def build_group(
                 built = await _if_source_stayed(state, read, source.id, distrusted, built)
                 return await _group_results(state, prepared, nodes, built, results, baseline)
             parts: dict[str, GroupPart] = {}
+            before: dict[ReplicaKey, Any] = {}
             for key, (src, table, args, address) in prepared.items():
                 engine_party = backend.replica_engine(state, src, table, address=address, args=args)
                 target = backend.replica_target(
                     state, address=address, args=args, engine=engine_party
                 )
                 async with state.tenant_db.acquire() as conn:
-                    record = await replica_state.read(conn, key)
+                    record = before[key] = await replica_state.read(conn, key)
                 prior_hash = _prior_hash(
                     state,
                     record,
@@ -929,11 +945,12 @@ async def build_group(
                 built = await job.run(table_progress)
             from provisa.federation.store_writer import forget_ensured
 
-            for _s, built_table, _a, built_at in prepared.values():
+            for built_key, (_s, built_table, built_args, built_at) in prepared.items():
                 swapped = built.get(built_table.table_name)
                 if isinstance(swapped, BuildOutcome) and swapped.changed:
                     # A new table was swapped in at the address: the row cache ensures it again.
                     forget_ensured(built_at.schema, built_at.table)
+                    await _republished(state, backend, built_key, before[built_key], built_args)
             built = await _if_source_stayed(state, read, source.id, distrusted, built)
     except BaseException as failed:
         if isinstance(failed, SourceBeingRebuilt):
