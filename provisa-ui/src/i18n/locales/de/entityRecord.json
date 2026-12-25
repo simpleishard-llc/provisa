@@ -17,6 +17,9 @@
     "nameWithheld": "Der Name dieses Datensatzes stammt aus einer Quelle, die Sie nicht lesen können.",
     "noName": "Keine Quelle gibt diesem Datensatz einen Namen.",
     "adoptedIn": "Übernommen in",
+    "keptValue": "Wert",
+    "source": "Quelle",
+    "whyKept": "Grund für die Übernahme",
     "sources": "Quelldatensätze",
     "noSources": "Sie können keine der Quellzeilen lesen, die diesem Datensatz zugeordnet sind.",
     "system": "System",
@@ -24,6 +27,7 @@
     "key": "Schlüssel",
     "keyUnavailable": "Schlüssel für Sie nicht verfügbar",
     "matchedBy": "Zugeordnet durch",
+    "valuesOf": "Werte von {{table}}, {{key}}",
     "rung": {
       "locator": "Zeilenlokator",
       "identifier": "Identifikator",
