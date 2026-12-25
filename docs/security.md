@@ -482,7 +482,7 @@ A server that stops in order while an audit store is down keeps two things in th
 
 The files are written as soon as the server is told to stop, before any step that needs a database, and every half second after that while the records change. That holds even if a database is down or hangs, or if an open request or subscription holds the stop up. If the server is killed while it waits, records made since the last write are lost.
 
-While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full.
+While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full. Open requests and subscriptions have 10 seconds to finish, or 5 seconds in a hosted sandbox. Those still open then are cut off, so the server can save its records and end before Kubernetes kills it.
 
 A denial is counted as missing until its text is encrypted. If the organization's key service does not answer, the denial stays in the count. Other organizations' records are kept all the same, and the stop still ends.
 
@@ -495,9 +495,11 @@ Any server that uses the same folder picks the files up, when it starts and ever
 - A file is damaged, or its writing was cut off. It is renamed to end in `.damaged`. The warning stays until you move the file away.
 - A file belongs to an organization that this server does not serve. It is entered when the organization is next used.
 
-If a person's account was removed after a denial was made, the denial is entered under the same `deleted-user-` token as the rest of their records. Both times are taken from the control database's clock, so a server whose clock is off changes nothing. If the time of a denial by that clock isn't known, it gets the token.
+If a person's account was removed after a denial was made, the denial is entered under the same `deleted-user-` token as the rest of their records. Both times are taken from the control database's clock, so a server whose clock is off changes nothing. If the time of a denial by that clock isn't known, it gets the token. When the file is entered, any other record of theirs that the stopped server saved after the removal gets the token too.
 
 A removal also reaches files that still wait: servers that use the folder replace the person's id in them, usually within a minute or two. It does not reach a file in a folder that no running server uses, one kept by a newer version than the servers run, or one renamed to end in `.damaged`; such a file holds the id until a server enters it or you delete it.
+
+A record that is still in a server's memory when the account is removed is saved under the token. One that was being saved at that moment gets the token a few seconds later.
 
 A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A denial is entered once even then: before a commit is asked for the file names its transaction, and nothing in the file is entered until the store has ended it. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
 

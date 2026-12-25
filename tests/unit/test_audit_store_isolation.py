@@ -362,7 +362,7 @@ def test_a_file_of_a_process_that_still_runs_is_left_to_it(a, make, tmp_path):
     stopping.join(10)
     time.sleep(0.2)
     assert len(a.rows) == 6 and a.gaps == []
-    assert not list(tmp_path.iterdir())
+    _until(lambda: not list(tmp_path.iterdir()))
 
 
 def test_what_a_process_leaves_after_its_successor_started_is_taken_up_without_a_restart(

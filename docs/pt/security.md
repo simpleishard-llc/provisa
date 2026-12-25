@@ -462,6 +462,8 @@ Os dois níveis cobrem leituras, escritas, cada instrução de uma requisição 
 
 Garantido acrescenta a cada instrução o tempo de um commit. Instruções que chegam juntas compartilham um commit. Quando o armazenamento trava em vez de falhar, as primeiras instruções esperam até 6 segundos antes de serem recusadas, e as seguintes são recusadas de imediato. O Provisa pergunta uma vez por segundo a um armazenamento fora do ar se ele voltou a aceitar registros, e o aviso some quando isso acontece. O armazenamento de cada organização é avaliado separadamente, então um que esteja travado recusa só as instruções da própria organização. Resultados, negações e entradas de lacuna são separados do mesmo modo: o log de cada organização tem sua própria fila e seu próprio gravador em segundo plano. Uma chamada a um armazenamento que nunca responde é encerrada após 30 segundos, junto com sua conexão, e tentada de novo. Se foi encerrada durante o commit, o Provisa primeiro pergunta ao armazenamento se o commit foi feito, de modo que nenhum registro é salvo duas vezes. Até o armazenamento concluir esse commit, nada mais é gravado nesse log.
 
+Um registro também cita o estágio do seu ambiente, que fica no plano de controle. Por isso, um log que uma região mantém em um armazenamento próprio também precisa do plano de controle. Enquanto o plano de controle está indisponível, os registros desse log esperam, e são descartados e contados, como quando o próprio armazenamento está fora do ar.
+
 Salvo significa confirmado por um commit no banco de dados que guarda o log de auditoria da organização. Um registro confirmado é tão durável quanto a configuração desse banco permite: um servidor PostgreSQL com `synchronous_commit` desligado, ou uma réplica promovida antes de ter o commit, pode perdê-lo.
 
 Em Garantido, o log guarda uma instrução em duas linhas que compartilham um id: seu início em `query_audit_start` e seu resultado em `query_audit_log`. Nenhuma das duas linhas é alterada, então o log continua aceitando só acréscimos. As tabelas de operação `query_audit_log` e `queries` fazem a junção delas para você. A coluna `outcome` dessas tabelas mostra `recorded`, ou `unknown` para uma instrução cujo resultado não está no log: ela ainda está em execução, ou seu processo terminou antes. As entradas de lacuna ficam na tabela de operação `query_audit_gap`.
@@ -476,9 +478,9 @@ As negações, e o SQL de motor que um administrador executa, não são descarta
 
 Um servidor que para de forma ordenada enquanto um armazenamento de auditoria está fora do ar guarda duas coisas na pasta `audit-gaps` de sua pasta de dados: a contagem de registros faltantes e as negações que não conseguiu salvar. Uma negação é guardada como a linha que o log teria. O texto dela é ocultado, e criptografado com a mesma chave do texto do log. Uma implantação sem provedor de criptografia guarda ali o texto sem criptografia, como faz seu log. Os arquivos só podem ser lidos pela conta com que o servidor é executado.
 
-Os arquivos são gravados assim que o servidor recebe a ordem de parar, antes de qualquer etapa que precise de um banco de dados, e de novo à medida que os registros mudam. Eles ficam completos mesmo que um banco de dados esteja fora do ar ou travado, ou que uma requisição ou assinatura aberta segure a parada até o servidor ser morto.
+Os arquivos são gravados assim que o servidor recebe a ordem de parar, antes de qualquer etapa que precise de um banco de dados, e depois a cada meio segundo enquanto os registros mudam. Isso vale mesmo que um banco de dados esteja fora do ar ou travado, ou que uma requisição ou assinatura aberta segure a parada. Se o servidor for morto enquanto espera, os registros feitos desde a última gravação são perdidos.
 
-Enquanto espera as requisições abertas, um servidor que está parando ainda pode aceitar instruções. Ele não mantém em memória mais registros delas do que o habitual: as instruções além disso são contadas como faltantes, e as negações esperam por espaço, como fazem enquanto a fila está cheia.
+Enquanto espera as requisições abertas, um servidor que está parando ainda pode aceitar instruções. Ele não mantém em memória mais registros delas do que o habitual: as instruções além disso são contadas como faltantes, e as negações esperam por espaço, como fazem enquanto a fila está cheia. As requisições e assinaturas abertas têm 10 segundos para terminar, ou 5 segundos em um sandbox hospedado. As que ainda estiverem abertas são cortadas, para que o servidor possa salvar seus registros e terminar antes que o Kubernetes o mate.
 
 Uma negação é contada como faltante até seu texto estar criptografado. Se o serviço de chaves da organização não responder, a negação permanece na contagem. Os registros das outras organizações são guardados mesmo assim, e a parada ainda chega ao fim.
 
@@ -487,10 +489,15 @@ Qualquer servidor que use a mesma pasta recolhe os arquivos, ao iniciar e a cada
 `/health` e a visão geral de administração mostram um aviso quando registros guardados precisam de atenção. O log do servidor informa o motivo:
 
 - A pasta não pode ser lida, ou nada pode ser gravado nela porque está somente leitura ou cheia. O Provisa tenta isso ao iniciar e a cada poucos segundos depois disso.
+- Um arquivo de bloqueio (`.lock`) não pode ser aberto, por exemplo porque outra conta o criou. Os outros arquivos são lançados mesmo assim.
 - Um arquivo está danificado, ou sua gravação foi interrompida. Ele é renomeado para terminar em `.damaged`. O aviso permanece até você retirar o arquivo.
 - Um arquivo pertence a uma organização que este servidor não atende. Ele é lançado na próxima vez que a organização for usada.
 
-Se a conta de uma pessoa foi removida depois que um arquivo foi guardado, as negações dela são lançadas sob o mesmo token `deleted-user-` que o restante de seus registros.
+Se a conta de uma pessoa foi removida depois que uma negação ocorreu, a negação é lançada sob o mesmo token `deleted-user-` que o restante de seus registros. Os dois horários vêm do relógio do banco de dados do plano de controle, então um servidor com o relógio errado não muda nada. Se o horário de uma negação por esse relógio não for conhecido, ela recebe o token. Quando o arquivo é lançado, qualquer outro registro dessa pessoa que o servidor parado salvou depois da remoção também recebe o token.
+
+Uma remoção também alcança os arquivos que ainda esperam: os servidores que usam a pasta substituem neles o id da pessoa, em geral em um ou dois minutos. Ela não alcança um arquivo em uma pasta que nenhum servidor em execução usa, um guardado por uma versão mais nova que a dos servidores, nem um renomeado para terminar em `.damaged`; um arquivo assim contém o id até que um servidor o lance ou você o exclua.
+
+Um registro que ainda está na memória de um servidor quando a conta é removida é salvo sob o token. Um que estava sendo salvo naquele momento recebe o token alguns segundos depois.
 
 Um servidor morto durante sua parada pode deixar uma entrada de lacuna que conta alguns registros a mais: os que foram salvos depois que a contagem foi guardada pela última vez. O mesmo vale para um servidor cujo último commit o armazenamento nunca confirmou. Uma negação é lançada uma única vez mesmo assim: antes de um commit ser pedido, o arquivo cita a transação dele, e nada do arquivo é lançado até o armazenamento tê-la encerrado. Um servidor morto enquanto grava o arquivo pela primeira vez deixa um arquivo cortado, e não se sabe o que ele teria contado.
 

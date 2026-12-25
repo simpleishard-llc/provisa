@@ -83,7 +83,7 @@ def test_the_stop_signal_keeps_the_records_while_the_application_still_waits(
         writer.enqueue(_denied(a, 0))
         for n in range(1, 4):
             writer.enqueue(a.record(n))
-        assert not list(tmp_path.iterdir())
+        assert not list(tmp_path.glob("*.json"))
         signalled()
         _until(lambda: _counted(tmp_path) == 4 and _said(tmp_path) == (3, 1))
 
