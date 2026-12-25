@@ -305,7 +305,7 @@ def _bolt_fails(boot, statement: str) -> None:
 def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(server, fails):
     """REQ-2176, amended 2026-12-25: every worker reads the session as it was."""
     merge = (
-        "MATCH (p:People) MERGE (c:Carer {name: 'eve'}) MERGE (p)-[:CARED_FOR_BY]->(c) "
+        "MATCH (p:People) MERGE (c:Carer {{name: 'eve'}}) MERGE (p)-[:CARED_FOR_BY]->(c) "
         "RETURN {} AS day"
     )
     kept = merge.format("p.name")

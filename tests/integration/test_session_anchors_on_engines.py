@@ -126,7 +126,7 @@ async def test_a_statement_that_fails_leaves_the_session_as_it_was(server):
     async def held() -> tuple:
         read = await _cypher(server, "MATCH (n:Note) RETURN n.k AS k, n.t AS t, labels(n) AS l")
         ends = await _cypher(server, "MATCH (a:Note)-[r:NEXT]->(b) RETURN a.k AS a, r.w AS w")
-        indexes = await _cypher(server, "SHOW INDEXES YIELD name RETURN name")
+        indexes = await _cypher(server, "SHOW INDEXES")
         session = await _call(server, "GET", "/data/cypher/session")
         return _values(read), _values(ends), _values(indexes), session
 
