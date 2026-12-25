@@ -1,0 +1,198 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 7f0c2b8e-91d4-4a6b-b3e5-2d8a64c10f97
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The ClickHouse engine on a server writes: a statement that answers no rows is sent as a command,
+an ordered string_agg is in a form the server reads, and an entity is built end to end by them
+(``entities.runner.EngineStore`` sends every write through ``execute_engine``)."""
+
+# Requirements: REQ-2281, REQ-825
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from types import SimpleNamespace
+
+import pytest
+from sqlglot import exp, parse_one
+
+from provisa.federation.execution_auth import run_as_system
+from tests.bound_statements import ch_authored
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.requires_clickhouse,
+    pytest.mark.asyncio,
+]
+
+SOURCE = "clickhouse_server_writes"
+
+
+@pytest.fixture
+def server(monkeypatch) -> Iterator[SimpleNamespace]:
+    """The engine ``clickhouse-server`` selects, bound to an app state, on a real server."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+    from provisa.federation.engine import build_engine
+    from provisa.federation.runtime import EngineRuntime
+
+    connection = ClickHouseFederationRuntime.server(
+        host=os.environ["CLICKHOUSE_HOST"],
+        port=int(os.environ.get("CLICKHOUSE_PORT", "8123")),
+        username=os.environ.get("CLICKHOUSE_USER", "default"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+    )
+    engine = build_engine("clickhouse-server")
+    monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: connection)
+    monkeypatch.setattr(engine.backend, "_store_runtime", lambda: connection)
+    state = SimpleNamespace(view_sql_map={}, active_org_id="clickhouse_server_writes")
+    runtime = EngineRuntime(engine, state)
+    state.federation_engine = runtime
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    command = connection._backend.command
+    store = runtime.replica_address(
+        source_id=DERIVED_SOURCE_ID, schema_name="x", table_name="x"
+    ).schema
+    for database in (SOURCE, store):
+        command(f'DROP DATABASE IF EXISTS "{database}"')
+    command(f'CREATE DATABASE "{SOURCE}"')
+    yield SimpleNamespace(
+        runtime=runtime,
+        connection=connection,
+        command=command,
+        rows=lambda sql: connection._backend.query(sql)[0],
+    )
+    for database in (SOURCE, store):
+        command(f'DROP DATABASE IF EXISTS "{database}"')
+    connection.close()
+
+
+async def _run(server: SimpleNamespace, sql: str, values: tuple = ()):
+    runtime = server.runtime
+    physical = runtime.engine_physical(parse_one(sql, read="postgres"))
+    return await run_as_system(runtime, physical, "test", values)
+
+
+async def test_an_insert_through_execute_engine_writes_its_rows(server):
+    server.command(f'CREATE TABLE "{SOURCE}".t (k Int32, v String) ENGINE = MergeTree ORDER BY k')
+    written = await _run(server, f"INSERT INTO \"{SOURCE}\".t (k, v) VALUES (1, 'a'), (2, 'b')")
+    assert (written.rows, list(written.column_names)) == ([], [])
+    await _run(server, f'INSERT INTO "{SOURCE}".t (k, v) SELECT k + 2, v FROM "{SOURCE}".t')
+    await _run(server, f'INSERT INTO "{SOURCE}".t (k, v) VALUES ($1, $2)', (5, "it's"))
+    assert server.rows(f'SELECT k, v FROM "{SOURCE}".t ORDER BY k') == [
+        (1, "a"),
+        (2, "b"),
+        (3, "a"),
+        (4, "b"),
+        (5, "it's"),
+    ]
+
+
+@pytest.mark.parametrize("terminal", ["run_sync", "run_arrow", "run_arrow_stream"])
+async def test_each_terminal_of_the_runtime_writes(server, terminal):
+    server.command(f'CREATE TABLE "{SOURCE}".t (k Int32) ENGINE = MergeTree ORDER BY k')
+    insert = ch_authored(f'INSERT INTO "{SOURCE}".t SELECT 7')
+    getattr(server.connection, terminal)(insert)
+    assert server.rows(f'SELECT k FROM "{SOURCE}".t') == [(7,)]
+
+
+async def test_a_read_that_names_an_insert_still_answers_its_rows(server):
+    answer = await _run(server, "SELECT 'INSERT INTO t' AS said")
+    assert [tuple(r) for r in answer.rows] == [("INSERT INTO t",)]
+
+
+#: Each ordered string_agg of the rows below, and PostgreSQL's answer.
+ORDERED = {
+    "STRING_AGG(v, ',' ORDER BY v)": "a,b,c",
+    "STRING_AGG(v, ',' ORDER BY v DESC)": "c,b,a",
+    "STRING_AGG(v, ',' ORDER BY k)": "b,c,a",
+    # A NULL key is last ascending and first descending.
+    "STRING_AGG(v, ',' ORDER BY k DESC)": "a,c,b",
+    "STRING_AGG(v, ',' ORDER BY k NULLS FIRST)": "a,b,c",
+    "STRING_AGG('<' || v || '>', '␟' ORDER BY g, v)": "<a>␟<b>␟<c>",
+    "STRING_AGG(v, ',' ORDER BY v) FILTER (WHERE k > 0)": "b,c",
+    "STRING_AGG(v, ',' ORDER BY v) FILTER (WHERE k > 9)": None,
+    "STRING_AGG(DISTINCT g, ',' ORDER BY g)": "x",
+}
+
+
+async def test_an_ordered_string_agg_is_postgresqls(server):
+    server.command(
+        f'CREATE TABLE "{SOURCE}".s (k Nullable(Int32), v Nullable(String), g String) '
+        "ENGINE = Memory"
+    )
+    server.command(
+        f"INSERT INTO \"{SOURCE}\".s VALUES (1, 'b', 'x'), (2, 'c', 'x'), (NULL, 'a', 'x'), "
+        "(3, NULL, 'x')"
+    )
+    answers = {}
+    for call in ORDERED:
+        try:
+            answer = await _run(server, f'SELECT {call} AS a FROM "{SOURCE}".s')
+            answers[call] = answer.rows[0][0]
+        except Exception as refused:  # every call's own answer is reported, not the first's
+            answers[call] = f"{type(refused).__name__}: {str(refused)[:200]}"
+    assert answers == ORDERED
+
+
+async def test_an_entity_is_built_end_to_end(server):
+    """Two domains' customers of one e-mail address and one of another: two hub rows, each
+    domain's links naming them, and a second refresh replaces the links it wrote."""
+    from provisa.entities.build import Grounding
+    from provisa.entities.model import Entity
+    from provisa.entities.plans import EntityPlan, GroundedColumn
+    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.entities.served import hub_table, link_table
+
+    grounded = []
+    for at, (domain, table, rows) in enumerate(
+        (
+            ("crm", "customers", "(1, 'Bob@X.com'), (2, 'eve@x.com')"),
+            ("billing", "accounts", "(10, 'bob@x.com')"),
+        )
+    ):
+        server.command(f'CREATE TABLE "{SOURCE}".{table} (id Int32, email String) ENGINE = Memory')
+        server.command(f'INSERT INTO "{SOURCE}".{table} VALUES {rows}')
+        grounding = Grounding(
+            domain,
+            table,
+            exp.table_(table, db=SOURCE, quoted=True),
+            "email",
+            "identifier",
+            "email_address",
+            key_columns=("id",),
+        )
+        grounded.append(GroundedColumn(at, "ch", "public", grounding))
+    plan = EntityPlan(3, Entity(name="party"), grounded, [])
+    store = EngineStore(server.runtime, catalog=None, reason="test")
+    book = ScanBook()
+
+    async def _no_signal(domain_id, tagged):
+        return None
+
+    def stored(table) -> str:
+        return store.node(table).sql("clickhouse")
+
+    for moment in ("2026-12-24 10:00:00", "2026-12-24 11:00:00"):
+        await refresh_plan(plan, store, book=book, now=moment, signals=_no_signal)
+        status = book.status("party")
+        assert (status.state, status.error) == ("built", None)
+        hubs = [k for (k,) in server.rows(f"SELECT hub_key FROM {stored(hub_table('party'))}")]
+        assert len(hubs) == len(set(hubs)) == 2
+        links = {
+            domain: dict(
+                server.rows(f"SELECT raw_value, hub_key FROM {stored(link_table(domain))}")
+            )
+            for domain in ("crm", "billing")
+        }
+        assert set(links["crm"]) == {"Bob@X.com", "eve@x.com"}
+        assert set(links["billing"]) == {"bob@x.com"}
+        assert links["crm"]["Bob@X.com"] == links["billing"]["bob@x.com"]
+        assert set(links["crm"].values()) == set(hubs)
