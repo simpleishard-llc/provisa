@@ -262,25 +262,41 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
         if isinstance(data, list):
             return _elements(data, _parse_edge)
         return _parse_edge(data)
-    if kind == GraphVarKind.PASSTHROUGH:
-        # Auto-detect: edge JSON has 'type' + ('identity' or 'startNode'); node JSON has 'label'
-        if "type" in data and ("identity" in data or "startNode" in data or "start_node" in data):
-            return _parse_edge(data)
-        return _parse_node(data)
+    if kind in (GraphVarKind.PASSTHROUGH, GraphVarKind.ELEMENT):
+        return _any_element(data)
     if kind == GraphVarKind.PATH:
-        if "nodes" in data and "edges" in data:
-            nodes = [_parse_node(n) for n in data["nodes"]]
-            edges = [_parse_edge(e) for e in data["edges"]]
-            # A path through a node or relationship that is null is no path: null.
-            if any(n is None for n in nodes) or any(e is None for e in edges):
-                return None
-            return Path(nodes=_present(nodes), edges=_present(edges))
-        # Flat-JOIN path: {start, end, length} — build stub path
-        start_id = str(data.get("start", ""))
-        end_id = str(data.get("end", ""))
-        start_node = Node(id=start_id, label="", table_label="", properties={})
-        end_node = Node(id=end_id, label="", table_label="", properties={})
-        return Path(nodes=[start_node, end_node], edges=[])
+        return _parse_path(data)
+
+
+def _any_element(data: Any) -> Any:
+    """A value of a column of no one kind (a union's end or relationship, a UNION whose parts return
+    several): a list of nodes or relationships, a relationship, a node or a path, as its JSON
+    says."""
+    if isinstance(data, list):
+        return _elements(data, _any_element)
+    if "type" in data and ("identity" in data or "startNode" in data or "start_node" in data):
+        return _parse_edge(data)
+    # A walk's path names its ends alone; a node always names its label.
+    if "label" not in data and ("nodes" in data or "start" in data):
+        return _parse_path(data)
+    return _parse_node(data)
+
+
+def _parse_path(data: dict) -> Path | None:
+    """A path; None where a node or relationship of it is null."""
+    if "nodes" in data and "edges" in data:
+        nodes = [_parse_node(n) for n in data["nodes"]]
+        edges = [_parse_edge(e) for e in data["edges"]]
+        # A path through a node or relationship that is null is no path: null.
+        if any(n is None for n in nodes) or any(e is None for e in edges):
+            return None
+        return Path(nodes=_present(nodes), edges=_present(edges))
+    # Flat-JOIN path: {start, end, length} — build stub path
+    start_id = str(data.get("start", ""))
+    end_id = str(data.get("end", ""))
+    start_node = Node(id=start_id, label="", table_label="", properties={})
+    end_node = Node(id=end_id, label="", table_label="", properties={})
+    return Path(nodes=[start_node, end_node], edges=[])
 
 
 _T = TypeVar("_T")
