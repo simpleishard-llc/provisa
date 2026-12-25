@@ -137,14 +137,21 @@ for (const locale of ["en-US", "de-DE"]) {
               const r = el?.getBoundingClientRect();
               return r === undefined || r.width === 0
                 ? null
-                : { left: r.left, right: r.right, top: r.top };
+                : { left: r.left, right: r.right, top: r.top, height: r.height };
             };
             const strip = head.querySelector(`[data-testid="${id}"]`)!;
             return {
               pills: [...strip.children].map((c) => box(c)!),
               filter: box(head.querySelector("input:not([type=checkbox])"))!,
               line: box(head.querySelector('[data-testid="filter-line"]'))!,
-              title: box(head.querySelector('[data-testid="page-title"]')),
+              // Where the title's text is drawn to, not where its box ends.
+              title: Math.max(
+                ...[
+                  ...head.querySelectorAll(
+                    '[data-testid="page-title"], [data-testid="page-title"] *',
+                  ),
+                ].map((el) => el.getBoundingClientRect().right),
+              ),
               actions: box(head.querySelector(":scope > .page-actions")),
               headOverflow: head.scrollWidth - head.clientWidth,
               overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -152,13 +159,16 @@ for (const locale of ["en-US", "de-DE"]) {
           }, counts);
           console.log(`${route} ${locale} @${width}`, JSON.stringify(m));
           expect(m.pills, "All, four statuses and To review").toHaveLength(6);
-          for (const pill of m.pills) expect(Math.abs(pill.top - m.pills[0].top)).toBeLessThan(2);
+          for (const pill of m.pills) {
+            expect(Math.abs(pill.top - m.pills[0].top)).toBeLessThan(1);
+            expect(Math.abs(pill.height - m.pills[0].height)).toBeLessThan(1);
+          }
           const gaps = m.pills.slice(1).map((pill, i) => pill.left - m.pills[i].right);
           expect(gaps[4], "To review stands apart from the statuses").toBeGreaterThan(gaps[3] + 4);
           expect(m.filter.right - m.filter.left, "the filter box is usable").toBeGreaterThan(110);
           expect(m.overflow).toBeLessThanOrEqual(0);
           expect(m.headOverflow).toBeLessThanOrEqual(0);
-          if (m.title !== null) expect(m.title.right).toBeLessThanOrEqual(m.line.left);
+          expect(m.title, "the title is clear of the line").toBeLessThanOrEqual(m.line.left);
           if (m.actions !== null) expect(m.actions.left).toBeGreaterThanOrEqual(m.line.right);
 
           // Nothing to review among the drafts: no pill. On beside a status, both hold.

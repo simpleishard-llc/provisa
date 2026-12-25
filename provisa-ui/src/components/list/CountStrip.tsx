@@ -148,10 +148,8 @@ export function CountStrip<T>({ items, status, flag, trend, testId }: CountStrip
           size="xs"
           checked={flag.on}
           onChange={flag.onChange}
-          wrapperProps={{
-            "data-testid": `${testId}-${flag.name}`,
-            style: { marginInlineStart: "0.5rem" },
-          }}
+          ms="0.5rem"
+          wrapperProps={{ "data-testid": `${testId}-${flag.name}` }}
         >
           {flag.label}
           <Count n={flag.count} />
