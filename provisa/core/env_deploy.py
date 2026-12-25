@@ -898,7 +898,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "from_term_id": gid,
                         "to_term_id": resolve_term(edge["to"], path),
                         "rel_type": edge["rel_type"],
-                        "alias": edge.get("alias"),  # REQ-2281 rule 3: absent when unset
                     }
                 )
             for expert in nested["experts"]:

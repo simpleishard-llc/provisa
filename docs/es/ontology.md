@@ -269,14 +269,6 @@ Las relaciones tienen dirección. La UI muestra tanto las aristas salientes (est
 
 Las aristas viven en una tabla asociativa declarada como relación de unión. Su columna de tipo de relación es el discriminador, así que cada tipo de arriba es un tipo de relación Cypher distinto entre dos nodos de término. Nada de esto es propio de la ontología: se declara como declararía una unión sobre sus propias tablas, y el mismo código la lee.
 
-### Alias de arista de término {: #term-edge-alias }
-
-Una arista de término puede llevar un alias opcional: un nombre según la convención de Cypher, leído desde su término de origen hacia su término de destino. Por ejemplo, una arista `RELATED_TO` de `company` a `person` podría llevar el alias `EMPLOYS`. Las aristas de entidad entre filas del hub de esos dos términos se sirven entonces como `EMPLOYS` en lugar de `RELATED_TO`.
-
-El significado y la inferencia provienen solo del tipo de la arista. `PART_OF` es jerárquica tanto si su alias dice `SUBSIDIARY_OF` como cualquier otra cosa. El alias es un nombre que se muestra a quienes escriben consultas; no cambia nada en la forma en que Provisa recorre el grafo.
-
-Un steward añade un alias desde el formulario de edición del término. El mapa de entidades muestra cada arista por su alias cuando lo tiene.
-
 ## Construir un glosario que ancle {: #building-a-glossary-that-grounds }
 
 Un término solo ayuda a un agente cuando está anclado, es decir, cuando alguna ruta de relaciones lleva de él a una columna o una tabla. Los agentes solo ven los términos de esas rutas, como describe [Lo que ve un agente](#what-an-agent-sees). Un término anclado le dice dónde viven sus datos. Uno no anclado nombra una idea y le deja a usted encontrar los datos.

@@ -355,7 +355,7 @@ export function NativeFilterModal({
           <FormFooter
             onCancel={onCancel}
             action={
-              <Button type="submit" form={formId}>
+              <Button type="submit" form={formId} data-changes="true">
                 {t("graphContextMenus.run")}
               </Button>
             }

@@ -269,14 +269,6 @@ Os relacionamentos têm direção. A UI mostra tanto as arestas de saída (este 
 
 As arestas ficam em uma tabela associativa declarada como relacionamento de junção. A coluna de tipo de relacionamento é o discriminador, então cada tipo acima é um tipo de relacionamento Cypher distinto entre dois nós de termo. Nada nisso é específico da ontologia: ela é declarada como você declararia uma junção sobre as suas próprias tabelas, e o mesmo código a lê.
 
-### Alias de aresta de termo {: #term-edge-alias }
-
-Uma aresta de termo pode ter um alias opcional: um nome na convenção do Cypher, lido do seu termo de origem para o seu termo de destino. Por exemplo, uma aresta `RELATED_TO` de `company` para `person` pode ter o alias `EMPLOYS`. As arestas de entidade entre linhas do hub desses dois termos passam então a ser servidas como `EMPLOYS` em vez de `RELATED_TO`.
-
-O significado e a inferência vêm apenas do tipo da aresta. `PART_OF` é hierárquica quer o seu alias diga `SUBSIDIARY_OF` ou qualquer outra coisa. O alias é um nome mostrado a quem escreve consultas; ele não muda nada na forma como o Provisa percorre o grafo.
-
-Um steward adiciona um alias pelo formulário de edição do termo. O mapa de entidades mostra cada aresta pelo seu alias quando há um definido.
-
 ## Construir um glossário que ancore {: #building-a-glossary-that-grounds }
 
 Um termo só ajuda um agente quando está ancorado, ou seja, quando algum caminho de relacionamentos leva dele a uma coluna ou tabela. Agentes só veem os termos em caminhos assim, como descreve [O que um agente vê](#what-an-agent-sees). Um termo ancorado diz onde estão os seus dados. Um não ancorado nomeia uma ideia e deixa você procurar os dados sozinho.

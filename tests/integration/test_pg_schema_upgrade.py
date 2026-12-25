@@ -508,7 +508,7 @@ _CREATE_ONLY = {
         "id scan_id ordinal name category sense definition definition_kind proposal match_term_id "
         "match_kind payload status term_id decided_by decided_at tenant_id"
     ),
-    "glossary_term_edges": "id from_term_id to_term_id rel_type alias tenant_id",
+    "glossary_term_edges": "id from_term_id to_term_id rel_type tenant_id",
     "glossary_term_experts": "id term_id user_id kind tenant_id",
     "glossary_term_refs": "id term_id table_id column_name tenant_id",
     "glossary_term_scans": (
