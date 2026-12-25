@@ -251,17 +251,30 @@ class _Search:
         self._loop = asyncio.get_running_loop()
         self._lock = threading.Lock()
         self._over = False
+        self._pieces = pieces
+        self._seconds = seconds
+        # The pieces begun and not ended.
         self._left: dict[int, _Running] = {}
         # What each piece answered or raised, as it ended; None: the search was stopped.
         self.ended: asyncio.Queue[tuple[_Running, Any, BaseException | None] | None] = (
             asyncio.Queue()
         )
-        for index, piece in enumerate(pieces):
-            self._left[index] = _Running(index, piece, seconds, self._piece_ended)
 
     def begin(self) -> None:
-        for running in list(self._left.values()):
-            running.ask()
+        """Ask for a place for each piece, until the search is stopped. A piece's deadline is made
+        as it is asked for, so every deadline made is one ``stop`` finds or the piece's end stops:
+        a search stopped before it began has made none."""
+        shield = request_deadline.shielded()
+        for index, piece in enumerate(self._pieces):
+            with shield.lock:
+                shield.settle()
+                with self._lock:
+                    if self._over:
+                        return
+                    running = _Running(index, piece, self._seconds, self._piece_ended)
+                    self._left[index] = running
+                # Not under the lock: a piece whose thread cannot start ends in this call.
+                running.ask()
 
     def _piece_ended(self, running: _Running, result: Any, failure: BaseException | None) -> None:
         """On the piece's own thread."""
@@ -271,8 +284,8 @@ class _Search:
                 self._loop.call_soon_threadsafe(self.ended.put_nowait, (running, result, failure))
 
     def stop(self, reason: str) -> None:
-        """End every piece not done, and wake whoever reads the answers. From any thread; what
-        ends later is not heard."""
+        """End every piece begun and not done, begin no other, and wake whoever reads the answers.
+        From any thread; what ends later is not heard."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
