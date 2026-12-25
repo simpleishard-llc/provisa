@@ -26,18 +26,21 @@ import { CreateButton } from "../../components/CreateButton";
  * with `onChange` each row has its edit and remove actions at the end of its expression cell. */
 export function ComputedColumnRows({
   computed,
+  shown,
   width,
   onEdit,
   onChange,
 }: {
   computed: ComputedColumn[];
+  /** The places in ``computed`` of the columns the list's page holds (REQ-2367). */
+  shown: number[];
   width: number;
   /** Opens the dialog editing the column at this index. */
   onEdit?: (index: number) => void;
   onChange?: (next: ComputedColumn[]) => void;
 }) {
   const { t } = useTranslation();
-  if (computed.length === 0) return null;
+  if (shown.length === 0) return null;
   const editable = onChange !== undefined && onEdit !== undefined;
   return (
     <>
@@ -48,52 +51,54 @@ export function ComputedColumnRows({
           </Text>
         </Table.Td>
       </Table.Tr>
-      {computed.map((c, i) => (
-        <Table.Tr key={`${i}-${c.name}`} data-testid={`computed-column-${c.name}`}>
-          <Table.Td>
-            <code>{c.name}</code>
-            <Badge
-              ml="0.4rem"
-              size="xs"
-              variant="light"
-              color="grape"
-              style={{ fontFamily: "monospace" }}
-              data-testid="computed-badge"
-            >
-              {t("computedColumns.badge")}
-            </Badge>
-          </Table.Td>
-          <Table.Td colSpan={Math.max(1, width - 1)}>
-            <Group gap="xs" wrap="nowrap" justify="space-between" align="center">
-              <Text span ff="monospace" size="sm">
-                {c.expression}
-              </Text>
-              {editable && (
-                <Group gap={4} wrap="nowrap">
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    aria-label={t("computedColumns.edit", { name: c.name })}
-                    onClick={() => onEdit(i)}
-                    data-testid={`computed-column-edit-${c.name}`}
-                  >
-                    <Pencil size={14} />
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    aria-label={t("computedColumns.remove", { name: c.name })}
-                    onClick={() => onChange(computed.filter((_, idx) => idx !== i))}
-                    data-testid={`computed-column-remove-${c.name}`}
-                  >
-                    <X size={14} />
-                  </ActionIcon>
-                </Group>
-              )}
-            </Group>
-          </Table.Td>
-        </Table.Tr>
-      ))}
+      {shown
+        .map((i) => ({ c: computed[i], i }))
+        .map(({ c, i }) => (
+          <Table.Tr key={`${i}-${c.name}`} data-testid={`computed-column-${c.name}`}>
+            <Table.Td>
+              <code>{c.name}</code>
+              <Badge
+                ml="0.4rem"
+                size="xs"
+                variant="light"
+                color="grape"
+                style={{ fontFamily: "monospace" }}
+                data-testid="computed-badge"
+              >
+                {t("computedColumns.badge")}
+              </Badge>
+            </Table.Td>
+            <Table.Td colSpan={Math.max(1, width - 1)}>
+              <Group gap="xs" wrap="nowrap" justify="space-between" align="center">
+                <Text span ff="monospace" size="sm">
+                  {c.expression}
+                </Text>
+                {editable && (
+                  <Group gap={4} wrap="nowrap">
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      aria-label={t("computedColumns.edit", { name: c.name })}
+                      onClick={() => onEdit(i)}
+                      data-testid={`computed-column-edit-${c.name}`}
+                    >
+                      <Pencil size={14} />
+                    </ActionIcon>
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      aria-label={t("computedColumns.remove", { name: c.name })}
+                      onClick={() => onChange(computed.filter((_, idx) => idx !== i))}
+                      data-testid={`computed-column-remove-${c.name}`}
+                    >
+                      <X size={14} />
+                    </ActionIcon>
+                  </Group>
+                )}
+              </Group>
+            </Table.Td>
+          </Table.Tr>
+        ))}
     </>
   );
 }

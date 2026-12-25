@@ -27,6 +27,7 @@
     "selectColumnRequired": "請至少選取一個已命名的欄位",
     "domainTableRequired": "領域 ID 及表格名稱為必填",
     "selectAllColumns": "選取全部欄位",
+    "selectedOfAll": "已在所有頁面中選取 {{selected}}/{{total}} 個欄位",
     "selectColumn": "選取欄位 {{name}}",
     "colName": "名稱",
     "colType": "類型",
