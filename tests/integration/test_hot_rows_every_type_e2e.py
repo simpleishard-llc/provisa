@@ -10,8 +10,8 @@
 
 """A small table whose columns are a uuid, a bytea, times and an interval is held hot, and a statement
 answers the same over HTTP SQL, GraphQL and pgwire with it held as with the hot tier holding nothing
-(REQ-230, REQ-232). Each table is read joined to one of another source, so the engine runs the read
-(REQ-236)."""
+(REQ-230, REQ-232), on the DuckDB engine and on the PostgreSQL one. Each table is read joined to one
+of another source, so the engine runs the read (REQ-236)."""
 
 # Requirements: REQ-230, REQ-232, REQ-236
 
@@ -29,6 +29,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.cross_worker_evidence import Worker
+from tests.integration.test_hot_promotion_pg_engine_e2e import _Postgres
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 
 pytestmark = [pytest.mark.integration]
@@ -48,9 +49,17 @@ _TYPED = {
     "c_numeric": ("numeric(20,5)", "numeric(20,5)", "1234567890.12345"),
     "c_jsonb": ("jsonb", "json", '{"a": 1.50, "b": [1, null]}'),
 }
-#: ``spans``: held, and read of its source on DuckDB, which has no interval of PostgreSQL's (REQ-2171).
-_SPANS = {"c_interval": ("interval", "interval", "14 mons 3 days 04:05:06.5")}
+#: ``spans``: held, and read of its source on DuckDB, which holds neither PostgreSQL's interval nor
+#: its money (REQ-2171).
+_SPANS = {
+    "c_interval": ("interval", "interval", "14 mons 3 days 04:05:06.5"),
+    "c_money": ("money", "numeric(21,4)", "12.34"),
+    "c_timetz": ("timetz", "text", "01:02:03.000456+02"),
+    "c_json": ("json", "json", '{"b": 1.50, "a": null}'),
+}
 _TABLES = {"typed": _TYPED, "spans": _SPANS}
+#: The tables a statement is answered from the rows held of, by engine.
+_INLINED = {"duckdb": ["typed"], "pg": ["typed", "spans"]}
 
 
 def _column(name: str, data_type: str) -> dict:
@@ -72,12 +81,31 @@ def _registered(source: str, schema: str, table: str, columns: dict[str, str]) -
     }
 
 
+@pytest.fixture(params=sorted(_INLINED))
+def engine(request) -> Iterator[tuple[str, str, int]]:
+    """The engine, and the PostgreSQL of the control plane and the source: for the PostgreSQL
+    engine, that server too, which its foreign servers dial at the address the host does."""
+    if request.param == "duckdb":
+        yield "duckdb", _PG_HOST, _PG_PORT
+        return
+    server = _Postgres()
+    server.start()
+    try:
+        yield "pg", "127.0.0.1", server.port
+    finally:
+        server.stop()
+
+
 @contextmanager
-def _booted(threshold: int) -> Iterator[WorkerBoot]:
+def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot]:
+    name, host, port = engine
+    store = f"postgresql://provisa:provisa@{host}:{port}/provisa"
     boot = WorkerBoot(
         1,
-        pg_host=_PG_HOST,
-        pg_port=_PG_PORT,
+        pg_host=host,
+        pg_port=port,
+        engine=name,
+        env={"PROVISA_MATERIALIZE_URL": store} if name == "pg" else {},
         extra_config={
             "hot_tables": {"auto_threshold": threshold},
             "tables": [
@@ -90,7 +118,12 @@ def _booted(threshold: int) -> Iterator[WorkerBoot]:
                     )
                     for table, columns in _TABLES.items()
                 ),
-                _registered("labels-db", "labels", "labels", {"id": "integer", "name": "varchar"}),
+                _registered(
+                    "labels-db",
+                    "public" if name == "pg" else "labels",
+                    "labels",
+                    {"id": "integer", "name": "varchar"},
+                ),
             ],
             "relationships": [
                 {
@@ -111,12 +144,17 @@ def _booted(threshold: int) -> Iterator[WorkerBoot]:
         conn.execute("CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT)")
         conn.execute("INSERT INTO labels VALUES (1, 'one'), (2, 'two')")
     conn.close()
+    (source,) = _config(host, port, boot.database)["sources"]
     boot._extra_config["sources"] = [
-        *_config(_PG_HOST, _PG_PORT, boot.database)["sources"],
-        {"id": "labels-db", "type": "sqlite", "path": path},
+        source,
+        source | {"id": "labels-db"}
+        if name == "pg"
+        else {"id": "labels-db", "type": "sqlite", "path": path},
     ]
     boot.create_database()
     try:
+        _at_the_source(boot, "CREATE TABLE public.labels (id integer PRIMARY KEY, name text)")
+        _at_the_source(boot, "INSERT INTO public.labels VALUES (1, 'one'), (2, 'two')")
         for table, columns in _TABLES.items():
             typed = ", ".join(f"{c} {pg}" for c, (pg, _ir, _v) in columns.items())
             _at_the_source(boot, f"CREATE TABLE public.{table} (id integer PRIMARY KEY, {typed})")
@@ -182,20 +220,21 @@ def _until_hot(boot: WorkerBoot, worker: Worker, table: str) -> None:
     raise AssertionError(f"{table} is not hot in {_HOT_WITHIN_S}s: {listed}\n{boot.log_text()}")
 
 
-def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source():
-    with _booted(threshold=0) as boot:
+def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
+    with _booted(engine, threshold=0) as boot:
         worker = Worker(boot.ports["http"])
         of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
         assert worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"] == []
         worker.conn.close()
 
-    with _booted(threshold=1000) as boot:
+    with _booted(engine, threshold=1000) as boot:
         worker = Worker(boot.ports["http"])
         for table in _TABLES:
             _until_hot(boot, worker, table)
         for table in _TABLES:
             assert _answers(boot, worker, table) == of_the_source[table]
         # Changed at the source outside Provisa: what is still answered is the rows held.
-        _at_the_source(boot, "DELETE FROM public.typed WHERE id = 1")
-        assert _answers(boot, worker, "typed") == of_the_source["typed"]
+        for table in _INLINED[engine[0]]:
+            _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
+            assert _answers(boot, worker, table) == of_the_source[table]
         worker.conn.close()

@@ -67,8 +67,11 @@ class _Runtime:
     async def execute_engine(self, statement, *_args, **_kwargs):
         return self.run(statement)
 
-    def rows(self, pg_sql: str) -> list[tuple]:
-        return self.run(BoundStatement(self.lower(pg_sql), (), None)).rows
+    def answer(self, pg_sql: str) -> list:
+        """The rows, after the types the engine names their columns (PostgreSQL's OIDs, which the
+        reads of the other surfaces choose a column's form by)."""
+        result = self.run(BoundStatement(self.lower(pg_sql), (), None))
+        return [result.column_type_oids, *result.rows]
 
 
 @pytest.fixture(scope="module")
@@ -166,14 +169,14 @@ def _answers(engine: _Runtime, table: dict, *, inlined: bool) -> tuple[list, lis
             await manager.close()
 
     entries = asyncio.run(held()).entries
-    direct = engine.rows(READ)
+    direct = engine.answer(READ)
     if not inlined:
         assert entries == {}, "a type this engine does not hold exactly is read of its source"
         return direct, direct
     assert set(entries) == {TABLE_ID}
     tree = with_values_ctes(sqlglot.parse_one(READ, read="postgres"), {"typed": entries[TABLE_ID]})
     assert "src" not in tree.sql(dialect="postgres")
-    return direct, engine.rows(tree.sql(dialect="postgres"))
+    return direct, engine.answer(tree.sql(dialect="postgres"))
 
 
 #: Each PostgreSQL column type: the IR type and subtype it registers as, and its values.
@@ -187,11 +190,19 @@ PG_TYPES: dict[str, tuple[str, str | None, list[str]]] = {
     "numeric(20,5)": ("numeric(20,5)", None, ["1234567890.12345", "NaN"]),
     "uuid": ("uuid", None, ["0d6f3b8a-71c4-4e25-9a5e-c2b84f1e7d93"]),
     "bytea": ("bytea", None, ["\\x00ff27615c", "\\x"]),
-    "date": ("date", None, ["2026-12-24"]),
-    "time": ("time", None, ["01:02:03.000456", "01:02:03"]),
+    "date": ("date", None, ["2026-12-24", "infinity", "-infinity"]),
+    "time": ("time", None, ["01:02:03.000456", "01:02:03", "24:00:00"]),
     "timetz": ("text", "timetz", ["01:02:03.000456+02", "23:59:59-04:30"]),
-    "timestamp": ("timestamp", None, ["2026-12-24 01:02:03.000456"]),
-    "timestamptz": ("timestamptz", None, ["2026-12-24 01:02:03.000456+02"]),
+    "timestamp": (
+        "timestamp",
+        None,
+        ["2026-12-24 01:02:03.000456", "infinity", "-infinity"],
+    ),
+    "timestamptz": (
+        "timestamptz",
+        None,
+        ["2026-12-24 01:02:03.000456+02", "infinity", "-infinity"],
+    ),
     "interval": (
         "interval",
         None,
@@ -211,6 +222,16 @@ PG_TYPES: dict[str, tuple[str, str | None, list[str]]] = {
     "text[]": ("text[]", None, ['{a,NULL,"it\'s"}']),
     "interval[]": ("interval[]", None, ['{"1 mon 2 days"}']),
     "date[]": ("date[]", None, ["{2026-12-24}"]),
+}
+
+#: The types whose rows are inlined under their registered base: the values are the source's, and
+#: the engine names the column by the base (text, or integer).
+_NAMED_BY_BASE = frozenset({"smallint", "inet", "cidr", "macaddr", "int4range", "varbit", "point"})
+#: Values the direct driver reads and the PostgreSQL engine's reader refuses, of the table itself.
+_PAST_PYTHON = {
+    "date": ["0044-03-15 BC"],
+    "timestamp": ["12026-12-24 01:02:03"],
+    "timestamptz": ["0044-03-15 00:00:00+00 BC"],
 }
 
 #: Each DuckDB column type, as PG_TYPES, its values as DuckDB expressions.
@@ -255,7 +276,9 @@ def test_postgresql_answers_from_the_rows_held_as_from_the_table(pg_engine, acti
     for i, value in enumerate([*values, None]):
         cur.execute("INSERT INTO src.typed VALUES (%s, %s)", (i, value))
     direct, hot = _answers(engine, _registered(data_type, subtype), inlined=True)
-    assert len(direct) == len(values) + 1
+    assert len(direct) == len(values) + 2
+    if pg_type in _NAMED_BY_BASE:
+        direct, hot = direct[1:], hot[1:]
     assert [_plain(r) for r in hot] == [_plain(r) for r in direct]
 
 
@@ -268,7 +291,7 @@ def test_duckdb_answers_from_the_rows_held_as_from_the_table(duckdb_engine, acti
     for i, value in enumerate([*values, "NULL"]):
         con.execute(f"INSERT INTO src.typed VALUES ({i}, {value})")
     direct, hot = _answers(engine, _registered(data_type, subtype), inlined=inlined)
-    assert len(direct) == len(values) + 1
+    assert len(direct) == len(values) + 2
     assert [_plain(r) for r in hot] == [_plain(r) for r in direct]
 
 
@@ -286,8 +309,8 @@ def test_a_struct_is_answered_as_the_json_of_the_table(duckdb_engine, acting):
         "'n': 'nan'::DOUBLE, 'f': [1, 2]::INTEGER[2], 'm': MAP {'k': DATE '2026-01-02'}} AS c"
     )
     direct, hot = _answers(engine, _registered("json", None), inlined=True)
-    said = json.loads(dumps(direct[0][1]), parse_float=str)
-    assert json.loads(hot[0][1], parse_float=str) == said
+    said = json.loads(dumps(direct[1][1]), parse_float=str)
+    assert json.loads(hot[1][1], parse_float=str) == said
 
 
 def _pg_samples(embedded_postgres) -> dict[str, list]:
@@ -299,15 +322,8 @@ def _pg_samples(embedded_postgres) -> dict[str, list]:
     seen: dict[str, list] = {}
     with psycopg.connect(embedded_postgres.dsn()) as conn:
         _configure(conn)
-        beyond = {
-            "date": ["infinity", "-infinity", "0044-03-15 BC"],
-            "timestamp": ["infinity", "12026-12-24 01:02:03"],
-            "timestamptz": ["infinity", "0044-03-15 00:00:00+00 BC"],
-            "time": ["24:00:00"],
-            "inet": ["10.0.0.1"],
-        }
         for pg_type, (_ir, _sub, values) in PG_TYPES.items():
-            for value in [*values, *beyond.get(pg_type, [])]:
+            for value in [*values, *_PAST_PYTHON.get(pg_type, [])]:
                 row = conn.execute(f"SELECT CAST(%s AS {pg_type})", (value,)).fetchone()  # pyright: ignore[reportArgumentType]
                 seen.setdefault(f"postgresql {pg_type}", []).append(row[0])
     return seen
