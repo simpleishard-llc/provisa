@@ -194,7 +194,6 @@
     "groundingThroughMetrics_other": "Via de metrieken {{metrics}}",
     "pendingOn": "Goedkeuring van {{terms}} verankert hem.",
     "filterStatus": "Status",
-    "filterStatusHint": "Alleen deze statussen tonen",
     "filterGrounding": "Verankering",
     "approve": "Goedkeuren",
     "approveHint": "Deze term goedkeuren. Agents en catalogi vinden en citeren data via goedgekeurde, verankerde termen.",
