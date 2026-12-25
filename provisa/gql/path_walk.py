@@ -1001,7 +1001,7 @@ class SessionWalkMixin:  # REQ-348
         # REQ-751: a walk whose relationships or path the statement reads carries them, in the
         # order it took them, with every node it passed.
         named = trail or any(
-            v is not None and reads_trail(self._ast, v)
+            v is not None and any(reads_trail(held, v) for held in self._reads())  # type: ignore[attr-defined]
             for v in (clause.variable, rel.variable if rel is not None else None)
         )
         nodes = self._node_objects(walk, self._start_labels(src_node)) if named else None

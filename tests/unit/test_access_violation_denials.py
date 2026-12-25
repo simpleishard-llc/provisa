@@ -128,17 +128,28 @@ async def test_cypher_a_later_independent_call_refused_is_the_one_denial(served,
     monkeypatch.setattr(_pipeline, "_execute_plan", _executed)
     monkeypatch.setattr(_pipeline, "require_governed_plan", lambda _plan: None)
     first = "CALL { MATCH (o:Orders) RETURN o.id AS a }"
-    allowed = f"{first} CALL {{ MATCH (p:Products) RETURN p.name AS b }} RETURN a, b"
+    allowed = f"{first} CALL {{ MATCH (p:Products) RETURN p.name AS b }}"
     status, body = await _http(allowed)
     assert (status, body["columns"], body["rows"]) == (200, ["a", "b"], [{"a": 1, "b": 2}])
     assert len(ran) == 2 and served.records == []
 
     ran.clear()
-    refused = f"{first} CALL {{ MATCH (p:Products) RETURN p AS b }} RETURN a, b"
+    refused = f"{first} CALL {{ MATCH (p:Products) RETURN p AS b }}"
     status, body = await _http(refused)
     assert (status, body["code"]) == (403, "cypher.access_violations")
     assert len(ran) == 1, "the refused block reached the pipeline"
     _assert_denied(served, refused, [_PRODUCTS])
+
+
+async def test_cypher_a_returns_blocks_are_refused_as_one_statement(served):
+    """With a RETURN the blocks are one statement, refused once and before any of it runs."""
+    statement = (
+        "CALL { MATCH (o:Orders) RETURN o.id AS a } "
+        "CALL { MATCH (p:Products) RETURN p AS b } RETURN a, b"
+    )
+    status, body = await _http(statement)
+    assert (status, body["code"]) == (403, "cypher.access_violations")
+    _assert_denied(served, statement, [_PRODUCTS])
 
 
 async def test_cypher_refused_again_is_recorded_again(served):

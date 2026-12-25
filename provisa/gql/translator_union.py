@@ -271,6 +271,8 @@ class _UnionMixin:  # mixin for _Translator
 
         def _reads_value(self, var: str | None) -> bool: ...
 
+        def _reads(self) -> list: ...
+
         def _node_as_one_value(self, var: str) -> bool: ...
 
         def _referenced_var_props(self, var: str) -> list[str]: ...
@@ -897,7 +899,7 @@ class _UnionMixin:  # mixin for _Translator
             self._graph_id_unions.add(var)
             from provisa.gql.translator import labels_read
 
-            if labels_read(self._ast, var):
+            if labels_read(self._reads(), var):
                 # REQ-2176: a session node carries every label the session holds for it, which
                 # its relation names (ephemeral.read); a model node its own.
                 for branch, nm in zip(branches, arms):

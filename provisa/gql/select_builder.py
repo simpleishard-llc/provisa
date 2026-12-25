@@ -747,11 +747,11 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 table=exp.Identifier(this=table_alias),
             )
             tbl_col.meta[LABELS_OF_STAR] = self._one_shape
+            # The node's mapping, whatever name the statement gives it.
+            tbl_col.meta[NODE_OF_STAR] = var_info[1]
             if alias or table_alias != expr_text:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.
-                # The node's mapping rides on the star, for a name the RETURN gives it.
-                tbl_col.meta[NODE_OF_STAR] = var_info[1]
                 return exp.alias_(tbl_col, alias or expr_text)
             return tbl_col
         if expr_text in getattr(self, "_union_columns", {}):

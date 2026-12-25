@@ -1053,9 +1053,10 @@ async def planned_read(  # REQ-345, REQ-2222
         except CypherParamError as exc:
             return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
-        # Multi-CALL pattern: independent (non-correlated) CALL blocks with no outer MATCH.
+        # Multi-CALL pattern: independent (non-correlated) CALL blocks and nothing else. One with a
+        # RETURN is one statement, which reads what its blocks return (REQ-2168).
         _non_corr_calls = [cs for cs in ast.call_subqueries if not cs.imported_vars]
-        if _non_corr_calls and not ast.match_clauses:
+        if _non_corr_calls and not ast.match_clauses and ast.return_clause is None:
             if explain is not None:
                 return _not_explainable("independent CALL blocks run one statement each"), False
             return _non_corr_calls, False

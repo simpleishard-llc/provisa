@@ -379,6 +379,15 @@ class MatchStep:
 class CallSubquery:
     body: "CypherAST"
     imported_vars: list[str] = field(default_factory=list)  # vars from outer scope via WITH
+    #: How many steps of its statement's pipeline stand before it; None: it stands after them all.
+    at: int | None = None
+
+    @property
+    def returned(self) -> list[str]:
+        """The variables the statement goes on with: what the body's RETURN names."""
+        returned = self.body.return_clause
+        items = returned.items if returned is not None else []
+        return [i.alias or i.name.strip() for i in items]
 
 
 @dataclass
@@ -420,6 +429,19 @@ class CypherAST:  # REQ-347, REQ-348, REQ-571
     comments: list[str] = field(
         default_factory=list
     )  # // comment text (without //) in source order
+
+    @property
+    def steps(self) -> list[Any]:
+        """The statement's clauses before its RETURN, each CALL { } in the place it is written."""
+        steps: list[Any] = []
+        for n in range(len(self.pipeline) + 1):
+            steps += [
+                call
+                for call in self.call_subqueries
+                if n == (len(self.pipeline) if call.at is None else call.at)
+            ]
+            steps += self.pipeline[n : n + 1]
+        return steps
 
     @property
     def writes(self) -> list[WriteClause]:

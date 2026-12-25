@@ -248,6 +248,9 @@ def _in_scope(pipeline: list) -> list[str]:
 
     scope: list[str] = []
     for step in pipeline:
+        if isinstance(step, CallSubquery):
+            scope.extend(n for n in step.returned if n not in scope)
+            continue
         if isinstance(step, WithClause):
             scope = []
             for item in step.items:
@@ -560,6 +563,10 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
         call_subqueries: list[CallSubquery] = []
         union_parts: list[tuple[CypherAST, bool]] = []
 
+        def _scope() -> list[str]:
+            held = CypherAST(pipeline, None, [], None, None, call_subqueries=call_subqueries)
+            return _in_scope(held.steps)
+
         def _flush_match_step() -> None:
             nonlocal current_matches, current_where
             if current_matches:
@@ -608,7 +615,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             elif kw == "WITH":
                 self._advance()
                 _flush_match_step()
-                pipeline.append(self._parse_with(_in_scope(pipeline)))
+                pipeline.append(self._parse_with(_scope()))
 
             elif kw == "UNWIND":
                 self._advance()
@@ -623,7 +630,10 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                     _flush_match_step()
                     pipeline.extend(self._parse_procedure_call(pipeline))
                 else:
-                    call_subqueries.append(self._parse_call_subquery())
+                    # What follows it goes on from its rows, so it closes the MATCH before it.
+                    _flush_match_step()
+                    call = self._parse_call_subquery()
+                    call_subqueries.append(dataclasses.replace(call, at=len(pipeline)))
 
             elif kw == "UNION":
                 self._advance()
@@ -639,7 +649,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             elif kw == "RETURN":
                 self._advance()
                 _flush_match_step()
-                return_clause = self._parse_return(_in_scope(pipeline))
+                return_clause = self._parse_return(_scope())
 
             elif self._writes and kw in _WRITE_KEYWORDS:
                 _flush_match_step()
@@ -1550,7 +1560,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                 else:
                     break
             # Only treat as correlated if followed by a statement-starting keyword
-            _BODY_START = {"MATCH", "OPTIONAL", "UNWIND", "WITH", "CALL"}
+            _BODY_START = {"MATCH", "OPTIONAL", "UNWIND", "WITH", "CALL", "RETURN"}
             if (
                 imported_vars
                 and i < len(inner_tokens)

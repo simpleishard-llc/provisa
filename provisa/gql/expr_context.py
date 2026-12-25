@@ -1860,6 +1860,10 @@ class TranslatorExprContext:
         if name in t._union_columns:
             # A node of a union of labels' rows: its graph identity, "Label|key", the union's __id.
             return UNION_NODE, [_col("__id", alias)]
+        if nm is None and name in t._all_rels_node_vars:
+            # A node held as its value: its graph identity too, the value's id.
+            identity = graph_identity(t, name)
+            return None if identity is None else (UNION_NODE, [identity])
         if nm is None:
             return None
         # A node a session's label names is that label's, held as its type's or not (held_part).

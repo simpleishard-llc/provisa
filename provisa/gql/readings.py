@@ -301,11 +301,12 @@ class ReadingsMixin:  # REQ-345, REQ-347
         matches: list[MatchStep],
         unwinds: list[UnwindClause | ProcedureCall],
         clause: WithClause | None,
+        reads: Any = None,
     ) -> WithClause:
         """The WITH that carries, of each row a stage's MATCHes read, what its ``clause`` (its
-        WITH, or None for the statement's RETURN) reads."""
+        WITH, or None for the statement's RETURN) reads, or what ``reads`` does."""
         ast = self._ast
-        reads = clause or [ast.return_clause, ast.order_by, ast.call_subqueries]
+        reads = reads or clause or [ast.return_clause, ast.order_by, ast.call_subqueries]
         bound = _bound_by(matches, unwinds) | self._cte_sources | self._lateral_bound
         names = [name for name in dict.fromkeys(_names_in(reads)) if name in bound]
         items = [ReturnItem(Variable(name), name, name=name) for name in names]

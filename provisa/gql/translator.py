@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -52,10 +52,12 @@ from provisa.gql.expr_ast import (
     walk,
 )
 from provisa.gql.ir import (
+    CallSubquery,
     CypherAST,
     MatchClause,
     MatchStep,
     NodePattern,
+    PathFunction,
     PathPattern,
     ProcedureCall,
     RelPattern,
@@ -969,13 +971,14 @@ def _optional_start(
     matches: list[MatchClause],
     carried: str | None,
     lateral_bound: set[str],
+    apart: "Collection[str]" = (),
 ) -> "tuple[exp.Expression, list[dict]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A statement that opens with an OPTIONAL MATCH answers one row, its variables null, where
     the pattern matches nothing (REQ-345): it starts from one row and the pattern is joined to it as
     any OPTIONAL MATCH is, so its WHERE conditions the match (_fold_where_into_optional_joins) and
     it matches whole or not at all (_optional_step_matches_whole). After a WITH, the rows the WITH
-    carries are where it starts; in a CALL body, the outer row its imported variables are bound to
-    (``lateral_bound``)."""
+    carries are where it starts (``apart``: the nodes it carries read as rows of their own); in a
+    CALL body, the outer row its imported variables are bound to (``lateral_bound``)."""
     if lateral_bound or not matches or not matches[0].optional:
         return from_clause, joins
     if carried is not None:
@@ -985,7 +988,7 @@ def _optional_start(
             for t in part.find_all(exp.Table)
             if not t.db
         }
-        if carried in read:
+        if not read.isdisjoint([carried, *apart]):
             return from_clause, joins  # its pattern goes on from the carried rows already
         # The rows the WITH carries are where it starts: the pattern is joined to each, so a row
         # it matches nothing for is kept, its variables null.
@@ -1253,6 +1256,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._lateral_bound: set[str] = set()
         # ON conditions from lateral-bound first-node relationships → added as WHERE
         self._lateral_conditions: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        #: The rows a CALL { } body goes on from, before its first clause: its imported variables.
+        self._first_stages: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        #: What the statement's stages are named by: a CALL { } body's never as those around it.
+        self._stage_prefix = "_w"
         # CALL subquery return variable → lateral alias (e.g. "d_list" → "_call0")
         self._call_var_to_lateral: dict[str, str] = {}
         # relationship variable → resolved rel_type string (for type(r) resolution)
@@ -1332,6 +1339,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
         ``carried``: the CTE of the WITH before it, whose rows this segment goes on from.
         """
+        match_steps = self._read_anew(match_steps)
         all_matches = [
             _from_carried(m, self._cte_sources) for step in match_steps for m in step.matches
         ]
@@ -1342,7 +1350,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             from_clause, joins = self._build_from_joins(all_matches)
             self._stage_where = None
             from_clause, joins = _optional_start(
-                from_clause, list(joins), all_matches, carried, self._lateral_bound
+                from_clause,
+                list(joins),
+                all_matches,
+                carried,
+                self._lateral_bound,
+                self._split_carried,
             )
             joins = self._beside_carried_rows(from_clause, list(joins), carried)
             if unwinds:
@@ -1369,6 +1382,58 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             _order_collects(select_exprs, carried, self._stage_orders.get(carried))
         where_expr, joins, optionals = self._apply_where_and_fold(stage_where, joins)
         return StageRows(from_clause, joins, where_expr, [select_exprs], [], optionals)
+
+    def _read_anew(self, steps: list[MatchStep]) -> list[MatchStep]:
+        """``steps`` with each node a WITH carries that a pattern cannot go on from read again
+        under a name of its own, tied to the carried one by its identity (``MATCH (m) WHERE
+        m = n``): an end of a walk, which reads its ends' tables itself; one of several labels'
+        rows at a relationship of a type, which a table's key joins; and one the pattern gives a
+        label it is not known to have."""
+        return [self._step_anew(step) for step in steps]
+
+    def _step_anew(self, step: MatchStep) -> MatchStep:
+        tied: dict[str, str] = {}
+
+        def anew(node: NodePattern, typed: bool, walk: bool) -> NodePattern:
+            held = node.variable
+            if held is None or held not in self._cte_sources:
+                return node
+            _alias, nm = self._var_table[held]
+            labels = list(node.labels)
+            if self._lm.session_walk is not None and not walk:
+                return node  # a session's one relationships relation goes on from any node
+            if nm is not None:
+                if not walk and (not labels or self._resolve_node_type(labels)[0] == nm.type_name):
+                    return node
+                labels = labels or [next(k for k, m in self._lm.nodes.items() if m is nm)]
+            elif held in self._union_columns:
+                if not (labels or typed or walk):
+                    return node
+            elif held not in self._all_rels_node_vars or not (labels or walk):
+                return node
+            tied[held] = f"__at_{held}"
+            return replace(node, variable=tied[held], labels=labels)
+
+        matches = []
+        for clause in step.matches:
+            pattern = clause.pattern
+            path = pattern.pattern if isinstance(pattern, PathFunction) else pattern
+            if not isinstance(path, PathPattern):
+                matches.append(clause)
+                continue
+            walk = path is not pattern or any(r.variable_length or r.path for r in path.rels)
+            typed = any(r.types for r in path.rels)
+            path = replace(path, nodes=[anew(n, typed, walk) for n in path.nodes])
+            put = replace(pattern, pattern=path) if isinstance(pattern, PathFunction) else path
+            matches.append(replace(clause, pattern=put))
+        if not tied:
+            return step
+        where = step.where.expression if step.where is not None else None
+        for held, name in tied.items():
+            same = Binary("=", Variable(name), Variable(held))
+            where = same if where is None else Binary("AND", Paren(where), same)
+        assert where is not None
+        return replace(step, matches=matches, where=WhereClause(where))
 
     def _with_query(self, with_clause: WithClause, rows: StageRows) -> exp.Select:
         """A WITH segment's query over the ``rows`` it reads."""
@@ -1586,6 +1651,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
         Returns (from_clause, joins, all_matches, its WHEREs as _steps_where gives them).
         """
+        final_match_steps = self._read_anew(final_match_steps)
         if self._ast.parts is not None:
             return (
                 self._read_parts(self._ast.parts),
@@ -1619,7 +1685,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._stage_where = None
             carried = cte_defs[-1][0] if cte_defs else None
             from_clause, joins = _optional_start(
-                from_clause, list(joins), all_matches, carried, self._lateral_bound
+                from_clause,
+                list(joins),
+                all_matches,
+                carried,
+                self._lateral_bound,
+                self._split_carried,
             )
             joins = self._beside_carried_rows(from_clause, list(joins), carried)
             if final_unwinds:
@@ -1781,17 +1852,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """Fold UNION / UNION ALL parts into result. A part that carries the cut column and one
         that does not are made to match: the one without it is never cut (REQ-2135)."""
         for i, (sub_ast, is_all) in enumerate(self._ast.union_parts):
-            sub_sql, sub_params, sub_graph_vars = cypher_to_sql(
-                sub_ast, self._lm, self._params, one_shape=self._one_shape
-            )
-            for p in sub_params:
-                if p not in self._param_seen:
-                    self._param_order.append(p)
-                    self._param_seen.add(p)
-            # The part numbered its parameters from 1; the statement has one numbering.
-            for node, ordinal in _placeholders(sub_sql):
-                at = self._param_order.index(sub_params[ordinal - 1]) + 1
-                node.set("this", exp.Literal.number(at))
+            if self._call_of is not None:
+                sub_sql, sub_graph_vars = self._call_part(sub_ast)
+            else:
+                sub_sql, sub_params, sub_graph_vars = cypher_to_sql(
+                    sub_ast, self._lm, self._params, one_shape=self._one_shape
+                )
+                for p in sub_params:
+                    if p not in self._param_seen:
+                        self._param_order.append(p)
+                        self._param_seen.add(p)
+                # The part numbered its parameters from 1; the statement has one numbering.
+                for node, ordinal in _placeholders(sub_sql):
+                    at = self._param_order.index(sub_params[ordinal - 1]) + 1
+                    node.set("this", exp.Literal.number(at))
             head_cut = CUT_COLUMN in self._graph_vars
             if CUT_COLUMN in sub_graph_vars and not head_cut:
                 result = _with_uncut_column(result)
@@ -1905,8 +1979,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             match_steps, unwinds, stages
         )
 
-        lateral_joins = self._translate_correlated_calls(self._ast.call_subqueries)
-        joins = list(joins) + lateral_joins
+        joins = list(joins) + self._translate_correlated_calls(self._calls_beside_return())
 
         if self._ast.construct is not None:
             # REQ-2135: one select list per template triple, over the same matches.
@@ -1940,17 +2013,34 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _every_reading(self) -> "tuple[exp.Select | exp.Union, list[exp.Expression]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The statement's rows and its ORDER BY: each WITH's rows a CTE, every stage read once
         per combination of the relationships that serve its hops (readings). A statement with no
-        hop of several is read once."""
+        hop of several is read once. A CALL { } body that is a WITH into the statement it stands
+        in ends with that WITH: its rows are the last stage's."""
         segments = self._group_pipeline()
-        stages: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        stages = list(self._first_stages)
         # How many recursive CTEs the statement holds once each stage is built: a stage reads the
         # walks it made, so each is defined ahead of it.
-        walks_by_stage: list[int] = []
+        walks_by_stage: list[int] = [0 for _ in stages]
+        # The stages whose columns each say which variable they are of, as a CALL { } reads them.
+        apart = {name for name, _ in stages}
         returned = self._ast.return_clause
         result: exp.Select | exp.Union | None = None
         order_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         while segments:
             matches, unwinds, clause = segments.pop(0)
+            if isinstance(clause, CallSubquery):
+                if matches or unwinds or (stages and stages[-1][0] not in apart):
+                    # The rows before it are carried to it.
+                    read_on = [clause, segments, returned, self._ast.order_by]
+                    carrying = self._carrying(matches, unwinds, None, read_on)
+                    segments[:0] = [(matches, unwinds, carrying), ([], [], clause)]
+                    continue
+                name = f"{self._stage_prefix}{len(stages)}"
+                stages.append(
+                    (name, self._call_stage(clause, stages[-1][0] if stages else None, name))
+                )
+                apart.add(name)
+                walks_by_stage.append(len(self._recursive_ctes))
+                continue
             refuse_aggregate_order(clause, self._ast)
             walks = len(self._recursive_ctes)
             carried = stages[-1][0] if stages else None
@@ -1959,6 +2049,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             def read(t: "_Translator") -> StageRows:
                 if clause is None:
                     return t._return_rows(matches, unwinds, stages)
+                assert isinstance(clause, WithClause)  # a CALL { } is read above
                 return t._with_rows(matches, unwinds, clause, carried)
 
             readings = self._stage_readings(read, combines_rows(clause, self._ast))
@@ -1977,15 +2068,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     distinct=returned is not None and returned.distinct,
                 )
                 continue
-            name = f"_w{len(stages)}"
+            name = f"{self._stage_prefix}{len(stages)}"
             queries: list[tuple[_Translator, exp.Select | exp.Union]] = []
             for t, rows in readings:
                 queries.append((t, t._with_query(clause, rows)))
                 t._update_var_table_for_with(clause.items, name)
             stages.append((name, self._put_together(queries, walks)))
+            if clause.nodes_apart:
+                apart.add(name)
             walks_by_stage.append(len(self._recursive_ctes))
             self._stage_orders[name] = _projected_order(clause)
-        assert result is not None, "a statement's last segment is its RETURN"
+        if result is None:
+            _name, last = stages.pop()
+            walks_by_stage.pop()
+            result = cast("exp.Select | exp.Union", last)
 
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
@@ -2007,6 +2103,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 "Use cypher_calls_to_sql_list() instead."
             )
 
+        result = self._reconcile_params_with_placeholders(self._statement())
+        return result, self._param_order, self._graph_vars
+
+    def _statement(self) -> "exp.Select | exp.Union":
+        """The statement's query, its parameters numbered as this translation holds them."""
+        self._ast = self._opened(self._ast)
         refuse_unserved_ends(self._ast, self._lm)
         refuse_unregistered_relationship_types(self._ast, self._lm)
         result, order_exprs = self._every_reading()
@@ -2022,9 +2124,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             result = self._apply_order_limit(result, order_exprs)
             if self._ast.union_parts:
                 result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
-
-        result = self._reconcile_params_with_placeholders(result)
-        return result, self._param_order, self._graph_vars
+        return result
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:
         """REQ-345: name each returned column that holds map literals, so the answer decodes their
@@ -2313,12 +2413,23 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _group_pipeline(
         self,
-    ) -> list[tuple[list[MatchStep], list[UnwindClause | ProcedureCall], WithClause | None]]:
+    ) -> list[
+        tuple[
+            list[MatchStep],
+            list[UnwindClause | ProcedureCall],
+            WithClause | CallSubquery | None,
+        ]
+    ]:
+        """The statement's clauses, each group ending at the WITH, CALL { } or RETURN (None) that
+        reads its rows."""
         segments: list = []
         current_matches: list[MatchStep] = []
         current_unwinds: list[UnwindClause | ProcedureCall] = []
-        for item in self._ast.pipeline:
-            if isinstance(item, MatchStep):
+        for item in self._call_steps():
+            if isinstance(item, CallSubquery):
+                segments.append((current_matches, current_unwinds, item))
+                current_matches, current_unwinds = [], []
+            elif isinstance(item, MatchStep):
                 current_matches.append(item)
             elif isinstance(item, (UnwindClause, ProcedureCall)):
                 current_unwinds.append(item)  # REQ-2168: a call's rows are a source as UNWIND's
@@ -2326,7 +2437,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 segments.append((list(current_matches), list(current_unwinds), item))
                 current_matches = []
                 current_unwinds = []
-        segments.append((list(current_matches), list(current_unwinds), None))
+        if self._ast.return_clause is not None or self._ast.construct is not None:
+            segments.append((list(current_matches), list(current_unwinds), None))
         return segments
 
     def _build_unwind_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -3277,7 +3389,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     and isinstance(i.expression, Variable)
                     and i.expression.name in names
                 ]
-        return list(dict.fromkeys(p for name in names for p in _properties_of(name, exprs)))
+        read = [p for name in names for p in _properties_of(name, exprs)]
+        if self._call_of is not None:
+            # A CALL { } body's variable, read by the statement the body stands in.
+            read += [p for name in names for p in self._call_of[0]._referenced_var_props(name)]
+        return list(dict.fromkeys(read))
 
     def _required_var_props(self, var: str) -> list[str]:
         """The properties of ``var`` a MATCH's WHERE filters its rows on (_required_properties):
@@ -3302,7 +3418,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if var in self._zero_hop_paths().values():
             # The one node of a path of no hops (MATCH p = (a)): the path's value is the node's.
             return True
-        if _properties_read(self._ast, var):
+        if _properties_read(self._reads(), var):
             # keys(n), n[key]: read from the properties its value holds (expr_context).
             return True
         items = [i for s in self._ast.pipeline if isinstance(s, WithClause) for i in s.items]
@@ -3336,4 +3452,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _reads_value(self, var: str | None) -> bool:
         """Whether the statement reads ``var`` as a value (read_as_value)."""
-        return var is not None and read_as_value(var, self._ast)
+        if var is None:
+            return False
+        returned = [i.expression for i in self._call_items]
+        return any(read_as_value(var, held) for held in (self._ast, returned))
