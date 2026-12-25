@@ -298,6 +298,7 @@ export function AccessReviews() {
                     variant="default"
                     leftSection={<Play size={14} />}
                     onClick={start}
+                    data-changes="true"
                     data-testid="access-review-start"
                   >
                     {t("accessReview.start")}
