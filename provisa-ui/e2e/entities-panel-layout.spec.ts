@@ -171,6 +171,14 @@ const GOLDEN = {
       made_by: "steward@acme",
       made_at: "2026-12-12T10:00:00+00:00",
       refresh_interval: 900,
+      relationships: [
+        {
+          id: "entity-golden:party:golden_party:crm:customers",
+          name: "IS_GOLDEN_PARTY",
+          source: "customers",
+          target: "golden_party",
+        },
+      ],
     },
   ],
   hidden_count: 1,
