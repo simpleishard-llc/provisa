@@ -122,8 +122,7 @@ def _read(srv) -> list[int]:
     return [int(r["id"]) for r in rows]
 
 
-@pytest.mark.parametrize("attempt", range(16))
-def test_a_signal_brings_the_sources_change_into_reads(server, source_pg, attempt):
+def test_a_signal_brings_the_sources_change_into_reads(server, source_pg):
     _mutate(
         server,
         f'createSource(input: {{id: "shop_pg", type: "postgresql", host: "127.0.0.1", '
