@@ -274,6 +274,30 @@ async def test_notify_is_delivered_on_the_registering_loop_by_the_listener_threa
         listener.close()
 
 
+async def test_a_listener_with_many_open_descriptors_still_delivers(
+    monkeypatch, every_low_descriptor_taken
+) -> None:
+    """select() refuses descriptor numbers from 1024 up: a busy worker's listener thread ended on
+    its first wait, and from then on no LISTEN was applied and no NOTIFY delivered."""
+    import provisa.core.database as database
+
+    monkeypatch.setattr(database, "_POOL_WAIT_S", 5)
+    conn = _FakePgConn()
+    assert conn.fileno() >= 1024
+    listener = _PgListener(_fake_engine(conn))  # type: ignore[arg-type]
+    got: asyncio.Queue = asyncio.Queue()
+
+    def _cb(owner, pid, channel, payload) -> None:
+        got.put_nowait(payload)
+
+    try:
+        listener.subscribe("ch", _cb, object(), asyncio.get_running_loop())
+        conn.notify("ch", "x")
+        assert await asyncio.wait_for(got.get(), 5) == "x"
+    finally:
+        listener.close()
+
+
 def test_deadline_bound_is_not_applied_outside_a_request(control_plane) -> None:
     """Startup/background work runs with no request budget bound."""
     assert request_deadline.remaining() is None

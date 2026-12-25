@@ -295,6 +295,15 @@ def test_a_relay_closes_while_another_listener_shares_its_port(started):
     del other
 
 
+def test_a_worker_with_many_open_descriptors_still_relays(started, every_low_descriptor_taken):
+    """select() refuses descriptor numbers from 1024 up: a busy worker's relay raised ValueError
+    on such a connection's first bytes and the client saw "Socket closed"."""
+    server = started(_Echo("w1"))
+    port = lease_port()
+    started(FlightRelay("127.0.0.1", port, server.port))
+    assert _get(port, "many", upstream=server.port) == {"server": "w1", "ticket": "many"}
+
+
 # --- a host with no buffer space at this moment (ENOBUFS) ----------------------------------------
 
 
