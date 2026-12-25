@@ -1387,3 +1387,42 @@ async def test_outputs_given_no_name_are_not_one_name(model) -> None:
     _define(model, "totals", "SELECT region, COUNT(*) AS n, SUM(id), MAX(id) FROM sales.people"
             " GROUP BY region")  # fmt: skip
     assert await model.sql("masked", _READS["totals"]) == CURRENT_TOTALS
+
+
+@pytest.fixture(params=["concat_ws('', 'east')", "'east'"])
+def by_its_text(monkeypatch, request):
+    """An expression the totals output under no name, and their column named by its text."""
+    made, text = _table, request.param
+
+    def table(table_id: int, name: str, columns: list[str], **more: Any) -> dict:
+        return made(table_id, name, [text, "n"] if name == "totals" else columns, **more)
+
+    monkeypatch.setitem(globals(), "_table", table)
+    return text
+
+
+@pytest.mark.parametrize("mode", ["snapshot", "delta"])
+async def test_a_grouped_history_with_an_output_given_no_name_is_refused(
+    by_its_text, refreshed, mode
+) -> None:
+    """The store names the output by its text, and a key of that name otherwise."""
+    from provisa.mv.bitemporal import view_read
+
+    state = refreshed.model.state
+    refreshed.model.engine.con.execute(
+        "INSERT INTO pg.public.people VALUES (9, 'Cy', 'west'), (10, 'Cy', 'west')"
+    )
+    spec = BitemporalSpec(
+        key=(by_its_text,), mode=mode, columns=(by_its_text, f"{by_its_text}_1", "n")
+    )
+    refreshed._mv("totals").bitemporal = spec
+    log, _ = state.bitemporal_view_reads["sales.totals"]
+    state.bitemporal_view_reads["sales.totals"] = (log, spec)
+    state.view_sql_map["sales.totals"] = view_read(log, spec).sql(dialect="postgres")
+    definition = (
+        f'SELECT {by_its_text}, region AS "{by_its_text}", COUNT(*) AS n'
+        " FROM sales.people GROUP BY region"
+    )
+    await refreshed.first("totals", definition, JAN)
+    with pytest.raises(PermissionError, match="people.*cannot filter view 'totals'"):
+        await refreshed.model.sql("region_ruled", "SELECT n FROM sales.totals")

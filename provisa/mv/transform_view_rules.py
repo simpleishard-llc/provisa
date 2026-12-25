@@ -615,6 +615,8 @@ def _grouped(definition: str, gov: "GovernanceContext") -> _Grouped | None:
     # A column that is none of the table's is a whole row of it, or nothing it is known to hold.
     if any(read_as(column) is None for column in select.find_all(exp.Column)):
         return None
+    if any(not isinstance(item, (exp.Alias, exp.Column)) for item in select.expressions):
+        return None  # a store names it by its text
     keys = [read_as(key) for key in group.expressions]
     said = [item.alias_or_name for item in select.expressions]
     held: dict[str, tuple[str, ...]] = {}
