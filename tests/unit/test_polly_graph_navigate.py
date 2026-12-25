@@ -29,6 +29,7 @@ import pytest
 from provisa.api import graph_session
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import cypher_check
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.polly_people import APP
 from tests.unit.test_mcp_chat import (  # the chat's fakes, and the key its vendor is configured with
     _block,

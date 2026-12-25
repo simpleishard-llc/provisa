@@ -27,6 +27,7 @@ from provisa.api.mcp.polly_person import person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about
 from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.security.rights import Capability
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.polly_people import standard_role
 from tests.role_state import RoleState
 from tests.system_commands import grant_system_commands
