@@ -8,6 +8,7 @@
       "relationships": "Beziehungen",
       "commands": "Befehle",
       "data_products": "Datenprodukte",
+      "agents": "Agenten",
       "sources": "Quellen",
       "environments": "Umgebungen",
       "roles": "Rollen",

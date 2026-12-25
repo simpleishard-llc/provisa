@@ -651,6 +651,7 @@ export interface RegisteredTable {
   enableAggregates: boolean;
   enableGroupBy: boolean;
   approvalHook: boolean; // REQ-204: the approval hook is asked for it
+  mdmMapping: boolean; // REQ-2281: entity builds read it as the canonical MDM crosswalk table
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;

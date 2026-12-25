@@ -370,8 +370,10 @@ _KNOWN_TYPE = re.compile(
 #: PostgreSQL's words of a value a type refuses, its quoted value out: the type is the statement's.
 _OF_A_TYPE = re.compile(
     r"(?:invalid input syntax for type|value is out of range for type|value too long for type"
-    r"|cannot cast jsonb \w+ to type) [\w ]+(?:\(\d+(?:,-?\d+)?\))?(?:\[\])*"
+    r"|cannot cast jsonb \w+ to type) [\w ]+(?:\[\])*"
 )
+#: The size a message writes after a type's name, which is told by its name alone.
+_SIZE = re.compile(r"(?<=\w)\(-?\d+(?:, ?-?\d+)?\)")
 #: PostgreSQL's sentences of a value, its quoted value out, that name nothing of it: an extension's
 #: or a function's own can write one with no quotes around it, so no other is told.
 _OF_A_VALUE = re.compile(
@@ -388,8 +390,8 @@ _OF_A_VALUE = re.compile(
 _REFUSED_BY_NAME = re.compile(
     r"\w+(?:\(\)(?: of [\w ]+)? has no form on [\w ()]+| does not read this value)"
 )
-#: Words, and a type's size: what a message Provisa's own macros raise holds beside its quoted value.
-_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\(\d+(?:, ?\d+)?\)|\[\]|\(\))?(?:, | |/|\.|; |$))+")
+#: Words: what a message Provisa's own macros raise holds beside its quoted value and a type's size.
+_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
 
 
 class _Told:
@@ -862,14 +864,15 @@ def _key_of(detail: str) -> tuple[tuple[str, ...] | None, str | None]:
 
 
 def _postgres_words(sqlstate: str, message: str, told_as: tuple[re.Pattern[str], ...]) -> str:
-    """PostgreSQL's ``message`` without the value it quotes. It writes a value of a row between
-    quotes, the value's own quotes as they are: everything from the first to the last goes, and
-    what is left must be one of ``told_as``."""
+    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names. It
+    writes a value of a row between quotes, the value's own quotes as they are: everything from the
+    first to the last goes, and what is left must be one of ``told_as``."""
     if sqlstate[:2] in _POSTGRES_WORDS:
         opened, closed = message.find('"'), message.rfind('"')
         if opened != -1:
             head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
             message = f"{head} {tail}".strip()
+        message = _SIZE.sub("", message)
         if any(sentence.fullmatch(message) for sentence in told_as):
             return message
     failed = _failed(message, sqlstate) if sqlstate[:2] == "23" else None

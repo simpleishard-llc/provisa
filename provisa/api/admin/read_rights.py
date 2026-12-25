@@ -54,7 +54,7 @@ class DependentsReader:  # REQ-2152
     ``column(table_id, column)``: the caller is served that column (``None``: any column of the
     table); ``metric(row)``: the metric (its stored row) is granted to it; ``term(domains)``: a term
     scoped to ``domains`` is readable to it; ``command(name)``: the command is assigned to it;
-    ``agent(row)``: the agent (its stored row) is granted to it, or is its to define (REQ-2465)."""
+    ``agent(row)``: the caller is entitled to the agent (its stored row), or is its to define (REQ-2465)."""
 
     column: Callable[[int, str | None], bool]
     metric: Callable[[dict], bool]

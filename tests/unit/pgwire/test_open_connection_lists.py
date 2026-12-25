@@ -94,6 +94,7 @@ def model(monkeypatch):
         "pg_source_enums": {},
         "entitlement_masks": MaskCache(),
         "data_product_refs": {},
+        "agent_refs": (),
         "glossary_term_refs": {},
         "judgment_basis_ids": (),
         "config": None,

@@ -126,6 +126,13 @@ class CallingRegionRules:
         return governed.cast(pa.schema([batch.schema.field(name) for name in names]))
 
 
+def served_columns(state: Any, table: Any, columns: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Those of ``columns`` the organisation administrator is served of ``table``: what a calling
+    region's replica of it lands, and what a read there finds it by."""
+    served = admin_governance(state).visible_columns.get(table.id)
+    return [(name, ir) for name, ir in columns if served is None or name in served]
+
+
 def rules_for(
     state: Any, table: Any, region: str, columns: list[tuple[str, str]]
 ) -> CallingRegionRules:
@@ -140,9 +147,8 @@ def rules_for(
 
     admin = admin_governance(state)
     tid = table.id
-    served = admin.visible_columns.get(tid)
     names = [name for name, _ in columns]
-    landed = [(name, ir) for name, ir in columns if served is None or name in served]
+    landed = served_columns(state, table, columns)
     if not landed:
         raise CallingRegionSeesNoColumn(table.table_name, region)
     gov = GovernanceContext(role_id=region_admin.ROLE)

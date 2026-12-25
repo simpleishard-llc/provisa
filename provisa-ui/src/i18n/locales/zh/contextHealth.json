@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "接受建议的术语边",
     "bulkAcceptEdge": "术语边",
     "bulkAcceptCovers": "关系",
-    "crosswalkTitle": "被拒绝的交叉引用行",
-    "crosswalkCount": "未链接的行",
-    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系统 {{system}}，键 {{key}}",
+    "crosswalkTitle": "未应用的 MDM 对照行",
+    "crosswalkCount": "未应用的行",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，{{record}}",
     "crosswalkReason": {
-      "no_golden_id": "没有黄金 ID",
-      "unmapped_system": "没有映射指定其源系统（黄金 ID {{golden}}）",
-      "undecodable_key": "其键文本无法解码为该表的键（黄金 ID {{golden}}）",
-      "no_source_row": "映射表中没有行具有此键（黄金 ID {{golden}}）"
+      "no_master_id": "没有主 ID",
+      "unknown_table": "没有该名称的表为此实体提供数据（主 ID {{master}}）",
+      "unknown_columns": "表中没有这些列（主 ID {{master}}）",
+      "bad_keys": "无法读取其键（主 ID {{master}}）",
+      "unknown_key": "没有行具有这些键（主 ID {{master}}）",
+      "several_rows": "有多行具有这些键（主 ID {{master}}）",
+      "mdms_disagree": "各 MDM 对此记录意见不一致（主 ID {{master}}）"
     }
   }
 }

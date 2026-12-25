@@ -17,15 +17,16 @@ record views of the domains that adopted the entity.
 Every value is read through the governed pipeline as the reader's role: the hub and values tables
 (whose rules withhold a value of a source the role does not read whole, REQ-2281 amended
 2026-12-14 and 2026-12-23), the link tables of the domains it reaches, and the source and
-cross-reference tables themselves. What a match is told by may itself name a table: a row
-locator's column, an authoritative key's table, an alias's column, a cross-reference table. Each is
+MDM crosswalk tables themselves. What a match is told by may itself name a table: a row
+locator's column, an authoritative key's table, an alias's column, an MDM crosswalk table. Each is
 named only to a role served it; to any other the match is told by its rung and score alone."""
 
 # Requirements: REQ-2450, REQ-2281, REQ-2394
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
@@ -36,8 +37,8 @@ from provisa.api.admin.entity_golden_router import golden_records
 from provisa.api.errors import ApiError
 from provisa.entities import groundings, hub_keys, record_view, store
 from provisa.entities.build import STEWARDS_ALIAS
-from provisa.entities.crosswalk import Crosswalk, CrosswalkMapping
-from provisa.entities.crosswalk_store import decoding_of
+from provisa.entities.crosswalk import COLUMNS, SPACE_PREFIX, named_columns, names_row
+from provisa.entities.crosswalk_store import is_text, kind_of
 from provisa.entities.model import KEY_ROLE
 from provisa.entities.record_view import Matched, RowLink, SourceTable
 
@@ -184,7 +185,7 @@ class _Reader:
     def space(self, link: RowLink) -> str | None:
         """The space a row was matched in, where it names nothing the role is not served: an
         identifier's kind; an identity relationship's column or an authoritative key's table, by
-        every table it may be. A cross-reference table is told by :func:`_reference`."""
+        every table it may be. An MDM crosswalk table is told by :func:`_reference`."""
         space = link.rung_key_space
         if space is None or link.rung == "identifier":
             return space
@@ -298,84 +299,85 @@ async def _types(conn: "Connection", table_ids: set[int]) -> Types:
     return {(r.table_id, r.column_name): r.data_type for r in rows.fetchall()}
 
 
-def _walk(
-    reader: _Reader, stored: dict, mapping: dict, types: Types
-) -> tuple[Crosswalk, CrosswalkMapping]:
-    """A stored cross-reference adapter and one of its mappings as the caller's statement names
-    them: the cross-reference table by its relation, its columns by the names they are served."""
-    published = reader.published(stored["table_id"])
-    assert published is not None  # asked of a table whose columns the caller is served
-    relation, exposed = published
-    table = SourceTable(relation, exposed, frozenset()).ref()
-    columns = []
-    for c in mapping["columns"]:
-        decoding = decoding_of(types[(mapping["table_id"], c)])
-        assert decoding is not None  # check_crosswalks refuses any other key column
-        columns.append((c, decoding))
-    of = reader.rows[mapping["table_id"]]
-    mapped = CrosswalkMapping(
-        system=mapping["system"],
-        source_table=mapping["source_table"],
-        domain_id=of["domain_id"],
-        table_name=of["table_name"],
-        table_ref=table,
-        columns=tuple(columns),
-        separator=mapping["separator"],
-    )
-    by_table = stored["source_table_column"]
-    walk = Crosswalk(
-        domain_id=reader.rows[stored["table_id"]]["domain_id"],
-        table_name=reader.rows[stored["table_id"]]["table_name"],
-        table_ref=table,
-        golden_column=exposed[stored["golden_column"]],
-        system_column=exposed[stored["system_column"]],
-        key_column=exposed[stored["key_column"]],
-        mappings=(mapped,),
-        source_table_column=None if by_table is None else exposed[by_table],
-    )
-    return walk, mapped
+@dataclass(frozen=True)
+class _Named:
+    """A set of columns an MDM crosswalk table names rows of a source table by: the crosswalk
+    table and the key space of its master ids, the columns as its rows write them, and their
+    registered names."""
+
+    table_id: int
+    space: str
+    written: str
+    columns: tuple[str, ...]
+
+
+def _source_name(reader: _Reader, table_id: int) -> tuple[str, str]:
+    """The source and the name a crosswalk row names a served table by."""
+    published = reader.published(table_id)
+    assert published is not None  # asked of a table the caller is served
+    return reader.rows[table_id]["source_id"], SourceTable(*published, frozenset()).ref().name
+
+
+async def _named_by(
+    reader: _Reader, entity: str, table_id: int, spaces: Collection[str | None]
+) -> list[_Named]:
+    """The sets of columns rows of ``table_id`` are named by in the MDM crosswalk tables of
+    ``spaces``, of those the caller is served whole: every canonical column of the crosswalk
+    table, and each column it names."""
+    published = reader.published(table_id)
+    if published is None:
+        return []
+    registered = {served: column for column, served in published[1].items()}
+    out: list[_Named] = []
+    for marked, row in sorted(reader.rows.items()):
+        space = f"{SPACE_PREFIX}{row['domain_id']}.{row['table_name']}"
+        crosswalk = reader.published(marked) if space in spaces else None
+        if crosswalk is None or not set(COLUMNS) <= set(crosswalk[1].values()):
+            continue
+        sql = record_view.crosswalk_columns_sql(
+            SourceTable(*crosswalk, frozenset()).ref(), entity, *_source_name(reader, table_id)
+        )
+        for (written,) in await _governed(sql, reader.role):
+            names = named_columns(written)
+            if names is not None and set(names) <= set(registered):
+                out.append(_Named(marked, space, written, tuple(registered[n] for n in names)))
+    return out
 
 
 async def _reference(
     reader: _Reader,
-    crosswalks: list[dict],
+    entity: str,
     types: Types,
     table_id: int,
-    link: RowLink,
-    key: Mapping[str, str | None] | None,
+    named: list[_Named],
+    row: Mapping[str, str | None] | None,
 ) -> dict | None:
-    """The cross-reference row that matched a source row whose key is ``key``: its table, golden id
-    and key text, read as the caller. None where the caller is not served the table's columns, the
-    row's key is not known to it, or the table's rules withhold the row."""
-    if link.rung != "locator" or key is None:
+    """The row of an MDM crosswalk table that names a source row the caller reads as ``row``: its
+    table, master id and keys, read as the caller. None where the caller is not served the
+    crosswalk table's columns, the source row is not known to it, or the table's rules withhold
+    the crosswalk row."""
+    if row is None:
         return None
-    for w in crosswalks:
-        named = [
-            w[c]
-            for c in ("golden_column", "system_column", "key_column", "source_table_column")
-            if w[c] is not None
+    for n in named:
+        held = [
+            (kind_of(types[(table_id, c)]), text) for c in n.columns if (text := row[c]) is not None
         ]
-        if not reader.serves(w["table_id"], *named):
-            continue
-        table_name = reader.rows[w["table_id"]]["table_name"]
-        if link.rung_key_space != f"crosswalk:{table_name}.{w['golden_column']}":
-            continue
-        for m in w["mappings"]:
-            text = (
-                [v for v in (key[c] for c in m["columns"]) if v is not None]
-                if (m["table_id"] == table_id)
-                else []
-            )
-            if len(text) != len(m["columns"]):
-                continue  # another table's mapping, or a key with an empty part, which none decodes
-            sql = record_view.crosswalk_row_sql(*_walk(reader, w, m, types), text)
-            for golden_id, key_text in await _governed(sql, reader.role):
-                return {
-                    **reader.place(w["table_id"], w["golden_column"]),
-                    "system": m["system"],
-                    "golden_id": golden_id,
-                    "key_text": key_text,
-                }
+        if len(held) != len(n.columns):
+            continue  # a column with no value: no crosswalk row names it by these columns
+        published = reader.published(n.table_id)
+        assert published is not None  # _named_by asked it of a table the caller is served
+        relation, exposed = published
+        sql = record_view.crosswalk_rows_sql(
+            SourceTable(relation, exposed, frozenset()).ref(),
+            entity,
+            *_source_name(reader, table_id),
+            n.written,
+            held,
+        )
+        for master_id, keys in await _governed(sql, reader.role):
+            if names_row(keys, held):
+                [master] = [c for c, served in exposed.items() if served == "master_id"]
+                return {**reader.place(n.table_id, master), "master_id": master_id, "keys": keys}
     return None
 
 
@@ -385,9 +387,11 @@ async def _table_rows(
     table_id: int,
     rows: Mapping[str, list[RowLink]],
     types: Types,
+    named: list[_Named],
 ) -> dict[str, dict[str, str | None]]:
     """The rows of source table ``table_id`` that ``rows`` (their links by ``row_key``) name, as
-    the caller reads them now: the columns feeding the entity and the key, by ``row_key``. One the
+    the caller reads them now: the columns feeding the entity, the key and those an MDM crosswalk
+    table names its rows by (``named``), by ``row_key``. One the
     caller cannot tell by its key -- the key not served, masked, or changed since the build -- is
     not among them, and the record view says so of it."""
     fed = reader.of_table(table_id)
@@ -396,8 +400,14 @@ async def _table_rows(
         return {}
     keys = list(fed[0]["key_columns"])
     relation, exposed = published
-    columns = sorted({*keys, *(s["column_name"] for s in fed if s["column_name"] in exposed)})
-    text = frozenset(c for (t, c), kind in types.items() if t == table_id and _holds_text(kind))
+    columns = sorted(
+        {
+            *keys,
+            *(s["column_name"] for s in fed if s["column_name"] in exposed),
+            *(c for n in named for c in n.columns),
+        }
+    )
+    text = frozenset(c for (t, c), kind in types.items() if t == table_id and is_text(kind))
     sql = record_view.source_rows_sql(SourceTable(relation, exposed, text), rows.values(), columns)
     if sql is None:
         return {}
@@ -410,10 +420,6 @@ async def _table_rows(
     async with pool.acquire() as acquired:
         held = await hub_keys.of_rows(cast("Connection", acquired), entity, located)
     return {key: located[locator] for locator, key in held.items() if key in rows}
-
-
-def _holds_text(data_type: str | None) -> bool:
-    return decoding_of(data_type) == "text"
 
 
 def _shown_values(reader: _Reader, table_id: int, held: Mapping[str, str | None]) -> list[dict]:
@@ -456,7 +462,9 @@ async def _source_rows(
         ]
         if not ids:
             continue
-        read = {t: await _table_rows(reader, entity["name"], t, rows, types) for t in ids}
+        spaces = {k.rung_key_space for held in rows.values() for k in held if k.rung == "locator"}
+        named = {t: await _named_by(reader, entity["name"], t, spaces) for t in ids}
+        read = {t: await _table_rows(reader, entity["name"], t, rows, types, named[t]) for t in ids}
         for row_key, held in sorted(rows.items()):
             [table_id, *_] = [*(t for t in ids if row_key in read[t]), *ids]
             place = reader.rows[table_id]
@@ -485,7 +493,14 @@ async def _source_rows(
                         "score": float(best.score),
                         "alias": alias_of(held),
                         "reference": await _reference(
-                            reader, entity["crosswalks"], types, table_id, best, key
+                            reader,
+                            entity["name"],
+                            types,
+                            table_id,
+                            [n for n in named[table_id] if n.space == best.rung_key_space]
+                            if best.rung == "locator"
+                            else [],
+                            read[table_id].get(row_key),
                         ),
                     },
                 }

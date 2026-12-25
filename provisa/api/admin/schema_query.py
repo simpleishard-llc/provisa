@@ -401,17 +401,16 @@ def _sees_metric(info: StrawberryInfo, row: Any) -> bool:
 
 
 def _sees_agent(info: StrawberryInfo, row: Any) -> bool:
-    """REQ-2465: an agent is named to a caller whose acting role is granted it (or inherits from
-    one that is), and to one who may define agents in its domain."""
-    from provisa.agents.offer import granted
+    """REQ-2465: an agent is named to a caller entitled to it (within the roles it is granted to),
+    and to one who may define agents in its domain."""
     from provisa.api.admin.capabilities import holds_right_in_domains
     from provisa.api.app import state
-    from provisa.security.meta_role import reader_chain
+    from provisa.entitlements.runtime import reaches_agent
 
     scope = catalog_scope(info)
     if scope.whole or holds_right_in_domains(info, "agent_rw", {row["domain_id"]}):
         return True
-    return scope.role is not None and granted(row, reader_chain(state, scope.role))
+    return scope.role is not None and reaches_agent(state, scope.role, row)
 
 
 #: The source "column" of a HAS_TABLE row: the table's own id, a literal, no column of it.

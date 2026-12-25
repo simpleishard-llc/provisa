@@ -227,9 +227,8 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
       {reference !== null && (
         <Text fz="xs" c="dimmed" data-testid="entity-record-reference">
           {t("entityRecord.reference", {
-            golden: reference.golden_id,
-            system: reference.system,
-            key: reference.key_text,
+            master: reference.master_id,
+            keys: reference.keys,
           })}{" "}
           <EntityLink kind="table" id={reference.table_id}>
             {servedTable(reference)}

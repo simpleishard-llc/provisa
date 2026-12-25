@@ -300,6 +300,8 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     generated_kind TEXT,    -- REQ-1443: what Provisa generated the view as (core.derived_tags.GENERATED_KINDS); NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     approval_hook BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-204/247
+    -- REQ-2281: in the canonical MDM crosswalk table's shape; every entity build reads it
+    mdm_mapping BOOLEAN NOT NULL DEFAULT FALSE,
     hot           BOOLEAN,  -- NULL = auto-detect
     promotions    JSONB NOT NULL DEFAULT '[]',  -- REQ-119
     query_template TEXT,  -- REQ-1668/1683: neo4j / sparql tables
@@ -340,6 +342,7 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NUL
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS log JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mv_hold_on_failing_checks BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS approval_hook BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS mdm_mapping BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS hot BOOLEAN;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS promotions JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS query_template TEXT;
@@ -1520,12 +1523,9 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT N
 -- each two columns of one table (a canonical column and an alias column) with an optional score
 -- column and cutoff: [{table_id, canonical_column, alias_column, score_column, cutoff}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT '[]';
--- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's cross-reference
--- adapters, each an MDM hub's cross-reference table with its golden-id, source-system, optional
--- source-table and source-key columns and its map of source-system values to registered tables:
--- [{table_id, golden_column, system_column, source_table_column, key_column,
---   mappings: [{system, source_table, table_id, separator, columns}]}].
-ALTER TABLE entities ADD COLUMN IF NOT EXISTS crosswalks JSONB NOT NULL DEFAULT '[]';
+-- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): a table or view is marked as an MDM
+-- mapping (registered_tables.mdm_mapping); no entity declares one.
+ALTER TABLE entities DROP COLUMN IF EXISTS crosswalks;
 -- REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
 -- have read values from, kept after it stops feeding the entity, so a value of a retired hub row is
 -- still judged by the column it came from: [{ref, table_id, column_name}].
@@ -1884,7 +1884,20 @@ CREATE TABLE IF NOT EXISTS agents (
     skills              JSONB NOT NULL DEFAULT '[]',
     opening_message     TEXT,
     suggested_questions JSONB NOT NULL DEFAULT '[]',
-    chat_page           BOOLEAN NOT NULL DEFAULT FALSE
+    chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
+    contract            JSONB               -- its settings, ask, answer and layout (agents/contract.py)
+);
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
+-- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
+-- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
+-- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
+-- reference registry). A value the agent no longer takes is not in force (agents/contract.py).
+CREATE TABLE IF NOT EXISTS agent_setting_values (
+    user_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    setting    TEXT NOT NULL,
+    value      JSONB NOT NULL,
+    PRIMARY KEY (user_id, agent_name, setting)
 );
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS agent_name TEXT;
 DO $$ BEGIN

@@ -25,7 +25,3 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 # third_party/chrono-tz/tz (2026f, the release the pinned pytz and tzdata carry; Factory included
 # through third_party/chrono-tz-build); see RESULTS.md.
 chrono-tz = { path = "third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }
-
-[profile.release]
-lto = "fat"
-codegen-units = 1

@@ -168,9 +168,12 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.crosswalk import (
+    DISAGREE,
     REFUSED_ROLE,
     Crosswalk,
+    ResolvedCrosswalk,
     crosswalk_observations,
+    refusal_key,
     refused_observations,
 )
 from provisa.entities.blocking import effective_keys
@@ -234,6 +237,7 @@ from provisa.entities.sql_tree import (
     select,
     string_agg,
     table_as,
+    union,
     union_all,
     update,
     matched_name,
@@ -921,13 +925,13 @@ def observation_select(
     groundings: list[Grounding],
     domain_id: str,
     alias_lists: Iterable[AliasList] = (),
-    crosswalks: Iterable[Crosswalk] = (),
+    crosswalks: Iterable[ResolvedCrosswalk] = (),
 ) -> exp.Select | None:
     """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources
     and (REQ-2281 amended 2026-12-08) its alias lists in the domain; None when the domain holds
-    neither. It reads the sources and the lists' tables only. REQ-2281 (amended 2026-12-20, THE
-    MDM ADAPTER IS BACK IN SCOPE): each cross-reference adapter's row locators of the domain's
-    mapped tables, and the refusals of its cross-reference tables in the domain
+    neither. It reads the sources and the lists' tables only. REQ-2281 (amended 2026-12-24,
+    ONE CANONICAL MDM TABLE): each MDM crosswalk table's row locators of the domain's tables, and
+    the rows of the domain's crosswalk tables that are not applied
     (:mod:`provisa.entities.crosswalk`)."""
     by_table: dict[tuple[str, exp.Table], list[Grounding]] = {}
     for g in groundings:
@@ -938,10 +942,12 @@ def observation_select(
         key=lambda a: (a.table_name, a.alias_column, a.canonical_column),
     )
     walks = list(crosswalks)
-    crossed = [
+    crossed: list[exp.Query] = [
         *crosswalk_observations(entity, walks, domain_id),
         *refused_observations(entity, walks, domain_id),
     ]
+    for statement in crossed:
+        _named(statement)
     if not by_table and not lists and not crossed:
         return None
     ordered = sorted(by_table.items(), key=lambda item: (item[0][0], _table_order(item[0][1])))
@@ -1275,6 +1281,9 @@ class Resolution:
     )
     #: The stage table of suggested identity values, written only where a grounding has one.
     SUGGESTED_STAGE = "sug"
+    #: REQ-2281 (amended 2026-12-24): the stage tables written only where two MDMs are mapped:
+    #: each row's master ids, and the rows two MDMs disagree about.
+    MDM_STAGES: tuple[str, ...] = ("mdm", "mdx")
 
     def __init__(
         self,
@@ -1287,6 +1296,7 @@ class Resolution:
         now: str,
         found: Iterable[tuple[str, str]] = (),
         untold: Iterable[str] = (),
+        crosswalks: Iterable[Crosswalk] = (),
     ) -> None:
         self.entity = entity
         self.groundings = groundings
@@ -1298,6 +1308,7 @@ class Resolution:
         self.untold = frozenset(untold)
         self._attributes = attribute_rules(groundings, entity.name)
         self._suggests = any(g.suggested for g in groundings)
+        self.crosswalks = list(crosswalks)
         # REQ-2373: the first pass finds the components, the second resolves them with the
         # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
@@ -1310,7 +1321,119 @@ class Resolution:
 
     def stages(self) -> list[exp.Table]:
         parts = (*self.STAGES, self.SUGGESTED_STAGE) if self._suggests else self.STAGES
+        if len(self.crosswalks) > 1:
+            parts = (*parts, *self.MDM_STAGES)
         return [self._t(p) for p in parts]
+
+    def _disagreements(self, obs: exp.Query) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the rows two mapped MDMs
+        disagree about (``mdx``: row, key space): both MDMs know two rows, one gives them one
+        master id and the other never does. Neither MDM is applied to them, and each MDM's master
+        ids of such a row are kept with the refusals of its crosswalk table, for review. An MDM
+        that does not know one of the rows says nothing of them, and two that tie the same rows by
+        master ids of their own agree."""
+        spaces = [w.space for w in self.crosswalks]
+        known = query(
+            _cs("o.key_space", "o.row_key", "o.norm_value", "o.canonical"),
+            derived(obs, "o"),
+            where=and_all([_is("o.role", LOCATOR), in_list(c("o.key_space"), spaces)]),
+            distinct=True,
+        )
+        # The master id ties the rows ``a`` and ``b`` in the space of ``a``.
+        same = _by(("b.key_space", "a.key_space"), ("b.norm_value", "a.norm_value"))
+        tied = query(
+            [c("a.key_space"), _as(c("a.row_key"), "x"), _as(c("b.row_key"), "y")],
+            self._t("mdm", "a"),
+            joins=[join(self._t("mdm", "b"), same)],
+            where=neq(c("b.row_key"), c("a.row_key")),
+            distinct=True,
+        )
+        apart = query(
+            [
+                _as(c("t.x"), "row_key"),
+                _as(c("t.key_space"), "tying"),
+                _as(c("p.key_space"), "parting"),
+            ],
+            derived(tied, "t"),
+            joins=[
+                join(
+                    self._t("mdm", "p"),
+                    and_all(
+                        [eq(c("p.row_key"), c("t.x")), neq(c("p.key_space"), c("t.key_space"))]
+                    ),
+                ),
+                join(
+                    self._t("mdm", "q"), _by(("q.row_key", "t.y"), ("q.key_space", "p.key_space"))
+                ),
+                join(
+                    derived(tied.copy(), "s"),
+                    _by(("s.key_space", "p.key_space"), ("s.x", "t.x"), ("s.y", "t.y")),
+                    side="LEFT",
+                ),
+            ],
+            where=is_null(c("s.x")),
+            distinct=True,
+        )
+        out: list[exp.Expr] = [
+            create_as(self._t("mdm"), known),
+            create_as(
+                self._t("mdx"),
+                union(
+                    [
+                        query([c("d.row_key"), _as(c(f"d.{side}"), "key_space")], derived(q, "d"))
+                        for side, q in (("tying", apart), ("parting", apart.copy()))
+                    ]
+                ),
+            ),
+        ]
+        for w in self.crosswalks:
+            table = self.targets.obs_ref(w.domain_id)
+            master = w.column("master_id")
+            out.append(
+                delete(
+                    table.copy(),
+                    and_all(
+                        [
+                            _is("entity", self.entity.name),
+                            _is("role", REFUSED_ROLE),
+                            _is("key_space", DISAGREE),
+                            _is("source_table", w.table_name),
+                        ]
+                    ),
+                )
+            )
+            said: dict[str, exp.Expr] = {
+                "entity": lit(self.entity.name),
+                "row_key": refusal_key(
+                    self.entity, w.table_name, lit(DISAGREE), [c("k.norm_value"), c("k.canonical")]
+                ),
+                "source_ref": lit(f"{w.table_name}.{master}"),
+                "source_table": lit(w.table_name),
+                "source_column": lit(master),
+                "role": lit(REFUSED_ROLE),
+                "key_space": lit(DISAGREE),
+                "raw_value": c("k.canonical"),
+                "norm_value": c("k.canonical"),
+                "canonical": c("k.norm_value"),
+            }
+            out.append(
+                insert(
+                    table.copy(),
+                    OBS_COLUMNS,
+                    query(
+                        [_as(said.get(name, null_of(kind)), name) for name, kind in OBS_COLUMNS],
+                        self._t("mdm", "k"),
+                        joins=[
+                            join(
+                                self._t("mdx", "m"),
+                                _by(("m.row_key", "k.row_key"), ("m.key_space", "k.key_space")),
+                            )
+                        ],
+                        where=_is("k.key_space", w.space),
+                    ),
+                )
+            )
+        return out
 
     @_all_named
     def setup(self) -> list[exp.Expr]:
@@ -1355,9 +1478,26 @@ class Resolution:
                 )
             )
             obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(SUGGESTED_ROLE)))
-        # REQ-2281 (amended 2026-12-20): a refused cross-reference row is no row of the entity;
+        disagreed: list[exp.Join] = []
+        kept = neq(c("o.role"), lit(REFUSED_ROLE))
+        if len(self.crosswalks) > 1:
+            out.extend(self._disagreements(obs.copy()))
+            disagreed.append(
+                join(
+                    self._t("mdx", "m"),
+                    and_all(
+                        [
+                            _is("o.role", LOCATOR),
+                            _by(("m.row_key", "o.row_key"), ("m.key_space", "o.key_space")),
+                        ]
+                    ),
+                    side="LEFT",
+                )
+            )
+            kept = and_all([kept, is_null(c("m.row_key"))])
+        # REQ-2281 (amended 2026-12-24): a crosswalk row not applied is no row of the entity;
         # Context Health reads it from the observation table (provisa.entities.crosswalk).
-        obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(REFUSED_ROLE)))
+        obs = query([c("o.*")], derived(obs, "o"), joins=disagreed, where=kept)
         rank = _canon_rank(self.entity, c("o.source_table"))
         # A name a steward's alias names is matched as the name it stands for, its own value beside
         # it (``own_norm``).
@@ -1975,9 +2115,35 @@ class Resolution:
 
     # -- after the labels settle -----------------------------------------------------------------
 
-    def _conflicts(self, a: exp.Expr, b: exp.Expr) -> exp.Expr:
-        """REQ-2373: whether rows ``a`` and ``b`` (row key columns) conflict: of one domain,
-        holding values of one identifier kind and sharing none of them."""
+    def _unconflicted(self, listed: exp.Query, table: str, row: str) -> exp.Expr:
+        """``NOT EXISTS`` a row of stage table ``table`` with candidate ``c``'s hub row (``row``:
+        the column naming it) that conflicts with the candidate's row (REQ-2373): of one domain,
+        holding values of one identifier kind and sharing none of them. ``c`` is a row of
+        ``listed``. The conflicts are listed from the candidates and matched to ``c`` by equality:
+        each subquery names only the query right around it, for ClickHouse plans none that reaches
+        past it (NOT_FOUND_COLUMN_IN_BLOCK)."""
+        # Each candidate's identifier kinds that a row of its hub row holds too, in its domain.
+        both = query(
+            [
+                *_cs("k.row_key", f"k.{row}"),
+                _as(c("m.row_key"), "other_key"),
+                c("x.key_space"),
+            ],
+            derived(query(_cs("row_key", row), derived(listed.copy(), "e"), distinct=True), "k"),
+            joins=[
+                join(self._t(table, "m"), _by((f"m.{row}", f"k.{row}"))),
+                join(self._t("ids", "x"), _by(("x.row_key", "k.row_key"))),
+                join(
+                    self._t("ids", "y"),
+                    _by(
+                        ("y.row_key", "m.row_key"),
+                        ("y.domain_id", "x.domain_id"),
+                        ("y.key_space", "x.key_space"),
+                    ),
+                ),
+            ],
+            distinct=True,
+        )
         sharing = exists(
             query(
                 [num(1)],
@@ -1988,45 +2154,22 @@ class Resolution:
                         _by(("y2.key_space", "x2.key_space"), ("y2.norm_value", "x2.norm_value")),
                     )
                 ],
-                where=and_all(
-                    [
-                        eq(c("x2.row_key"), a.copy()),
-                        eq(c("y2.row_key"), b.copy()),
-                        eq(c("x2.key_space"), c("x.key_space")),
-                    ]
+                where=_by(
+                    ("x2.row_key", "s.row_key"),
+                    ("y2.row_key", "s.other_key"),
+                    ("x2.key_space", "s.key_space"),
                 ),
             )
         )
-        return exists(
-            query(
-                [num(1)],
-                self._t("ids", "x"),
-                joins=[
-                    join(
-                        self._t("ids", "y"),
-                        _by(("y.domain_id", "x.domain_id"), ("y.key_space", "x.key_space")),
-                    )
-                ],
-                where=and_all(
-                    [eq(c("x.row_key"), a.copy()), eq(c("y.row_key"), b.copy()), not_(sharing)]
-                ),
-            )
+        conflicts = query(
+            _cs("s.row_key", f"s.{row}"), derived(both, "s"), where=not_(sharing), distinct=True
         )
-
-    def _unconflicted(self, table: str, row: str) -> exp.Expr:
-        """``NOT EXISTS`` a row ``m`` of stage table ``table`` with candidate ``c``'s hub row
-        (``row``: the column naming it) that conflicts with the candidate's row (REQ-2373)."""
         return not_(
             exists(
                 query(
                     [num(1)],
-                    self._t(table, "m"),
-                    where=and_all(
-                        [
-                            eq(c(f"m.{row}"), c(f"c.{row}")),
-                            self._conflicts(c("c.row_key"), c("m.row_key")),
-                        ]
-                    ),
+                    derived(conflicts, "v"),
+                    where=_by(("v.row_key", "c.row_key"), (f"v.{row}", f"c.{row}")),
                 )
             )
         )
@@ -2145,7 +2288,9 @@ class Resolution:
             distinct=True,
         )
         allowed = query(
-            [c("c.*")], derived(candidates, "c"), where=self._unconflicted("lab", "label")
+            [c("c.*")],
+            derived(candidates, "c"),
+            where=self._unconflicted(candidates, "lab", "label"),
         )
         ranked = query(
             [
@@ -2746,7 +2891,7 @@ class Resolution:
             ],
             where=and_all([_is("l.role", "name"), not_(c("l.resolved"))]),
         )
-        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        where = [self._unconflicted(scored, "link", "hub_key"), *_not_withheld(self.exclusions)]
         return self._aside(scored, distinct=True, where=where)
 
     def _suggested(self) -> exp.Expr:
@@ -2825,7 +2970,7 @@ class Resolution:
             ),
             group=[*(g.copy() for g in carried), c("s.score")],
         )
-        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        where = [self._unconflicted(scored, "link", "hub_key"), *_not_withheld(self.exclusions)]
         return self._aside(scored, where=where)
 
     def _in_service(self) -> exp.Select:
@@ -2951,7 +3096,7 @@ class Resolution:
         where = [
             gte(c("sim"), num(float(e.fuzzy_threshold))),
             lt(c("sim"), num(1)),
-            self._unconflicted("link", "hub_key"),
+            self._unconflicted(scored, "link", "hub_key"),
             *_not_withheld(self.exclusions),
         ]
         return self._aside(scored, distinct=True, where=where)
@@ -2977,7 +3122,9 @@ class Resolution:
                 # display_source names; what it is matched as is the stage's alone.
                 _as(c("own_norm"), "norm_name"),
                 _as(c("norm_value"), "match_name"),
-                _as(reason, "display_reason"),
+                # Cast: a case of literals is never NULL to ClickHouse, whose left join below then
+                # reads a hub row of no name as an empty reason.
+                _as(cast(reason, "TEXT"), "display_reason"),
                 _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(e.survivorship)]), "rn"),
             ],
             self._t("link"),
