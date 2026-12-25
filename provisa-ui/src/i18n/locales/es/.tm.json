@@ -4113,6 +4113,7 @@
   "es/graphInspector.json::graphInspector.hidePanel": "Hide panel",
   "es/graphInspector.json::graphInspector.hint": "Click a node or edge to inspect its properties.",
   "es/graphInspector.json::graphInspector.junctionTable": "properties from {{table}}",
+  "es/graphInspector.json::graphInspector.virtual": "Virtual: made by this query, stored nowhere",
   "es/graphInspector.json::graphInspector.nodeLabels": "Node labels",
   "es/graphInspector.json::graphInspector.nodeProperties": "Node properties",
   "es/graphInspector.json::graphInspector.openRelationship": "Open its relationship",

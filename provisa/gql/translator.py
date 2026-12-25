@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import temporal
+from provisa.gql import temporal, virtual
 from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
@@ -564,7 +564,12 @@ def _is_mixed_list(
         return expr.name in json_lists
     if not isinstance(expr, ListLiteral):
         return False
-    graph = [isinstance(i, Variable) and is_graph_element(i.name) for i in expr.items]
+    graph = [
+        is_graph_element(i.name) if isinstance(i, Variable) else virtual.kind_of(i) is not None
+        for i in expr.items
+    ]
+    if len({virtual.kind_of(i) for i in expr.items} - {None}) > 1:
+        return True  # a virtual node beside a virtual relationship
     if any(graph) and not all(graph):
         return True
     return _mixed_literal_kinds(expr.items)
@@ -1288,6 +1293,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._passthrough_vars: set[str] = set()
         # relationship variables whose value is JSON_OBJECT({id,type,startNode,endNode})
         self._all_rels_rel_vars: set[str] = set()
+        #: Those of them an UNWIND gave, on through each WITH: a value of its own, made by the
+        #: statement (REQ-2168) or not, whose properties no registered type says.
+        self._value_rels: set[str] = set()
         # node variables whose value is JSON_OBJECT({id,label,tableLabel,properties:{...}})
         self._all_rels_node_vars: set[str] = set()
         # What this statement names its unions of every relationship by: a statement read inside
@@ -2087,6 +2095,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 fn == "collect" and self._is_as_node(arg)
             ):
                 return "node"
+            if virtual.is_path_elements(expr):
+                return "element"  # REQ-2168: a path's nodes and relationships in turn
+            if fn == "collect" and self._made_kind(arg) is not None:
+                return self._made_kind(arg)
             if fn in ("relationships", "nodes"):
                 walked = isinstance(arg, Variable) and (
                     self._element_vars.get(arg.name) == "path"
@@ -2121,7 +2133,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if isinstance(expr, ListLiteral) and expr.items:
             # [a, b] of nodes (or of relationships, or of paths): each item's JSON value.
             kinds = {
-                self._element_kind(i.name) if isinstance(i, Variable) else None for i in expr.items
+                self._element_kind(i.name)
+                if isinstance(i, Variable) and self._made_kind(i) is None
+                else self._made_kind(i)
+                for i in expr.items
             }
             return kinds.pop() if len(kinds) == 1 else None
         if isinstance(expr, Binary) and expr.op == "+":
@@ -2147,6 +2162,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return self._element_vars.get(expr.name)
         if self._endpoint_of(expr) is not None or self._is_as_node(expr):
             return "node"
+        if virtual.kind_of(expr) is not None:
+            return virtual.kind_of(expr)
         if isinstance(expr, Index):
             return self._element_list_kind(expr.obj)
         if (
@@ -2156,6 +2173,25 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         ):
             return self._element_list_kind(expr.args[0])
         return None
+
+    def _edge_properties(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The properties, as JSON, of the relationship ``var`` a read of every relationship holds
+        as its value: the column beside it, or what its value says where an UNWIND gave it
+        (REQ-2168), which has the one column."""
+        if var in self._value_rels and var not in self._cte_sources:
+            held = exp.column(var, table=table)
+            return exp.Anonymous(
+                this="JSON_EXTRACT", expressions=[held, exp.Literal.string("$.properties")]
+            )
+        return exp.column(edge_properties_column(var), table=table)
+
+    def _made_kind(self, expr: CypherExpr) -> str | None:
+        """ "node" or "rel" where ``expr`` makes a virtual one, or is a variable a WITH bound to a
+        node or relationship held as its JSON; None for any other expression (REQ-2168)."""
+        if isinstance(expr, Variable):
+            held = self._element_vars.get(expr.name)
+            return held if held in ("node", "rel") else None
+        return virtual.kind_of(expr)
 
     def _element_kind(self, name: str) -> str | None:
         """ "node", "rel" or "path": the graph element the variable ``name`` is; None for any
@@ -2362,12 +2398,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._var_table[uw.variable] = (alias, None)
             self._unwind_aliases.add(alias)
             held = self._element_list_kind(uw.expression)
-            if held in ("node", "rel"):
+            if held in ("node", "rel", "element"):
                 # A node or relationship of a collected list: its JSON value, read on as a read
                 # of every relationship holds one (its properties, its identity, a later hop).
-                (self._all_rels_node_vars if held == "node" else self._all_rels_rel_vars).add(
+                # One of a path's elements is read as its JSON says, a relationship or a node.
+                (self._all_rels_rel_vars if held == "rel" else self._all_rels_node_vars).add(
                     uw.variable
                 )
+                if held == "rel":
+                    self._value_rels.add(uw.variable)
                 self._passthrough_vars.add(uw.variable)
                 self._all_rels_var_alias[uw.variable] = alias
                 self._all_rels_ends[uw.variable] = self._element_list_types(uw.expression)
@@ -2697,7 +2736,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if (
                 isinstance(item.expression, Variable)
                 and item.expression.name in self._json_value_vars
-            ):
+            ) or (isinstance(target, Property) and self._temporal_context().is_json_value(target)):
                 # Values of several types, each its JSON, in openCypher's order (json_order_key).
                 inner = exp.Anonymous(this="json_order_key", expressions=[inner])
             exprs.append(exp.Ordered(this=inner, desc=item.descending, nulls_first=item.null_leads))
@@ -2851,9 +2890,18 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 cols.add(column)
         return sorted(c for c in cols if c)
 
+    def _is_term(self, expr: CypherExpr) -> bool:
+        """Whether the variable ``expr`` is a term a triple binds (REQ-2135), not a node's row."""
+        return isinstance(expr, Variable) and expr.name in self._term_vars
+
+    def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:
+        """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
+        return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
+
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
         split = self._carried_columns(items)
+        grouped = any(_has_aggregate(i.expression) for i in items)
         for item in items:
             expr = item.expression
             alias = item.alias
@@ -2886,7 +2934,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 if bare in self._all_rels_rel_vars:
                     exprs.append(
                         exp.alias_(
-                            exp.column(edge_properties_column(bare), table=held_in),
+                            self._edge_properties(bare, held_in),
                             edge_properties_column(key),
                             quoted=True,
                         )
@@ -2952,6 +3000,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     exprs.append(
                         exp.alias_(self._parse_expr(expr), alias or expr_text, quoted=True)
                     )
+                    continue
+                if grouped and isinstance(meta, NodeMapping):
+                    exprs.extend(self._row_columns(held_in, meta))
                     continue
                 # The node's row goes on as its columns: a new name (WITH a AS b) is the
                 # variable's (_update_var_table_for_with), never an alias of the star, which an
@@ -3092,6 +3143,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._passthrough_vars.add(key)
             if bare in self._all_rels_rel_vars:
                 self._all_rels_rel_vars.add(key)
+                if bare in self._value_rels:
+                    self._value_rels.add(key)
             else:
                 self._all_rels_node_vars.add(key)
                 self._all_rels_ends[key] = list(self._all_rels_ends.get(bare, []))
