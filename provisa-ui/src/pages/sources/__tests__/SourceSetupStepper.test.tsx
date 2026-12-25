@@ -43,6 +43,8 @@ let registering: { ids: number[]; refused: string[] } = { ids: [], refused: [] }
 const writes: { sourceId: string; outcomes: SetupOutcomesWrite }[] = [];
 let held: SourceSetupOutcomes = NONE;
 let refuse: string | null = null;
+// Set, a write is answered only once this resolves, as a slow server's is.
+let answering: Promise<void> | null = null;
 let setHeld: (o: SourceSetupOutcomes) => void = () => undefined;
 
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -67,6 +69,7 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
 vi.mock("../../../hooks/useSourceSetupOutcomes", () => ({
   useSetSourceSetupOutcomes: () => async (sourceId: string, outcomes: SetupOutcomesWrite) => {
     writes.push({ sourceId, outcomes });
+    if (answering !== null) await answering;
     if (refuse !== null) throw new Error(refuse);
     const decided = outcomes.tables && outcomes.relationships && outcomes.query;
     // The store stamps a write that decides every step with its own time.
@@ -255,6 +258,7 @@ beforeEach(() => {
   relationships = [];
   held = NONE;
   refuse = null;
+  answering = null;
   registering = { ids: [], refused: [] };
   writes.length = 0;
   refetchRelationships.mockReset();
@@ -442,6 +446,65 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     expect(active()).toBe("2");
     expect(screen.getByTestId("review-samples")).toHaveTextContent("data 11,12 as analyst refused broken");
     expect(screen.queryByTestId("register-form")).toBeNull();
+  });
+
+  // UI e2e run 51707146414: Skip step pressed while the source's tables were still being read again
+  // was overwritten by the registration's own write, and the flow stayed on Review samples.
+  it.each([
+    ["Reviewed data", "source-setup-done", "done"],
+    ["Skip step", "source-setup-skip", "skipped"],
+  ])(
+    "%s pressed before the registered tables are read again is kept, and goes on to Discover relationships",
+    async (_label, testId, query) => {
+      registering = { ids: [11, 12], refused: [] };
+      let read = () => {};
+      refetchTables.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            read = () => {
+              tables = [table(11, "pg", "orders"), table(12, "pg", "lines")];
+              resolve();
+            };
+          }),
+      );
+      const { onClose } = renderStepper({ open: true });
+      await press("register-form-submit");
+      await press(testId);
+      await act(async () => read());
+      expect(held).toMatchObject({ tables: "registered", relationships: null, query });
+      expect(active()).toBe("3");
+      expect(onClose).not.toHaveBeenCalled();
+    },
+  );
+
+  it("Skip step pressed while the registration is still being recorded is written after it", async () => {
+    registering = { ids: [11, 12], refused: [] };
+    refetchTables.mockImplementation(async () => {
+      tables = [table(11, "pg", "orders"), table(12, "pg", "lines")];
+    });
+    let answer = () => {};
+    answering = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    renderStepper({ open: true });
+    await press("register-form-submit");
+    await press("source-setup-skip");
+    // One write at a time: two in flight reach the server in either order.
+    expect(writes.map((w) => w.outcomes.query)).toEqual([null]);
+    await act(async () => answer());
+    expect(writes.map((w) => w.outcomes.query)).toEqual([null, "skipped"]);
+    expect(active()).toBe("3");
+  });
+
+  it("the registered tables not read again: says why, and the registration stays recorded", async () => {
+    registering = { ids: [11, 12], refused: [] };
+    refetchTables.mockRejectedValue(new Error("tables not read"));
+    renderStepper({ open: true });
+    await press("register-form-submit");
+    expect(screen.getByTestId("source-setup-error")).toHaveTextContent("tables not read");
+    expect(held.tables).toBe("registered");
+    await press("source-setup-skip");
+    expect(active()).toBe("3");
   });
 
   it("Review samples: Reviewed data, Skip step and Finish later, in that order, in the head", () => {
