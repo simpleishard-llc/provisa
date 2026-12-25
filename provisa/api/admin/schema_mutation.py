@@ -3132,8 +3132,10 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
         # REQ-1730: was never called here at all — see _drop_source_on_engine's own comment for
         # the exact orphaned-catalog accumulation this closes. It blocks this request's own
         # thread (REQ-1882) while a server stops; no other request waits on it.
+        # Its catalog name stays until the rebuild takes the source's rows and tables with it
+        # (model_reload.reconcile_sources): until then the model in force still lists them, and an
+        # engine's walk of that model, made for a build of any other table, names each by it.
         _drop_source_on_engine(state, id)
-        state.source_catalogs.pop(id, None)
         from provisa.core import source_uploads
 
         if _existing["type"] in source_uploads.UPLOAD_TYPES:  # REQ-1997: its upload goes too
