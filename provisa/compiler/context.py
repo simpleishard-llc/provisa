@@ -990,7 +990,10 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.nested_columns = _nested_columns(si, physical_map)
     ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
-    ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
+    # Money too: an engine may hold it in its source's text form (transpiler.pg_money).
+    ctx.read_columns = _columns_of_subtypes(
+        si, physical_map, lambda s: s.base == "text" or s.semantics == "money"
+    )
     ctx.instant_columns = _instant_columns(si, physical_map)
 
     _register_relationship_joins(si, ctx, table_lookup, physical_map, marked)

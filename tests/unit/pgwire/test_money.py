@@ -21,6 +21,7 @@ IR's numeric(21,4). Either way ``price + price`` is money from the plan to the w
 
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
 from typing import Any
@@ -248,6 +249,65 @@ def test_a_described_money_expression_is_described_as_money(money_table: Any):
     executed = _answered(pgconn, pq.ExecStatus.TUPLES_OK)
     assert executed.ftype(0) == 790
     assert executed.get_value(0, 0).hex() == COLUMNS[sql][3]
+
+
+#: Each projection of the money column, by its rows: a JSON surface writes the engine's value, so
+#: that value is the number (REQ-2171), whichever form the engine holds the column in.
+_PROJECTED = {
+    "SELECT price FROM m ORDER BY id": ["1234.56", "-5.00", "0.35", None],
+    "SELECT price AS p FROM m ORDER BY p": ["-5.00", "0.35", "1234.56", None],
+    "SELECT DISTINCT price FROM m ORDER BY price": ["-5.00", "0.35", "1234.56", None],
+    "SELECT price FROM m GROUP BY price ORDER BY price": ["-5.00", "0.35", "1234.56", None],
+    "SELECT d.p + d.p AS s FROM (SELECT price AS p, id FROM m) d ORDER BY d.id": [
+        "2469.12",
+        "-10.00",
+        "0.70",
+        None,
+    ],
+}
+
+
+@pytest.mark.parametrize("held", ["VARCHAR", "DECIMAL(21,4)"], ids=["attached", "landed"])
+@pytest.mark.parametrize("sql", list(_PROJECTED))
+def test_a_projected_money_column_is_its_number_however_the_engine_holds_it(sql: str, held: str):
+    import duckdb
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.native_subtype import mark_subtype_reads_tree
+    from provisa.transpiler.json_member import member_marker
+
+    tree = sqlglot.parse_one(_physical(sql), read="postgres")
+    mark_subtype_reads_tree(tree, _SUBTYPE_COLUMNS)
+    text = held == "VARCHAR"
+    prices = ("$1,234.56", "-$5.00", "$0.35") if text else ("1234.56", "-5.00", "0.35")
+    with duckdb.connect() as con:
+        con.execute("CREATE SCHEMA conformance")
+        con.execute(f"CREATE TABLE conformance.m (id INTEGER, price {held})")
+        con.execute(
+            f"INSERT INTO conformance.m VALUES (1, '{prices[0]}'), (2, '{prices[1]}'), "
+            f"(3, '{prices[2]}'), (4, NULL)"
+        )
+        rows = con.execute(transpile_to_duckdb(tree.sql("postgres"), generated=False)).fetchall()
+        assert [r[-1] for r in rows] == [None if v is None else Decimal(v) for v in _PROJECTED[sql]]
+        # The same value in a JSON object, where a nested selection reads it.
+        member = member_marker(exp.column("price", table="t"), MONEY).sql("postgres")
+        nested = transpile_to_duckdb(
+            f"SELECT JSON_BUILD_OBJECT('p', {member}) AS o FROM conformance.m t ORDER BY id",
+            generated=False,
+        )
+        read = [json.loads(r[0])["p"] for r in con.execute(nested).fetchall()]
+        assert read == [1234.56, -5, 0.35, None]
+
+
+def test_a_projected_money_column_is_read_as_it_is_of_postgresql():
+    from provisa.compiler.native_subtype import mark_subtype_reads_tree
+    from provisa.transpiler.transpile import transpile
+
+    tree = sqlglot.parse_one("SELECT price FROM conformance.m", read="postgres")
+    mark_subtype_reads_tree(tree, _SUBTYPE_COLUMNS)
+    assert transpile(tree.sql("postgres"), "postgres", generated=False) == (
+        'SELECT price AS "price" FROM conformance.m'
+    )
 
 
 #: Sorted as money, not as its text form, however the ORDER BY names the column: the table's prices

@@ -46,7 +46,13 @@ from provisa.core.ir_types import SUBTYPES
 from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.core.pg_money import cash_in
 from provisa.transpiler.function_macros import outcome
-from provisa.transpiler.native_subtype import COMPARISONS, SubtypeOperationRefused, marked
+from provisa.transpiler.json_member import marked_member
+from provisa.transpiler.native_subtype import (
+    COMPARISONS,
+    SubtypeOperationRefused,
+    marked,
+    marked_read,
+)
 from provisa.transpiler.polyfill import Refusal
 from provisa.transpiler.polyfill.money import MONEY_TEXT
 
@@ -161,7 +167,7 @@ def money_type(node: exp.Expr, column: ColumnType = _no_column) -> str | None:  
     expression a money quotient decides, None for any other. ``column`` says a column's type."""
     if isinstance(node, (exp.Paren, exp.Alias)):
         return money_type(node.this, column)
-    found = marked(node)
+    found = marked(node) or marked_read(node)
     if found is not None:
         return MONEY if found[1] == MONEY else None
     if isinstance(node, exp.Column):
@@ -823,6 +829,14 @@ class _Lowering:
         found = marked(node)
         if found is not None and found[1] == MONEY:
             return _column_value(found[0], self.dialect)
+        read = marked_read(node)
+        if read is not None and read[1] == MONEY and self.dialect in _TEXT_HELD:
+            # Projected: its value, never the source's text of it. Elsewhere it is read as it is
+            # (native_subtype.resolve_reads).
+            return _base_of_text(read[0])
+        member = marked_member(node)
+        if member is not None and member[1] == MONEY and self.dialect in _TEXT_HELD:
+            return _base_of_text(member[0])  # the same value in a JSON object
         if self.dialect == "postgres":
             return node  # every operation is PostgreSQL's own
         if isinstance(node, exp.Cast):
