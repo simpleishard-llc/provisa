@@ -3824,7 +3824,6 @@
   "es/glossaryTab.json::glossaryTab.tablesWithoutSamples": "No sample values were read from: {{tables}}.",
   "es/glossaryTab.json::glossaryTab.tagsLabel": "Tags",
   "es/glossaryTab.json::glossaryTab.termGraphTitle": "Graph",
-  "es/glossaryTab.json::glossaryTab.title": "Ontology",
   "es/glossaryTab.json::glossaryTab.toReview": "To review",
   "es/glossaryTab.json::glossaryTab.uncoveredLabel": "Table relationships between these terms that no term edge covers",
   "es/glossaryTab.json::glossaryTab.uncoveredShort": "Uncovered",
