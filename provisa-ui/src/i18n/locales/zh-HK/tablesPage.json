@@ -96,7 +96,7 @@
     "withdrawnTitle": "已停止生產使用：在恢復之前，任何角色都無法讀取",
     "sourceWithdrawnTitle": "其數據來源 {{source}} 已撤回：在數據來源恢復之前，任何角色都無法讀取",
     "suggestProduct": "建議產品",
-    "tagFilter": "衍生標籤",
+    "tagFilter": "標籤",
     "tagName": {
       "fact": "事實",
       "dimension": "維度",

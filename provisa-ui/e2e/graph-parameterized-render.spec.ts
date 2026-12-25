@@ -154,12 +154,26 @@ for (const width of [1280, 1900]) {
     }
 
     test("the Tables list", async ({ page }) => {
-      await page.goto("/tables?tag=parameterized");
+      await page.goto("/tables?source=tag:parameterized");
       const needs = page.locator('[data-testid^="tables-needs-params-"]');
       await expect(needs.first()).toBeVisible({ timeout: 90_000 });
       await expect(needs.first()).toHaveAttribute("title", /\w/);
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await shot(page, "tables-list", width);
+      // REQ-1443 (amended 2026-12-25): the menu marks what the box holds and writes into it.
+      const menu = page.getByTestId("tables-tag-filter");
+      const box = page.getByTestId("filter-input");
+      const choice = (name: string) => page.getByRole("menuitem", { name, exact: true });
+      await menu.click();
+      await expect(choice("parameterized")).toHaveAttribute("aria-current", "true");
+      await shot(page, "tables-tag-menu", width);
+      await choice("parameterized").click();
+      await expect(box).toHaveValue("");
+      await menu.click();
+      await choice("Not generated").click();
+      await expect(box).toHaveValue("-tag:entity_links -tag:library");
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await shot(page, "tables-not-generated", width);
     });
   });
 }

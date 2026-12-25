@@ -50,7 +50,7 @@ CLASS_TERMS = {10 + t: t for t in STATUSES}
 KIND_OF = [(CUSTOMER, PARTY, "KIND_OF", "confirmed"), (SUPPLIER, PARTY, "KIND_OF", "confirmed")]
 
 
-def _rel(rel_id: str, source: int, target: int, kind: str = "related", **more: Any) -> dict:
+def _rel(rel_id: str, source: int, target: int, kind: str = "hierarchical", **more: Any) -> dict:
     return {
         "id": rel_id,
         "source_table_id": 10 + source,
@@ -73,29 +73,35 @@ def test_a_relationship_no_confirmed_term_edge_covers_is_uncovered_at_its_own_pa
 
 def test_a_confirmed_term_edge_of_the_kinds_type_covers_it_either_way_round():
     rels = [_rel("o-c", ORDER, CUSTOMER)]
-    assert rc.uncovered(_model(rels, [(CUSTOMER, ORDER, "RELATED_TO", "confirmed")])) == {}
+    assert rc.uncovered(_model(rels, [(CUSTOMER, ORDER, "PART_OF", "confirmed")])) == {}
     # A proposed edge covers nothing until a steward confirms it.
-    proposed = _model(rels, [(ORDER, CUSTOMER, "RELATED_TO", "proposed")])
+    proposed = _model(rels, [(ORDER, CUSTOMER, "PART_OF", "proposed")])
     assert rc.uncovered(proposed) == {(CUSTOMER, ORDER): ["o-c"]}
     # An edge of another type than the kind proposes does not cover it.
-    other = _model(rels, [(ORDER, CUSTOMER, "PART_OF", "confirmed")])
+    other = _model(rels, [(ORDER, CUSTOMER, "RELATED_TO", "confirmed")])
     assert rc.uncovered(other) == {(CUSTOMER, ORDER): ["o-c"]}
 
 
 def test_a_term_edge_between_broader_concepts_covers_their_narrower_terms():
     rels = [_rel("o-c", ORDER, CUSTOMER), _rel("o-s", ORDER, SUPPLIER)]
-    model = _model(rels, [(ORDER, PARTY, "RELATED_TO", "confirmed")])
+    model = _model(rels, [(ORDER, PARTY, "PART_OF", "confirmed")])
     assert rc.uncovered(model) == {}
 
 
-def test_identity_and_lookup_are_never_uncovered_nor_one_term_on_both_ends():
+def test_identity_lookup_and_related_are_never_uncovered_nor_one_term_on_both_ends():
     rels = [
         _rel("same", CUSTOMER, ORDER, "identity"),
         _rel("code", ORDER, INVOICE, "lookup"),
+        _rel("between", ORDER, CUSTOMER, "related"),
         _rel("self", CUSTOMER, CUSTOMER, "hierarchical"),
         {**_rel("loose", ORDER, CUSTOMER), "target_table_id": 99},  # ungrounded end
     ]
     assert rc.uncovered(_model(rels)) == {}
+
+
+def test_a_related_relationship_waits_on_no_approval():
+    # It proposes no term edge, so approving a draft term changes nothing about it.
+    assert rc.waiting_on_approval(_model([_rel("o-d", ORDER, DRAFT, "related")])) == {}
 
 
 def test_an_identity_between_two_terms_is_listed_unless_one_is_a_kind_of_the_other():
@@ -124,7 +130,7 @@ def test_uncovered_counts_roll_up_to_broader_concepts_once_per_relationship():
     rels = [
         _rel("o-c", ORDER, CUSTOMER),
         _rel("o-s", ORDER, SUPPLIER),
-        _rel("o-s2", ORDER, SUPPLIER, "hierarchical"),
+        _rel("o-s2", ORDER, SUPPLIER),
         _rel("c-s", CUSTOMER, SUPPLIER),
     ]
     model = _model(rels)
@@ -169,34 +175,40 @@ def test_a_relationship_between_two_drafts_names_both_its_draft_terms():
 
 
 def test_proposed_term_edges_are_waiting_on_a_steward():
+    model = _model([], [(ORDER, CUSTOMER, "PART_OF", "proposed")])
+    assert rc.proposed_edges(model) == [(ORDER, CUSTOMER, "PART_OF")]
+
+
+def test_a_related_to_a_table_relationship_once_proposed_is_not_waiting_on_a_steward():
     model = _model([], [(ORDER, CUSTOMER, "RELATED_TO", "proposed")])
-    assert rc.proposed_edges(model) == [(ORDER, CUSTOMER, "RELATED_TO")]
+    assert rc.proposed_edges(model) == []
 
 
 def test_a_confirmed_term_edge_no_table_relationship_states_is_unstated():
     edges = [
-        (ORDER, CUSTOMER, "RELATED_TO", "confirmed"),  # stated by o-c
+        (ORDER, CUSTOMER, "PART_OF", "confirmed"),  # stated by o-c
         (INVOICE, ORDER, "PART_OF", "confirmed"),  # no relationship
-        (INVOICE, CUSTOMER, "RELATED_TO", "confirmed"),  # stated with another kind's type only
+        (INVOICE, CUSTOMER, "PART_OF", "confirmed"),  # stated with another kind only
+        (INVOICE, SUPPLIER, "RELATED_TO", "confirmed"),  # a see-also, which no table states
         (ORDER, PARTY, "PART_OF", "confirmed"),  # stated through a narrower term
-        (ORDER, DRAFT, "RELATED_TO", "confirmed"),  # a draft end: not in the meaning graph
+        (ORDER, DRAFT, "PART_OF", "confirmed"),  # a draft end: not in the meaning graph
         (CUSTOMER, SUPPLIER, "SYNONYM_OF", "confirmed"),  # a lexical type states nothing
-        (SUPPLIER, INVOICE, "RELATED_TO", "proposed"),  # not confirmed
+        (SUPPLIER, INVOICE, "PART_OF", "proposed"),  # not confirmed
     ]
     rels = [
         _rel("o-c", ORDER, CUSTOMER),
-        _rel("i-c", INVOICE, CUSTOMER, "hierarchical"),
-        _rel("o-s", ORDER, SUPPLIER, "hierarchical"),
+        _rel("i-c", INVOICE, CUSTOMER, "related"),
+        _rel("o-s", ORDER, SUPPLIER),
     ]
     assert rc.unstated_edges(_model(rels, edges)) == [
-        (INVOICE, CUSTOMER, "RELATED_TO"),
+        (INVOICE, CUSTOMER, "PART_OF"),
         (INVOICE, ORDER, "PART_OF"),
     ]
 
 
 def test_an_edge_between_ungrounded_terms_is_not_unstated():
     statuses = {**STATUSES, 7: "approved", 8: "approved"}
-    model = rc.Model([], CLASS_TERMS, statuses, [(7, 8, "RELATED_TO", "confirmed")])
+    model = rc.Model([], CLASS_TERMS, statuses, [(7, 8, "PART_OF", "confirmed")])
     assert rc.unstated_edges(model) == []
 
 
@@ -239,7 +251,7 @@ def test_counts_follow_the_model_without_a_rebuild():
     rels = [_rel("o-c", ORDER, CUSTOMER)]
     assert rc.uncovered(_model(rels)) == {(CUSTOMER, ORDER): ["o-c"]}
     # Mapping it (a confirmed edge), removing it, or a grounding change each change the count.
-    assert rc.uncovered(_model(rels, [(ORDER, CUSTOMER, "RELATED_TO", "confirmed")])) == {}
+    assert rc.uncovered(_model(rels, [(ORDER, CUSTOMER, "PART_OF", "confirmed")])) == {}
     assert rc.uncovered(_model([])) == {}
     moved = rc.Model(rels, {**CLASS_TERMS, 10 + CUSTOMER: INVOICE}, STATUSES, KIND_OF)
     assert rc.uncovered(moved) == {(ORDER, INVOICE): ["o-c"]}
@@ -299,14 +311,14 @@ async def test_the_model_is_read_from_the_control_plane(plane):
                 source_column="ref_id",
                 target_column="id",
                 cardinality=Cardinality.many_to_one,
-                relation_kind=RelationKind.related,
+                relation_kind=RelationKind.hierarchical,
             ),
         )
         model = await rc.load_model(conn)
         assert rc.uncovered(model) == {rc.pair(order, customer): ["order-customer"]}
         await conn.execute_core(
             insert(glossary_term_edges).values(
-                from_term_id=order, to_term_id=customer, rel_type="RELATED_TO", status="confirmed"
+                from_term_id=order, to_term_id=customer, rel_type="PART_OF", status="confirmed"
             )
         )
         assert rc.uncovered(await rc.load_model(conn)) == {}

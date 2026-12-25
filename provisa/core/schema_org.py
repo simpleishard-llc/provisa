@@ -1982,6 +1982,10 @@ creation_requests = Table(
     # REQ-2340: see the matching block in schema.sql.
     Column("request_id", Text, unique=True),
     Column("waits_on", Integer, ForeignKey("creation_requests.id", ondelete="CASCADE")),
+    # REQ-2467: see the matching block in schema.sql.
+    Column("notes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("changes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("told_at", DateTime(timezone=True)),
     CheckConstraint(
         "status IN ('pending', 'held', 'executed', 'rejected')",
         name="creation_requests_status_check",

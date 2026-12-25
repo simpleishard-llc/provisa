@@ -54,6 +54,16 @@ import { narrowerRoleOfRequest, ROLE_TOO_BROAD, type Breadth } from "../api/acce
 import { narrowerTarget, type AccessTarget } from "../components/requests/accessTarget";
 import { DeclineReason } from "../components/requests/DeclineReason";
 import { declineReasonText } from "../components/requests/reasonText";
+import { AcceptImprovement, ReferImprovement } from "../components/requests/ImprovementRequest";
+import { useImprovementFields } from "../components/requests/useImprovementFields";
+import {
+  IMPROVEMENT,
+  sendDraft,
+  setRequestKind,
+  type ImprovementNote,
+  type ImprovementPayload,
+  type LinkedChange,
+} from "../api/improvementRequests";
 import { RequestAccessModal } from "../components/requests/RequestAccessModal";
 import { RoleBreadth } from "../components/requests/RoleBreadth";
 import { MySuggestions } from "./requests/MySuggestions";
@@ -66,7 +76,7 @@ interface CreationRequest {
   id: number;
   request_type: string;
   capability: string;
-  payload: Record<string, unknown>;
+  payload: Record<string, unknown> | ImprovementPayload;
   requested_by: string | null;
   status: string;
   rejection_reason: string | null;
@@ -86,7 +96,22 @@ interface CreationRequest {
   can_withdraw: boolean;
   // REQ-2340: how far the roles a pending column request names reach, for its decider.
   breadth?: Breadth[];
+  // REQ-2467: an improvement request's thread, the changes it was accepted with, and how many
+  // pending requests about the same object its decider has.
+  notes: ImprovementNote[];
+  changes: LinkedChange[];
+  similar?: number;
 }
+
+type Improvement = CreationRequest & { payload: ImprovementPayload };
+const isImprovement = (r: CreationRequest): r is Improvement => r.request_type === IMPROVEMENT;
+// Written by an MCP client for its person, who has not sent it.
+const isDraft = (r: CreationRequest) => isImprovement(r) && r.status === "held";
+// What the row says a request is about: an improvement's object, else its first words.
+const aboutOf = (r: CreationRequest) =>
+  isImprovement(r) ? (r.payload.object?.name ?? r.payload.text) : null;
+// Declined in free words, and taken back without a reason.
+const isPersonal = (r: CreationRequest) => isAccess(r) || isImprovement(r);
 
 // REQ-2340: a role or column request, declined in words and withdrawn without a reason.
 const isAccess = (r: CreationRequest) => r.request_type === "role" || r.request_type === "columns";
@@ -154,6 +179,9 @@ export function RequestsPage() {
   const tabOf = (r: CreationRequest) => (isOpen(r) ? "pending" : "resolved");
   // The requests behind the "My suggestions" tab are the pending ones.
   const listTab = tab === "resolved" ? "resolved" : "pending";
+  const improvementFields = useImprovementFields();
+  const [accepting, setAccepting] = useState<number | null>(null);
+  const [referring, setReferring] = useState<number | null>(null);
   const [access, setAccess] = useState<AccessTarget | null>(null);
   const tabLabel = (which: "pending" | "resolved") =>
     t(which === "pending" ? "requestsPage.tabPending" : "requestsPage.tabResolved");
@@ -172,6 +200,7 @@ export function RequestsPage() {
       (r) => [
         String(r.id),
         r.request_type,
+        aboutOf(r),
         r.requested_by,
         new Date(r.created_at).toLocaleString(),
         `${r.approvals.length} / ${r.required_approvals}`,
@@ -267,11 +296,11 @@ export function RequestsPage() {
       .catch((e) => setError(errorText(e)));
   }, [listTab]);
 
-  const doApprove = async (id: number) => {
+  const answer = async (send: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
-      await apiApprove(id);
+      await send();
       load(listTab);
     } catch (e) {
       setError(errorText(e));
@@ -279,6 +308,8 @@ export function RequestsPage() {
       setBusy(false);
     }
   };
+
+  const doApprove = (id: number) => answer(() => apiApprove(id));
 
   const doExecute = async (id: number) => {
     setBusy(true);
@@ -377,10 +408,20 @@ export function RequestsPage() {
       {isOpen(row) && !row.can_decide && row.can_withdraw && (
         <PanelActions>
           <fieldset className="panel-action-set">
+            {isDraft(row) && (
+              <Button
+                onClick={() => void answer(() => sendDraft(row.id))}
+                disabled={busy}
+                data-changes="true"
+                data-testid={`requests-send-${row.id}`}
+              >
+                {t("accessRequests.send")}
+              </Button>
+            )}
             <Button
               onClick={() => {
-                // An access request is simply taken back; the server records that it was.
-                if (isAccess(row)) void decline(row.id, "withdrawn");
+                // A person's own request is simply taken back; the server records that it was.
+                if (isPersonal(row)) void decline(row.id, "withdrawn");
                 else {
                   setChosenRejectId(row.id);
                   setRejectReason(null);
@@ -389,7 +430,7 @@ export function RequestsPage() {
               disabled={busy}
               data-testid={`requests-withdraw-${row.id}`}
             >
-              {t(isAccess(row) ? "accessRequests.withdraw" : "requestsPage.reject")}
+              {t(isPersonal(row) ? "accessRequests.withdraw" : "requestsPage.reject")}
             </Button>
           </fieldset>
         </PanelActions>
@@ -407,14 +448,14 @@ export function RequestsPage() {
                 <span style={{ display: "inline-flex" }}>
                   <Button
                     ref={approveMounted(row.id)}
-                    onClick={() => doApprove(row.id)}
+                    onClick={() => (isImprovement(row) ? setAccepting(row.id) : doApprove(row.id))}
                     disabled={busy || row.approve_refusal !== null}
                     aria-describedby={
                       row.approve_refusal ? `requests-approve-why-${row.id}` : undefined
                     }
                     data-testid={`requests-approve-${row.id}`}
                   >
-                    {t("requestsPage.approve")}
+                    {t(isImprovement(row) ? "improvementRequests.accept" : "requestsPage.approve")}
                   </Button>
                   {row.approve_refusal && (
                     <VisuallyHidden id={`requests-approve-why-${row.id}`}>
@@ -423,6 +464,15 @@ export function RequestsPage() {
                   )}
                 </span>
               </Tip>
+              {isImprovement(row) && (
+                <Button
+                  onClick={() => setReferring(row.id)}
+                  disabled={busy}
+                  data-testid={`requests-refer-${row.id}`}
+                >
+                  {t("improvementRequests.refer")}
+                </Button>
+              )}
               {/* Executing only retries a creation that failed when the last approval was
                   given: it is offered once the approvals are in. */}
               {row.approvals.length >= row.required_approvals && row.waiting_on.length === 0 && (
@@ -443,7 +493,7 @@ export function RequestsPage() {
                 disabled={busy}
                 data-testid={`requests-reject-${row.id}`}
               >
-                {t("requestsPage.reject")}
+                {t(isImprovement(row) ? "improvementRequests.decline" : "requestsPage.reject")}
               </Button>
             </Group>
           </fieldset>
@@ -470,6 +520,18 @@ export function RequestsPage() {
         )}
     </>
   );
+
+  const payloadField = (row: CreationRequest) => ({
+    label: t("requestsPage.colPayload"),
+    value: (
+      <pre
+        style={{ fontSize: "0.75rem", whiteSpace: "pre-wrap", margin: 0 }}
+        data-testid={`request-payload-${row.id}`}
+      >
+        {JSON.stringify(row.payload, null, 2)}
+      </pre>
+    ),
+  });
 
   const requestView = (row: CreationRequest) => (
     <Stack gap="sm" data-testid={`request-detail-${row.id}`}>
@@ -508,17 +570,14 @@ export function RequestsPage() {
             label: t("accessRequests.breadth"),
             value: <RoleBreadth breadth={b} testId={`request-${row.id}-breadth-${b.role_id}`} />,
           })),
-          {
-            label: t("requestsPage.colPayload"),
-            value: (
-              <pre
-                style={{ fontSize: "0.75rem", whiteSpace: "pre-wrap", margin: 0 }}
-                data-testid={`request-payload-${row.id}`}
-              >
-                {JSON.stringify(row.payload, null, 2)}
-              </pre>
-            ),
-          },
+          ...(isImprovement(row)
+            ? improvementFields(
+                row,
+                row.status === "pending" && row.can_decide
+                  ? (kind) => void answer(() => setRequestKind(row.id, kind))
+                  : null,
+              )
+            : [payloadField(row)]),
         ]}
       />
     </Stack>
@@ -572,7 +631,7 @@ export function RequestsPage() {
         title={t("requestsPage.rejectTitle", { id: rejectingId })}
       >
         <FormLayout>
-          {rejectingRequest && isAccess(rejectingRequest) ? (
+          {rejectingRequest && isPersonal(rejectingRequest) ? (
             <DeclineReason
               label={t("requestsPage.reasonLabel")}
               value={rejectReason ?? ""}
@@ -606,6 +665,23 @@ export function RequestsPage() {
           />
         </FormLayout>
       </ModalLayout>
+
+      <AcceptImprovement
+        id={accepting}
+        onClose={() => setAccepting(null)}
+        onDone={() => {
+          setAccepting(null);
+          load(listTab);
+        }}
+      />
+      <ReferImprovement
+        id={referring}
+        onClose={() => setReferring(null)}
+        onDone={() => {
+          setReferring(null);
+          load(listTab);
+        }}
+      />
 
       <RequestAccessModal
         target={access}
@@ -669,7 +745,24 @@ export function RequestsPage() {
                           }}
                         >
                           <Table.Td>{row.id}</Table.Td>
-                          <Table.Td>{row.request_type}</Table.Td>
+                          <Table.Td>
+                            {row.request_type}
+                            {aboutOf(row) !== null && (
+                              <Text
+                                size="xs"
+                                c="dimmed"
+                                lineClamp={1}
+                                data-testid={`request-about-${row.id}`}
+                              >
+                                {aboutOf(row)}
+                              </Text>
+                            )}
+                            {row.similar !== undefined && row.similar > 1 && (
+                              <Text size="xs" data-testid={`request-similar-${row.id}`}>
+                                {t("improvementRequests.similar", { count: row.similar })}
+                              </Text>
+                            )}
+                          </Table.Td>
                           <Table.Td>{row.requested_by ?? t("requestsPage.none")}</Table.Td>
                           <Table.Td>
                             <RelativeTime

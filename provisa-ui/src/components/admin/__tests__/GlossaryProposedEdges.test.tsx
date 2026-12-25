@@ -44,6 +44,7 @@ const detail = (
     edges_out,
     edges_in,
     uncovered: [],
+    table_relationships: [],
     edges_rejected,
   }) as unknown as GlossaryTermDetail;
 
