@@ -161,13 +161,26 @@ def _fd_kinds(proc: psutil.Process) -> collections.Counter[str]:
     return kinds
 
 
+def _staying(proc: psutil.Process) -> tuple[int, int]:
+    """The process's descriptors and threads: the fewest of several readings over a second. The
+    jobs that came due while the probe held the process start together as it answers, and are gone
+    in half a second: 111 to 115 threads read then, and 110 or 111 from there on, at every one of
+    30 readings over 140 passes (run 51802909942). What leaked is in every reading."""
+    fds, threads = proc.num_fds(), proc.num_threads()
+    for _ in range(5):
+        time.sleep(0.2)
+        fds, threads = min(fds, proc.num_fds()), min(threads, proc.num_threads())
+    return fds, threads
+
+
 def _measure(boot: WorkerBoot, token: str, *, hold: bool = False) -> dict[str, Any]:
     proc = _worker(boot)
     probe = _probe(boot, token, hold=hold)  # collects the process's garbage first: read after it
+    fds, threads = _staying(proc)
     return {
         "rss_bytes": proc.memory_info().rss,
-        "fds": proc.num_fds(),
-        "threads": proc.num_threads(),
+        "fds": fds,
+        "threads": threads,
         "sockets": len(proc.net_connections(kind="inet")),
         "tasks": probe["tasks"],
         "traced_bytes": probe["traced_bytes"],
