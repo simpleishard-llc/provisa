@@ -490,7 +490,6 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         cypher_lines[at:at] = hops
 
     # --- RETURN ---
-    default_sql_alias = None  # every column is named by its table (bind_names)
     # A column of a join with no Cypher form would be read unbound.
     if any(c.table in skipped_aliases for c in tree.find_all(exp.Column)):
         return None
@@ -515,7 +514,6 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
 
         return_items = _build_return(
             select_exprs,
-            default_sql_alias,
             alias_map,
             alias_prop_map,
             collected_aliases,
@@ -530,9 +528,6 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     if not node_only:
         _append_order_by(
             tree,
-            alias_map,
-            alias_prop_map,
-            default_sql_alias,
             cypher_lines,
             lambda node: _call_value(_remap(node), call_vars),
         )
@@ -1268,9 +1263,6 @@ def _build_node_aliases(
 
 def _append_order_by(
     tree: exp.Select,
-    alias_map: dict[str, str],
-    alias_prop_map: dict[str, dict[str, str]],
-    default_sql_alias: str | None,
     cypher_lines: list[str],
     remap_fn,
 ) -> None:
@@ -1281,12 +1273,7 @@ def _append_order_by(
         return
     order_items = []
     for o in order.expressions:
-        col_expr = o.this
-        if isinstance(col_expr, exp.Column) and not col_expr.table and default_sql_alias:
-            prop = alias_prop_map.get(default_sql_alias, {}).get(col_expr.name, col_expr.name)
-            col_sql = f"{alias_map[default_sql_alias]}.{prop}"
-        else:
-            col_sql = cypher_expr(col_expr.transform(remap_fn))
+        col_sql = cypher_expr(o.this.transform(remap_fn))
         direction = " DESC" if o.args.get("desc") else ""
         order_items.append(f"{col_sql}{direction}")
     cypher_lines.append(f"ORDER BY {', '.join(order_items)}")
@@ -1330,7 +1317,6 @@ def _append_skip_limit(
 
 def _build_return(
     select_exprs: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    default_sql_alias: str | None = None,
     alias_map: dict[str, str] | None = None,
     alias_prop_map: dict[str, dict[str, str]] | None = None,
     collected_aliases: dict[str, dict[str, str]] | None = None,
@@ -1380,7 +1366,7 @@ def _build_return(
         if isinstance(expr, exp.Star):
             return ["*"]
         if isinstance(expr, exp.Column):
-            raw_tbl = expr.table or default_sql_alias or ""
+            raw_tbl = expr.table
             tbl = _short(raw_tbl)
             col = expr.name or "*"
             if col == "*":
