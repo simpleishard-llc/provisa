@@ -122,6 +122,26 @@ def test_every_other_divisor_answers_postgresqls_remainder(engine):
     assert _rows(engine, f"SELECT a % 0 FROM {_TABLE} WHERE k = 6") == [None]
 
 
+#: The functions measure's widest numeric (scripts/conformance/function_edges.py).
+_WIDE = "123456789012345678901234567890.123456789012345678901234567890"
+
+
+@pytest.mark.parametrize(
+    ("call", "remainder"),
+    [
+        (f"'{_WIDE}'::numeric, 2.5::numeric", "0.12345678901234567890123456789"),
+        (f"'-{_WIDE}'::numeric, 2.5::numeric", "-0.12345678901234567890123456789"),
+        (f"2.5::numeric, '{_WIDE}'::numeric", "2.5"),
+        (f"'{'9' * 65}'::numeric, 7::numeric", "4"),
+        (f"d, '{_WIDE}'::numeric", "7.5"),
+        (f"'{_WIDE}'::numeric, e", "0.12345678901234567890123456789"),
+    ],
+)
+def test_a_wide_numeric_literals_remainder_is_exact(engine, call, remainder):
+    (got,) = _rows(engine, f'SELECT pg_catalog."mod"({call}) AS v FROM {_TABLE} WHERE k = 1')
+    assert Decimal(got) == Decimal(remainder)
+
+
 def test_a_remainder_no_row_reaches_raises_nothing(engine):
     got = _rows(engine, f"SELECT CASE WHEN b = 0 THEN -1 ELSE a % b END FROM {_TABLE} ORDER BY k")
     assert [None if v is None else int(v) for v in got] == [1, -1, -1, 1, None, -1]

@@ -732,6 +732,8 @@ def junction_hop(  # REQ-1586
     target_alias: str,
     use_catalog: bool,
     sources: StatementSources,
+    ctx: CompilationContext,
+    source_table_id: int,
 ) -> Hop | None:
     """``join_meta``'s two hops through its junction, the junction added to ``sources`` (so it
     is governed and routed as every table the statement reads); None for a relationship with no
@@ -743,10 +745,18 @@ def junction_hop(  # REQ-1586
         return None
     sources.add_table(via.table)
     via_alias = f"{target_alias}_via"
+    via_id, target_id = via.table.table_id, join_meta.target.table_id
+
+    def of_via(column: str) -> exp.Column:
+        return col(ctx.written(via_id, column), via_alias)
+
+    def of_target(column: str) -> exp.Column:
+        return col(ctx.written(target_id, column), target_alias)
+
     # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
     # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
     to_target = [
-        join_equality(col(v, via_alias), via_type, col(t, target_alias), key_type)
+        join_equality(of_via(v), via_type, of_target(t), key_type)
         for v, t, (via_type, key_type) in zip(
             via.target_columns,
             key_list(join_meta.target_column),
@@ -761,15 +771,13 @@ def junction_hop(  # REQ-1586
                 f"junction {via.table.table_name!r} has type column {via.type_column!r} "
                 "but the relationship names no type value"
             )
-        type_filter = exp.EQ(
-            this=col(via.type_column, via_alias), expression=str_value(via.type_value)
-        )
+        type_filter = exp.EQ(this=of_via(via.type_column), expression=str_value(via.type_value))
     # Each pair's two sides, cast as join_equality casts them, so the grouped read keyed by the
     # junction's side joins back to the source's side as the hop itself joined them.
     source_keys = tuple(
         (
-            join_operand(col(v, via_alias), via_type, key_type),
-            join_operand(col(s, source_alias), key_type, via_type),
+            join_operand(of_via(v), via_type, key_type),
+            join_operand(col(ctx.written(source_table_id, s), source_alias), key_type, via_type),
         )
         for v, s, (via_type, key_type) in zip(
             via.source_columns,
@@ -784,7 +792,7 @@ def junction_hop(  # REQ-1586
         to_target=all_of(to_target),
         to_source=all_of(to_source),
         joined=exp.Is(
-            this=col(key_list(join_meta.target_column)[0], target_alias),
+            this=of_target(key_list(join_meta.target_column)[0]),
             expression=exp.Null(),
             negate=True,
         ),
@@ -846,10 +854,13 @@ class RelationshipConditions:  # REQ-2136
             self.ctx.array_columns,
             self.ctx.postgraphile_tables,
             self.ctx.where_values,
+            self.ctx.written,
         )
         target_from = table_node(target, self.use_catalog, inner)
         # REQ-1586: a junction-backed relationship's related rows are those its junction names.
-        hop = junction_hop(join_meta, alias, inner, self.use_catalog, self.sources)
+        hop = junction_hop(
+            join_meta, alias, inner, self.use_catalog, self.sources, self.ctx, table_id
+        )
         if hop is not None:
             related = exp.Select(
                 expressions=[exp.Literal.number(1)],
@@ -945,6 +956,7 @@ def _where_parts(
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
     where_values: dict[int, dict[str, WhereValues]] | None = None,
+    written: Callable[[int, str], str] | None = None,
 ) -> list[exp.Expr]:
     """The conditions of a where input object, each one conjunct (TRUE alone for none): what
     :func:`_compile_where` ANDs. A relationship's condition is compiled only where
@@ -954,7 +966,8 @@ def _where_parts(
     its type. ``array_types`` is the context's ``array_columns``: each table's typed array columns
     with their IR array types, to which a list compared with one is cast (REQ-2398).
     ``postgraphile_tables`` is the context's: the tables whose filter combines by PostGraphile's
-    ``and`` / ``or`` / ``not`` (REQ-2398)."""
+    ``and`` / ``or`` / ``not`` (REQ-2398). ``written`` is the context's: the name a read writes a
+    column by (REQ-040); a write's where, which gives none, names its target's columns as stored."""
     parts: list[exp.Expr] = []
     _e2p = exposed_to_physical or {}
     _types = dict(column_types.get(table_id, [])) if column_types and table_id is not None else {}
@@ -974,6 +987,7 @@ def _where_parts(
             array_types,
             postgraphile_tables,
             where_values,
+            written,
         )
 
     combines_by_name = table_id in postgraphile_tables
@@ -1019,17 +1033,18 @@ def _where_parts(
 
         # Column filter: map GQL name → physical name, quoted as a column of the rows' alias
         phys_key = _e2p.get((table_id, key), key) if table_id is not None else key
+        named = phys_key if written is None or table_id is None else written(table_id, phys_key)
         form = _forms.get(phys_key)
         if form is not None and form.native_array is not None:
             parts.extend(
-                _native_array_filter(col(phys_key, alias), value, collector, form.native_array, key)
+                _native_array_filter(col(named, alias), value, collector, form.native_array, key)
             )
             continue
         if form is not None:
             value = _valued(value, form, key)
         parts.extend(
             _compile_column_filter(
-                col(phys_key, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)
+                col(named, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)
             )
         )
 
@@ -1048,6 +1063,7 @@ def _compile_where(
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
     where_values: dict[int, dict[str, WhereValues]] | None = None,
+    written: Callable[[int, str], str] | None = None,
 ) -> exp.Expr:  # REQ-913
     """Compile a where input object to one condition: its conjuncts (:func:`_where_parts`) ANDed
     as the reader nests them, TRUE for none."""
@@ -1064,6 +1080,7 @@ def _compile_where(
             array_types,
             postgraphile_tables,
             where_values,
+            written,
         )
     )
 
@@ -1111,6 +1128,7 @@ def _order_items(  # REQ-913
     exposed_to_physical: dict | None = None,
     reverse: bool = False,
     related: Callable[[str, dict], list[exp.Ordered]] | None = None,
+    written: Callable[[int, str], str] | None = None,
 ) -> list[exp.Ordered]:
     """Compile an order_by input list to its ORDER BY terms.
 
@@ -1143,6 +1161,8 @@ def _order_items(  # REQ-913
             phys_col = (
                 _e2p.get((table_id, col_name), col_name) if table_id is not None else col_name
             )
+            if written is not None and table_id is not None:
+                phys_col = written(table_id, phys_col)  # REQ-040: as a read names it
             items.append(ordered(col(phys_col, alias), direction))
     return items
 

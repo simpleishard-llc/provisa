@@ -27,8 +27,9 @@ the model, so no rename or removal reaches into them: a setting of domains stand
 the agent itself names.
 
 :func:`answer_made` checks what an agent returns against its contract and :func:`answer_filled`
-writes the numbers of its prose from the results they name, so that the prose and the table beside
-it never disagree.
+writes the figures of its prose from the results they name, so that the prose and the table beside
+it never disagree. A figure is written for a person, rounded and with its thousands separated; the
+result it comes from keeps the full value, which is what a calling program reads.
 
 :func:`describe` is the one description a caller reads, and :func:`describe_page` the one the page
 and the embedded chat read. :data:`WIDGETS` is the one list of widgets that the layout form, this
@@ -45,7 +46,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal
 
 from pydantic import (
@@ -458,9 +459,10 @@ def _rows_made(value: Any) -> list[dict[str, Any]]:
     return value
 
 
-def _rows_named(rows: list[dict[str, Any]], path: str) -> Any:
+def _rows_named(rows: list[dict[str, Any]], path: str) -> tuple[Any, str]:
     """By its place, ``.0.total``, which follows whatever row is there; or by a value it holds,
-    ``[region=east].total``, which follows that row wherever it stands."""
+    ``[region=east].total``, which follows that row wherever it stands. A row holds no units, so the
+    unit is what the column's name ends in: ``growth_pct``, ``total_eur``, ``fiscal_year``."""
     if by_value := re.fullmatch(r"\[([^=\]]+)=([^\]]*)\]\.(.+)", path, re.DOTALL):
         key, wanted, column = by_value.groups()
         found = [r for r in rows if key in r and str(r[key]) == wanted]
@@ -473,7 +475,8 @@ def _rows_named(rows: list[dict[str, Any]], path: str) -> Any:
         found, column = [], ""
     if not found or column not in found[0]:
         raise LookupError("which is no row and column of it; rows are counted from 0")
-    return found[0][column]
+    words = re.findall(r"%|[A-Z]?[a-z]+|[A-Z]+", column)
+    return found[0][column], words[-1] if words else ""
 
 
 def _estimates_made(value: Any) -> list[dict[str, Any]]:
@@ -489,25 +492,25 @@ def _estimates_made(value: Any) -> list[dict[str, Any]]:
     return [e.model_dump() for e in estimates]
 
 
-def _estimates_named(estimates: list[dict[str, Any]], path: str) -> Any:
+def _estimates_named(estimates: list[dict[str, Any]], path: str) -> tuple[Any, str]:
     start, _, rest = path.partition(".")
     name, dot, field = rest.partition(".")
     field = field if dot else "value"
     held = None if start else next((e for e in estimates if e["name"] == name), None)
     if held is None or field not in ("value", "unit", "low", "high", "basis"):
         raise LookupError("which is no estimate of it, nor the unit, low, high or basis of one")
-    return held[field]
+    return held[field], held["unit"]
 
 
 @dataclass(frozen=True)
 class ResultKind:
     """What a type of result is: the widget a plain page draws it with; ``made``, its value checked
-    (ValueError says what it takes); and ``named``, the value a text names by a path in it
-    (LookupError when there is none), or None for a type no text names a value of."""
+    (ValueError says what it takes); and ``named``, the value a text names by a path in it, with its
+    unit (LookupError when there is none), or None for a type no text names a value of."""
 
     widget: str
     made: Callable[[Any], Any]
-    named: Callable[[Any, str], Any] | None = None
+    named: Callable[[Any, str], tuple[Any, str]] | None = None
 
 
 #: Every type of result, in one place. A further one is an entry here and in :data:`ResultType`,
@@ -519,18 +522,121 @@ RESULT_KINDS: dict[ResultType, ResultKind] = {
 }
 
 #: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``,
-#: ``{{result[column=value].column}}``, or ``{{result.row.column}}`` with rows counted from 0.
+#: ``{{result[column=value].column}}``, or ``{{result.row.column}}`` with rows counted from 0. A
+#: figure may be followed by one of :data:`FORMS`: ``{{result.estimate|millions}}``.
 _REFERENCE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+
+_SYMBOLS = "$€£¥₹"
+_CURRENCIES = (
+    "AED|AUD|BRL|CAD|CHF|CNY|CZK|DKK|EUR|GBP|HKD|HUF|IDR|ILS|INR|JPY|KRW|MXN|MYR|NOK|NZD|PHP|PLN|"
+    "RON|SAR|SEK|SGD|THB|TRY|TWD|USD|VND|ZAR"
+)
+_PERCENT = ("%", "percent", "per cent", "percentage", "pct")
+
+
+def _places(number: Decimal, unit: str) -> int:
+    """The decimals the size and the unit of ``number`` call for: none from a thousand up, one for a
+    percentage, else two; below 1, as many as three significant digits take, so that what is not
+    zero never reads as zero."""
+    size = abs(number)
+    if size >= 1000 or not size:
+        return 0
+    if size < 1:
+        return 2 - size.adjusted()
+    return 1 if unit.lower() in _PERCENT else 2
+
+
+def _to(number: Decimal, places: int) -> str:
+    with localcontext(rounding=ROUND_HALF_UP):
+        return f"{number:z,.{places}f}"
+
+
+def _short(number: Decimal, unit: str) -> str:
+    """``number`` with the decimals it calls for, less the zeros they end in."""
+    written = _to(number, _places(number, unit))
+    if "." not in written:
+        return written
+    whole, _, decimals = written.partition(".")
+    decimals = decimals.rstrip("0")
+    if decimals and (unit in tuple(_SYMBOLS) or re.fullmatch(_CURRENCIES, unit.upper())):
+        decimals = decimals.ljust(2, "0")  # 12.50 EUR
+    return f"{whole}.{decimals}" if decimals else whole
+
+
+#: The forms a text may ask for a figure in. One that scales says so in words: 1.2 million.
+FORMS: dict[str, Callable[[Decimal], str]] = {
+    "whole": lambda n: _to(n, 0),
+    "one decimal": lambda n: _to(n, 1),
+    "thousands": lambda n: f"{_short(n.scaleb(-3), 'percent')} thousand",
+    "millions": lambda n: f"{_short(n.scaleb(-6), 'percent')} million",
+}
+
+
+def _written(value: Any, unit: str, form: str | None) -> str:
+    """``value`` as a text writes it for a person: a figure in ``form``, or rounded as its size and
+    unit call for; a text, a date, a year and an identifier as they are."""
+    if form is not None and form not in FORMS:
+        raise LookupError(f"in the form {form!r}; the forms are {', '.join(FORMS)}")
+    if isinstance(value, str | date) and form is None:
+        return str(value)
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        raise LookupError("which holds no figure" + (" and no text" if form is None else ""))
+    number = Decimal(str(value))
+    if not number.is_finite():
+        raise LookupError("which holds no figure")
+    if form is not None:
+        return FORMS[form](number)
+    whole = number == number.to_integral_value()
+    if whole and (unit.lower() == "id" or (unit.lower() == "year" and 1000 <= number <= 2999)):
+        return f"{number:.0f}"
+    return _short(number, unit)
+
+
+# What makes the number before it an amount, whatever it looks like.
+_SCALES = r"(?i:per ?cent|pct|hundred|thousand|million|billion|trillion|bn|mn|k|m)"
+_AFTER = rf"%|[{_SYMBOLS}]|(?:{_SCALES}|{_CURRENCIES})(?!\w)"
+_BEFORE = rf"(?:[{_SYMBOLS}]|\b(?:{_CURRENCIES}))"
 #: A number written out: digits that do not continue a word, as those of Q4 and CO2 do.
-_NUMBER = re.compile(r"(?<![^\W\d_])(?<!\d)\d+(?:[.,:/-]?\d+)*")
+_NUMBER = r"(?<![^\W\d_])(?<!\d)\d+(?:[.,:/-]?\d+)*"
+
+_YEAR = r"(?:19|20)[0-9]{2}"
+_MONTH = r"(?:0?[1-9]|1[0-2])"
+_DAY = r"(?:0?[1-9]|[12][0-9]|3[01])"
+_DAYS = rf"{_DAY}(?:st|nd|rd|th|\.)?(?:[-–]{_DAY}(?:st|nd|rd|th|\.)?)?"
+_MONTH_NAME = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
+)
+_TIME = r"[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?"
+#: A date or a year, standing by itself: no part of a longer number, and without a sign.
+_DATE = re.compile(
+    r"(?<![\w\0])(?<!\d[.,:/'’–-])(?<!\W[+−-])(?<!^[+−-])(?:"
+    + "|".join(
+        (
+            rf"{_YEAR}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:[T ]{_TIME})?",
+            rf"{_YEAR}/{_MONTH}/{_DAY}",
+            rf"{_DAY}([./-]){_MONTH}\1{_YEAR}",
+            rf"{_MONTH}([./-]){_DAY}\2{_YEAR}",
+            rf"{_MONTH}/{_YEAR}",
+            rf"{_DAYS}[ -](?:of )?{_MONTH_NAME}(?:,?[ -]{_YEAR})?",
+            rf"{_MONTH_NAME} {_DAYS}(?:,? {_YEAR})?",
+            rf"{_YEAR}[/–-](?:{_YEAR}|[0-9]{{2}})",
+            rf"{_YEAR}(?:s|[ -]?[QH][1-4])?",
+        )
+    )
+    + r")(?![\w\0])(?![.,:/'’–-]\d)"
+)
+#: The number of an item of a list, at the start of its line.
+_LIST_NUMBER = re.compile(r"^[ \t>#*]*\(?\d{1,2}[.)](?=[\s*])", re.MULTILINE)
 
 
 def answer_made(contract: AgentContract, given: Mapping[str, Any]) -> dict[str, Any]:
     """``given``, the value of each result by its name, as the answer that is kept.
     :class:`AnswerRefused` when it is not what ``contract`` declares.
 
-    Beside a result that a text can name a value of (rows, estimates) a text is prose about it: each number it writes names the result it
-    comes from, and one that names none is refused. An agent whose results are all text has nothing
+    Beside a result that a text can name a value of (rows, estimates) a text is prose about it: each
+    figure it writes names the result it comes from, and one that names none is refused. Years,
+    dates and the numbers of a list are no figures. An agent whose results are all text has nothing
     to name, and its text stands as written. The texts are kept with their references, so that when
     a later message changes a result, making the answer again from ``{**kept, **changed}`` checks
     them against it and :func:`answer_filled` writes them from it."""
@@ -548,16 +654,17 @@ def answer_made(contract: AgentContract, given: Mapping[str, Any]) -> dict[str, 
         except ValueError as exc:
             raise AnswerRefused(f"the result {name!r} {exc}") from exc
     if _has_prose(contract):
+        units = {e["unit"] for n, t in declared.items() if t == "estimates" for e in made[n]}
         for name, type_ in declared.items():
             if type_ == "text":
-                _refuse_unnamed_numbers(name, made[name])
+                _refuse_unnamed_figures(name, made[name], units)
         answer_filled(contract, made)  # every reference is to a value that is there
     return made
 
 
 def answer_filled(contract: AgentContract, answer: Mapping[str, Any]) -> dict[str, Any]:
-    """``answer``, as :func:`answer_made` made it, with each value its texts name written in: what
-    a caller is given and a page draws."""
+    """``answer``, as :func:`answer_made` made it, with each value its texts name written in for a
+    person: what a caller is given and a page draws. The results named keep their values in full."""
     if not _has_prose(contract):
         return dict(answer)
     types: dict[str, ResultType] = {r.name: r.type for r in contract.returned()}
@@ -573,36 +680,53 @@ def _has_prose(contract: AgentContract) -> bool:
     return any(RESULT_KINDS[r.type].named is not None for r in contract.returned())
 
 
-def _refuse_unnamed_numbers(name: str, text: str) -> None:
-    written = _REFERENCE.sub(" ", text)
+def _refuse_unnamed_figures(name: str, text: str, units: Iterable[str]) -> None:
+    """``units`` are those of the answer's estimates: a number before one of them is an amount."""
+    # A reference leaves a mark, so that what follows it does not read as the start of a line.
+    written = _REFERENCE.sub("\0", text)
     if "{{" in written:
         raise AnswerRefused(f"the text {name!r} opens a reference with {{{{ and does not close it")
-    unnamed = _NUMBER.findall(written)
+    after = "|".join((_AFTER, *(rf"{re.escape(u.strip())}(?!\w)" for u in units)))
+    amount_after = re.compile(rf"\s?(?:{after})")
+
+    def _unless_amount(m: re.Match[str]) -> str:
+        before = m.string[max(0, m.start() - 5) : m.start()]  # a currency, written before it
+        amount = amount_after.match(m.string, m.end()) or re.search(rf"{_BEFORE}\s?$", before)
+        return m[0] if amount else " "
+
+    written = re.sub(rf"\b({_CURRENCIES})(?=\d)", r"\1 ", written)  # USD5m
+    written = _LIST_NUMBER.sub(" ", written)
+    written = _DATE.sub(_unless_amount, written)
+    figure = rf"(?:{_BEFORE}\s?)?{_NUMBER}(?:[^\W\d_]+|\s?(?:{after}))?"
+    unnamed = dict.fromkeys(m[0] for m in re.finditer(figure, written))
     if unnamed:
         raise AnswerRefused(
             f"the text {name!r} writes {', '.join(unnamed)} without naming the result it comes "
-            "from; write each number as {{result.estimate}}, {{result[column=value].column}} "
-            "or, for the row at a place whatever it is, {{result.0.column}}"
+            "from; write each of these as {{result.estimate}}, {{result[column=value].column}} "
+            "or, for the row at a place whatever it is, {{result.0.column}}. It is rounded for "
+            "reading; to choose how, add a form, as in {{result.estimate|millions}}: "
+            f"{', '.join(FORMS)}. Years, dates and the numbers of a list are written as they are"
         )
 
 
 def _named_value(
     text: str, reference: str, types: Mapping[str, ResultType], answer: Mapping[str, Any]
 ) -> str:
-    """What ``reference`` in the text ``text`` stands for, written as the result holds it."""
+    """What ``reference`` in the text ``text`` stands for, written for a person."""
+    # A "|" within the path, as in [region=a|b].total, has more of the path after it; a form has none.
+    named_by, bar, asked = reference.rpartition("|")
+    has_form = bool(bar) and not re.search(r"[.\[\]]", asked)
+    place = named_by.rstrip() if has_form else reference
     # The path is what follows the result's name, from its first "." or "[".
-    result = re.split(r"[.\[]", reference, maxsplit=1)[0]
-    path = reference[len(result) :]
+    result = re.split(r"[.\[]", place, maxsplit=1)[0]
+    path = place[len(result) :]
     named = RESULT_KINDS[types[result]].named if result in types else None
     try:
         if named is None:
             raise LookupError("which is no result a text can name a value of")
-        value = named(answer[result], path)
-        if isinstance(value, bool) or not isinstance(value, str | int | float | Decimal | date):
-            raise LookupError("which holds no number and no text")
+        return _written(*named(answer[result], path), asked.strip() if has_form else None)
     except LookupError as exc:
         raise AnswerRefused(f"the text {text!r} names {reference!r}, {exc.args[0]}") from exc
-    return str(value)
 
 
 def contract_of(agent: Mapping[str, Any]) -> AgentContract:

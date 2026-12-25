@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getStored, setStored } from "../../lib/browserStorage";
+import { useIncludeChoice } from "../provisa-graph/useIncludeChoice";
 import type { ColumnDetail } from "./erd-model";
 
 export interface ErdOptions {
@@ -43,6 +44,11 @@ export function writeErdOptions(options: ErdOptions): void {
   for (const key of Object.keys(KEYS) as (keyof ErdOptions)[])
     setStored(KEYS[key], String(options[key]));
 }
+
+/** Whether the ERD draws parameterized tables: its own choice, kept per browser apart from the other
+ * graphs' (REQ-2174, maintainer 2026-12-21). */
+export const useErdParameterized = () =>
+  useIncludeChoice("graph.erd.includeParameterized", "provisa:erd-include-parameterized");
 
 /** The options, and a change to some of them, kept as it is made. */
 export function useErdOptions(): [ErdOptions, (change: Partial<ErdOptions>) => void] {

@@ -37,6 +37,8 @@ interface DomainFilterContextValue {
    * not hold, removing none. Answers the way back: called, it takes out exactly what was added.
    */
   bringDomains: (ids: readonly string[]) => () => void;
+  /** REQ-2425: make `ids`, those of them the roles read, the whole selection (a favorite opened). */
+  selectDomains: (ids: readonly string[]) => void;
   domainsEnabled: boolean;
   /**
    * True while the domains of the active roles are being read: the checked domains are not yet the
@@ -119,6 +121,7 @@ const DomainFilterContext = createContext<DomainFilterContextValue>({
   toggleDomain: () => {},
   ensureDomainChecked: () => {},
   bringDomains: () => () => {},
+  selectDomains: () => {},
   domainsEnabled: true,
   domainsPending: false,
   productDomains: [],
@@ -180,7 +183,14 @@ function selectionActions(
     change(true);
     return () => change(false);
   }
-  return { toggle, ensure, bring };
+  // Make ``ids`` the whole selection among the domains ``offered``.
+  function replace(offered: readonly string[], ids: readonly string[]) {
+    const next = offered.filter((d) => ids.includes(d));
+    for (const id of offered) rememberSystemChoice(keys, id, next.includes(id));
+    setStored(keys.checked, JSON.stringify(next));
+    setChecked(() => new Set(next));
+  }
+  return { toggle, ensure, bring, replace };
 }
 
 export function DomainFilterProvider({ children }: { children: React.ReactNode }) {
@@ -266,6 +276,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
   };
   const bringDomains = (ids: readonly string[]) =>
     roleSelection.bring(ids.filter((d) => domains.includes(d) && !checkedDomains.has(d)));
+  const selectDomains = (ids: readonly string[]) => roleSelection.replace(domains, ids);
   const productSelection = selectionActions(
     PRODUCT_DOMAIN_KEYS,
     setProductDomainList,
@@ -301,6 +312,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
         toggleDomain: roleSelection.toggle,
         ensureDomainChecked,
         bringDomains,
+        selectDomains,
         get domainsEnabled() {
           return underMode(domainsEnabled);
         },
