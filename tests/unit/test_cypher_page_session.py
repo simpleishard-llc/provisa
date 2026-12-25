@@ -809,6 +809,16 @@ async def test_a_session_write_whose_rest_names_no_drawn_columns_names_none(dbs,
     assert "graph_columns" not in body
 
 
+async def test_the_sessions_indexes_are_listed_and_draw_nothing(dbs, monkeypatch):
+    # REQ-2176: SHOW INDEXES answers columns no read of the graph gave.
+    _http_session(dbs, monkeypatch)
+    await _sent("CREATE (:Gizmo {name: 'g'})")
+    await _sent("CREATE INDEX gizmo_name FOR (n:Gizmo) ON (n.name)")
+    body = await _sent("SHOW INDEXES")
+    assert [r["name"] for r in body["rows"] if not r["builtIn"]] == ["gizmo_name"]
+    assert body["graph_columns"] == {}
+
+
 async def test_a_match_over_the_sessions_labels_is_drawn_as_a_read_is(monkeypatch):
     # The read path (planned_read) draws the columns its translation over the session's overlay
     # names, and keys each row by them.

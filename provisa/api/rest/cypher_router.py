@@ -810,18 +810,21 @@ async def _session_write(
             "type": "cypher",
             "columns": columns,
             "rows": [dict(zip(columns, row, strict=True)) for row in rows],
-            **_drawn_of(columns, reads),
+            **_drawn_of(body.query, columns, reads),
             **_counters(counted, body.query),
         }
     )
 
 
-def _drawn_of(columns: list[str], reads: list[dict]) -> dict[str, Any]:
+def _drawn_of(statement: str, columns: list[str], reads: list[dict]) -> dict[str, Any]:
     """The ``graph_columns`` of a session write's answer of ``columns``: none drawn for a write
-    that answers no columns; else its rest's, the last read the write made (ephemeral.then), as
+    that answers no columns, nor for an index ``statement``, whose listing (SHOW INDEXES) reads
+    no node or relationship; else its rest's, the last read the write made (ephemeral.then), as
     that read answers them -- a read whose answer names none (a CALL's) draws nothing, and the
     write's answer names none either."""
-    if not columns:
+    from provisa.ephemeral.indexes import is_index_statement
+
+    if not columns or is_index_statement(statement):
         return {"graph_columns": {}}
     assert reads, "a session write answering columns answers its rest's read"
     rest = reads[-1]

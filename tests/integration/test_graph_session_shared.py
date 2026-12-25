@@ -310,6 +310,8 @@ def test_a_merge_whose_return_fails_leaves_the_session_as_its_script_builds_it(s
     )
     kept = merge.format("p.name")
     empty = {"labels": [], "types": [], "statements": 0, "empty": True}
+    # The session is the principal's, so it holds the labels the tests before this one wrote.
+    assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
     try:
         fails(server, merge.format("date(p.name)"))
         for _ in range(4):
