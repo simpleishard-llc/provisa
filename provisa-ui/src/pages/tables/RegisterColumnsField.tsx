@@ -26,6 +26,7 @@ export function RegisterColumnsField({
   sourceType,
   describeColumn,
   setError,
+  refusedColumn,
 }: {
   columns: ColumnForm[];
   loadingColumns: boolean;
@@ -40,6 +41,8 @@ export function RegisterColumnsField({
   /** The AI describe of one column, by name; absent until the form names the table. */
   describeColumn?: (column: string) => Promise<string>;
   setError: (e: string | null) => void;
+  /** The column the last Save was refused over: its page of the columns opens (REQ-2367). */
+  refusedColumn: { column: string } | null;
 }) {
   const { t } = useTranslation();
   return (
@@ -58,6 +61,7 @@ export function RegisterColumnsField({
             sourceType={sourceType}
             describeColumn={describeColumn}
             setError={setError}
+            refusedColumn={refusedColumn}
           />
         )}
       </Stack>
