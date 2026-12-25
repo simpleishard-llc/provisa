@@ -65,6 +65,7 @@ import { Tip } from "../../components/Tip";
 import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
 import { CorrectReadingProfile, ReadingSummary } from "./LibraryReading";
+import { DocumentTermsFound } from "./LibraryTerms";
 import { LibraryWriteForm } from "./LibraryWriteForm";
 
 function message(e: unknown): string {
@@ -790,8 +791,14 @@ export function LibraryDetail({
                 ...(doc.index_error
                   ? [{ label: t("referenceLibrary.fieldIndexError"), value: doc.index_error }]
                   : []),
-                ...(doc.terms_note
-                  ? [{ label: t("referenceLibrary.fieldTermsNote"), value: doc.terms_note }]
+                // REQ-2185 (amended 2026-12-24): what came of the search for its terms.
+                ...(ready
+                  ? [
+                      {
+                        label: t("referenceLibrary.fieldTerms"),
+                        value: <DocumentTermsFound doc={doc} canReview={canEdit} />,
+                      },
+                    ]
                   : []),
                 {
                   label: t("referenceLibrary.fieldStatus"),
