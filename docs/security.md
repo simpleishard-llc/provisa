@@ -1045,7 +1045,7 @@ Two refusals, both 403:
 
 You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, where it starts at 5 seconds.
 
-The time is the setting `auth.approval_hook.remember_s`, in whole seconds: 0 is off, and 1 to 60 is how long an answer is kept. It is also on the settings page's Security card. For a deployment that has no saved value, set the environment variable `PROVISA_APPROVAL_HOOK_REMEMBER_S` or put `remember_s` in the hook's block. A saved value wins over the environment variable, which wins over the config file.
+The time is the setting `auth.approval_hook.remember_s`, in whole seconds. At 0 it is off; it can be set from 1 to 60. It is also on the settings page's Security card. For a deployment that has no saved value, set the environment variable `PROVISA_APPROVAL_HOOK_REMEMBER_S` or put `remember_s` in the hook's block. A saved value wins over the environment variable, which wins over the config file.
 
 ```yaml
 auth:
