@@ -19,7 +19,6 @@ an exclusion stands, and a refresh that fails leaves the rows before it."""
 from __future__ import annotations
 
 import os
-import uuid
 from collections.abc import AsyncIterator, Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -30,7 +29,6 @@ import trino
 from sqlglot import exp
 
 from tests.conftest import as_deployment_org
-from tests.helpers import HubKeyring
 from tests.integration.connector_source_harness import (
     connector_client,  # noqa: F401 — imported for pytest fixture discovery
 )
@@ -124,7 +122,7 @@ def trino_itself() -> Iterator[Any]:
     conn.close()
 
 
-async def _refresh(built: SimpleNamespace, now: str, book: Any, keys: Any, *excluded: str) -> None:
+async def _refresh(built: SimpleNamespace, now: str, book: Any, *excluded: str) -> None:
     from provisa.entities.build import Exclusion, Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
@@ -157,9 +155,7 @@ async def _refresh(built: SimpleNamespace, now: str, book: Any, keys: Any, *excl
         return None
 
     with as_deployment_org():
-        await refresh_plan(
-            plan, built.store, book=book, now=now, signals=_no_signal, keys=keys, scanned=[CRM]
-        )
+        await refresh_plan(plan, built.store, book=book, now=now, signals=_no_signal)
     status = book.status(PARTY)
     assert (status.state, status.error) == ("built", None)
 
@@ -198,14 +194,11 @@ def _values(built: SimpleNamespace) -> set[tuple]:
 
 
 async def test_each_refresh_brings_the_hub_to_its_sources(built):
-    from provisa.entities.runner import ScanBook, mentions_table
-    from provisa.entities.served import hub_table, link_table
-    from provisa.entities.sql_tree import create_table
-    from provisa.entities.text.mentions import ENTITY_MENTION, MENTION_COLUMNS
+    from provisa.entities.runner import ScanBook
 
     # A control plane made new: nothing of the entity stands before the first refresh.
-    book, ring = ScanBook(), HubKeyring()
-    await _refresh(built, FIRST, book, ring)
+    book = ScanBook()
+    await _refresh(built, FIRST, book)
     crm = _links(built, CRM)
     bob, ada, lee = (crm[f"{who}@x.com"] for who in ("bob", "ada", "lee"))
     assert len({bob, ada, lee}) == 3
@@ -222,15 +215,11 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
         lee: ("lee", FIRST, FIRST, False, False),
     }
 
-    # The second: one renamed, one gone, one new, and a row under a key no identity holds.
+    # The second: one renamed, one gone, one new.
     built.sql(f"UPDATE {SOURCE}.customers SET name = 'Ada Byron' WHERE id = 2")
     built.sql(f"DELETE FROM {SOURCE}.customers WHERE id = 3")
     built.sql(f"INSERT INTO {SOURCE}.customers VALUES (4, 'eve@x.com', 'Eve')")
-    built.sql(
-        f"INSERT INTO {built.stored(hub_table(PARTY))} (hub_key, retired, excluded) "
-        "VALUES ('of no identity', false, false)"
-    )
-    await _refresh(built, SECOND, book, ring)
+    await _refresh(built, SECOND, book)
     eve = _links(built, CRM)["eve@x.com"]
     assert _hub(built) == {
         bob: (named, FIRST, SECOND, False, False),
@@ -249,38 +238,13 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
     }
 
     # A steward excludes a hub row: it stays, marked, at this refresh and the next.
-    await _refresh(built, THIRD, book, ring, eve)
-    await _refresh(built, FOURTH, book, ring, eve)
+    await _refresh(built, THIRD, book, eve)
+    await _refresh(built, FOURTH, book, eve)
     hub = _hub(built)
     assert (hub[eve][1], hub[eve][4]) == (SECOND, True)
     assert hub[bob] == (named, FIRST, FOURTH, False, False)
     assert hub[lee] == ("lee", FIRST, FIRST, True, False)
     assert "eve@x.com" not in _links(built, CRM)
-
-    # A process that starts on a store holding other keys than its org's replaces them, and the
-    # mentions under them.
-    mentions = mentions_table(CRM)
-    with as_deployment_org():
-        await built.store.run(create_table(built.store.node(mentions), MENTION_COLUMNS))
-    for key in (bob, "kept"):
-        built.sql(
-            f"INSERT INTO {built.stored(link_table(CRM))} (entity, hub_key, raw_value) "
-            f"VALUES ('{ENTITY_MENTION}{PARTY}', '{key}', 'a text')"
-        )
-        built.sql(
-            f"INSERT INTO {built.stored(mentions)} (entity, hub_key) VALUES ('{PARTY}', '{key}')"
-        )
-    other = HubKeyring()
-    other.held = {of: str(uuid.uuid4()) for of in ring.held}
-    other.rows = {of: str(uuid.uuid4()) for of in ring.rows}
-    await _refresh(built, FOURTH, ScanBook(), other)
-    assert set(_hub(built)) <= set(other.held.values())
-    assert set(_links(built, CRM).values()) <= set(other.held.values())
-    assert built.sql(
-        f"SELECT hub_key FROM {built.stored(link_table(CRM))} "
-        f"WHERE entity = '{ENTITY_MENTION}{PARTY}'"
-    ) == [("kept",)]
-    assert built.sql(f"SELECT hub_key FROM {built.stored(mentions)}") == [("kept",)]
 
 
 async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, monkeypatch):
@@ -292,15 +256,14 @@ async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, mo
 
     in_store = TrinoBackend.write_store
     hub = built.store.node(hub_table(PARTY)).name
-    answers: dict[tuple[str, str], str] = {}
+    answers: dict[str, str] = {}
 
     async def and_through_trino(self, state, runtime, statements, placed, *, reason):
         await in_store(self, state, runtime, statements, placed, reason=reason)
         for statement in statements:
-            if not isinstance(statement, (exp.Update, exp.Delete)) or statement.this.name != hub:
+            if not isinstance(statement, exp.Update) or statement.this.name != hub:
                 continue
-            sets = statement.args.get("expressions") or []
-            change = (type(statement).__name__, sets[0].this.name if sets else "")
+            change = statement.expressions[0].this.name
             text = runtime.render(runtime.engine_physical(statement))
             try:
                 # Asked of Trino itself: the runtime tells a failure by its kind alone.
@@ -312,14 +275,9 @@ async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, mo
                 answers[change] = refused.message
 
     monkeypatch.setattr(TrinoBackend, "write_store", and_through_trino)
-    await _refresh(built, FIRST, ScanBook(), HubKeyring())
+    await _refresh(built, FIRST, ScanBook())
     refused = {change for change, told in answers.items() if "without primary keys" in told}
-    assert refused >= {
-        ("Delete", ""),
-        ("Update", "last_seen"),
-        ("Update", "retired"),
-        ("Update", "norm_name"),
-    }, answers
+    assert refused >= {"last_seen", "retired", "norm_name"}, answers
 
 
 async def test_a_refresh_that_fails_leaves_the_rows_before_it(built):
@@ -328,7 +286,7 @@ async def test_a_refresh_that_fails_leaves_the_rows_before_it(built):
     from provisa.entities.served import hub_table
     from provisa.entities.sql_tree import delete, insert, names, select
 
-    await _refresh(built, FIRST, ScanBook(), HubKeyring())
+    await _refresh(built, FIRST, ScanBook())
     before = _hub(built)
     assert len(before) == 3
     hub = built.store.node(hub_table(PARTY))
@@ -344,49 +302,63 @@ async def test_a_refresh_that_fails_leaves_the_rows_before_it(built):
 async def test_each_removal_of_a_stores_rows_is_taken(built):
     """Every removal the runner sends by itself, each on a table of its own: the rows left, or
     the engine's refusal, of all of them at once."""
-    from provisa.entities.build import LINK_COLUMNS, VALUE_COLUMNS
-    from provisa.entities.graph import EDGE_COLUMNS, MENTIONS, declared_edges_delete
+    from provisa.entities.build import LINK_COLUMNS, OBS_COLUMNS, VALUE_COLUMNS
+    from provisa.entities.graph import (
+        EDGE_COLUMNS,
+        MENTIONS,
+        declared_edges_delete,
+        mention_statements,
+    )
     from provisa.entities.runner import StoreTable
-    from provisa.entities.sql_tree import col, create_table, delete, lit, neq
+    from provisa.entities.sql_tree import and_all, col, create_table, delete, eq, lit, neq
     from provisa.entities.text.mentions import (
         ENTITY_MENTION,
         MENTION_COLUMNS,
-        former_edges_removed,
-        former_links_removed,
-        former_mentions_removed,
-        former_removed,
+        mention_store_statements,
+        store_statements,
     )
+    from provisa.entities.text.scope import ScanTarget
 
-    old, new = "0" * 32, str(uuid.uuid4())
     mention = f"{ENTITY_MENTION}{PARTY}"
+    scanned = ScanTarget(1, "pg", "public", "notes", CRM, "body")
+    here, there = scanned.source_ref, "of another text"
+
+    def removed(statements: list[exp.Expr]) -> exp.Expr:
+        [statement] = [s for s in statements if isinstance(s, exp.Delete)]
+        return statement
+
     cases: dict[str, tuple] = {
-        "mention links": (
-            former_removed,
-            LINK_COLUMNS,
-            ("entity", "hub_key"),
-            [(mention, old), (mention, new), (PARTY, old)],
-            [(mention, new), (PARTY, old)],
+        "observations": (
+            lambda t: delete(t, eq(col("entity"), lit(PARTY))),
+            OBS_COLUMNS,
+            ("entity", "norm_value"),
+            [(PARTY, "a"), ("fed", "b")],
+            [("fed", "b")],
         ),
-        "value links": (
-            lambda t: former_links_removed(t, {"fed"}),
+        "mention links": (
+            lambda t: removed(store_statements(t, scanned, [])),
             LINK_COLUMNS,
-            ("entity", "hub_key"),
-            [(mention, old), (PARTY, old), (PARTY, new), ("fed", old)],
-            [(mention, old), (PARTY, new), ("fed", old)],
+            ("entity", "source_ref"),
+            [(mention, here), (mention, there), (PARTY, here)],
+            [(mention, there), (PARTY, here)],
         ),
         "mentions": (
-            former_mentions_removed,
+            lambda t: removed(mention_store_statements(t, scanned, [])),
             MENTION_COLUMNS,
-            ("entity", "hub_key"),
-            [(PARTY, old), (PARTY, new)],
-            [(PARTY, new)],
+            ("entity", "source_ref"),
+            [(PARTY, here), (PARTY, there)],
+            [(PARTY, there)],
         ),
         "mention edges": (
-            former_edges_removed,
+            lambda t: removed(
+                mention_statements(
+                    (), CRM, edge_table=t, obs_table=t, mentions_table=None, link_tables={}
+                )
+            ),
             EDGE_COLUMNS,
             ("type", "to_key"),
-            [(MENTIONS, old), (MENTIONS, new), ("OWNS", old)],
-            [(MENTIONS, new), ("OWNS", old)],
+            [(MENTIONS, "a"), ("OWNS", "b")],
+            [("OWNS", "b")],
         ),
         "declared edges": (
             lambda t: declared_edges_delete(t, "OWNS"),
@@ -401,6 +373,15 @@ async def test_each_removal_of_a_stores_rows_is_taken(built):
             ("role", "value"),
             [("name", "a"), ("broader", "b")],
             [("broader", "b")],
+        ),
+        "broader": (
+            lambda t: delete(
+                t, and_all([eq(col("role"), lit("broader")), eq(col("key_space"), lit("org"))])
+            ),
+            VALUE_COLUMNS,
+            ("role", "key_space"),
+            [("broader", "org"), ("broader", "other"), ("name", "org")],
+            [("broader", "other"), ("name", "org")],
         ),
     }
     left: dict[str, Any] = {}
