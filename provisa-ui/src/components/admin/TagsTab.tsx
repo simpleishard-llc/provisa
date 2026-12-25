@@ -102,6 +102,7 @@ const SCOPES: TagObjectType[] = [
   "rls_rule",
   "role",
   "metric",
+  "agent", // REQ-2465
   "document",
   "section",
 ];

@@ -372,6 +372,14 @@ beforeEach(() => {
 const count = async (testId: string) => screen.findByTestId(testId);
 
 describe("Context Health's cards, from real reads", () => {
+  // REQ-2277 (amended 2026-12-24): no title and no empty header above the page's first content.
+  it("starts with the steward summary, with no page title above it", async () => {
+    render(<ContextHealthPage />, { initialEntries: ["/context/health"] });
+    const summary = await screen.findByTestId("glossary-stewardship");
+    expect(document.querySelector(".page-header, [data-testid='page-title']")).toBeNull();
+    expect(screen.getByTestId("context-health").firstElementChild).toContainElement(summary);
+  });
+
   it("counts terms visible to agents, approved from data, reaching no data, and drafts", async () => {
     render(<ContextHealthPage />);
     expect(await count("health-terms-agent-visible")).toHaveTextContent("3");

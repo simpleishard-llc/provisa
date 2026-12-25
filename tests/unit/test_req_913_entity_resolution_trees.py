@@ -30,6 +30,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pyarrow as pa
 import pytest
 import sqlglot
 from sqlglot import exp
@@ -44,12 +45,19 @@ from provisa.entities.build import (
     broader_statements,
 )
 from provisa.entities.model import Entity
-from provisa.entities.runner import BrokerStore, EngineStore, _resolve, _run, targets_of
+from provisa.entities.runner import (
+    BrokerStore,
+    EngineStore,
+    ScanBook,
+    _resolve,
+    _run,
+    targets_of,
+)
 from provisa.federation.runtime import EngineRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
 from tests.unit.test_req_913_store_trees import ENGINES, _refuse_parse, _runtime, laid_out
-from tests.helpers import finishing
+from tests.helpers import KEYRING, finishing
 
 FIXTURE = Path(__file__).with_name("req_913_fixtures") / "entity_resolution_former.json"
 FORMER: dict[str, list[str]] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -78,6 +86,8 @@ TARGETS = BuildTargets(
     values_table=lambda e: _t(f"values_{e}"),
     weights_table=lambda d: _t(f"weights_{d}"),
     blocks_table=lambda d: _t(f"blocks_{d}"),
+    hub_keys_table=lambda e: _t(f"hub_keys_{e}"),
+    row_keys_table=lambda e: _t(f"row_keys_{e}"),
 )
 
 G = Grounding
@@ -317,6 +327,15 @@ def test_the_name_weights_divide_by_the_logarithm_of_a_double():
 # -- the runner's resolution reads no text --------------------------------------------------------
 
 
+#: What a store that holds nothing asks the org the keys of (``Resolution.asking``).
+NOTHING_ASKED = pa.table(
+    {name: pa.array([], pa.string()) for name in ("place", "of", "held")}
+).set_column(0, "place", pa.array([], pa.int64()))
+#: The statements that write the keys given for one kind (``Resolution.given``), sent only where
+#: some are.
+GIVEN = 2
+
+
 def _counted(statement: str) -> list[tuple]:
     """A label count reads no label moved; every other statement answers no rows."""
     return [(0,)] if statement.startswith("SELECT COUNT(*)") else []
@@ -333,27 +352,45 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
+    def execute_engine_stream(statement: Any, **_kw: object) -> Any:
+        # What is read as Arrow is what the org is asked the keys of (REQ-2394): nothing.
+        sent.append(runtime._statement(statement).text)
+        return NOTHING_ASKED.schema, iter(())
+
     async def place_rows(placed: Any, *, reason: str) -> None:
         # How each store takes the step is tests/unit/test_placed_rows.py's.
         sent.extend(_physical_text(runtime, s) for rows in placed for s in rows.statements())
 
+    monkeypatch.setattr(runtime, "execute_engine_stream", execute_engine_stream)
     monkeypatch.setattr(runtime, "place_rows", place_rows)
+    # Asked of the store's own connection, which this seam stands in for.
+    monkeypatch.setattr(EngineRuntime, "takes_arrow", True)
     monkeypatch.setattr(runtime, "execute_engine", execute_engine)
     monkeypatch.setattr(runtime, "replica_address", replica_address)
     return sent
 
 
+def _resolve_case(case: Case, store: Any) -> None:
+    """``case``'s resolution, as the runner runs it after the process's first refresh of its
+    entity: the store's hub keys are settled with the org's (REQ-2394)."""
+    book = ScanBook()
+    book.keyed.add(case[0].name)
+    resolution = _resolution(case, targets_of(store))
+    asyncio.run(_resolve(resolution, store, book=book, keys=KEYRING))
+
+
 def _resolve_all(store: Any) -> None:
     """Every case's resolution, as the runner runs it."""
     for case in CASES.values():
-        targets = targets_of(store)
-        asyncio.run(_resolve(_resolution(case, targets), store))
+        _resolve_case(case, store)
 
 
-#: The statements every case's resolution sends.
-TREE_STATEMENTS = sum(
-    len(BUILT[k]) for k in BUILT if not k.endswith(("/step", "/changed", "/advance"))
-) + len(CASES) * 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
+#: The statements every case's resolution sends: no key is given.
+TREE_STATEMENTS = (
+    sum(len(BUILT[k]) for k in BUILT if not k.endswith(("/step", "/changed", "/advance")))
+    - len(CASES) * 2 * GIVEN
+    + len(CASES) * 6 * len(BUILT["plain/step"] + BUILT["plain/changed"] + BUILT["plain/advance"])
+)
 
 
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg"])
@@ -366,9 +403,16 @@ def test_a_resolution_reads_no_text_at_the_engine_seam(monkeypatch, engine_name)
     _refuse_parse(monkeypatch)
     _resolve_all(store)
     # Each stage settles in one round: two passes of three rungs, each a step, a count and an
-    # advance.
+    # advance; one more count a kind of key finds none missing (REQ-2394).
     assert len(sent) == TREE_STATEMENTS
-    assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == len(CASES) * 6
+    assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == len(CASES) * 8
+
+
+def _given_statements(finish: list[exp.Expr]) -> list[exp.Expr]:
+    """The statements of ``finish`` that write the keys given, which read their stage table."""
+    found = [s for s in finish if "given_" in s.sql() and isinstance(s, (exp.Delete, exp.Insert))]
+    assert len(found) == 2 * GIVEN
+    return found
 
 
 def _case_statements(name: str, *, until_refused: str | None = None) -> int:
@@ -380,7 +424,10 @@ def _case_statements(name: str, *, until_refused: str | None = None) -> int:
         for k in BUILT
         if k.startswith(f"{name}/") and not k.endswith(("/step", "/changed", "/advance", "/finish"))
     )
-    finish = BUILT[f"{name}/finish"]
+    # No key is asked for, so none is written.
+    every = BUILT[f"{name}/finish"]
+    unsent = {id(s) for s in _given_statements(every)}
+    finish = [s for s in every if id(s) not in unsent]
     if until_refused is not None:
         runtime = _runtime(until_refused)
         refused = [
@@ -408,7 +455,7 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
     case = CASES[name]
 
     def resolve() -> None:
-        asyncio.run(_resolve(_resolution(case, targets_of(store)), store))
+        _resolve_case(case, store)
 
     if name not in PHONETIC_CASES:
         resolve()  # warm-up: the lowering's modules read their templates
@@ -416,7 +463,7 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
         _refuse_parse(monkeypatch)
         resolve()
         assert len(sent) == _case_statements(name)
-        assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == 6
+        assert sum(s.startswith("SELECT COUNT(*)") for s in sent) == 8
         return
     with pytest.raises(FunctionRefused, match="alternatives"):
         resolve()
@@ -454,6 +501,10 @@ class _Broker:
     def execute(self, sql: str, params: list | None = None) -> list[tuple]:
         self.sent.append(sql)
         return _counted(sql)
+
+    def read_arrow(self, sql: str) -> pa.Table:
+        self.sent.append(sql)
+        return NOTHING_ASKED
 
     def execute_all(self, sqls: list[str]) -> None:
         self.sent.extend(sqls)

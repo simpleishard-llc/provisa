@@ -305,6 +305,7 @@ query TagAssignmentsQuery {
     rlsRuleId
     roleId
     metricName
+    agentName
     tableRef
     reason
     expiresOn
@@ -864,6 +865,7 @@ query RelationshipsQuery {
     }
     codeResolver
     withdrawn
+    generated
   }
 }
 
@@ -932,6 +934,7 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     shape
     properties
     withdrawn
+    generated
     parameters {
       parameter
       sourceColumn

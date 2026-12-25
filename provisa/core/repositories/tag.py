@@ -250,6 +250,7 @@ def _target(assignment: TagAssignment) -> dict:
         "rls_rule_id": assignment.rls_rule_id,  # REQ-2208
         "role_id": assignment.role_id,
         "metric_name": assignment.metric_name,
+        "agent_name": assignment.agent_name,  # REQ-2465
         "domain_id": assignment.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
 
@@ -838,6 +839,7 @@ async def list_library_assignments(conn: "Connection") -> list[dict]:  # REQ-220
         "rls_rule",
         "role_id",
         "metric_name",
+        "agent_name",
     )
     rows = []
     for r in result.fetchall():

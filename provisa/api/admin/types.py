@@ -380,6 +380,7 @@ class TagAssignmentType:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2208 (CITATIONS PER ASSIGNMENT): the assignment's canonical key, its own citations, whether
     # one of them changed or is gone, and whether it lacks the citation its tag requires.
@@ -1168,8 +1169,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     target_function_name: str | None
     function_arg: str | None
     # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
-    # relation_kind_confirmed says a steward confirmed or changed it.
-    relation_kind: str
+    # relation_kind_confirmed says a steward confirmed or changed it. A generated entity
+    # relationship carries none.
+    relation_kind: str | None
     relation_kind_confirmed: bool
     # REQ-1531, REQ-020: the stored edge waits for a review: it reaches a domain that has not
     # reviewed it, or a column it joins on changed since it was last saved.
@@ -1205,6 +1207,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     # REQ-1921: withdrawn while an end (or its junction) is withdrawn or retired -- derived, in no
     # compiled graph. Listed only when asked for, to a caller who may preview those ends.
     withdrawn: bool = False
+    # REQ-2281: made by the schema build from the entities' groundings, stored nowhere: read here,
+    # never edited or deleted.
+    generated: bool = False
 
     @strawberry.field
     def auto_suggested(self) -> bool:
@@ -1555,6 +1560,7 @@ class TagAssignmentInput:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2145: on a column, put the tag on the column's term instead, so it covers every column
     # with the same meaning, those to come included.
@@ -1580,6 +1586,7 @@ class TagTargetInput:  # REQ-2208
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08)
 
 

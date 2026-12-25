@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import inspect
 import re
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import sqlglot
 from sqlalchemy import text
+from sqlglot import exp
 
 from provisa.core.pgvector import SCHEMA as PGVECTOR_SCHEMA
 from provisa.federation import store_writer
@@ -777,10 +780,113 @@ def addressed_sql(pg_sql: str, routes) -> str:
 
 
 def finishing(resolution: Any) -> list[Any]:
-    """Every statement of an entity ``resolution`` after its labels settle, in the order a store
-    that commits an entity's links together runs them (``runner._resolve``)."""
+    """Every statement of an entity ``resolution`` after its last round, in the order a store
+    that commits an entity's links together runs them (``runner._resolve``), as a process's first
+    refresh of the entity runs them."""
+    from provisa.entities.build import HUB_KEYS, ROW_KEYS
+
+    def asked(kind: Any) -> list[Any]:
+        return [*resolution.asked(kind, every=True), resolution.asking(kind)]
+
     placed = [s for rows in resolution.placed() for s in rows.statements()]
-    return [*resolution.aside(), *resolution.served(), *placed, *resolution.cleared()]
+    return [
+        *asked(ROW_KEYS),
+        *resolution.identified(),
+        *asked(HUB_KEYS),
+        *resolution.given(HUB_KEYS, replaces=True),
+        *resolution.aside(),
+        *resolution.given(ROW_KEYS, replaces=True),
+        resolution.keyless(HUB_KEYS),
+        resolution.keyless(ROW_KEYS),
+        *resolution.served(),
+        *placed,
+        *resolution.cleared(),
+    ]
+
+
+class HubKeyring:
+    """An org's keys (``provisa.entities.hub_keys``) held in memory for a build with no model
+    store: the first asker for an identity gives it its key, and everyone after is answered it.
+    ``held``: its hub rows' keys; ``rows``: its linked rows'."""
+
+    def __init__(self) -> None:
+        self.held: dict[tuple[str, str], str] = {}
+        self.rows: dict[tuple[str, str], str] = {}
+
+    async def __call__(self, kind: str, entity: str, of: Any, held: Any) -> Any:
+        import pyarrow as pa
+
+        assert len(set(of.to_pylist())) == len(of)
+        given = self.give(entity, dict(zip(of.to_pylist(), held.to_pylist(), strict=True)), kind)
+        return pa.array(given.values(), pa.large_string())
+
+    def give(
+        self, entity: str, offered: dict[str, str | None], kind: str = "hub"
+    ) -> dict[str, str]:
+        known = {"hub": self.held, "row": self.rows}[kind]
+        return {
+            identity: known.setdefault((entity, identity), key or str(uuid.uuid4()))
+            for identity, key in offered.items()
+        }
+
+
+#: The hub keys of the tests that build in one org: what each of them is given is another's key
+#: only for the same entity and identity.
+KEYRING = HubKeyring()
+
+
+def hub_key_of(entity: str, node: str) -> str:
+    """The key :data:`KEYRING` holds for the hub row of ``entity`` whose least node is ``node``
+    (``n||acme``, ``i|lei|A1``), given one here when no build has asked yet."""
+    from provisa.entities.build import identity_expr
+
+    statement = exp.select(identity_expr(entity, exp.Literal.string(node)))
+    [(identity,)] = duckdb.sql(transpile(statement, "duckdb", generated=False)).fetchall()
+    return KEYRING.held.setdefault((entity, identity), str(uuid.uuid4()))
+
+
+def resolve_in_duckdb(con: Any, resolution: Any, keys: HubKeyring = KEYRING) -> None:
+    """Entity ``resolution`` run whole on DuckDB connection ``con``, as ``runner._resolve`` runs
+    it on a store that commits an entity's links together."""
+    from provisa.entities.build import GIVEN_COLUMNS, HUB_KEYS, MAX_ROUNDS, ROW_KEYS
+    from provisa.entities.sql_tree import insert_values, lit, num
+
+    def run(statements: Any) -> Any:
+        cursor = None
+        for statement in statements:
+            cursor = con.execute(transpile(statement, "duckdb", generated=False))
+        return cursor
+
+    statements = resolution.setup()
+    while statements is not None:
+        run(statements)
+        for _ in range(MAX_ROUNDS):
+            run(resolution.step())
+            [(moved,)] = run([resolution.changed()]).fetchall()
+            run(resolution.advance())
+            if moved == 0:
+                break
+        else:
+            raise resolution.not_converged()
+        statements = resolution.next_stage()
+
+    def give(kind: Any) -> None:
+        run(resolution.asked(kind, every=False))
+        asked = run([resolution.asking(kind)]).fetchall()
+        if asked:
+            given = keys.give(resolution.entity.name, {of: k for _, of, k in asked}, kind.name)
+            rows = [[num(place), lit(given[of])] for place, of, _ in asked]
+            run([insert_values(resolution.given_table(kind), GIVEN_COLUMNS, rows)])
+            run(resolution.given(kind, replaces=False))
+
+    run(resolution.identified())
+    give(HUB_KEYS)
+    run(resolution.aside())
+    give(ROW_KEYS)
+    for kind in (HUB_KEYS, ROW_KEYS):
+        assert run([resolution.keyless(kind)]).fetchall() == [(0,)]
+    placed = [s for rows in resolution.placed() for s in rows.statements()]
+    run([*resolution.served(), *placed, *resolution.cleared()])
 
 
 def place_in_duckdb(con: Any, placed: Any) -> None:

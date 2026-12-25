@@ -338,6 +338,7 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
             RelationshipParameterType(parameter=k, source_column=v)
             for k, v in row["parameters"].items()
         ],
+        generated=row.get("generated", False),  # REQ-2281: a stored row is none
     )
 
 

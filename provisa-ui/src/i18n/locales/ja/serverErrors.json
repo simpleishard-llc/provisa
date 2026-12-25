@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "保存されませんでした。次のメトリクスはコンパイルできません。{{reasons}}",
       "metric_unread": "保存されませんでした。この保存で変更される内容を、閲覧権限のないメトリクスが使用しています。"
+    },
+    "agents": {
+      "database_unavailable": "コントロールプレーンに接続できません",
+      "not_found": "{{name}} という名前のエージェントはありません",
+      "invalid": "エージェントが無効です: {{reason}}",
+      "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
+      "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です"
     }
   }
 }

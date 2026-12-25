@@ -5,7 +5,6 @@
     "addTag": "Etiqueta",
     "closeForm": "Cerrar",
     "scope_source": "Fuente",
-    "scope_domain": "Dominio",
     "scope_table": "Tabla",
     "scope_column": "Columna",
     "scope_relationship": "Relación",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Regla de fila",
     "scope_role": "Rol",
     "scope_metric": "Métrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Sección del documento",
     "idLabel": "ID de etiqueta",
@@ -72,6 +72,7 @@
     "outsideBody": "Al guardar se conservaron estas asignaciones. Quite la etiqueta de un objeto al que ya no corresponda.",
     "outsideItem": "{{kind}} {{name}}, en {{domains}}",
     "templateSection": "Plantilla",
-    "noMatch": "Ninguna etiqueta coincide con el filtro"
+    "noMatch": "Ninguna etiqueta coincide con el filtro",
+    "scope_domain": "Dominio"
   }
 }

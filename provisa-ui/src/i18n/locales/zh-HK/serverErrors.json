@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "未儲存：以下指標無法編譯。{{reasons}}",
       "metric_unread": "未儲存：您權限以外的某個指標使用了此次儲存所更改的內容。"
+    },
+    "agents": {
+      "database_unavailable": "無法連接控制平面",
+      "not_found": "沒有名為 {{name}} 的代理",
+      "invalid": "代理無效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
+      "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}"
     }
   }
 }

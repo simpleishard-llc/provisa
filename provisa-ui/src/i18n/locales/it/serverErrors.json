@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Non salvato: queste metriche non si compilano. {{reasons}}",
       "metric_unread": "Non salvato: una metrica al di fuori delle autorizzazioni concesse usa ciò che questo salvataggio modifica."
+    },
+    "agents": {
+      "database_unavailable": "Il control plane non è raggiungibile",
+      "not_found": "Nessun agente di nome {{name}}",
+      "invalid": "L'agente non è valido: {{reason}}",
+      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
+      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}"
     }
   }
 }

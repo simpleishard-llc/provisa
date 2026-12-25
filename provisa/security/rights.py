@@ -134,6 +134,10 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     # rw of a role named in a product's Owner field, held to that product by a generated row rule.
     DATA_PRODUCT_READ = "data_product_read"
     DATA_PRODUCT_RW = "data_product_rw"
+    # REQ-2465: create, edit and delete agents, in the domains of the role that carries it, and import
+    # them. An agent's text reaches a model, so writing it is a right of its own; using an agent
+    # is the agent's grant to a role.
+    AGENT_RW = "agent_rw"
     # REQ-2219, OWNER KINDS: owning is a capability of its own, each scoped by the kind it owns
     # (provisa.entitlements.index.capability_scopes): a data product, a relationship, a domain (its
     # steward), a glossary term (named domain.term) and a judgment basis (named by its id).

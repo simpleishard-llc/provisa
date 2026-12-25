@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Not saved: these metrics do not compile. {{reasons}}",
       "metric_unread": "Not saved: a metric outside your grants uses what this save changes."
+    },
+    "agents": {
+      "database_unavailable": "The control plane is not reachable",
+      "not_found": "No agent named {{name}}",
+      "invalid": "The agent is not valid: {{reason}}",
+      "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
+      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}"
     }
   }
 }

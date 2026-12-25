@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Nicht gespeichert: Diese Metriken lassen sich nicht kompilieren. {{reasons}}",
       "metric_unread": "Nicht gespeichert: Eine Metrik außerhalb Ihrer Berechtigungen verwendet, was diese Speicherung ändert."
+    },
+    "agents": {
+      "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
+      "not_found": "Kein Agent namens {{name}}",
+      "invalid": "Der Agent ist ungültig: {{reason}}",
+      "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
+      "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich"
     }
   }
 }

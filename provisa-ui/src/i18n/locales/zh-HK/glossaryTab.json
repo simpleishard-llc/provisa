@@ -1,6 +1,5 @@
 {
   "glossaryTab": {
-    "title": "本體",
     "searchPlaceholder": "搜尋詞彙…",
     "empty": "沒有詞彙。",
     "deprecated": "已棄用",
@@ -194,7 +193,6 @@
     "groundingThroughMetrics_other": "透過指標 {{metrics}}",
     "pendingOn": "批准 {{terms}} 後它即錨定。",
     "filterStatus": "狀態",
-    "filterStatusHint": "僅顯示這些狀態",
     "filterGrounding": "錨定",
     "approve": "批准",
     "approveHint": "核准此詞彙。代理程式和目錄透過已核准且有依據的詞彙尋找和引用數據。",

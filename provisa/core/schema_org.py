@@ -584,6 +584,24 @@ metrics = Table(
     *_retirement(),
 )
 
+# REQ-2465: an agent, a named setup of the MCP server for one subject. It names what it uses and holds
+# no code and no tables; what it names is checked by the writer (repositories.agent) and by the
+# reference registry (repositories.integrity).
+agents = Table(
+    "agents",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("domain_id", Text, ForeignKey("domains.id"), nullable=False),
+    Column("other_domains", JSON, nullable=False, default=list, server_default="[]"),
+    Column("roles", JSON, nullable=False),
+    Column("commands", JSON, nullable=False, default=list, server_default="[]"),
+    Column("instructions", Text),
+    Column("skills", JSON, nullable=False, default=list, server_default="[]"),
+    Column("opening_message", Text),
+    Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
+    Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
+)
+
 roles = Table(
     "roles",
     metadata,
@@ -833,6 +851,7 @@ tag_assignments = Table(
     Column("rls_rule_id", Integer, ForeignKey("rls_rules.id", ondelete="CASCADE")),
     Column("role_id", Text, ForeignKey("roles.id", ondelete="CASCADE")),
     Column("metric_name", Text, ForeignKey("metrics.name", ondelete="CASCADE", onupdate="CASCADE")),
+    Column("agent_name", Text, ForeignKey("agents.name", ondelete="CASCADE")),  # REQ-2465
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
     Column("domain_id", Text, ForeignKey("domains.id", ondelete="CASCADE")),
     Column("object_key", Text, nullable=False),
@@ -856,7 +875,7 @@ tag_assignments = Table(
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', "
-        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
+        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric', 'agent')",
         name="tag_assignments_object_type_check",
     ),
     CheckConstraint(
@@ -1335,6 +1354,26 @@ entity_exclusions = Table(
         " AND raw_value IS NOT NULL)",
         name="entity_exclusions_link_complete",
     ),
+)
+
+# REQ-2394: the random key of each hub row, by its identity (schema.sql).
+entity_hub_keys = Table(
+    "entity_hub_keys",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("identity", Uuid(as_uuid=False), primary_key=True),
+    Column("hub_key", Uuid(as_uuid=False), nullable=False),
+    Column("tenant_id", Uuid),
+)
+
+# REQ-2394: the random key of each linked source row, by its locator (schema.sql).
+entity_row_keys = Table(
+    "entity_row_keys",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("locator", Uuid(as_uuid=False), primary_key=True),
+    Column("row_key", Uuid(as_uuid=False), nullable=False),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity,

@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "Non enregistré : ces métriques ne se compilent pas. {{reasons}}",
       "metric_unread": "Non enregistré : une métrique hors de vos autorisations utilise ce que cet enregistrement modifie."
+    },
+    "agents": {
+      "database_unavailable": "Le plan de contrôle est injoignable",
+      "not_found": "Aucun agent nommé {{name}}",
+      "invalid": "L'agent n'est pas valide : {{reason}}",
+      "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
+      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}"
     }
   }
 }

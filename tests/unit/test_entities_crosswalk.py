@@ -44,7 +44,7 @@ from provisa.entities.runner import (
     refresh_plan,
 )
 from provisa.entities.served import hub_table, link_table
-from tests.helpers import store_ref
+from tests.helpers import KEYRING, store_ref
 from tests.unit.test_entities_runner import FakeRuntime, Signals
 
 PARTY = Entity(name="party")
@@ -185,7 +185,9 @@ class Built:
         self.refresh(plan)
 
     def refresh(self, plan, at="2026-12-24 10:00:00"):
-        asyncio.run(refresh_plan(plan, self.store, book=self.book, now=at, signals=Signals()))
+        asyncio.run(
+            refresh_plan(plan, self.store, book=self.book, now=at, signals=Signals(), keys=KEYRING)
+        )
 
     def _links(self, domain):
         return store_ref(self.store, link_table(domain))
@@ -441,6 +443,7 @@ def test_an_embedded_store_reads_the_crosswalk_on_the_engine(con, tmp_path):
             book=ScanBook(),
             now="2026-12-24 10:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
     found = asyncio.run(read_crosswalk_refusals(store, "party", ["mdm"]))

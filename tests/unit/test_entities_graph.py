@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.transpiler.bind_style import BoundStatement
-from provisa.entities.build import AliasList, Exclusion, Grounding, hub_key_expr
+from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.graph import (
     KEY_END,
     ROW_SEPARATOR,
@@ -57,7 +57,7 @@ from provisa.entities.served import (
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import place_in_duckdb, store_ref
+from tests.helpers import KEYRING, hub_key_of, place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
 
 #: The registered ids of the entity views a schema build's tables hold (REQ-2281, amended
@@ -173,6 +173,8 @@ class FakeRuntime:
 
         return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
 
+    takes_arrow = False
+
     async def landed_table_exists(self, *, schema, table):
         return bool(
             self.con.execute(
@@ -286,6 +288,7 @@ def _build(store, entity=LEI, sources=LEI_SOURCES, exclusions=()):
             book=ScanBook(),
             now="2026-11-30 11:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
 
@@ -323,8 +326,8 @@ def _table_edges(con, store, domain="gleif"):
 
 
 def _key(con, lei: str) -> str:
-    key = hub_key_expr("lei", exp.Literal.string("i|lei|" + lei))
-    return con.execute(_duck(exp.select(key))).fetchone()[0]
+    del con
+    return hub_key_of("lei", "i|lei|" + lei)
 
 
 @pytest.fixture
@@ -826,6 +829,7 @@ def _built_with_nicknames(con, nicknames: list[tuple], domains: tuple[str, ...])
             book=ScanBook(),
             now="2026-11-30 11:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
     _refresh(_stated_by_name(entity, domains=domains), store)

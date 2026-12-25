@@ -1173,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "未保存：以下指标无法编译。{{reasons}}",
       "metric_unread": "未保存：您权限之外的某个指标使用了此次保存所更改的内容。"
+    },
+    "agents": {
+      "database_unavailable": "无法连接控制平面",
+      "not_found": "没有名为 {{name}} 的代理",
+      "invalid": "代理无效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
+      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}"
     }
   }
 }

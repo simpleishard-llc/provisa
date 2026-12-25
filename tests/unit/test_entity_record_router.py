@@ -15,18 +15,20 @@ a steward wrote. Its hub, links and values are built by the entity build's own s
 and every read is governed by the rules and masks the schema build derives for the reader's role
 (``entities.governance``), applied by governance itself (``stage2.apply_governance``)."""
 
-# Requirements: REQ-2450, REQ-2281
+# Requirements: REQ-2450, REQ-2281, REQ-2394
 
 from __future__ import annotations
 
 import json
+import re
 import types
 from typing import Any
 
 import duckdb
+import pyarrow as pa
 import pytest
 import sqlglot
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin import entity_record_router as router
@@ -43,8 +45,8 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
-from provisa.entities import groundings, record_view, store
-from provisa.entities.crosswalk import COLUMNS
+from provisa.entities import crosswalk_store, groundings, hub_keys, record_view, store
+from provisa.entities.crosswalk import COLUMNS, Crosswalk
 from provisa.entities.governance import (
     held_inputs,
     link_inputs,
@@ -123,8 +125,9 @@ async def _model(conn) -> dict[str, int]:
     await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
     await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
     ids: dict[str, int] = {}
-    for name, (domain, columns) in _TABLES.items():
+    for domain in sorted({domain for domain, _columns in _TABLES.values()}):
         await conn.execute_core(insert(domains).values(id=domain))
+    for name, (domain, columns) in _TABLES.items():
         ids[name] = await conn.insert_returning(
             registered_tables,
             {
@@ -181,14 +184,24 @@ async def _model(conn) -> dict[str, int]:
     return ids
 
 
-def _build(entity, declared: list[dict]) -> Any:
+def _build(entity, declared: list[dict], crosswalks: tuple[Crosswalk, ...] = ()) -> Any:
     """The entity built on DuckDB from its sources, each table under the name a reader reads it
     by."""
     con = duckdb.connect()
     con.execute("CREATE TABLE users (id INTEGER, name VARCHAR, city VARCHAR)")
     con.execute("INSERT INTO users VALUES (7, 'Bob Martinez', 'Austin'), (8, 'Ana Ruiz', 'Waco')")
-    con.execute("CREATE TABLE contacts (code VARCHAR, cname VARCHAR)")
-    con.execute("INSERT INTO contacts VALUES ('C-1', 'Bobby Martinez'), ('C-2', 'Bob Martines')")
+    con.execute("CREATE TABLE contacts (code VARCHAR, cname VARCHAR, phone VARCHAR)")
+    con.execute(
+        "INSERT INTO contacts VALUES ('C-1', 'Bobby Martinez', '555-0101'), "
+        "('C-2', 'Bob Martines', '555-0102')"
+    )
+    if crosswalks:
+        con.execute("INSERT INTO contacts VALUES ('C-3', 'R. M. Holdings', '555-0103')")
+        con.execute(f"CREATE TABLE xref ({', '.join(f'"{c}" VARCHAR' for c in COLUMNS)})")
+        con.executemany(
+            "INSERT INTO xref VALUES ('customer', 'G9', 'pg', ?, ?, ?)",
+            [("users", '["id"]', '["007"]'), ("contacts", '["code"]', '["C-3"]')],
+        )
     build._refresh(
         con,
         [
@@ -205,6 +218,7 @@ def _build(entity, declared: list[dict]) -> Any:
             for s in declared
         ],
         entity=entity,
+        crosswalks=crosswalks,
     )
     for schema in ("entities", "sales", "crm"):
         con.execute(f"CREATE SCHEMA {schema}")
@@ -215,6 +229,7 @@ def _build(entity, declared: list[dict]) -> Any:
         (f"crm.{link_table('crm').alias}", "links_crm"),
         ("sales.users", "main.users"),
         ("crm.contacts", "main.contacts"),
+        *([("crm.xref", "main.xref")] if crosswalks else []),
     ):
         con.execute(f"CREATE VIEW {name} AS SELECT * FROM {stored}")
     return con
@@ -304,15 +319,80 @@ def _governance(tables: list[dict], entity: dict, declared: list[dict]) -> dict[
     return out
 
 
+async def _hold_keys(conn, con) -> None:
+    """The random keys the build was given, held by the org as a build's are (REQ-2394)."""
+    for kind, identity, key in (
+        (hub_keys.HUB, "identity", "hub_key"),
+        (hub_keys.ROW, "locator", "row_key"),
+    ):
+        rows = con.execute(f"SELECT {identity}, {key} FROM {kind}_keys_customer").fetchall()
+        of, held = (pa.array(side, pa.large_string()) for side in zip(*rows, strict=True))
+        await hub_keys.settle(conn, kind, "customer", of, held)
+
+
 @pytest.fixture
 async def customer(monkeypatch, control_plane):
+    return await _opened(monkeypatch, control_plane)
+
+
+@pytest.fixture
+async def referenced(monkeypatch, control_plane):
+    """Customer whose contacts also hold a phone, an attribute no link holds, and whose rows an
+    MDM crosswalk table of crm matches: contact C-3, under a name of its own, is user 7."""
+    readers = {
+        **_TABLES["contacts"][1],
+        "phone": ("varchar", _ALL),
+    }
+    monkeypatch.setitem(_TABLES, "contacts", ("crm", readers))
+    xref = {c: ("varchar", [r for r in _ALL if r != "no_key"]) for c in COLUMNS}
+    monkeypatch.setitem(_TABLES, "xref", ("crm", xref))
+    monkeypatch.setitem(_KEYS, "xref", None)
+    return await _opened(monkeypatch, control_plane, _refer)
+
+
+async def _refer(conn, ids: dict[str, int]) -> None:
+    [entity] = await store.list_entities(conn)
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == ids["contacts"])
+        .values(class_term_id=entity["term_id"])
+    )
+    phone = await glossary_repo.create_abstract_term(
+        conn, "phone", definition="A phone number", domains={"entities"}
+    )
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=phone, table_id=ids["contacts"], column_name="phone"
+        )
+    )
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == ids["xref"])
+        .values(mdm_mapping=True)
+    )
+
+
+async def _opened(monkeypatch, control_plane, more=None) -> Any:
     db = control_plane.org()
+
+    async def node(table: dict) -> sqlglot.exp.Table:
+        return sqlglot.exp.table_(table["table_name"], quoted=True)
+
     async with db.acquire() as conn:
         ids = await _model(conn)
+        if more is not None:
+            await more(conn, ids)
         declared = await groundings.entity_sources(conn, "customer")
         [entity] = await store.list_entities(conn)
         built = await store.entity_for_build(conn, "customer")
-    con = _build(built, declared)
+        walks, _fed = await crosswalk_store.crosswalks_of(
+            await crosswalk_store.marked_tables(conn),
+            declared,
+            await crosswalk_store.mapped_tables(conn, declared, node),
+            node,
+        )
+        con = _build(built, declared, walks)
+        await _hold_keys(conn, con)
     tables = _served_tables(ids)
     governance = _governance(tables, entity, declared)
     read: list[tuple[str, str]] = []
@@ -434,6 +514,55 @@ async def test_a_row_drawn_from_a_column_the_role_is_not_served_is_not_shown(cus
     told = json.dumps(shown).lower()
     for withheld in ("contacts", "cname", "bobby", "c-1"):
         assert withheld not in told, withheld
+
+
+async def test_a_row_under_a_random_key_has_its_unlinked_value_and_its_cross_reference(referenced):
+    linked = referenced.con.execute(
+        "SELECT row_key, source_table FROM links_crm WHERE raw_value = 'R. M. Holdings'"
+    ).fetchall()
+    shown = await _record(referenced, "steward")
+    [contact] = [r for r in shown["sources"] if (r["key"] or [{}])[0].get("value") == "C-3"]
+    assert [(contact["row"], contact["table_name"])] == linked
+    # The phone is in no link: the row itself was read and told by its key.
+    assert {v["column_name"]: v["value"] for v in contact["values"]} == {
+        "cname": "R. M. Holdings",
+        "phone": "555-0103",
+    }
+    assert contact["evidence"]["rung"] == "locator"
+    reference = contact["evidence"]["reference"]
+    assert {k: reference[k] for k in ("table_name", "master_id", "keys")} == {
+        "table_name": "xref",
+        "master_id": "G9",
+        "keys": '["C-3"]',
+    }
+    # Every row's key is random, and nothing told is a digest of what it locates.
+    told = json.dumps(shown)
+    assert not re.search(r"\b[0-9a-f]{32}\b", told)
+    for table, column, value in (("contacts", "code", "C-3"), ("users", "id", "7")):
+        assert record_view.row_key("customer", table, {column: value}) not in told
+
+
+async def test_a_role_not_served_the_cross_reference_is_told_no_row_of_it(referenced):
+    shown = await _record(referenced, "no_key")
+    [contact] = [r for r in shown["sources"] if (r["key"] or [{}])[0].get("value") == "C-3"]
+    assert contact["evidence"]["rung"] == "locator"
+    assert contact["evidence"]["key_space"] is None
+    assert contact["evidence"]["reference"] is None
+    assert "G9" not in json.dumps(shown)
+
+
+async def test_a_row_the_org_holds_no_key_for_has_none_and_is_given_none(customer):
+    held = record_view.row_key("customer", "users", {"id": "7"})
+    unheld = record_view.row_key("customer", "users", {"id": "99"})
+    [(key,)] = customer.con.execute(
+        "SELECT row_key FROM row_keys_customer WHERE locator = ?", [held]
+    ).fetchall()
+    async with customer.db.acquire() as conn:
+        for _ in range(2):
+            answered = await hub_keys.of_rows(conn, "customer", [held, unheld, held])
+            assert answered == {held: key}
+        assert await hub_keys.of_rows(conn, "person", [held]) == {}
+        assert await hub_keys.of_rows(conn, "customer", []) == {}
 
 
 async def test_a_row_whose_key_the_role_is_not_served_is_shown_without_it(customer):
