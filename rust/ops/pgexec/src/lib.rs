@@ -11,6 +11,7 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Instant;
 
+mod abandoned;
 pub mod exchange;
 pub mod lender;
 pub mod libpq;

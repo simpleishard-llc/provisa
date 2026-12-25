@@ -572,6 +572,25 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
     assert _ask(server, _JOINED, {"n": 1}).status == 200
 
 
+def test_a_client_that_leaves_at_any_moment_leaves_no_statement_running(server):
+    """The request of a client that left is handed to Python, which may begin the statement again just
+    as it hears that the client is gone: DuckDB clears the interrupt sent then as it begins."""
+    _until_kept(server, _JOINED, {"n": 1})
+    body = json.dumps({"query": _JOINED, "variables": {"n": _ROWS}}).encode()
+    for i in range(20):
+        with _connect(server) as sock:
+            sock.sendall(
+                b"POST /data/graphql HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: analyst\r\n"
+                b"Content-Type: application/json\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode()
+                + body
+            )
+            _until(lambda: _state(server)["duckdb_running"] == 1)
+            time.sleep(i * 0.02)
+        _until(lambda: _state(server)["duckdb_running"] == 0)
+    assert _ask(server, _JOINED, {"n": 1}).status == 200
+
+
 def test_more_requests_than_the_line_has_threads_are_all_answered(server):
     """A run no thread takes waits, as a request of Python's does."""
     query, variables, _ = READS["a join of two sources"]

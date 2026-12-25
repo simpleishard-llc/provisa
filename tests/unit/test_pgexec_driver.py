@@ -17,6 +17,8 @@ client that leaves each end as they did. Against a server of this session's own.
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import sys
 import threading
 import time
@@ -167,6 +169,37 @@ def test_the_deadline_cancels_the_statement_and_closes_its_connection(source):
     assert time.monotonic() - started < 2.0
     assert _pid(source) != before
     assert _ask(source, "SELECT 1").rows == [(1,)]
+
+
+def test_a_cancel_that_comes_before_its_statement_is_sent_again(source, embedded_postgres):
+    """The server is slow to read the statement, so the cancel finds the session idle, which drops
+    it. The request ends at its deadline and its connection is closed; the statement, begun after
+    that, waits on a lock, where the server sees no closed connection."""
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+        "AND query LIKE '%pgexec_held%' AND pid <> pg_backend_pid()"
+    )
+    _ddl(source, "CREATE TABLE pgexec_held (id int)")
+    try:
+        with (
+            psycopg.connect(embedded_postgres.dsn()) as holder,
+            psycopg.connect(embedded_postgres.dsn(), autocommit=True) as watcher,
+        ):
+            holder.execute("LOCK TABLE pgexec_held IN ACCESS EXCLUSIVE MODE")
+            session = _pid(source)
+            os.kill(session, signal.SIGSTOP)
+            try:
+                with request_deadline.within(0.3), pytest.raises(TimeoutError, match="0.3s budget"):
+                    _ask(source, "SELECT id FROM pgexec_held")
+            finally:
+                os.kill(session, signal.SIGCONT)
+            ends = time.monotonic() + 10
+            left = "SELECT count(*) FROM pg_stat_activity WHERE pid = %s"
+            while watcher.execute(left, (session,)).fetchone() != (0,):
+                assert time.monotonic() < ends, watcher.execute(waiting).fetchone()
+                time.sleep(0.02)
+    finally:
+        _ddl(source, "DROP TABLE pgexec_held")
 
 
 def test_a_client_that_leaves_ends_its_statement(source, embedded_postgres):
