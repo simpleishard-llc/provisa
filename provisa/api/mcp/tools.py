@@ -1724,6 +1724,9 @@ async def propose_table(
         table_input = _rebuild_table_input(dict(table))
     except TypeError as exc:
         raise ValueError(f"malformed table proposal: {exc}") from exc
+    from provisa.security.selected_domains import refuse_object
+
+    refuse_object(f"Table {table_input.table_name!r}", {table_input.domain_id})  # REQ-2465
 
     if request is not None and _role_has_capability(
         state, role, "table_registration", request=request
