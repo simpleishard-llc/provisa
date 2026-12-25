@@ -36,7 +36,7 @@ export interface GoldenValue {
 
 /** A domain's golden record view, with the columns the reader is served and the id each has in
  * column lineage. */
-export interface AdoptedView extends GoldenRecordView {
+export interface AdoptedView extends Omit<GoldenRecordView, "relationships"> {
   columns: { name: string; lineage: string }[];
 }
 

@@ -112,6 +112,8 @@ export interface NodeTypeLook {
 
 export const NODE_TYPES = {
   product: { colour: brand[6], icon: "package" },
+  // REQ-2459: an entity: the one box for the tables whose rows are it.
+  entity: { colour: hue("yellow", 9), icon: "boxes" },
   source: { colour: hue("teal"), icon: "database" },
   domain: { colour: hue("violet"), icon: "folder" },
   // A group is a domain's box under another name: the same concept, the same look.

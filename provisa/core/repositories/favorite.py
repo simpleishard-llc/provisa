@@ -23,7 +23,7 @@
   is left out of it, and with none of its tables left the diagram is unavailable.
 """
 
-# Requirements: REQ-2425
+# Requirements: REQ-2425, REQ-2459
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ REPORT = "report"
 DIAGRAM = "diagram"
 KINDS = (QUERY, VIEW, METRIC, REPORT, DIAGRAM)
 #: The pages whose ERD a diagram favorite keeps: a diagram's ``object_id``.
-ERD_PAGES = ("tables", "relationships", "views", "schema")
+ERD_PAGES = ("tables", "relationships", "views", "schema", "entities")
 #: The languages a query favorite is kept in: one per authoring surface that keeps one.
 LANGUAGES = ("sql", "graphql", "cypher", "sparql")
 
@@ -77,12 +77,13 @@ class Favorite:
 class FavoriteReader:
     """What the person reads: ``table(id)`` a registered table (a view or report);
     ``metric(row)`` a metric, by its stored row; ``domain(id)`` a domain; ``relationship(conn, id)``
-    a relationship."""
+    a relationship; ``entities()`` the names of the entities (REQ-2459)."""
 
     table: Callable[[int], bool]
     metric: Callable[[dict], bool]
     domain: Callable[[str], bool]
     relationship: Callable[["Connection", str], Awaitable[bool]]
+    entities: Callable[[], Awaitable[set[str]]]
 
 
 def _favorite(row: Any) -> Favorite:
@@ -249,7 +250,12 @@ def _table_id(object_id: str | None) -> int | None:
 def _state(favorite: Favorite) -> dict[str, Any]:
     if favorite.state is None:
         raise ValueError(f"favorite {favorite.id} is a {favorite.kind}: it keeps no state")
-    return favorite.state
+    # REQ-2459: a diagram kept before the ERD had two views is one of its tables, with no entity.
+    return {
+        "entities": [],
+        **favorite.state,
+        "options": {"view": "tables", **favorite.state["options"]},
+    }
 
 
 async def _diagram_reads(
@@ -274,19 +280,23 @@ async def diagram_state(
 ) -> dict[str, Any] | None:
     """The state of the diagram ``favorite`` keeps, as the person may read it now: its tables in
     service and read, the domains those are in, the open panel while its item is read, the ticked
-    domains read or holding a table read. None with none of the tables it drew left."""
+    domains read or holding a table read, the entities read. None with none of the tables it drew left."""
     state = _state(favorite)
     read = await _diagram_reads(conn, state, reader)
     tables = [t for t in state["tables"] if t["tableId"] in read]
     if not tables:
         return None
     panel = state["panel"]
+    entities = state["entities"]
+    named = bool(entities) or (panel is not None and panel["kind"] == "entity")
+    entities_read = await reader.entities() if named else set()
     if panel is not None:
-        opens = (
-            _table_id(panel["id"]) in read
-            if panel["kind"] == "table"
-            else await reader.relationship(conn, panel["id"])
-        )
+        if panel["kind"] == "table":
+            opens = _table_id(panel["id"]) in read
+        elif panel["kind"] == "entity":
+            opens = panel["id"] in entities_read
+        else:
+            opens = await reader.relationship(conn, panel["id"])
         panel = panel if opens else None
     holding = set(read.values())
     return {
@@ -295,6 +305,7 @@ async def diagram_state(
         "notDrawn": [t for t in state["notDrawn"] if t["tableId"] in read],
         "domains": [d for d in state["domains"] if d["domainId"] in holding],
         "tickedDomains": [d for d in state["tickedDomains"] if d in holding or reader.domain(d)],
+        "entities": [e for e in entities if e["name"] in entities_read],
         "panel": panel,
     }
 

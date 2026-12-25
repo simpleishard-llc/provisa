@@ -17,7 +17,7 @@
 // edit form's common-name threshold sits beside the fuzzy-match threshold at both widths. REQ-2281
 // (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
 // holds each attribute's survivorship rule. REQ-2281 (amended 2026-12-10): a foreign key adds a
-// Referenced by section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
+// Refers to this entity section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
 // REQ-2281 (amended 2026-12-16): the Overview tab holds a Defined section, the library sections
 // that define the entity's term, beside its column scan.
 
@@ -68,7 +68,7 @@ const PARTY = {
 };
 
 // Every field the route answers for a grounding (entities_router._grounding_row). `references` is
-// null: neither column is a foreign key, so the Sources tab draws no Referenced by section.
+// null: neither column is a foreign key, so the Sources tab draws no Refers to this entity section.
 const grounding = (s: ReturnType<typeof source>) => ({
   term_id: s.term_id,
   term_name: "party",
@@ -171,6 +171,14 @@ const GOLDEN = {
       made_by: "steward@acme",
       made_at: "2026-12-12T10:00:00+00:00",
       refresh_interval: 900,
+      relationships: [
+        {
+          id: "entity-golden:party:golden_party:crm:customers",
+          name: "IS_GOLDEN_PARTY",
+          source: "customers",
+          target: "golden_party",
+        },
+      ],
     },
   ],
   hidden_count: 1,

@@ -24,6 +24,7 @@ const PAGE_NAMES: Record<ErdPage, string> = {
   relationships: "navBar.relationships",
   views: "navBar.itemViews",
   schema: "navBar.itemSchema",
+  entities: "navBar.itemEntities",
 };
 
 export function ErdFavoriteStar({
@@ -46,7 +47,7 @@ export function ErdFavoriteStar({
 }) {
   const { t } = useTranslation();
   const { checkedDomains } = useDomainFilter();
-  const [includeParameterized] = useErdParameterized();
+  const [includeParameterized] = useErdParameterized(page);
   return (
     <FavoriteButton
       label={filter.trim() || t(PAGE_NAMES[page])}

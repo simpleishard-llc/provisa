@@ -72,7 +72,7 @@ import { QueryBar } from "../components/graph/QueryBar";
 import { GraphStreamEmpty } from "../components/graph/GraphStreamEmpty";
 import { NativeFilterModal } from "../components/graph/graph-context-menus";
 import { GraphExportModal } from "../components/graph/GraphExportModal";
-import { buildDropExpansion, nativeFilterClauses } from "./graph-drop";
+import { buildDropExpansion, nativeFilterClauses, virtualResult } from "./graph-drop";
 import { compoundLabelOf, inSelectedDomains } from "../components/graph/dropPath";
 import {
   allNodesQuery,
@@ -624,14 +624,9 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     (frameId: string, name: string, targets: string[]) => {
       const frame = framesRef.current.find((fr) => fr.id === frameId);
       if (!frame) return;
-      const done = buildDropExpansion(
-        frame.query,
-        name,
-        schemaRels,
-        parameterized,
-        pathScope,
-        targets,
-      );
+      const done =
+        virtualResult(frame.nodes.values()) ??
+        buildDropExpansion(frame.query, name, schemaRels, parameterized, pathScope, targets);
       if ("refused" in done) {
         const { refused } = done;
         changeFrame(frameId, () => ({ dropNotices: [refused], dropLimit: undefined }));

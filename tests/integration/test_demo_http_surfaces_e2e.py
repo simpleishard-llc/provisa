@@ -219,6 +219,35 @@ def test_a_path_collapsed_to_one_virtual_edge(instance):
         assert record["r"].end_node.element_id == record["e"].element_id
 
 
+def test_a_label_dropped_on_a_collapsed_path_keeps_its_virtual_edges(instance):
+    """REQ-2135, REQ-2168: the statement the Graph page writes for AnimalBreeds dropped on the
+    collapsed path (provisa-ui/src/__tests__/GraphDropShortLabels.test.ts) answers the same virtual
+    relationships, each pet joined to its breed beside them."""
+    call = "apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e)"
+    path = "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+    before = _cypher_ok(instance, f"{path}(e:Employees) RETURN p, e, {call}")
+    dropped = _cypher_ok(
+        instance,
+        "MATCH (p:PetStore:Pets)-[:BREED_INFO]->(:Shelter:AnimalBreeds)"
+        "-[:BREED_ASSIGNMENTS]->(:Shelter:Assignments)"
+        "-[:ASSIGNMENT_EMPLOYEE]->(e:Shelter:Employees)\n"
+        "OPTIONAL MATCH (p)-[rAnimalBreeds:BREED_INFO]-(mAnimalBreeds:Shelter:AnimalBreeds)\n"
+        f"RETURN p, e, {call}, rAnimalBreeds, mAnimalBreeds",
+    )
+
+    def virtual(body: dict) -> set[int]:
+        edges = [row[body["columns"][2]] for row in body["rows"]]
+        assert all(e["virtual"] and e["type"] == "CARED_FOR_BY" for e in edges), edges
+        return {e["identity"] for e in edges}
+
+    assert virtual(before)
+    assert virtual(dropped) == virtual(before)
+    for row in dropped["rows"]:
+        assert row["mAnimalBreeds"]["label"] == "Shelter:AnimalBreeds"
+        assert row["rAnimalBreeds"]["start"] == row["p"]["id"]
+        assert row["rAnimalBreeds"]["end"] == row["mAnimalBreeds"]["id"]
+
+
 @pytest.mark.parametrize(
     "cypher",
     [

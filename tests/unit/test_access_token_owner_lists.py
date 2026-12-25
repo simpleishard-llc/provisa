@@ -65,6 +65,7 @@ class _Oidc:
             "provisa.auth.wiring._construct_provider", lambda _config, _pool: self.provider
         )
         self.plane = plane
+        self.at = int(time.time())  # what every sign-in of the test is timed from
 
     def signs_in(self, lists: dict, *, seconds: int = 300, issued: int = -60, **claims: Any) -> Any:
         token = _signed(
@@ -73,8 +74,8 @@ class _Oidc:
                 "sub": WHO,
                 "iss": _OAuth.ISSUER,
                 "aud": "provisa",
-                "iat": int(time.time()) + issued,
-                "exp": int(time.time()) + seconds,
+                "iat": self.at + issued,
+                "exp": self.at + seconds,
                 "groups": _flat(lists),
                 **claims,
             },
@@ -140,6 +141,7 @@ class _Firebase:
         self.lists: dict = {}
         self.roles: list[str] = []
         self.plane = plane
+        self.at = int(time.time())  # what every sign-in of the test is timed from
         self.down = self.disabled = False
         provider = module.FirebaseAuthProvider.__new__(module.FirebaseAuthProvider)
         provider._entitlements_claim = "lists"
@@ -195,11 +197,10 @@ class _Firebase:
         beside the account's or over them."""
         if held is not None:
             self.holds(held)
-        now = int(time.time())
         self.id_token = {
             "uid": WHO,
-            "iat": now + issued,
-            "exp": now + 3600,
+            "iat": self.at + issued,
+            "exp": self.at + 3600,
             **self._claims(),
             **own,
         }
@@ -381,7 +382,7 @@ def test_the_last_sign_in_is_the_one_kept(control_plane, issuer, earlier, last, 
 
 @pytest.mark.parametrize("first", [ORDERS, {}])
 def test_of_two_issued_together_the_one_with_lists_is_kept(control_plane, issuer, first):
-    at = int(time.time()) - 60
+    at = issuer.at - 60
     for lists in (first, {} if first else ORDERS):
         issuer.signs_in(lists, iat=at)
     assert _lists(_uses(control_plane, "oauth", _issue(control_plane), "provisa")) == ORDERS
@@ -513,7 +514,7 @@ def test_a_sign_in_read_under_other_settings_is_no_answer(control_plane, issuer,
     setattr(issuer.provider, setting, "entitlements")
     with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
         _uses(control_plane, "oauth", secret, "provisa")
-    at = int(time.time())
+    at = issuer.at
     issuer.signs_in({}, entitlements=NARROW, iat=at - 90)  # an earlier one says nothing of the last
     with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
         _uses(control_plane, "oauth", secret, "provisa")
@@ -541,16 +542,29 @@ def test_an_earlier_sign_in_that_says_otherwise_does_not_extend_the_last(control
     assert (_lists(identity), identity.proven_until) == (CUSTOMERS, ends)
 
 
-def test_a_sign_in_presented_again_writes_nothing(control_plane, issuer, monkeypatch):
+def _nothing_written_from_a_second_on(monkeypatch) -> None:
+    """The clock moves a second on, and from then a sign-in that is written fails the test."""
     from provisa.core.database import Connection
-
-    issuer.signs_in(ORDERS, issued=-60, seconds=3000)
-    issuer.signs_in(ORDERS, issued=-30, seconds=60)
 
     async def _written(*_a, **_k):
         raise AssertionError("written")
 
     monkeypatch.setattr(Connection, "upsert", _written)
+    clock = time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + 1)
+
+
+def test_the_same_sign_in_a_second_later_writes_nothing(control_plane, owner, monkeypatch):
+    del control_plane
+    owner.signs_in(ORDERS)
+    _nothing_written_from_a_second_on(monkeypatch)
+    owner.signs_in(ORDERS)
+
+
+def test_a_sign_in_presented_again_writes_nothing(control_plane, issuer, monkeypatch):
+    issuer.signs_in(ORDERS, issued=-60, seconds=3000)
+    issuer.signs_in(ORDERS, issued=-30, seconds=60)
+    _nothing_written_from_a_second_on(monkeypatch)
     issuer.signs_in(ORDERS, issued=-60, seconds=2990)
     issuer.signs_in(ORDERS, issued=-30, seconds=60)
 
@@ -898,9 +912,9 @@ def _roles(plane, identity: Any) -> list[str]:
 
 def _says(issuer, *roles: str, issued: int, seconds: int = 300) -> str:
     """A token of the issuer's that names ``roles``."""
-    now = int(time.time())
     claims = {"sub": PERSON, "iss": _OAuth.ISSUER, "aud": "provisa", "roles": list(roles)}
-    return _signed(issuer.key, {**claims, "groups": [], "iat": now + issued, "exp": now + seconds})
+    claims |= {"groups": [], "iat": issuer.at + issued, "exp": issuer.at + seconds}
+    return _signed(issuer.key, claims)
 
 
 def test_a_token_acts_by_the_roles_of_its_owners_last_sign_in(supplied, control_plane, issuer):
@@ -933,7 +947,7 @@ def test_sign_ins_on_two_servers_leave_the_last_ones_roles(supplied, control_pla
 
 
 def test_a_changed_setting_leaves_the_last_sign_in_the_last(supplied, control_plane, issuer):
-    at = int(time.time())
+    at = issuer.at
     issuer.signs_in({}, sub=PERSON, roles=["analyst"], iat=at - 60, seconds=3000)
     issuer.signs_in({}, sub=PERSON, roles=[], iat=at - 30)
     secret = supplied.token("analyst")

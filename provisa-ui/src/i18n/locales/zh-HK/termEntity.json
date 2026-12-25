@@ -11,7 +11,6 @@
     "tabTerm": "術語",
     "tabEntity": "實體",
     "kind_resolved": "已解析實體",
-    "kind_keyed": "鍵控實體",
-    "openMap": "打開實體圖"
+    "kind_keyed": "鍵控實體"
   }
 }

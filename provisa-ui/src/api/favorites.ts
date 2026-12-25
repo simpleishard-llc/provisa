@@ -18,7 +18,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 
 export type FavoriteKind = "query" | "view" | "metric" | "report" | "diagram";
 /** The pages whose ERD a diagram favorite keeps. */
-export type ErdPage = "tables" | "relationships" | "views" | "schema";
+export type ErdPage = "tables" | "relationships" | "views" | "schema" | "entities";
 export type FavoriteLanguage = "sql" | "graphql" | "cypher" | "sparql";
 
 /** What a favorite keeps: a query with its language, a view, metric or report by its id, or a

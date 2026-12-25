@@ -56,8 +56,7 @@
     "edit": "Bearbeiten",
     "definitionLabel": "Definition",
     "referencesTitle": "Verweise",
-    "referencedByTitle": "Referenziert von",
-    "referencedVia": "über {{relationship}} ({{table_name}}.{{column_name}})",
+    "refersTo": "verweist auf {{table_name}}.{{column_name}}, über {{relationship}}",
     "noReferences": "Noch keine Verweise.",
     "aliasesTitle": "Aliasse",
     "noAliases": "Keine Aliasse.",
@@ -106,10 +105,11 @@
     "tabs": "Bereiche der Entitätenseite",
     "tab": {
       "entities": "Entitäten",
-      "map": "Karte",
       "aliases": "Alias-Prüfung",
       "settings": "Einstellungen"
     },
+    "viewErd": "ERD anzeigen",
+    "erdHelp": "Zeigt Ihre Entitäten und die Beziehungen zwischen ihnen als Diagramm anstelle der Liste. Jede Entität ist ein Kasten für die Tabellen, die sie enthalten, und lässt sich zu ihnen ausklappen. Eine Tabelle, die nur auf eine Entität verweist, bleibt eine Tabelle daneben. Ist eine Entität geöffnet, zeigt das Diagramm diese Entität und womit sie in Beziehung steht.",
     "panelTabs": "Bereiche der Entität",
     "panelTab": {
       "records": "Datensätze",
@@ -122,7 +122,6 @@
     "closedYes": "Ja: nur kanonische Quellen erzeugen Hub-Zeilen",
     "closedNo": "Nein",
     "closedHelp": "Nur die kanonischen Quellen erzeugen Hub-Zeilen; die Zeilen jeder anderen Quelle verknüpfen sich mit einer davon oder werden als nicht zugeordnet aufgeführt.",
-    "groundingsTitle": "Verankerungen",
     "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
     "keySpaceOf": "Schlüsselraum {{keySpace}}",
     "notASource": "Keine Quelle: Rolle unbestätigt (vorgeschlagen: {{suggested}})",
@@ -212,6 +211,7 @@
     "pickOpenTerm": "Begriff öffnen",
     "pickNoTerm": "Kein passender Begriff? Eine Entität braucht zuerst einen Begriff.",
     "pickCreate": "Begriff im Glossar erstellen",
-    "pickCreateNamed": "Begriff „{{name}}“ im Glossar erstellen"
+    "pickCreateNamed": "Begriff „{{name}}“ im Glossar erstellen",
+    "goldenRelationships": "Damit erstellte Beziehungen:"
   }
 }

@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import type { ListedTable, Relationship, Domain, ListedColumn } from "../../types/admin";
+import type { Standing } from "../provisa-graph/model";
 
 export type ColumnDetail = "all" | "key" | "none";
 
@@ -18,6 +19,19 @@ export interface ErdNodeDomain {
   domainId: string;
   label: string;
   description: string;
+}
+
+/** REQ-2459: an entity's box, one for the tables whose rows are it: a node while collapsed, the
+ * group its tables are drawn in while expanded. */
+export interface ErdNodeEntity {
+  type: "entity";
+  id: string;
+  name: string;
+  description: string;
+  expanded: boolean;
+  /** The tables in it the reader has, as the catalog names them, in name order; and their ids. */
+  tables: string[];
+  tableIds: number[];
 }
 
 export interface ErdNodeTable {
@@ -36,6 +50,8 @@ export interface ErdNodeTable {
   junction: boolean;
   // REQ-1921: out of production, by itself or through its source (listed only on Show withdrawn).
   withdrawn: boolean;
+  // REQ-2459: what it is to an entity drawn: in its box, or only referring to it. Entities only.
+  standing?: Standing;
 }
 
 export interface ErdEdge {
@@ -43,6 +59,10 @@ export interface ErdEdge {
   id: string;
   // The relationship the line draws: what a click on it opens (REQ-2187).
   relationshipId: string;
+  // REQ-2459 (Entities only): every relationship the line draws, each once, `relationshipId` first.
+  relationshipIds?: string[];
+  // REQ-2459: it joins an entity to a table that only refers to it.
+  refers?: boolean;
   // REQ-2281: the generated relationship that is this one's other direction, drawn by this line.
   inverseId?: string;
   source: string;
@@ -71,7 +91,7 @@ export interface ErdEdge {
 }
 
 export interface ErdElements {
-  nodes: Array<{ data: ErdNodeDomain | ErdNodeTable; classes: string }>;
+  nodes: Array<{ data: ErdNodeDomain | ErdNodeEntity | ErdNodeTable; classes: string }>;
   edges: Array<{ data: ErdEdge; classes: string }>;
 }
 
@@ -104,7 +124,7 @@ export function buildTableLabel(
   return { label: lines.join("\n"), lineCount: lines.length };
 }
 
-function cardinalityLabel(cardinality: string): string {
+export function cardinalityLabel(cardinality: string): string {
   // Cardinality is stored hyphenated (provisa/core/models.py:135 Cardinality.one_to_many =
   // "one-to-many") and reaches the client that way.
   switch (cardinality) {
@@ -139,7 +159,7 @@ function resolveEndpoint(
 }
 
 /** The join of a relationship, read from its source end or (`turned`) from its target end. */
-function joinKey(r: Relationship, turned: boolean): string {
+export function joinKey(r: Relationship, turned: boolean): string {
   const source = [r.sourceTableId, r.sourceColumn, r.viaSourceColumn];
   const target = [r.targetTableId, r.targetColumn, r.viaTargetColumn];
   const ends = turned ? [target, source] : [source, target];
@@ -149,7 +169,7 @@ function joinKey(r: Relationship, turned: boolean): string {
 /** REQ-2281: an entity's hub and each of its source tables are joined by two generated
  * relationships, one per direction, each under its own name. The pair is one line, the
  * many-to-one's: by that one's id, the id of the other. */
-function generatedInverses(relationships: Relationship[]): Map<string, string> {
+export function generatedInverses(relationships: Relationship[]): Map<string, string> {
   const generated = relationships.filter((r) => r.generated);
   const back = new Map(
     generated
@@ -162,6 +182,41 @@ function generatedInverses(relationships: Relationship[]): Map<string, string> {
     if (inverse !== undefined) pairs.set(String(r.id), inverse);
   }
   return pairs;
+}
+
+/** A domain's node: the group its tables are drawn in, or the box standing for them collapsed. */
+export function domainNode(domainId: string, domain: Domain | undefined) {
+  const data: ErdNodeDomain = {
+    type: "domain",
+    id: `d:${domainId}`,
+    domainId,
+    label: domainId,
+    description: domain?.description ?? "",
+  };
+  return { data, classes: "erd-domain" };
+}
+
+/** A table's node, in its domain. */
+export function tableNode(table: ListedTable, junction: boolean, columnDetail: ColumnDetail) {
+  const name = table.alias || table.tableName;
+  const { label, lineCount } = junction
+    ? { label: name, lineCount: 1 }
+    : buildTableLabel(name, table.columns, columnDetail);
+  const data: ErdNodeTable = {
+    type: "table",
+    id: `t:${table.id}`,
+    parent: `d:${table.domainId}`,
+    displayLabel: label,
+    lineCount,
+    domainId: table.domainId,
+    tableId: table.id,
+    tableName: name,
+    description: table.description ?? "",
+    columns: table.columns,
+    junction,
+    withdrawn: table.withdrawn || table.sourceWithdrawn,
+  };
+  return { data, classes: junction ? "erd-table erd-junction" : "erd-table" };
 }
 
 export function buildErdElements(
@@ -179,19 +234,9 @@ export function buildErdElements(
 
   const usedDomainIds = new Set(filteredTables.map((t) => t.domainId));
 
-  const domainNodes: ErdElements["nodes"] = [...usedDomainIds].map((domainId) => {
-    const domain = domainMap.get(domainId);
-    return {
-      data: {
-        type: "domain",
-        id: `d:${domainId}`,
-        domainId,
-        label: domainId,
-        description: domain?.description ?? "",
-      } as ErdNodeDomain,
-      classes: "erd-domain",
-    };
-  });
+  const domainNodes: ErdElements["nodes"] = [...usedDomainIds].map((domainId) =>
+    domainNode(domainId, domainMap.get(domainId)),
+  );
 
   // REQ-1588: tables declared as a junction are waypoints on an edge, not entities. They carry the
   // relationship's attributes, but the ERD shows only the table's name — the path types that run
@@ -202,30 +247,7 @@ export function buildErdElements(
 
   const tableNodes: ErdElements["nodes"] = filteredTables
     .filter((t) => !collapsedDomains.has(t.domainId))
-    .map((table) => {
-      const name = table.alias || table.tableName;
-      const junction = junctionTableIds.has(table.id);
-      const { label, lineCount } = junction
-        ? { label: name, lineCount: 1 }
-        : buildTableLabel(name, table.columns, columnDetail);
-      return {
-        data: {
-          type: "table",
-          id: `t:${table.id}`,
-          parent: `d:${table.domainId}`,
-          displayLabel: label,
-          lineCount,
-          domainId: table.domainId,
-          tableId: table.id,
-          tableName: name,
-          description: table.description ?? "",
-          columns: table.columns,
-          junction,
-          withdrawn: table.withdrawn || table.sourceWithdrawn,
-        } as ErdNodeTable,
-        classes: junction ? "erd-table erd-junction" : "erd-table",
-      };
-    });
+    .map((table) => tableNode(table, junctionTableIds.has(table.id), columnDetail));
 
   const visibleTableIds = new Set(tableNodes.map((n) => (n.data as ErdNodeTable).tableId));
 
@@ -350,6 +372,9 @@ export function buildErdElements(
  *  shows. A junction table is listed as a table and marked; a relationship drawn as two legs
  *  through a junction is listed once per leg, as drawn. */
 export interface ErdJson {
+  /** REQ-2459: the entities drawn, in Entities only; the tables of a collapsed one are here and not
+   * under `tables`. */
+  entities?: { name: string; description: string; expanded: boolean; tables: string[] }[];
   domains: { id: string; label: string; description: string }[];
   tables: {
     id: number;
@@ -372,18 +397,22 @@ export interface ErdJson {
     cardinality: string;
     label: string;
     bidirectional: boolean;
+    /** REQ-2459: how many relationships the line draws, in Entities only. */
+    count?: number;
   }[];
 }
 
 export function erdJson(elements: ErdElements): ErdJson {
   const nodes = elements.nodes.map((n) => n.data);
   const tables = nodes.filter((n): n is ErdNodeTable => n.type === "table");
+  const entities = nodes.filter((n): n is ErdNodeEntity => n.type === "entity");
   // An edge ends at a table, or — when that table's domain is collapsed — at the domain's node.
   const endpoint = new Map<string, string>([
     ...tables.map((t): [string, string] => [t.id, t.tableName]),
     ...nodes
       .filter((n): n is ErdNodeDomain => n.type === "domain")
       .map((d): [string, string] => [d.id, `domain:${d.domainId}`]),
+    ...entities.map((e): [string, string] => [e.id, `entity:${e.name}`]),
   ]);
   const named = (nodeId: string): string => {
     const name = endpoint.get(nodeId);
@@ -391,6 +420,16 @@ export function erdJson(elements: ErdElements): ErdJson {
     return name;
   };
   return {
+    ...(entities.length > 0
+      ? {
+          entities: entities.map((e) => ({
+            name: e.name,
+            description: e.description,
+            expanded: e.expanded,
+            tables: e.tables,
+          })),
+        }
+      : {}),
     domains: nodes
       .filter((n): n is ErdNodeDomain => n.type === "domain")
       .map((d) => ({ id: d.domainId, label: d.label, description: d.description })),
@@ -415,6 +454,7 @@ export function erdJson(elements: ErdElements): ErdJson {
       cardinality: e.cardinality,
       label: e.label,
       bidirectional: e.bidirectional,
+      ...(e.relationshipIds === undefined ? {} : { count: e.relationshipIds.length }),
     })),
   };
 }

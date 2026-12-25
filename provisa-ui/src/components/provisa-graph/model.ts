@@ -68,6 +68,9 @@ export interface GraphGroupSpec {
   description?: string;
   /** The key its hue is drawn from; its id when not given. */
   hue?: string;
+  /** What it is, where it is a thing of its own (an entity expanded to its tables, REQ-2459) and not
+   * only a place: it takes that type's colour, and the legend keys it. */
+  type?: NodeType;
   data?: Record<string, unknown>;
 }
 
@@ -187,7 +190,7 @@ export function graphElements(spec: GraphSpec, detail: Detail = "all"): Element[
       minInner: groupMinWidth(g.label.toUpperCase()) - 2 * GROUP_PAD,
       label: g.label,
       description: g.description ?? "",
-      hue: groupHue(g.hue ?? g.id),
+      hue: g.type === undefined ? groupHue(g.hue ?? g.id) : NODE_TYPES[g.type].colour,
     },
     classes: "pg-group",
   }));
@@ -275,6 +278,9 @@ export const standingsDrawn = (spec: GraphSpec): Standing[] =>
 
 /** The types ``spec`` draws, in NODE_TYPES' order: what the legend keys. */
 export function typesDrawn(spec: GraphSpec): NodeType[] {
-  const drawn = new Set(spec.nodes.filter((n) => n.kind !== "more").map((n) => n.type));
+  const drawn = new Set<NodeType | undefined>([
+    ...spec.nodes.filter((n) => n.kind !== "more").map((n) => n.type),
+    ...(spec.groups ?? []).map((g) => g.type),
+  ]);
   return (Object.keys(NODE_TYPES) as NodeType[]).filter((t) => drawn.has(t));
 }

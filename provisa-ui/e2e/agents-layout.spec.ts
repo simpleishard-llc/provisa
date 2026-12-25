@@ -24,7 +24,7 @@ async function noWiderThanTheWindow(page: Page): Promise<void> {
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
-  expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  expect.soft(overflow, "page wider than the window").toBeLessThanOrEqual(0);
 }
 
 const madeBy = {
@@ -88,10 +88,7 @@ for (const width of [1280, 1900]) {
         suggestedQuestions: ["How did May go?", "Which region grew the most?"],
         chatPage: true,
         contract: {
-          ask: [
-            { name: "question", type: "text", required: true },
-            { name: "months", type: "number", default: 1 },
-          ],
+          ask: [{ name: "months", type: "number", default: 1 }],
           results: [
             { name: "sales", type: "rows", description: "Sales by region" },
             { name: "summary", type: "text", description: "What stands out" },
@@ -144,7 +141,7 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-ask").click();
     await expect(page.getByTestId("agent-showing")).toContainText("returns taken off");
     await shot("agent-changed");
-    await page.getByRole("radio", { name: /^Chat/ }).check({ force: true });
+    await page.getByTestId("agent-view").getByText(/^Chat/).click();
     await expect(page.getByTestId("agent-update")).toHaveCount(2);
     await shot("agent-chat");
 

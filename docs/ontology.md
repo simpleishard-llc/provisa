@@ -107,9 +107,13 @@ Context Health counts keyed entities separately and never flags them as unresolv
 
 ### Golden records
 
+Each entity has a golden record, `<entity>__golden`, in the Entities domain. It is a view of the hub and the values table, so it stores nothing and always shows their current rows. An attribute added to the entity becomes a column at the next refresh. If two of an entity's values would take the same column name, the entity gets no golden record until one of them is renamed, and the server log names the entity and the column.
+
+Each source table of the entity has a relationship to the golden record through its domain's link table, and the hub has one on `hub_key`. Each is named for the view, such as `IS_COMPANY_GOLDEN`, and has a reverse. [Relationships to the golden record](entity-resolution.md#relationships-to-the-golden-record) shows them in a query.
+
 A domain adopts an entity's records as golden records by materializing them as a view it owns. Open the entity, choose **Adopt as golden records** under **Golden records**, and give the adopting domain, the view's name and its refresh interval in seconds. Star schemas, products and reports in that domain use the view. Nothing is written back to the sources.
 
-The view has one row per entity record in service. Excluded and retired records are left out. Its columns are:
+Both views have one row per entity record in service. Excluded and retired records are left out. Their columns are:
 
 - `hub_key`, the record's key and the view's primary key;
 - `display_name`;
@@ -118,7 +122,9 @@ The view has one row per entity record in service. Excluded and retired records 
 - one column per attribute, holding its surviving value;
 - `authoritative_key`, for a keyed entity.
 
-Every column is text. The columns are fixed when the view is made, so an attribute added to the entity later is added to the view by editing it.
+Every column is text. The columns of an adopted view are fixed when it is made, so an attribute added to the entity later is added to the view by editing it.
+
+Adopting also relates the view to the entity's source tables and hub, both ways. The relationships are named for the view, with the domain's name in front when an entity or its golden record already uses the name. The entity's page lists the ones you can read.
 
 The view records the choice: the entity it was made from, who made it and when, beside its refresh interval. The entity's page lists every view made from it and counts those in domains you cannot read. Editing the view keeps this record for as long as it stays materialized. In `config.yaml` it is the table's `golden_record:` key.
 
@@ -221,9 +227,13 @@ A term's **Relationships** section also lists the relationships its tables take 
 
 #### Entity map
 
-The **Map** tab of the Entities page draws the terms marked as entities, joined by the hierarchical and related table relationships between them. Each line carries its relationship's name. A term edge alone draws no line. Choosing an entity shows its grounded terms, then their columns and tables.
+The entity map is the ERD in its **Entities** view. **View ERD** on the Entities page opens it, narrowed to an entity if one is open. The ERD on Tables, Relationships and Schema has the same **Tables** and **Entities** switch, and each page remembers its own choice.
 
-The map is the entity schema. To see one record, use **Find a record** on the map or in the entity's panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
+Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table, outlined and joined to the box by a dashed line. A table that belongs to no entity is drawn as usual.
+
+Lines are the table relationships, drawn from the box and named as the relationship is. Several of one name between the same two boxes are one line with a count. A junction table is folded into its line, and choosing the line shows the junction and its columns. A term edge alone draws no line. You see only the tables you may read.
+
+The map is the entity schema. To see one record, choose an entity and use **Find a record** in its panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
 
 ## How terms are derived
 
