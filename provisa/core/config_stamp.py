@@ -102,6 +102,7 @@ TENANT_TABLES: dict[str, str] = {
     "table_columns": MODEL,
     "relationships": MODEL,
     "metrics": MODEL,
+    "agents": MODEL,  # REQ-2465
     "roles": MODEL,
     # REQ-1382: read into the runtime build (state.user_attributes), so every worker reloads.
     "user_attributes": MODEL,
@@ -228,6 +229,18 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "status_by",
         "status_at",
         "successor_id",
+    ),
+    # REQ-2465: an agent is read from the store when it is listed or opened; no build reads one.
+    "agents": (
+        "domain_id",
+        "other_domains",
+        "roles",
+        "commands",
+        "instructions",
+        "skills",
+        "opening_message",
+        "suggested_questions",
+        "chat_page",
     ),
     # REQ-2180: the build reads an offer's product, role and data level (its synthetic masks);
     # the rest of its terms are read from the store when asked.

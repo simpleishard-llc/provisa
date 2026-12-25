@@ -5,7 +5,6 @@
     "addTag": "Tag",
     "closeForm": "Fermer",
     "scope_source": "Source",
-    "scope_domain": "Domaine",
     "scope_table": "Table",
     "scope_column": "Colonne",
     "scope_relationship": "Relation",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Règle de ligne",
     "scope_role": "Rôle",
     "scope_metric": "Métrique",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Section de document",
     "idLabel": "ID du tag",
@@ -72,6 +72,7 @@
     "outsideBody": "L'enregistrement a conservé ces affectations. Retirez le tag d'un objet auquel il ne correspond plus.",
     "outsideItem": "{{kind}} {{name}}, dans {{domains}}",
     "templateSection": "Modèle",
-    "noMatch": "Aucun tag ne correspond au filtre"
+    "noMatch": "Aucun tag ne correspond au filtre",
+    "scope_domain": "Domaine"
   }
 }

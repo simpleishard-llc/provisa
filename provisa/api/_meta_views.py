@@ -192,8 +192,8 @@ def _tag_instances_sql() -> str:
     (provisa.compiler.stage2, TAG_ROW_VIEWS): ``read_all_domains``, every domain of which the
     reader must reach (NULL: the object is not there); ``read_any_domains``, one of which it must
     reach when any is named (a source's allowed domains); ``read_term_domains``, read as a glossary
-    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric is
-    granted to."""
+    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric
+    or an agent (REQ-2465) is granted to."""
     all_domains = _domains_of(
         """
                 SELECT 'table:' || CAST(id AS TEXT) AS object_key, domain_id
@@ -310,6 +310,12 @@ def _tag_instances_sql() -> str:
                     FROM jsonb_array_elements_text(CAST(m.visible_to AS JSONB)) x)
             FROM metrics m
             WHERE NOT m.retired
+            UNION ALL
+            SELECT 'agent', FALSE, 'agent:' || a.name, a.name, CAST(NULL AS INTEGER), a.domain_id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT),
+                   (SELECT '|' || STRING_AGG(x, '|') || '|'
+                    FROM jsonb_array_elements_text(CAST(a.roles AS JSONB)) x)
+            FROM agents a
             UNION ALL
             SELECT 'document', FALSE, 'document:' || CAST(d.id AS TEXT), CAST(d.id AS TEXT), CAST(NULL AS INTEGER),
                    CAST(NULL AS TEXT), CAST(NULL AS TEXT), '|', dd.domains, CAST(NULL AS TEXT)

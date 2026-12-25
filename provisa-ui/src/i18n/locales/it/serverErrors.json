@@ -1073,6 +1073,13 @@
       "product_required": "Indica il prodotto dati.",
       "product_not_found": "Il dominio {{domain}} non ha il prodotto dati {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "Il control plane non è raggiungibile",
+      "not_found": "Nessun agente di nome {{name}}",
+      "invalid": "L'agente non è valido: {{reason}}",
+      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
+      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}"
+    },
     "column_rules": {
       "database_unavailable": "Il control plane non è raggiungibile",
       "right_not_everywhere": "Una regola di colonna si applica a ogni dominio; richiede {{right}} in ogni dominio",
