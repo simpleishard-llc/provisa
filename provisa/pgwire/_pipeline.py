@@ -7525,13 +7525,13 @@ async def _org_secrets_bound(plan: _Plan, state: Any) -> AsyncIterator[None]:
 
 
 async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
-    from provisa.core import request_deadline
+    from provisa.core.request_deadline import RequestTimedOut
     from provisa.federation.engine_wake import ensure_engine_awake
     from provisa.federation.live_concurrency import acquire_plan_permits
     from provisa.federation.query_residency import prepare_engine_residency
 
     engine = state.federation_engine
-    ended: TimeoutError | None = None
+    ended: RequestTimedOut | None = None
     try:
         if wakes_engine(state):
             await ensure_engine_awake(state)  # REQ-1448
@@ -7543,11 +7543,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         try:
             try:
                 handed_failure.raise_for_read()  # REQ-2404
-            except TimeoutError as exc:
-                deadline = request_deadline.current()
-                left = deadline is not None and deadline.client_left
-                if left or isinstance(exc, request_deadline.RequestTimedOut):
-                    ended = exc
+            except RequestTimedOut as exc:
+                ended = exc
                 raise
             async with _org_secrets_bound(plan, state):
                 stream = await asyncio.to_thread(
@@ -7560,9 +7557,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             permits.release()
             raise
     except Exception as exc:
-        # REQ-2404: the deadline, or the client leaving, cancels this wait for the engine, which
-        # records no failed read, so neither does a kept read that ended so: the request's own
-        # record tells it.
+        # REQ-2404: the deadline cancels this wait for the engine, which records no failed read, so
+        # neither does a kept read the deadline ended: the request's own record tells the timeout.
         if exc is not ended:
             await finalize_audit(plan, 500, state)
         raise

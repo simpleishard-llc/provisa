@@ -10,13 +10,14 @@
 
 """REQ-2404: a kept read whose client leaves is handed to Python with that as its failure. The
 source is not asked again for a client that is gone, and the request is recorded as one of Python's
-own whose client left (REQ-2261)."""
+own whose client left (REQ-074, REQ-1386)."""
 
-# Requirements: REQ-2404, REQ-2261
+# Requirements: REQ-2404, REQ-074, REQ-1386
 
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -102,7 +103,7 @@ def _leaves(
     """A client that leaves once its read has begun: how many reads its request began in all, and
     the statuses it was recorded with."""
     records.settled()
-    before, body = begun(), json.dumps(asked).encode()
+    before, body, logged = begun(), json.dumps(asked).encode(), len(boot.log_text())
     sent = {"X-Provisa-Role": "analyst", "Content-Type": "application/json", **headers}
     lines = "".join(f"{name}: {value}\r\n" for name, value in sent.items())
     with _connect(boot) as sock:
@@ -117,7 +118,11 @@ def _leaves(
         return [row["status_code"] for row in records.rest()]
 
     # The request's own record is its last, written once its reads are over.
-    _until(lambda: 504 in statuses())
+    deadline = time.monotonic() + 20
+    while 504 not in statuses():
+        said = [line for line in boot.log_text()[logged:].splitlines() if "/test/" not in line]
+        assert time.monotonic() < deadline, (statuses(), begun() - before, said)
+        time.sleep(0.2)
     return begun() - before, statuses()
 
 
