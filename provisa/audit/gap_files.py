@@ -42,6 +42,7 @@ does not serve are reported in the health report for as long as they last
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import json
 import logging
@@ -53,7 +54,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from provisa.core import request_deadline
 
@@ -61,9 +62,9 @@ log = logging.getLogger(__name__)
 
 _FOLDER = "audit-gaps"
 _KEPT = {".json", ".part"}
-# A lock with no file beside it is one its owner has just made, or one a killed process left. The
-# owner locks it at once, and it is not taken from under an owner between the two.
-_LONE_LOCK_S = 60.0
+# How long the owner of a new file waits for its lock: a process that clears the folder may have
+# taken it for one left alone (:func:`clear_locks`), and gives it back at once.
+_OWN_LOCK_S = 1.0
 _GAP_KEYS = {"tenant_id": (str, type(None)), "region": str, "missing": int}
 _GAP_TIMES = ("started_at", "ended_at")
 
@@ -93,6 +94,32 @@ def _lock_of(path: Path) -> Any:
     return FileLock(path.with_suffix(".lock"))
 
 
+def _take(lock: Any) -> bool:
+    """Take ``lock`` if nobody holds it. Its file may have been removed between its opening and its
+    locking, by the holder before (:func:`_let_go`): then it is another file that is to be locked."""
+    while True:
+        try:
+            if not lock.try_acquire():
+                return False
+        except OSError as exc:
+            if exc.errno != errno.ESTALE:  # how NFS says that the file was removed
+                raise
+            continue
+        if lock.in_place():
+            return True
+        lock.release()
+
+
+def _take_own(lock: Any) -> bool:
+    """:func:`_take`, for the owner of a file nobody else can hold for long."""
+    ends = time.monotonic() + _OWN_LOCK_S
+    while not _take(lock):
+        if time.monotonic() >= ends:
+            return False
+        time.sleep(0.01)
+    return True
+
+
 class OwnFile:
     """The file of one log's writer, which only it writes."""
 
@@ -116,7 +143,7 @@ class OwnFile:
         shield = request_deadline.shielded()
         with shield.lock:  # held past this call: release() gives it back
             shield.settle()
-            mine = self._lock.held or self._lock.try_acquire()
+            mine = self._lock.held or _take_own(self._lock)
         if not mine:
             raise OSError(f"{self._lock.path} is held by another process")
         said = {
@@ -143,17 +170,27 @@ def _put(path: Path, said: dict[str, Any]) -> None:
 
 
 def _let_go(path: Path, lock: Any) -> None:
-    """Release ``lock``, and remove its file with ``path`` gone. Another that opens it meanwhile
-    holds a lock on a file nobody reads: there is nothing left to take up."""
-    done = not any(path.with_suffix(kept).exists() for kept in _KEPT)
-    lock.release()
-    if done:
-        lock.path.unlink(missing_ok=True)
+    """Release ``lock``, and remove its file with ``path`` gone."""
+    if any(path.with_suffix(kept).exists() for kept in _KEPT):
+        lock.release()
+    else:
+        lock.remove()
 
 
-def denial(row: dict[str, Any], env: str | None) -> dict[str, Any]:
-    """``row`` of the query audit log as a file holds it. ``env``: the environment whose stage and
-    commit it is still to name; None: a deployment without a control plane."""
+class Denial(NamedTuple):
+    """A denial a file holds."""
+
+    row: dict[str, Any]
+    #: The environment whose stage and commit the row is still to name; None: a deployment without a
+    #: control plane.
+    env: str | None
+    #: When it was made by the control database's clock (:mod:`provisa.audit.control_clock`); None:
+    #: the process that kept it could not tell, or was of a version that did not say.
+    made_at: datetime | None
+
+
+def denial(row: dict[str, Any], env: str | None, made_at: datetime | None) -> dict[str, Any]:
+    """The :class:`Denial` of these as a file holds it."""
     said = {
         "row": {
             **row,
@@ -161,6 +198,7 @@ def denial(row: dict[str, Any], env: str | None) -> dict[str, Any]:
             "logged_at": row["logged_at"].isoformat(),
         },
         "env": env,
+        "made_at": None if made_at is None else made_at.isoformat(),
     }
     json.dumps(said)  # a value with no JSON form is this record's own fault, not the file's
     return said
@@ -172,8 +210,7 @@ class Left:
 
     path: Path
     gaps: list[dict[str, Any]]
-    #: Rows of the query audit log, and the environment each is to name (:func:`denial`).
-    denials: list[tuple[dict[str, Any], str | None]]
+    denials: list[Denial]
     #: The transactions that may still commit some of these.
     running: list[int] = field(default_factory=list)
     done: bool = field(default=False, init=False)
@@ -184,12 +221,12 @@ class Left:
 
     @property
     def org_id(self) -> str | None:
-        rows = [*self.gaps, *(row for row, _env in self.denials)]
+        rows = [*self.gaps, *(denied.row for denied in self.denials)]
         return rows[0]["tenant_id"] if rows else None
 
     @property
     def region(self) -> str | None:
-        rows = [*self.gaps, *(row for row, _env in self.denials)]
+        rows = [*self.gaps, *(denied.row for denied in self.denials)]
         return rows[0]["region"] if rows else None
 
     def commits(self, transaction: int) -> None:
@@ -197,6 +234,15 @@ class Left:
         the file up if this process is killed before the store has answered."""
         self.running.append(transaction)
         _put(self.path, {**json.loads(self.path.read_text()), "running": self.running})
+
+    def name(self, user_ids: list[str]) -> None:
+        """Give each denial its user's id of ``user_ids``, here and in the file."""
+        if user_ids == [denied.row["user_id"] for denied in self.denials]:
+            return
+        said = json.loads(self.path.read_text())
+        for denied, kept, user_id in zip(self.denials, said["denials"], user_ids, strict=True):
+            denied.row["user_id"] = kept["row"]["user_id"] = user_id
+        _put(self.path, said)
 
     def set_aside(self, why: str) -> None:
         """Nothing will ever be entered from this file as it is: keep it under another name, for
@@ -229,7 +275,7 @@ class NewerFile(Exception):
     enters it."""
 
 
-def _denial(said: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _denial(said: dict[str, Any]) -> Denial:
     from provisa.core.schema_org import query_audit_log
 
     row = said["row"]
@@ -241,12 +287,14 @@ def _denial(said: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     lacks = columns.keys() - row.keys()
     if required := sorted(name for name in lacks if not columns[name].nullable):
         raise ValueError(f"a row does not give the log's {required}")
-    return {
+    whole = {
         **dict.fromkeys(lacks),
         **row,
         "query_text_enc": bytes.fromhex(row["query_text_enc"]),
         "logged_at": _time(row["logged_at"]),
-    }, said["env"]
+    }
+    made_at = said.get("made_at")
+    return Denial(whole, said["env"], None if made_at is None else _time(made_at))
 
 
 def _read(path: Path) -> Left | None:
@@ -280,12 +328,19 @@ def _finish_save(path: Path) -> None:
     os.replace(part, path)
 
 
+def _held(path: Path, lock: Any) -> "contextlib.AbstractContextManager[bool]":
+    """``lock``, ``path``'s, held for the block when nobody else holds it: whether it is."""
+    return request_deadline.holding(
+        functools.partial(_take, lock), functools.partial(_let_go, path, lock)
+    )
+
+
 @contextlib.contextmanager
 def taken(path: Path) -> Iterator[Left | None]:
     """What ``path`` holds, for the block to enter in the log: once it is ``done`` the file is
     removed. None: its owner still runs, another process is entering it, or it is gone."""
     lock = _lock_of(path)
-    with request_deadline.holding(lock.try_acquire, functools.partial(_let_go, path, lock)) as mine:
+    with _held(path, lock) as mine:
         if not mine:
             yield None
             return
@@ -296,27 +351,27 @@ def taken(path: Path) -> Iterator[Left | None]:
             path.unlink(missing_ok=True)
 
 
-def clear_locks(at: Path) -> None:
+def clear_locks(at: Path) -> list[str]:
     """Remove the locks in ``at`` that a process killed before it wrote its file, or after it removed
-    it, left alone. Raises OSError when the folder cannot be read."""
+    it, left alone. Answers why each that cannot be used cannot; raises OSError when the folder
+    cannot be read."""
     try:
         names = set(os.listdir(at))
     except FileNotFoundError:
-        return  # nothing was ever kept here
+        return []  # nothing was ever kept here
+    refused: list[str] = []
     for name in sorted(names):
         lock_path = at / name
         beside = {lock_path.with_suffix(kept).name for kept in _KEPT}
         if lock_path.suffix != ".lock" or names & beside:
             continue
-        try:
-            if time.time() - lock_path.stat().st_mtime < _LONE_LOCK_S:
-                continue
-        except FileNotFoundError:
-            continue  # its owner, or another process, removed it
         path = lock_path.with_suffix(".json")
-        lock = _lock_of(path)
-        with request_deadline.holding(lock.try_acquire, functools.partial(_let_go, path, lock)):
-            pass  # letting it go removes its file
+        try:
+            with _held(path, _lock_of(path)):
+                pass  # letting it go removes its file
+        except OSError as exc:  # it keeps no file out of the log
+            refused.append(f"the lock {lock_path} cannot be used: {exc}")
+    return refused
 
 
 def left_in(at: Path) -> "tuple[dict[str, list[Path]], int]":

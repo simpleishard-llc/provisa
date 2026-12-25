@@ -39,6 +39,7 @@ from sqlalchemy import (
     null,
     select,
     table,
+    tuple_,
     update,
 )
 
@@ -47,8 +48,6 @@ from provisa.core.schema_org import query_audit_gap, query_audit_log, query_audi
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from datetime import datetime
-
     from sqlalchemy import Column, ColumnClause, Select, Subquery, Table
     from sqlalchemy.sql.dml import Insert
 
@@ -538,13 +537,23 @@ async def log_kept(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
         await _write(pool, query_audit_log, _APPEND_ONCE)
 
 
-async def name_erased(pool: "Database", user_id: str, tombstone: str, until: "datetime") -> None:
-    """Give the rows of ``user_id`` up to ``until`` their ``tombstone``: the one update the log
-    takes (REQ-1312)."""
+async def name_erased(pool: "Database", rows: list[dict]) -> None:
+    """Give the log's own entries of ``rows``, one org's, whose users are tombstones, those
+    tombstones where they still name the person: the one update the log takes (REQ-1312). A row no
+    longer says whose it was, so the person is known by what the id comes to
+    (``org_membership.tombstone_id``, computed here as the log's rule does)."""
+    log = query_audit_log.c
+    digest = func.encode(func.sha256(func.convert_to(log.user_id, "UTF8")), "hex")
+    tombstone = literal("deleted-user-").concat(func.left(digest, 16))
+    named = [(row["logged_at"], row["user_id"]) for row in rows]
     async with pool.acquire() as conn:
         await conn.execute_core(
             update(query_audit_log)
-            .where(query_audit_log.c.user_id == user_id, query_audit_log.c.logged_at <= until)
+            .where(
+                log.tenant_id == rows[0]["tenant_id"],
+                log.logged_at.in_([at for at, _user in named]),
+                tuple_(log.logged_at, tombstone).in_(named),
+            )
             .values(user_id=tombstone)
         )
 

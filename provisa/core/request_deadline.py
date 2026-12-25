@@ -484,10 +484,18 @@ class Deadline:
 
     ``transport`` and ``setting`` are what its expiry names (REQ-1905): the transport the request
     arrived on and the operator setting the timeout comes from. A deadline that names neither is
-    a budget inside a request (:func:`within`), whose owner words its own error."""
+    a budget inside a request (:func:`within`), whose owner words its own error.
+
+    ``ends_at_stop``: whether :func:`expire_all` ends it. False for work that is no request's and
+    that the process finishes, or ends itself, as it stops."""
 
     def __init__(
-        self, timeout: float, *, transport: str | None = None, setting: str | None = None
+        self,
+        timeout: float,
+        *,
+        transport: str | None = None,
+        setting: str | None = None,
+        ends_at_stop: bool = True,
     ) -> None:
         self.timeout = timeout
         self.expires = time.monotonic() + timeout
@@ -524,8 +532,9 @@ class Deadline:
                 self.outer._inner.add(self)
                 if self.outer._ended is not None:  # it was ended while this one was made
                     self._ended, self.expires = self.outer._ended, time.monotonic()
-        with _live_lock:
-            _live.add(self)
+        if ends_at_stop:
+            with _live_lock:
+                _live.add(self)
         # Watched from creation: expiry is acted on whatever the request is doing at that moment.
         _watchdog.watch(self)
 
@@ -1164,13 +1173,15 @@ def request(transport: str) -> contextlib.AbstractContextManager[Deadline]:
     return _Scope(open_request(transport), every_failure=True, stops=True)
 
 
-def within(timeout: float) -> contextlib.AbstractContextManager[Deadline]:
+def within(
+    timeout: float, *, ends_at_stop: bool = True
+) -> contextlib.AbstractContextManager[Deadline]:
     """Bind a deadline of ``timeout`` seconds for the enclosed work (the tighter of this and any
-    enclosing deadline wins)."""
+    enclosing deadline wins). ``ends_at_stop``: as :class:`Deadline` says."""
     outer = _current.get()
     if outer is not None and outer.remaining() <= timeout:
         return contextlib.nullcontext(outer)
-    return _Scope(Deadline(timeout), every_failure=False, stops=True)
+    return _Scope(Deadline(timeout, ends_at_stop=ends_at_stop), every_failure=False, stops=True)
 
 
 @contextlib.contextmanager

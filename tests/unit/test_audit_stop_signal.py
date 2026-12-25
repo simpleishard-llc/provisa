@@ -304,18 +304,18 @@ def test_a_file_that_has_nothing_to_keep_any_more_leaves_no_lock(a, make, tmp_pa
 
 
 def test_a_lock_a_killed_process_left_alone_is_removed(make, tmp_path):  # noqa: F811
+    """Whatever its age: the clock of the folder's server is not this one's."""
     old, new, held = (tmp_path / f"org_a.{n}.lock" for n in range(3))
     old.touch()
     new.touch()
     owner = FileLock(held)
     assert owner.try_acquire()
-    long_ago = time.time() - 3600
-    for path in (old, held):
-        os.utime(path, (long_ago, long_ago))
+    for path, age in ((old, 3600), (new, -3600), (held, 3600)):
+        os.utime(path, (time.time() - age, time.time() - age))
     make(gap_files=_files(tmp_path, lambda _schema: None))
     try:
-        _until(lambda: not old.exists())
+        _until(lambda: not old.exists() and not new.exists())
         time.sleep(0.1)
-        assert new.exists() and held.exists()
+        assert held.exists() and owner.in_place()
     finally:
         owner.release()

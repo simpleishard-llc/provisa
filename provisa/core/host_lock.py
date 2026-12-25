@@ -129,6 +129,36 @@ class FileLock:
     def held(self) -> bool:
         return self._fd is not None
 
+    def in_place(self) -> bool:
+        """Whether the held lock is on the file ``path`` names now. Where a holder may remove the
+        file (:meth:`remove`), one that opened it before is left with a lock on a file nobody else
+        opens: it asks this once it has the lock."""
+        if self._fd is None:
+            return False
+        try:
+            return os.path.samestat(os.fstat(self._fd), os.stat(self.path))
+        except FileNotFoundError:
+            return False
+
+    def remove(self) -> None:
+        """Release the lock and remove its file. The file goes while the lock is held, so nobody
+        holds a lock on it that :meth:`in_place` called good."""
+        if sys.platform == "win32":
+            # An open file cannot be removed there, by its holder or with it open elsewhere: so one
+            # that can be is nobody's.
+            self.release()
+            try:
+                self.path.unlink(missing_ok=True)
+            except PermissionError:
+                return  # another has opened it, and removes it in its turn
+            return
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self.in_place():
+                self.path.unlink()
+            self.release()
+
     def release(self) -> None:
         """Release the lock. A lock that is not held is left alone."""
         shield = request_deadline.shielded()

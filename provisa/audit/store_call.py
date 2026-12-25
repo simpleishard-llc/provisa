@@ -169,15 +169,18 @@ def _know(engine: Any) -> None:
 
 
 @contextlib.contextmanager
-def store_call(seconds: float, *stores: Any) -> Iterator[request_deadline.Deadline]:
+def store_call(
+    seconds: float, *stores: Any, ends_at_stop: bool = True
+) -> Iterator[request_deadline.Deadline]:
     """The block calls ``stores`` and has ended ``seconds`` from now, or when the deadline given is
-    expired. Not for a request's thread, whose own deadline bounds it."""
+    expired. Not for a request's thread, whose own deadline bounds it. ``ends_at_stop``: whether the
+    stop signal ends it, as it ends the requests."""
     for store in stores:
         if isinstance(store, Database):
             _know(store.engine)
     shield = request_deadline.shielded()
     call = _Call(seconds)
-    with request_deadline.within(seconds) as deadline:
+    with request_deadline.within(seconds, ends_at_stop=ends_at_stop) as deadline:
         try:
             with request_deadline.cancel_on_deadline(call.end), checkout_wait(seconds):
                 _here.call = call

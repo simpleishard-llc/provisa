@@ -739,6 +739,9 @@ async def erased_accounts(
         return {by_tombstone[tombstone]: at for tombstone, at in result.fetchall()}
 
 
+_TOMBSTONE = "deleted-user-"
+
+
 def tombstone_id(user_id: str) -> str:  # REQ-1312
     """The opaque token replacing a deleted user's id in rows that must stay referentially intact.
 
@@ -749,7 +752,12 @@ def tombstone_id(user_id: str) -> str:  # REQ-1312
     query_audit_log's no_update_audit rule (provisa/audit/query_log.py) computes this same token
     in SQL: the one UPDATE it lets through is a user_id going to its tombstone. Change both.
     """
-    return "deleted-user-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
+    return _TOMBSTONE + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:16]
+
+
+def is_tombstone(user_id: str) -> bool:  # REQ-1312
+    """Whether ``user_id`` is a removed account's :func:`tombstone_id`, not a person's id."""
+    return user_id.startswith(_TOMBSTONE)
 
 
 def notify_org_ready(org_id: str, user_id: str) -> None:  # REQ-1266

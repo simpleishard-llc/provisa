@@ -62,6 +62,7 @@ def make():
             "gap_quiet_s": 0.05,
             "look_s": 0.02,
             "served": lambda _db: True,
+            "control_plane": lambda: None,
             **given,
         }
         made.append(AuditWriter(**options).start())
