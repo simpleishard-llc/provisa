@@ -127,7 +127,7 @@ PAGES: dict[str, PollyPage] = {
         "any OData client, and the role's entity sets, each with a query builder and its rows",
         "state.odataUrl, a read of one entity set as /data/odata/<set>?<options> with any of "
         "$filter, $select, $expand, $orderby, $top, $skip, $count=true, opened in its panel with "
-        "those options set; state.autoRun true runs it",
+        "those options set, for the user to press Run",
         "inputs: entitySets, set, url, filter, select, expand, orderby, top, skip, count, status, "
         "error, rows, total, nextPage, warnings, handoffError",
     ),
