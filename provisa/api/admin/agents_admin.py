@@ -21,6 +21,15 @@ them (REQ-2219). Every way to an agent asks here: :func:`agent_to_use`, the enti
 its MCP address; :func:`agent_to_chat_with`, the entitlement and the chat right (REQ-2469), for its
 chat page.
 
+What a person sees and sets of an agent they may use:
+
+* ``GET /admin/agents/{name}/contract`` -- its contract (``agents.contract.describe``), with the
+  value of each setting for the caller. The one description the chat page, the MCP address and the
+  embedded chat read.
+* ``PUT /admin/agents/{name}/settings`` -- the caller's own values, all of them: a setting left out
+  goes back to its default.
+* ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
+
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
 * ``GET    /admin/agent-definitions`` -- the definitions in the caller's domains, in full.
@@ -47,6 +56,13 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
+from provisa.agents.contract import (
+    WIDGETS,
+    AgentContract,
+    contract_of,
+    describe,
+    setting_refusal,
+)
 from provisa.agents.offer import Reach, offered
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -86,6 +102,14 @@ class AgentBody(BaseModel):
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
+    # Checked with the agent (models.Agent), so that a contract refused is refused with its reason.
+    contract: dict[str, Any] | None = None
+
+
+class SettingValuesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any]
 
 
 def _db() -> Any:
@@ -216,7 +240,9 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
     try:
         agent = Agent(name=name, **body.model_dump())
     except ValidationError as exc:
-        reason = "; ".join(e["msg"] for e in exc.errors())
+        reason = "; ".join(
+            ": ".join(filter(None, (".".join(map(str, e["loc"])), e["msg"]))) for e in exc.errors()
+        )
         raise ApiError(422, "agents.invalid", reason, reason=reason) from exc
     async with _db().acquire() as conn:
         async with conn.transaction():
@@ -300,3 +326,64 @@ def agent_change_right(request: Request) -> "AgentChangeRight":
             )
 
     return _ask
+
+
+def _agent_user(request: Request) -> str:
+    """Whose setting values a request reaches: the signed-in person's, or those of the one caller
+    of a deployment with no sign-in."""
+    return require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+
+
+async def _offered_contract(
+    conn: "Connection", request: Request, name: str
+) -> tuple[AgentContract, list[str]]:
+    """The contract of the agent ``name`` and the domains of it the caller is offered; refused as
+    :func:`get_agent` refuses."""
+    from provisa.core.repositories import agent as agent_repo
+
+    held = await agent_repo.get(conn, name)
+    offer = None if held is None else offered(held, _reach(request))
+    if held is None or offer is None:
+        raise _not_found(name)
+    return contract_of(held), offer["domains"]
+
+
+@router.get("/agents/{name}/contract")
+async def get_contract(request: Request, name: str) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    person = _agent_user(request)
+    async with _db().acquire() as conn:
+        contract, domains = await _offered_contract(conn, request, name)
+        kept = await agent_repo.kept_values(conn, name, person)
+    return describe(contract, domains, kept)
+
+
+@router.put("/agents/{name}/settings")
+async def save_setting_values(request: Request, name: str, body: SettingValuesBody) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    person = _agent_user(request)
+    async with _db().acquire() as conn:
+        async with conn.transaction():
+            contract, domains = await _offered_contract(conn, request, name)
+            for setting, value in body.values.items():
+                reason = setting_refusal(contract, setting, value, domains)
+                if reason is not None:
+                    raise ApiError(
+                        422,
+                        "agents.setting_refused",
+                        f"The setting {setting!r} was not saved: it {reason}",
+                        setting=setting,
+                        reason=reason,
+                    )
+            await agent_repo.keep_values(conn, name, person, body.values)
+    return describe(contract, domains, body.values)
+
+
+@router.get("/agent-widgets")
+async def list_widgets(request: Request) -> dict:
+    _require_user(request)
+    return {"widgets": [w.model_dump(mode="json") for w in WIDGETS]}

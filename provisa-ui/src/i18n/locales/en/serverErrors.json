@@ -1179,7 +1179,8 @@
       "not_found": "No agent named {{name}}",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
-      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}"
+      "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
+      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}"
     }
   }
 }

@@ -1179,7 +1179,8 @@
       "not_found": "Aucun agent nommé {{name}}",
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
-      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}"
+      "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
+      "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}"
     }
   }
 }

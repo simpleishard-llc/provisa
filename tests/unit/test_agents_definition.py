@@ -182,6 +182,7 @@ async def test_only_its_name_domain_and_roles_are_required(org):
         "opening_message": None,
         "suggested_questions": [],
         "chat_page": False,
+        "contract": None,
     }
 
 
@@ -839,6 +840,7 @@ async def test_an_import_shows_its_text_before_it_is_saved(
         "skills": ["quarter_close"],
         "opening_message": "Ask me about sales.",
         "suggested_questions": ["What sold best?"],
+        "contract": None,
     }
     async with db.acquire() as conn:
         assert (await conn.execute_core(select(agents.c.name))).fetchall() == []
