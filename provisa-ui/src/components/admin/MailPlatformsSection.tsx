@@ -201,6 +201,7 @@ export function MailPlatformsSection() {
                   </FormField>
                   <CopyButton
                     text={p.organisation_scopes.join(",")}
+                    className="field-copy"
                     hint={t("mailPlatforms.copy")}
                     testId={`${id}-organisation-scopes-copy`}
                   />
@@ -225,6 +226,7 @@ export function MailPlatformsSection() {
                       </FormField>
                       <CopyButton
                         text={state.redirect_address}
+                        className="field-copy"
                         hint={t("mailPlatforms.copy")}
                         testId={`${id}-copy`}
                       />

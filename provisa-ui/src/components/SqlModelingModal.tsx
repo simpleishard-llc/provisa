@@ -667,7 +667,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                           data-testid="sql-modeling-nl-cypher-badge"
                           style={{ maxWidth: "300px" }}
                         >
-                          {t("sqlEditorPanel.nlCypherBadge")}
+                          {t("navBar.itemCypher")}
                         </Badge>
                       </Tip>
                       <CopySymbolButton
