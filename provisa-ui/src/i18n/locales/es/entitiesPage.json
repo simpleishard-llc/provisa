@@ -213,6 +213,7 @@
     "pickCreate": "Crear un término en el glosario",
     "pickCreateNamed": "Crear el término «{{name}}» en el glosario",
     "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios."
+    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
+    "goldenRelationships": "Relaciones creadas con ella:"
   }
 }

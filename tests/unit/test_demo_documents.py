@@ -311,11 +311,24 @@ async def test_a_templates_entity_views_not_built_are_named(monkeypatch):
     those, is judged by its record, in the template's org: a failed build is recorded on the
     view, not raised. A demo whose entities have no view registered at all is named too."""
     from provisa.api import app, demo_template_views, demo_templates
+    from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.core.request_context import current_org
     from provisa.entities import served, views
 
     link, gone = served.link_table("store"), served.link_table("closed")
-    held = {link.table_name: {"retired": False}, gone.table_name: {"retired": True}}
+    # A golden record is a plain view, which has no build to judge.
+    golden = served.golden_table("store", ())
+    held = {
+        view.table_name: {
+            "source_id": DERIVED_SOURCE_ID,
+            "schema_name": view.schema_name,
+            "table_name": view.table_name,
+            "alias": view.alias,
+            "domain_id": view.domain_id,
+            "retired": view is gone,
+        }
+        for view in (link, gone, golden)
+    }
     judged: list[tuple[set[str], str | None]] = []
 
     async def registered(conn):

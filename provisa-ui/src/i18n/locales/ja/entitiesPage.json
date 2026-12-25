@@ -211,6 +211,7 @@
     "pickOpenTerm": "用語を開く",
     "pickNoTerm": "合う用語がありませんか？エンティティにはまず用語が必要です。",
     "pickCreate": "用語集に用語を作成",
-    "pickCreateNamed": "用語集に用語「{{name}}」を作成"
+    "pickCreateNamed": "用語集に用語「{{name}}」を作成",
+    "goldenRelationships": "同時に作成されたリレーションシップ:"
   }
 }
