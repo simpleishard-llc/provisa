@@ -412,6 +412,7 @@ export function RequestsPage() {
               <Button
                 onClick={() => void answer(() => sendDraft(row.id))}
                 disabled={busy}
+                data-changes="true"
                 data-testid={`requests-send-${row.id}`}
               >
                 {t("accessRequests.send")}
