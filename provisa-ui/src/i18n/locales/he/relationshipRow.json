@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "כינוי GQL (camelCase)",
     "domainLabel": "דומיין",
     "domainAll": "הכול",
+    "junctionColumns": "עמודות טבלת הצומת",
     "tableLabel": "טבלה",
     "columnLabel": "עמודה",
     "selectPlaceholder": "בחירה...",

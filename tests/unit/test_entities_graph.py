@@ -56,6 +56,7 @@ from provisa.entities.served import (
     edge_table,
     hub_table,
 )
+from provisa.federation.backend import EngineBackend
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import KEYRING, hub_key_of, place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
@@ -185,6 +186,10 @@ class FakeRuntime:
 
     async def place_rows(self, placed, *, reason) -> None:
         place_in_duckdb(self.con, placed)
+
+    async def write_store(self, statements, placed, *, reason) -> None:
+        backend = object.__new__(EngineBackend)
+        await backend.write_store(None, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True
@@ -637,7 +642,7 @@ def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edg
 
 
 def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each():
-    # REQ-2281 rule 3: RELATED_TO (or one alias) may type edges between several pairs of
+    # REQ-2281 rule 3: one relationship name may type edges between several pairs of
     # entities; each pair is its own relationship, from its from hub to its to hub. Inverse names
     # are retired (06a9b8609d): Cypher walks the one name either way.
     entities = [

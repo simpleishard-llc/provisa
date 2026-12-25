@@ -18,10 +18,11 @@ reads it (:func:`entitlement_violations`). The mask itself is built above the co
 reads it through the methods this module calls.
 """
 
-# Requirements: REQ-2219
+# Requirements: REQ-2219, REQ-2465
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -45,13 +46,42 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
         narrowed[table_id] = frozenset(n for n in names if mask.has_column(table_id, n))
     gov.visible_columns = narrowed
     gov.entitlement_mask = mask
+    if gov.agent_rows:
+        covered = mask.agents_covered()
+        rules = dict(gov.rls_rules)  # shared with the role's own context
+        for table_id, defined_in in gov.agent_rows.items():
+            rules[table_id] = exp.and_(
+                rules[table_id], _agent_rows_kept(covered, defined_in), copy=True
+            )
+        gov.rls_rules = rules
     return gov
+
+
+def _agent_rows_kept(covered: tuple[str, ...], defined_in: frozenset[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The rows of a tags relation a person reads who is entitled to the agents ``covered``
+    (REQ-2465): of the rows naming an agent, those of these and of the domains they define agents
+    in. One the mask does not know is left out."""
+
+    def among(column: str, values: Iterable[str]) -> exp.In:
+        return exp.In(
+            this=exp.column(column), expressions=[exp.Literal.string(v) for v in sorted(values)]
+        )
+
+    kept: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
+        exp.Is(this=exp.column("object_key"), expression=exp.Null()),  # it names no object
+        exp.NEQ(this=exp.column("object_kind"), expression=exp.Literal.string("agent")),
+    ]
+    if covered:
+        kept.append(among("object_id", covered))
+    if defined_in:
+        kept.append(among("domain_id", defined_in))
+    return exp.paren(exp.or_(*kept, copy=False), copy=False)
 
 
 def _column_violation(
     col: exp.Column, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> ValidationViolation | None:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import read_name
 
     if col.table:
         tid = alias_to_tid.get(col.table)
@@ -60,13 +90,11 @@ def _column_violation(
         holders = [
             tid
             for tid in dict.fromkeys(alias_to_tid.values())
-            if any(
-                n == registered_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, [])
-            )
+            if any(n == read_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, []))
         ]
     # A table outside the mask is refused as a table; its columns need not be named too.
     holders = [t for t in holders if mask.knows_table(t) and mask.has_table(t)]
-    if holders and not any(mask.has_column(t, registered_name(gov, t, col.name)) for t in holders):
+    if holders and not any(mask.has_column(t, read_name(gov, t, col.name)) for t in holders):
         return ValidationViolation(
             "E002", f"Column {col.name!r} is outside this person's entitlements"
         )
@@ -84,7 +112,7 @@ def _scope(select: exp.Select, scopes: dict[int, dict[str, int]]) -> dict[str, i
 def _join_violations(
     select: exp.Select, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> list[ValidationViolation]:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import key_name
 
     out: list[ValidationViolation] = []
     conditions = [join.args.get("on") for join in select.args.get("joins") or []]
@@ -99,7 +127,7 @@ def _join_violations(
             a, b = alias_to_tid.get(left.table), alias_to_tid.get(right.table)
             if a is None or b is None:
                 continue
-            key = (a, b, registered_name(gov, a, left.name), registered_name(gov, b, right.name))
+            key = (a, b, key_name(gov, a, left.name), key_name(gov, b, right.name))
             if mask.knows_relationship(key) and not mask.has_relationship(*key):
                 out.append(
                     ValidationViolation(

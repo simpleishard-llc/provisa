@@ -63,6 +63,8 @@ if TYPE_CHECKING:
 
 #: The SQLSTATE classes whose messages PostgreSQL itself writes, a value of a row always quoted.
 _POSTGRES_WORDS = frozenset({"21", "22", "44"})
+#: PostgreSQL's SQLSTATE of a statement past the server's memory.
+_OUT_OF_MEMORY = "53200"
 #: Where PostgreSQL's rewriter and planner refuse a statement without placing the error in it: a
 #: value for a generated column, ON CONFLICT without its constraint. Neither reads a row.
 _PLANNED_IN = frozenset({"rewriteHandler.c", "plancat.c"})
@@ -93,7 +95,7 @@ _ANALYSED = frozenset(
     }
 )
 _PLACED = re.compile(r"line \d+:\d+: ")
-#: Trino's names of a cluster that is not there to answer, or ended the statement for its size.
+#: Trino's names of a cluster that is not there to answer.
 _CLUSTER = frozenset(
     {
         "COORDINATOR_NOT_AVAILABLE",
@@ -104,20 +106,20 @@ _CLUSTER = frozenset(
         "REMOTE_TASK_FAILED",
     }
 )
-#: The classes a client raises itself for a connection it has not, by name.
+#: The classes a client raises itself for a connection it has not, by name. None is one a statement
+#: can raise: DuckDB's HTTPException names the address a statement reads, elastic's and httpx's
+#: TransportError is also of a body or a header that is not readable, an InterfaceError also of a
+#: value a driver could not write or read, and Flight's are in the server's own words.
 _CONNECTIONS = frozenset(
     {
         "ConnectionException",
         "InterruptException",
-        "OutOfMemoryException",
-        "HTTPException",
-        "TransportError",
         "ConnectionError",
-        "InterfaceError",
+        "ConnectionTimeout",
+        "NetworkError",
+        "ProxyError",
+        "TimeoutException",
         "PoolTimeout",
-        "FlightUnavailableError",
-        "FlightTimedOutError",
-        "FlightCancelledError",
         "ServiceUnavailable",
         "SessionExpired",
         "TrinoConnectionError",
@@ -138,7 +140,9 @@ _CONNECTION_SAID = re.compile(
     r"(?: session)? timeout)"
     rf"(?:\n{_SERVER_CLOSED})?"
     rf"|{_SERVER_CLOSED}"
-    r"|(?:the )?connection (?:is|was|has been|already) (?:closed|lost|terminated)!?"
+    r"|(?:the )?(?:connection|cursor|pool) (?:is|was|has been|already)"
+    r" (?:closed|closing|lost|terminated)[!.]?"
+    r"|cannot perform operation: another operation is in progress"
     r"|SSL connection has been closed unexpectedly|no connection to the server"
     r"|MySQL server has gone away|Lost connection to MySQL server(?: during query)?"
     r"|Lock wait timeout exceeded(?:; try restarting transaction)?"
@@ -148,10 +152,19 @@ _CONNECTION_SAID = re.compile(
     re.IGNORECASE,
 )
 #: Oracle's of the same, read of its own driver's errors alone: none of its SQL raises a text.
-_ORACLE_SAID = re.compile(r"ORA-\d{5}: TNS:[\w ,-]+|ORA-(?:01013|03113|03114|03135): [\w ,-]+")
+_ORACLE_SAID = re.compile(
+    r"ORA-\d{5}: TNS:[\w ,-]+|ORA-(?:01013|03113|03114|03135): [\w ,-]+"
+    r"|DPY-100[12]: [\w ,-]+"
+)
 _ORACLE = ("oracledb", "cx_Oracle")
-#: ODBC's codes of the same, which its driver gives and no statement does.
-_CONNECTION_STATES = re.compile(r"08\w{3}|HYT0\d|HY008")
+#: ODBC's codes of the same, which its driver gives and no statement does: a login refused and a
+#: driver or a data source not found among them.
+_CONNECTION_STATES = re.compile(r"08\w{3}|HYT0\d|HY008|28000|IM\d{3}")
+#: ClickHouse's code of a statement past its memory, where its message starts: a later one can be a
+#: value's.
+_CLICKHOUSE_MEMORY = re.compile(
+    r"(?:Received ClickHouse exception, code: 241, server response: )?Code: 241\."
+)
 #: ClickHouse's code of what throwIf raises.
 _THROWN = re.compile(r"\bCode: 395\b")
 #: Where ClickHouse's parser stopped, and the word it stopped at. A function that parses a value
@@ -354,6 +367,7 @@ _NUMBER_OF_ORACLE = re.compile(r"ORA-\d{5}: ")
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
     "ConversionException": "a value could not be converted",
+    "OutOfMemoryException": "out of memory",
     "OutOfRangeException": "value out of range",
 }
 #: The types a cast's error may name: a database's own, without the size, whose digits a client's
@@ -370,8 +384,10 @@ _KNOWN_TYPE = re.compile(
 #: PostgreSQL's words of a value a type refuses, its quoted value out: the type is the statement's.
 _OF_A_TYPE = re.compile(
     r"(?:invalid input syntax for type|value is out of range for type|value too long for type"
-    r"|cannot cast jsonb \w+ to type) [\w ]+(?:\(\d+(?:,-?\d+)?\))?(?:\[\])*"
+    r"|cannot cast jsonb \w+ to type) [\w ]+(?:\[\])*"
 )
+#: The size a message writes after a type's name, which is told by its name alone.
+_SIZE = re.compile(r"(?<=\w)\(-?\d+(?:, ?-?\d+)?\)")
 #: PostgreSQL's sentences of a value, its quoted value out, that name nothing of it: an extension's
 #: or a function's own can write one with no quotes around it, so no other is told.
 _OF_A_VALUE = re.compile(
@@ -388,8 +404,8 @@ _OF_A_VALUE = re.compile(
 _REFUSED_BY_NAME = re.compile(
     r"\w+(?:\(\)(?: of [\w ]+)? has no form on [\w ()]+| does not read this value)"
 )
-#: Words, and a type's size: what a message Provisa's own macros raise holds beside its quoted value.
-_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\(\d+(?:, ?\d+)?\)|\[\]|\(\))?(?:, | |/|\.|; |$))+")
+#: Words: what a message Provisa's own macros raise holds beside its quoted value and a type's size.
+_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
 
 
 class _Told:
@@ -427,7 +443,12 @@ def _told_class(cls: type[Exception]) -> type[Exception]:
     hidden = {name: None for name in (*_HIDDEN, *_CODES, "message") if hasattr(cls, name)}
     states = {name: None for name in ("sqlstate", "pgcode") if hasattr(cls, name)}
     body = {"__module__": cls.__module__, "__qualname__": cls.__qualname__, **hidden, **states}
-    return type(cls.__name__, (_Told, cls), body)
+    # A JDBC driver's is a Java class, which Python cannot extend: the nearest Python class it is
+    # of stands for it (DB-API's Error for a java.sql.SQLException).
+    base = next(
+        of for of in cls.__mro__ if issubclass(of, Exception) and type(of).__module__ != "_jpype"
+    )
+    return type(cls.__name__, (_Told, base), body)
 
 
 def _made(of: Exception, said: str, sqlstate: str | None) -> Exception:
@@ -521,7 +542,7 @@ def told(
     database's, or no value of a row can be in it; else the error that stands for it.
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
-    if _own_values(statement):
+    if _own_values(statement) and not _out_of_memory(exc):
         raised = from_engine(exc)
         return _unmarked(exc) if raised is None else _told_as(exc, raised, str(raised))
     names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
@@ -579,6 +600,11 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
         return _told_postgres(exc, fields, names)
     text = _text(exc)
+    if _out_of_memory(exc):
+        opening = _KIND_OF_DUCKDB.match(text) if _is_duckdb(exc) else None
+        sqlstate = driver_sqlstate(exc)
+        said = (opening.group(0) if opening else "") + _condition(exc, sqlstate)
+        return _made(exc, said, sqlstate)
     if _is_duckdb(exc):
         return _told_duckdb(exc, text, names)
     if _of_the_connection(exc, text) or _before_a_row(exc, text):
@@ -676,19 +702,38 @@ def _non_finite(text: str) -> bool:
     return NON_FINITE in text and NON_FINITE in _ECHOED.split(_ADDED.sub("", text), maxsplit=1)[0]
 
 
+def _out_of_memory(exc: Exception) -> bool:
+    """Whether a database ended the statement for the memory, or another resource, it took. Its
+    message says how much was asked for, which a statement can compute from a row: it is told by its
+    condition alone, whatever the statement reads, since the limit is the server's."""
+    if _is_federation(exc):
+        return getattr(exc, "error_type") == "INSUFFICIENT_RESOURCES"
+    if _is_duckdb(exc):
+        return type(exc).__name__ == "OutOfMemoryException"
+    if _of_clickhouse(exc):
+        return _CLICKHOUSE_MEMORY.match(_text(exc)) is not None
+    return driver_sqlstate(exc) == _OUT_OF_MEMORY
+
+
+def _of_clickhouse(exc: Exception) -> bool:
+    """Whether ``exc`` is of one of ClickHouse's drivers, or of the engine in this process
+    (``clickhouse_runtime.ChdbRefused``)."""
+    return _root(exc).startswith("clickhouse_") or type(exc).__name__ == "ChdbRefused"
+
+
 def _of_the_connection(exc: Exception, text: str) -> bool:
     """Whether ``exc`` is of the connection to the database, lost, refused, timed out or
     cancelled, and not of a statement on it."""
     if _is_federation(exc):
-        name = getattr(exc, "error_name")
-        if name in _CLUSTER or getattr(exc, "error_type") == "INSUFFICIENT_RESOURCES":
+        if getattr(exc, "error_name") in _CLUSTER:
             return True
         # A connector's, which repeats what the database it reads said.
     elif any(cls.__name__ in _CONNECTIONS for cls in type(exc).__mro__):
-        return "url: " not in text  # a request's own address can hold a value
+        return "url: " not in text.lower()  # a request's own address can hold a value
     elif _root(exc) in ("psycopg", "psycopg2") and driver_sqlstate(exc) is None:
         # libpq's own: what the server answers a statement with has a SQLSTATE.
-        return any(cls.__name__ == "OperationalError" for cls in type(exc).__mro__)
+        if any(cls.__name__ == "OperationalError" for cls in type(exc).__mro__):
+            return True
     code = exc.args[0] if exc.args else None
     if _root(exc) == "pyodbc" and isinstance(code, str) and _CONNECTION_STATES.fullmatch(code):
         return True
@@ -786,6 +831,8 @@ def _of_the_statement(fields: Mapping[str, str | None]) -> bool:
 def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     """What is said of an error with PostgreSQL's ``fields``."""
     sqlstate, message = fields["sqlstate"] or "", fields["message_primary"] or ""
+    if sqlstate == _OUT_OF_MEMORY:
+        return _words_of(sqlstate)
     if _non_finite(message):
         return str(NonFiniteNumber())
     if fields["source_function"] == "exec_stmt_raise":
@@ -862,14 +909,15 @@ def _key_of(detail: str) -> tuple[tuple[str, ...] | None, str | None]:
 
 
 def _postgres_words(sqlstate: str, message: str, told_as: tuple[re.Pattern[str], ...]) -> str:
-    """PostgreSQL's ``message`` without the value it quotes. It writes a value of a row between
-    quotes, the value's own quotes as they are: everything from the first to the last goes, and
-    what is left must be one of ``told_as``."""
+    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names. It
+    writes a value of a row between quotes, the value's own quotes as they are: everything from the
+    first to the last goes, and what is left must be one of ``told_as``."""
     if sqlstate[:2] in _POSTGRES_WORDS:
         opened, closed = message.find('"'), message.rfind('"')
         if opened != -1:
             head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
             message = f"{head} {tail}".strip()
+        message = _SIZE.sub("", message)
         if any(sentence.fullmatch(message) for sentence in told_as):
             return message
     failed = _failed(message, sqlstate) if sqlstate[:2] == "23" else None
@@ -959,6 +1007,8 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
         return getattr(exc, "error_name").replace("_", " ").lower()
     if _is_duckdb(exc) and type(exc).__name__ in _DUCKDB_SAYS:
         return _DUCKDB_SAYS[type(exc).__name__]
+    if _of_clickhouse(exc) and _out_of_memory(exc):
+        return "out of memory"
     number = exc.args[0] if exc.args else None
     said = "the source refused the statement"
     return f"{said} (error {number})" if isinstance(number, int) else said
@@ -999,15 +1049,16 @@ class DatabasePostgresError(SaidByDatabase, PostgresError):
 
 
 def _of_a_database(exc: Exception) -> bool:
-    """Whether a database or its driver wrote the text of ``exc``: not Provisa, nor Python. The class
-    says it, but for Arrow's: an error a stream meets as it produces a batch is Python's bare
-    ``OSError`` with the database's message, where the system's own has its number."""
+    """Whether a database or its driver wrote the text of ``exc``: not Provisa (FastAPI's
+    HTTPException is Provisa's own refusal), nor Python. The class says it, but for Arrow's: an
+    error a stream meets as it produces a batch is Python's bare ``OSError`` with the database's
+    message, where the system's own has its number."""
     if isinstance(exc, SaidByDatabase) or _is_federation(exc):
         return True
     if type(exc) is OSError:
         return exc.errno is None
-    own = ("provisa", "builtins", "asyncio", "concurrent", "sqlglot", "socket", "ssl")
-    return _root(exc) not in own
+    own = ("provisa", "fastapi", "starlette", "builtins", "asyncio", "concurrent", "sqlglot")
+    return _root(exc) not in (*own, "socket", "ssl")
 
 
 def _own_values(statement: BoundStatement | None) -> bool:

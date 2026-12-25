@@ -2,7 +2,7 @@
 
 Salesforce calls a company Acme Corp. Your ERP calls it ACME Holdings. Entity resolution decides that they are one company and gives both records one key, so a query can go from either system to the other.
 
-Provisa includes rule-based entity resolution with limited steward controls. It is complete on its own: you need no external master data management (MDM) system to resolve entities, query them or publish golden records. If you already run one, Provisa reads its decisions and uses them first.
+Provisa includes rule-based entity resolution with limited steward controls. It is complete on its own: you need no external master data management (MDM) system to resolve entities, query them or publish golden records. If you already run one, you translate its decisions into [one table](#the-canonical-mdm-crosswalk-table) and Provisa uses them first.
 
 You make an entity from a glossary term. The [Ontology](ontology.md#entity-settings) page is the reference for its settings, and [GLEIF and Wikidata](entities-gleif-wikidata.md) builds one from public registers.
 
@@ -10,7 +10,7 @@ You make an entity from a glossary term. The [Ontology](ontology.md#entity-setti
 
 Take an entity named `company`, fed by an `accounts` table in the `crm` domain and a `vendors` table in the `erp` domain. The `sales` domain has adopted its golden records.
 
-![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record view by the same hub_key](images/entity-model.svg)
+![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record view by the same hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
 
 | Table | Name | What it holds |
 | --- | --- | --- |
@@ -19,6 +19,9 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
 | Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row |
 | Golden record view | The name you give it, in the domain that adopts it | One row per record in service, with a column for each identifier kind and attribute |
+| Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |
+
+The hub and the golden record are different things. The hub has one row per real thing and says that it exists. The golden record is the values chosen for that thing.
 
 A domain whose [relationships](ontology.md#relationship-kinds) connect one entity's records to another's also gets `<domain>_entity_edges`. Each of its rows joins two hub keys.
 
@@ -46,19 +49,19 @@ All of these are ordinary governed tables. They follow your domain and table rig
 
 Provisa tries the strongest evidence first. A later step can add an unmatched record to a group, but it never joins two groups that an earlier step formed.
 
-1. **Identity relationships.** Two rows joined by a confirmed [identity relationship](ontology.md#relationship-kinds) are one record. Cross-reference tables from an MDM apply here too.
+1. **Identity relationships.** Two rows joined by a confirmed [identity relationship](ontology.md#relationship-kinds) are one record. The rows of a [canonical MDM crosswalk table](#the-canonical-mdm-crosswalk-table) apply here too.
 2. **Identifiers.** Equal values of one kind, such as an LEI or an email address, match exactly.
 3. **Names and aliases.** Names are compared after case, punctuation, accents and legal suffixes are removed. "Acme Corp" and "ACME, Inc." both become `acme`. An alias is matched as the name it stands for.
 
 Some evidence is too weak to merge on. Set a fuzzy-match threshold and similar names are scored and listed; set a common-name threshold and a name shared by too many rows is listed as well. An identity relationship nobody has confirmed also produces only scored candidates. None of these is ever merged. Stewards see similar names on the **Alias review** tab, and accepting one makes it an alias.
 
-Different identifiers keep records apart. When two records of one domain hold different values of the same identifier kind, they stay separate whatever else they share, a cross-reference row included. **Context Health** lists each pair under **Identifier conflicts**.
+Different identifiers keep records apart. When two records of one domain hold different values of the same identifier kind, they stay separate whatever else they share, a master id included. **Context Health** lists each pair under **Identifier conflicts**.
 
 Each link keeps the evidence that placed it, in its `rung` column:
 
 | `rung` | The link was placed by |
 | --- | --- |
-| `locator` | An identity relationship or a cross-reference table |
+| `locator` | An identity relationship or the canonical MDM crosswalk table |
 | `identifier` | An equal identifier |
 | `key` | The authoritative key of a [keyed entity](ontology.md#resolved-and-keyed-entities) |
 | `name` | A name or alias |
@@ -80,6 +83,8 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 
 The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an agent made over MCP.
 
+**Upgrading from 0.1.0-alpha.521 or earlier.** Those releases made `hub_key` from the record's own value. Keys are random now, so a decision saved against an old key matches no record, and Provisa deletes it when it first starts after the upgrade. You lose excluded links and records, excluded relationships between records, and decisions about where a text mentions a record. What you had excluded comes back at the next refresh. Before you upgrade, write down the exclusions on each entity's **Matching** tab, then create them again afterwards.
+
 Some things you may expect from an MDM are absent:
 
 - Matches are not approved one by one. The rules apply to every record at each refresh.
@@ -91,31 +96,50 @@ If you need those, run an MDM and let Provisa read it.
 
 ## With an external MDM
 
-An MDM gives Provisa two inputs, and you can use either alone. Register its database as a source like any other.
+Integrating an external MDM means translating its crosswalk tables into Provisa's canonical crosswalk table. Provisa uses that to build the link tables, which connect each source record to its hub record. That gives you one linked model across your sources. Provisa can help write the translation, but not always.
 
-| Input | How Provisa uses it | How it matches |
-| --- | --- | --- |
-| Its master table | A [canonical source](ontology.md#closed-entities-and-canonical-sources) of names, with its [aliases](ontology.md#alias-columns) | By name |
-| Its crosswalk | A cross-reference table on the entity | By each system's own key, before anything else is tried |
+Register the MDM's database as a source like any other. Provisa reads it and never writes to it.
 
-Provisa reads the MDM and never writes to it.
+### The canonical MDM crosswalk table
 
-### Declare a cross-reference table
+The canonical MDM crosswalk table has one row for each source record the MDM knows. Rows with the same `entity` and `master_id` are one record.
 
-An entity's edit form has a **Cross-reference tables** section, and `config.yaml` has a `crosswalks:` key. You name the columns that hold the golden id, the source system and the record's key, then map each system to a registered table. A key made of several columns also needs their order and the separator between them. **Context Health** lists each row Provisa cannot use, with the reason.
+| Column | What it holds |
+| --- | --- |
+| `entity` | The entity's name, such as `company` |
+| `master_id` | The MDM's id for the real thing |
+| `source` | The id of the source the record is in, or `__derived__` for a record of a view |
+| `table` | The table's name, as you write it in SQL |
+| `columns` | The columns that identify the row, as a JSON array of names |
+| `keys` | Their values in the same order, as a JSON array |
+
+You usually write it as a view over the MDM's own crosswalk. On the **Tables** page, open the view, edit it, and switch on **MDM mapping** in its **API** section. In `config.yaml`, set `mdm_mapping: true` on the view. Provisa checks the columns when you save, and names any that are missing.
+
+You can mark more than one table, for example one per MDM. Nothing is declared on the entity: each marked table is read for every entity its rows name.
+
+`columns` can name any columns that identify one row, not only the table's key. Each key is compared as its column's type, so `1007` and `"1007"` find the same row of an integer column. A key that is `null` matches nothing.
+
+Write text keys with the characters themselves. Inside a string, only `\"`, `\\` and `\/` are read as escapes, and a row that uses `\n` or `\u00e9` is not applied.
+
+### Rows that are not applied
+
+Provisa never guesses. **Context Health** lists each of an entity's rows it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:
+
+| Reason | What to fix |
+| --- | --- |
+| No master id | `master_id` is empty |
+| No such table feeds the entity | No table of that name in that source feeds the entity |
+| No such columns in the table | `columns` is not an array of the table's column names |
+| Its keys cannot be read | `keys` is not an array with one value for each column |
+| No row has these keys | The table holds no such record |
+| Several rows have these keys | The columns do not identify one row |
+| MDMs disagree about this record | Two marked tables both know two records, and only one of them says they are the same. Neither is applied to those records |
+
+A row belongs to the entity it names. If `entity` is empty or misspelled, the row belongs to none, so it is neither applied nor listed.
 
 ### A worked example
 
-Salesforce holds account 1007, Acme Corp. NetSuite holds US vendor 88, ACME Holdings. Their names normalize to `acme` and `acme holdings`, so no rule joins them. Both systems also hold Globex, which matches by name.
-
-The MDM knows better. Its crosswalk, `mdm.customer_xref`, gives the two Acme records one master id:
-
-| master_id | system | record_key |
-| --- | --- | --- |
-| M-1 | salesforce | 1007 |
-| M-1 | netsuite | US\|88 |
-
-Declare it on the entity:
+Salesforce holds account 1007, Acme Corp. NetSuite holds US vendor 88, ACME Holdings. They are the sources `crm` and `erp`. Their names normalize to `acme` and `acme holdings`, so no rule joins them. Both systems also hold Globex, which matches by name.
 
 ```yaml
 glossary_terms:
@@ -129,18 +153,74 @@ glossary_terms:
     - { table: vendors, column: name, role: name }
     canonical:
     - { table: accounts, column: name }
-    crosswalks:
-    - table: mdm.customer_xref
-      golden_column: master_id
-      system_column: system
-      key_column: record_key
-      mappings:
-      - { system: salesforce, table: crm.accounts }
-      - system: netsuite
-        table: erp.vendors
-        separator: "|"
-        columns: [country, vendor_no]
 ```
+
+The MDM knows better. Its own crosswalk, `mdm.customer_xref`, gives the two Acme records one master id. It writes a vendor's two key columns as one text with `|` between them:
+
+| master_id | system | record_key |
+| --- | --- | --- |
+| M-1 | salesforce | 1007 |
+| M-1 | netsuite | US\|88 |
+
+#### An encoded key
+
+This view splits the text and names the columns:
+
+```sql
+SELECT 'company' AS entity, x.master_id,
+       'crm' AS source, 'accounts' AS "table",
+       '["id"]' AS "columns",
+       '[' || x.record_key || ']' AS "keys"
+FROM "mdm"."customer_xref" AS x
+WHERE x.system = 'salesforce'
+UNION ALL
+SELECT 'company', x.master_id,
+       'erp', 'vendors',
+       '["country","vendor_no"]',
+       '["' || split_part(x.record_key, '|', 1) || '",'
+            || split_part(x.record_key, '|', 2) || ']'
+FROM "mdm"."customer_xref" AS x
+WHERE x.system = 'netsuite'
+```
+
+It gives the canonical MDM crosswalk table:
+
+| entity | master_id | source | table | columns | keys |
+| --- | --- | --- | --- | --- | --- |
+| company | M-1 | crm | accounts | ["id"] | [1007] |
+| company | M-1 | erp | vendors | ["country","vendor_no"] | ["US",88] |
+
+#### A hashed key
+
+Some MDMs store a hash of the key, here in `mdm.customer_xref_hashed`:
+
+| master_id | system | record_hash |
+| --- | --- | --- |
+| M-1 | netsuite | c507080a1d6b28c7ce037b30381ca208 |
+
+A hash cannot be turned back into the key. If you know how the MDM makes it, make the same hash from your own rows and match on it. First add a view, `vendor_hashes`, in the `erp` domain:
+
+```sql
+SELECT v.country, v.vendor_no,
+       md5(v.country || '|' || v.vendor_no) AS record_hash
+FROM "erp"."vendors" AS v
+```
+
+Then register a relationship from `customer_xref_hashed.record_hash` to `vendor_hashes.record_hash`, because Provisa joins tables only along [registered relationships](admin.md#relationship-editor). The view you mark reads each key from `vendor_hashes`:
+
+```sql
+SELECT 'company' AS entity, x.master_id,
+       'erp' AS source, 'vendors' AS "table",
+       '["country","vendor_no"]' AS "columns",
+       '["' || v.country || '",' || v.vendor_no || ']' AS "keys"
+FROM "mdm"."customer_xref_hashed" AS x
+JOIN "erp"."vendor_hashes" AS v ON v.record_hash = x.record_hash
+WHERE x.system = 'netsuite'
+```
+
+If you do not know how the hash is made, the MDM has to supply the keys. This is a case where Provisa cannot help write the translation.
+
+#### What changes
 
 This query lists each source record with its key, shortened here to eight characters. Hub keys are random, so the ones shown below are examples and yours will differ:
 
@@ -157,7 +237,7 @@ WHERE l.entity = 'company' AND l.match IN ('exact', 'name')
 ORDER BY l.source_ref, l.raw_value
 ```
 
-Before the crosswalk, the two Acme records have a hub row each:
+Before the view is marked, the two Acme records have a hub row each:
 
 | source_ref | name | rung | hub_key | display_name |
 | --- | --- | --- | --- | --- |
@@ -184,6 +264,15 @@ What did not change matters as much:
 - `M-1` is not the `hub_key`. It only says which records belong together.
 - Globex is not in the crosswalk and still matches by name.
 
+### Use the MDM's names
+
+The MDM's master table holds the names its stewards chose. To put them on your golden records, make the master table a source of the entity too:
+
+1. Ground its name column to the entity, and rank it first among the [canonical sources](ontology.md#closed-entities-and-canonical-sources).
+2. Add one row to the canonical MDM crosswalk table for each master record, with the MDM as its `source`, the master table as its `table` and the master id as both `master_id` and the key.
+
+The master record is then tied to the same hub record as the records it stands for, and gives them its name. Its [alias columns](ontology.md#alias-columns) work as they do on any other source.
+
 ## Find and check a record
 
 Open **Context**, then **Entities**, and choose an entity. Its panel opens on **Records**, which counts the entity's records and the source rows behind them. A steward also sees how many aliases wait for review. **Find a record** searches by name, alias or identifier.
@@ -191,7 +280,7 @@ Open **Context**, then **Entities**, and choose an entity. Its panel opens on **
 The record view reads from the top:
 
 - **Golden record** shows each kept value, the column it came from and the rule that kept it.
-- **Source records** shows every row matched to it, with its system, table and key and the evidence that matched it. A cross-reference match shows the golden id.
+- **Source records** shows every row matched to it, with its system, table and key and the evidence that matched it. A match by the canonical MDM crosswalk table shows the master id and the keys.
 - **Lineage** draws the path from those rows through the hub to each golden record view.
 - **Related records** draws the records of other entities it is connected to.
 
@@ -203,7 +292,7 @@ The hub belongs to the Entities domain. To report on its records, a domain adopt
 
 ### The entity map
 
-The **Map** tab draws your entities and the table relationships that connect them, each under its own name. Choose an entity to see the terms, columns and tables behind it. Tables that feed the entity come first, drawn solid under **Sources**. A table that only refers to it, such as an order holding a customer's key, comes after, outlined and joined by a dashed line.
+**View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
 ### Entity tools for agents
 

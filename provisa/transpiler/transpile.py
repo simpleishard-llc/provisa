@@ -1981,18 +1981,24 @@ def postgres_json_text_lists(tree: exp.Expr) -> exp.Expr:  # REQ-2176
     """A JSON list read as a list of texts (a node's labels, read from its JSON):
     ``CAST(JSON_EXTRACT(v, path) AS VARCHAR[])``, or the JSON_EXTRACT_PATH the PostgreSQL writer
     made of it, in parentheses; Trino and DuckDB cast it as written.
-    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none."""
+    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none.
+    Read as a list of JSON values (a path's nodes), it is the elements themselves (REQ-2168)."""
 
     def _listed(node: exp.Expr) -> exp.Expr:
         if not (
             isinstance(node, exp.Cast)
             and isinstance(node.this.unnest(), exp.JSONExtract)
             and node.to.this == exp.DataType.Type.ARRAY
-            and node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+            and (
+                node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+                or node.to.expressions[0].this == exp.DataType.Type.JSON
+            )
         ):
             return node
         value = node.this.unnest()
-        texts = exp.Anonymous(this="json_array_elements_text", expressions=[_pg_json(value)])
+        as_json = node.to.expressions[0].this == exp.DataType.Type.JSON
+        each = "json_array_elements" if as_json else "json_array_elements_text"
+        texts = exp.Anonymous(this=each, expressions=[_pg_json(value)])
         return _pg_null_list(value, exp.Array(expressions=[exp.select(texts)]))
 
     return tree.transform(_listed)
@@ -2056,6 +2062,18 @@ def _pg_reduced(node: exp.Reduce) -> exp.Expression:  # pyright: ignore[reportPr
     return _pg_null_list(values, exp.Subquery(this=last))
 
 
+def _json_path_key(node: exp.Expr) -> exp.Expr | None:
+    """The key a JSON read's path computes, ``'$."' || k || '"'`` (keys() reading each of an
+    object's members, gql/expr_context._set_keys): PostgreSQL reads a member by its name."""
+    path = node.expression.unnest() if isinstance(node, exp.JSONExtract) else None
+    if not (isinstance(path, exp.DPipe) and isinstance(path.this, exp.DPipe)):
+        return None
+    opened, closed = path.this.this, path.expression
+    if not (opened == exp.Literal.string('$."') and closed == exp.Literal.string('"')):
+        return None
+    return path.this.expression.copy()
+
+
 def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     """``tree`` for a PostgreSQL server, which has none of the list functions a Cypher read names
     (gql/expr_visitor writes Trino's, _rewrite_list_functions_for_duckdb DuckDB's) nor lambdas:
@@ -2069,13 +2087,18 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     - ``range_step(s)`` is ``s``, raising where it is 0; ``type_refused('m')`` raises ``m`` where
       its branch is reached;
     - ``json_kind``, ``json_size``, ``json_order_key`` and ``json_list_compare`` read a JSON
-      value's text, as on the other engines.
+      value's text, as on the other engines;
+    - ``json_keys(v)`` is the list of an object's keys, each read by its name (_json_path_key).
 
     A map's key (``element_at(m, 'k')``) is not a list's index: it is postgres_maps'."""
 
     def _lowered(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Case):
             return _refused_branches(node)
+        if (key := _json_path_key(node)) is not None:
+            return exp.Anonymous(
+                this="json_extract_path", expressions=[node.this.transform(_lowered), key]
+            )
         if isinstance(node, exp.Transform):
             values = node.this.transform(_lowered)
             fn = node.expression
@@ -2090,6 +2113,10 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
                     **{k: v.transform(_lowered) for k, v in node.args.items() if v is not None}
                 )
             )
+        if isinstance(node, exp.JSONKeys):
+            value = node.this.transform(_lowered)
+            named = exp.Anonymous(this="json_object_keys", expressions=[_pg_json(value)])
+            return _pg_null_list(value, exp.Array(expressions=[exp.select(named)]))
         if not isinstance(node, exp.Anonymous) or node.name.upper() not in _PG_LIST_FUNCTIONS:
             return node
         # Recurse first: transform is pre-order and skips a replaced node's children.
@@ -2297,7 +2324,7 @@ _PG_LIST_FUNCTIONS = frozenset(
     }
 )
 _PG_LIST_CALLED = re.compile(
-    r"\b(?:%s|transform|reduce)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
+    r"\b(?:%s|transform|reduce|json_keys)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
     re.IGNORECASE,
 )
 
@@ -2943,6 +2970,10 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
+        from provisa.transpiler import clickhouse_string_agg
+
+        # REQ-2167: an ordered string_agg, for its groupConcat takes no order.
+        tree = clickhouse_string_agg.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):

@@ -95,6 +95,7 @@ from provisa.entities.sql_tree import (
     select,
 )
 from provisa.entities.attribute_checks import CheckState
+from provisa.entities.crosswalk import REFUSED_ROLE, named_sets, resolved
 from provisa.entities.crosswalk_store import CrosswalkTable
 from provisa.entities.failures import OwnWords, failure_text
 from provisa.entities.plans import (
@@ -296,6 +297,7 @@ class EntityStore(Protocol):
     ) -> None: ...
     async def lays_out_links(self, table: Table) -> bool: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
+    async def read_sources(self, statement: exp.Expr) -> list[tuple]: ...
     async def read_table(self, statement: exp.Select) -> pa.Table: ...
     @property
     def takes_arrow(self) -> bool: ...
@@ -317,13 +319,22 @@ class EntityStore(Protocol):
 
 
 class _Addressed:
-    def __init__(self, runtime: Any) -> None:
+    def __init__(self, runtime: Any, *, reason: str) -> None:
         self._runtime = runtime
+        self._reason = f"entity refresh: {reason}"
 
     def _address(self, schema_name: str, table_name: str) -> Any:
         return self._runtime.replica_address(
             source_id=DERIVED_SOURCE_ID, schema_name=schema_name, table_name=table_name
         )
+
+    async def read_sources(self, statement: exp.Expr) -> list[tuple]:
+        """``statement`` read on the serving engine, which holds the sources wherever the store
+        is written."""
+        result = await run_as_system(
+            self._runtime, self._runtime.engine_physical(statement), self._reason
+        )
+        return [tuple(r) for r in result.rows]
 
     def _located(self, table: Table) -> Any:
         """``table`` at its replica address of the derived source: a store table's, and an entity
@@ -342,9 +353,8 @@ class EngineStore(_Addressed):
     by (``backend.replica_read_catalog``), None on an engine whose SQL names no catalog."""
 
     def __init__(self, runtime: Any, *, catalog: str | None, reason: str) -> None:
-        super().__init__(runtime)
+        super().__init__(runtime, reason=reason)
         self._catalog = catalog
-        self._reason = f"entity refresh: {reason}"
 
     @property
     def matches_fuzzy(self) -> bool:
@@ -384,20 +394,21 @@ class EngineStore(_Addressed):
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
-        event loop: one may hold a batch of rows (REQ-2404)."""
+        event loop: one may hold a batch of rows (REQ-2404). One that changes or removes rows reads
+        the store alone, and is written as the engine's store takes it (:meth:`publish`)."""
+        if isinstance(statement, (exp.Update, exp.Delete)):
+            await self.publish([statement])
+            return
         physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
         await run_as_system(self._runtime, physical, self._reason)
 
     async def publish(
         self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
     ) -> None:
-        """Run ``statements``, each as :meth:`run` does, then put ``placed`` in place in one step,
-        as the engine's store takes one (``EngineBackend.place_rows``): a statement that fails
-        leaves the rows ``placed`` would have replaced."""
-        for statement in statements:
-            await self.run(statement)
-        if placed:
-            await self._runtime.place_rows(placed, reason=self._reason)
+        """Run ``statements``, which read and write the store alone, then put ``placed`` in place
+        in one step, as the engine's store takes them (``EngineBackend.write_store``): a statement
+        that fails leaves the rows ``placed`` would have replaced."""
+        await self._runtime.write_store(statements, placed, reason=self._reason)
 
     async def lays_out_links(self, table: Table) -> bool:
         """Whether link table ``table``, which stands, is laid out as :meth:`publish` puts rows in
@@ -424,10 +435,7 @@ class EngineStore(_Addressed):
         )
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        result = await run_as_system(
-            self._runtime, self._runtime.engine_physical(statement), self._reason
-        )
-        return [tuple(r) for r in result.rows]
+        return await self.read_sources(statement)
 
     async def read_table(self, statement: exp.Select) -> pa.Table:
         """``statement``'s rows as an Arrow table: a bulk read, with no row of it a Python object
@@ -489,9 +497,8 @@ class BrokerStore(_Addressed):
     """An embedded DuckDB-file store, written through its broker (REQ-1901)."""
 
     def __init__(self, runtime: Any, broker: Any, *, reason: str) -> None:
-        super().__init__(runtime)
+        super().__init__(runtime, reason=reason)
         self._broker = broker
-        self._reason = f"entity refresh: {reason}"
 
     #: An embedded DuckDB-file store is written by DuckDB, whose SQL holds ``levenshtein``.
     matches_fuzzy = True
@@ -692,8 +699,8 @@ def _fingerprint(plan: EntityPlan, domain_id: str) -> str:
         sorted(entity.negative_aliases),
         sorted(repr(g) for g in plan.grounded if g.domain_id == domain_id),
         sorted(repr(a) for a in plan.listed if a.domain_id == domain_id),
-        # REQ-2281 (amended 2026-12-20): a cross-reference adapter writes to the domain of its
-        # table and of each table it maps.
+        # REQ-2281 (amended 2026-12-24): an MDM crosswalk table's rows write to its domain and to
+        # that of each table they name.
         sorted(repr(w) for w in plan.crosswalks),
     )
     return hashlib.sha256(repr(parts).encode()).hexdigest()
@@ -977,10 +984,17 @@ async def refresh_observations(
     if token is not None and book.tokens.get(key) == token:
         return False
     obs = obs_table(domain_id)
+    # REQ-2281 (amended 2026-12-24): which columns identify a row is said by each crosswalk row,
+    # so the sets its rows name now are read, and read against the model, before the rows are.
+    crosswalks = [
+        resolved(w, await store.read_sources(named_sets(entity, w)))
+        for w in plan.crosswalks
+        if domain_id in w.domains
+    ]
     await store.write(
         obs,
         lambda fresh, node=_node(store, obs): observation_store_statements(entity, node, fresh),
-        observation_select(entity, plan.groundings, domain_id, plan.alias_lists, plan.crosswalks),
+        observation_select(entity, plan.groundings, domain_id, plan.alias_lists, crosswalks),
     )
     if token is None:
         book.tokens.pop(key, None)
@@ -1061,6 +1075,7 @@ async def refresh_plan(
             now=now,
             found=plan.found,
             untold=plan.untold,
+            crosswalks=plan.crosswalks,
         )
         mentioning = feeding | set(scanned)
         await clear_former_mentions(store, mentioning, book=book)
@@ -1507,14 +1522,11 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
 async def read_crosswalk_refusals(
     store: EntityStore, entity_name: str, domains: list[str]
 ) -> list[dict]:
-    """REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): ``entity_name``'s
-    cross-reference rows its adapters refused, in the observation tables of ``domains`` (each a
-    cross-reference table's domain) that stand in the store: each with its table, why
-    (``crosswalk.REFUSALS``), its source system, its source table where the hub has one, its key
-    text and its golden id. Read as the system; the caller names only the domains its reader
-    reaches."""
-    from provisa.entities.crosswalk import REFUSED_ROLE
-
+    """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the rows of the MDM crosswalk
+    tables naming ``entity_name`` that are not applied, in the observation tables of ``domains``
+    (each a crosswalk table's domain) that stand in the store: each with its table, why
+    (``crosswalk.REFUSALS``), the record it names and its master id. Read as the system; the
+    caller names only the domains its reader reaches."""
     out: list[dict] = []
     for domain_id in domains:
         table = obs_table(domain_id)
@@ -1527,13 +1539,11 @@ async def read_crosswalk_refusals(
                 (
                     "source_table",
                     "key_space",
-                    "norm_value",
-                    "source_column",
                     "raw_value",
                     "canonical",
                 ),
                 and_all([_of_entity(entity_name), eq(col("role"), lit(REFUSED_ROLE))]),
-                ("source_table", "key_space", "norm_value", "raw_value", "canonical"),
+                ("source_table", "key_space", "raw_value", "canonical"),
             )
         )
         out.extend(
@@ -1542,12 +1552,10 @@ async def read_crosswalk_refusals(
                 "domain_id": domain_id,
                 "table_name": table_name,
                 "reason": reason,
-                "system": system,
-                "source_table": source_table,
-                "key_text": key_text,
-                "golden_id": golden_id,
+                "record": record,
+                "master_id": master_id,
             }
-            for table_name, reason, system, source_table, key_text, golden_id in rows
+            for table_name, reason, record, master_id in rows
         )
     return out
 

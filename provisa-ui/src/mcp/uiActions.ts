@@ -410,12 +410,17 @@ function searchFor(el: HTMLElement, text: string) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/** The run buttons a library draws, which take no mark of ours: GraphiQL's Execute, and the MCP
+ * explorer's Send. runButtonGuard.test.ts holds each to a class its library draws. */
+export const LIBRARY_RUN_BUTTONS = [".graphiql-execute-button", ".cs-button--send"] as const;
+
 /** Whether pressing `el` changes something, so the user is asked first. */
 function changes(el: HTMLElement, declared: boolean | undefined): boolean {
   if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
   if (marked === "true") return true;
+  if (LIBRARY_RUN_BUTTONS.some((button) => el.closest(button) !== null)) return true;
   if (el instanceof HTMLButtonElement && el.type === "submit") return true;
   return el.closest(".form-footer") !== null;
 }

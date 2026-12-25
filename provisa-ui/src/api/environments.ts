@@ -155,6 +155,8 @@ export interface RepoCommit {
   author: string;
   message: string;
   committed_at: number;
+  // REQ-2467: the improvement requests this change was named as answering.
+  requests: number[];
 }
 
 /**

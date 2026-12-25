@@ -26,7 +26,6 @@ const t = i18n.getFixedT("en");
 const edge = (over: Partial<GlossaryEdge>): GlossaryEdge => ({
   term_id: 2,
   rel_type: "PART_OF",
-  alias: null,
   status: "confirmed",
   name: "order",
   domains: ["sales"],
@@ -45,6 +44,7 @@ const detail = (
     edges_out,
     edges_in,
     uncovered: [],
+    table_relationships: [],
     edges_rejected,
   }) as unknown as GlossaryTermDetail;
 

@@ -98,7 +98,7 @@ PAGES: dict[str, PollyPage] = {
         "and wizard-back and ended with wizard-create" + CUT + ". + Quality tab: "
         "table-read-view-profile-runs opens the Profile Runs modal with the profile terrain",
         "inputs: view, table, domains, objects, modeling (entityFact, star, vault or null), "
-        "wizardStep (number, count, title), collapsed, layout, layoutUnsaved, profile, "
+        "wizardStep (number, count, title), erdView, collapsed, expanded, layout, layoutUnsaved, profile, "
         "profileView",
         tags=True,
     ),
@@ -116,7 +116,8 @@ PAGES: dict[str, PollyPage] = {
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
         "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "
         "workbench)",
-        "inputs: view, relationship, domains, objects, collapsed, layout, layoutUnsaved, discover",
+        "inputs: view, relationship, domains, objects, erdView, collapsed, expanded, layout, "
+        "layoutUnsaved, discover",
         tags=True,
     ),
     "/team": PollyPage("the org's members"),
@@ -124,7 +125,7 @@ PAGES: dict[str, PollyPage] = {
     "/security/roles": PollyPage("roles", tags=True),
     "/security/rls": PollyPage("row-level security rules", tags=True),
     "/query": PollyPage("GraphQL explorer", "state.query", "editor"),
-    "/schema": PollyPage("the schema explorer"),
+    "/schema": PollyPage("the schema explorer: the ERD, as on /tables with view=erd"),
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
@@ -160,7 +161,7 @@ PAGES: dict[str, PollyPage] = {
         "inputs: operation, parameters, body, requestUrl, status, error",
     ),
     "/python": PollyPage("Python tab", "state.code, state.newTab, state.title", "editor"),
-    "/notebook": PollyPage("Notebook tab", "state.cells", "the run's output in navigate's result"),
+    "/notebook": PollyPage("Notebook tab", "state.cells, added unrun for the user to press Run"),
     "/science": PollyPage("redirects to /python"),
     "/explore": PollyPage(
         "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
@@ -171,8 +172,9 @@ PAGES: dict[str, PollyPage] = {
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
         "state.code" + CUT,
-        "state.mcpQuestion, a question sent to its agent at once; state.mcpConnect true opens "
-        "its Connect Claude Desktop panel",
+        "state.mcpQuestion, a question for its agent, put in its input unsent: the user presses "
+        "Send, so tell them it waits there; state.mcpConnect true opens its Connect Claude "
+        "Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
         "answer: name, status running, done or error, and sql, a run_sql call's statement in "
         "full), draft (the text in its input), messageCount, messages (the last 4: role, text "
@@ -366,10 +368,10 @@ PAGES: dict[str, PollyPage] = {
         "(entity-record-not-adopted), with entity-golden-adopt where the reader may adopt it; "
         "entity-record-sources, each source row matched to it entity-record-source-<row> with its "
         "system, table, key, values and what matched it (the match rule and score, the alias "
-        "entity-record-alias or the cross-reference row entity-record-reference); "
+        "entity-record-alias or the MDM crosswalk row entity-record-reference); "
         "entity-record-lineage, the graph from those rows through the hub to each golden record, "
         "each golden column opening its column lineage; entity-record-related, the records of "
-        "other entities it is connected to, drawn as described under the Map tab; and "
+        "other entities it is connected to, drawn as the instance graph described below; and "
         "entity-record-details-toggle, closed until pressed, the hub row's own fields "
         "entity-record-details. Nothing the reader's role cannot read is in it; "
         "entity-record-problem says why a record cannot be shown. "
@@ -395,11 +397,6 @@ PAGES: dict[str, PollyPage] = {
         "one list entity-aliases: each typed entry entity-alias-<alias>, then each alias table "
         "entity-alias-list-<n>, a domain.table.column address with its cutoff, or hidden where "
         "the reader cannot read its domain; "
-        "entity-crosswalks-section, the MDM hubs' cross-reference tables whose golden ids link "
-        "the entity's records, read only (edited in its edit form), in one list "
-        "entity-crosswalks: each entity-crosswalk-<n> a table with its golden id, system and key "
-        "columns and the source tables each system maps to, or hidden where the reader cannot "
-        "read its domain; "
         "entity-matching-<name> (fuzzy threshold, common-name threshold, blocking keys, block size "
         "limit); entity-exclusions-section (entity-exclusions, entity-reverse-<id> opening "
         "entity-reverse-form, whose reason is required, and entity-reverse-submit). References "
@@ -434,17 +431,18 @@ PAGES: dict[str, PollyPage] = {
         "a domain where the steward may not create relationships going to that domain's stewards "
         "as a request"
         + CUT
-        + ". The Map tab (entities-map, entity-map-view) is the entity map: the one "
-        "ontology graph with its lanes reversed, the terms that have an entity first, joined by "
-        "the table relationships between them, each labelled by its name (a term edge alone "
-        "joins no records and draws no line there); focusing "
-        "one draws its related entities, its grounded and related terms, then their columns, then their tables. It is "
-        "the entity model, not its records. Above it, entity-instance-entity chooses an entity "
-        "whose records the reader may read (clicking an entity on the map chooses it too) and "
-        "entity-instance-record finds one of its records by name, alias or identifier; the record "
-        "picked opens its record view (entity-record, as on the Records tab) in the map's place. "
-        "The detail of an entity picked on the map offers the same search, entity-map-record. "
-        "The view's related records are the instance graph (entity-instances, "
+        + ". View ERD (entities-erd-toggle) draws the entities and the relationships between them in "
+        "the list's place: the one ERD that the Tables and Relationships pages show, opened here in "
+        "its Entities view, narrowed to the entity whose panel is open. erd-view-switch changes "
+        "between Tables and Entities. In Entities one box stands for the tables whose rows are an "
+        "entity, across sources and domains; graph-box-toggle-e:<entity> expands it to those tables "
+        "and collapses it. A table that only refers to an entity stays a table, outlined and joined "
+        "to the box by a dashed line, and a junction table is folded into the line of its "
+        "relationship. Clicking a box opens the entity's panel on its Records tab, and clicking a "
+        "line opens its relationship; a line drawing several asks which one (erd-line-choice, "
+        "erd-line-choice-<relationship id>). In the entity's panel erd-focus-entity narrows the ERD "
+        "to it. "
+        "A record's related records are the instance graph (entity-instances, "
         "entity-instances-graph): the record and its neighbours one hop out, entity-instances-reading while a hop is "
         "read. Double-clicking a record expands or collapses it, and a 'More' node reads the next "
         "neighbours. With none to draw, entity-instances-none says whether the entity has no "
@@ -453,12 +451,12 @@ PAGES: dict[str, PollyPage] = {
         "(entity-instance-row, entity-instance-open to open its own record view, its hub row's "
         "fields entity-instance-row-facts under entity-instance-details-toggle, "
         "entity-instance-toggle to "
-        "expand or collapse it, entity-instance-on-map to show its entity on the map) or the line "
+        "expand or collapse it, entity-instance-on-map to show its entity on the ERD) or the line "
         "picked (entity-instance-edge: each edge it stands for with the table relationship it "
         "comes from, entity-instance-edge-relationship-<n>, a junction row's attributes, "
         "entity-instance-edge-attributes-<n>-<i>, and its own, "
         "entity-instance-edge-facts-<n>, entity-instance-edge-more for the next). "
-        "entity-instance-back returns to the map. A refused read says why in "
+        "A refused read says why in "
         "entity-instances-error, entity-instance-row-error, entity-instance-edge-error or "
         "entity-instances-unavailable. "
         "Edges are never declared here: they follow from "
@@ -486,11 +484,13 @@ PAGES: dict[str, PollyPage] = {
         "place and product add by default) and the optional table-based entity it also resolves "
         "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
-        "query parameters: tab=<entities, map, aliases or settings>, entity=<name> (its panel), "
+        "query parameters: tab=<entities, aliases or settings>, entity=<name> (its panel), "
         "section=<records, overview, sources, matching or references> (the panel's tab), "
         "record=<hub key> (the record open on the Records tab), search=<text>, "
-        "focus=<an entity's term name> (the map opened on it), of=<entity name> and "
-        "row=<hub key> (the record open on the Map tab)",
+        "view=erd (the ERD in the list's place), erdView=<tables or entities>, "
+        "entities=<entity names, comma separated> (what the ERD is narrowed to), "
+        "expanded=<entity names or all> (the boxes expanded to their tables)",
+        "inputs: tab, view, entity, entities, erdView, collapsed, expanded, layout, layoutUnsaved",
     ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(
@@ -616,14 +616,18 @@ SYSTEM_SECTION = (
     "data calls to (the address chosen in the NavBar's data address control), or null when the "
     "UI is not coordinator-served. " + EVERY_PAGE + " A navigate "
     "with state or query parameters on these reads the screen back before it answers. On the "
-    "ERD (/tables or /relationships with view=erd) a table's panel, the focus, the collapsed "
+    "ERD (/tables, /relationships or /context/entities with view=erd) a table's "
+    "panel, the focus, the view (erd-view-switch: every table, or each entity as one box for its "
+    "tables; erdView=<tables or entities> in a link), the entities it is narrowed to "
+    "(entities=<names>) and expanded (expanded=<names or all>), the collapsed "
     "domains and the saved layout shown are all in the link; its exports are in the canvas "
     "bar's Download menu: press erd-download, then erd-export-svg, erd-export-png, "
     "erd-export-jpeg or erd-export-json, with navigate's actions by testId, and a whole domain "
     "collapses with collapsed=<domain id>. Its Layout menu (erd-layout-menu) chooses "
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
-    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
+    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm; the star beside it "
+    "(erd-favorite) keeps the page as it stands in Favorites."
     + "".join(
         f"{about(EXPLORE) if route in EXPLORE_PAGES else CUT}\n- {_row(route, page)}"
         for route, page in PAGES.items()

@@ -21,7 +21,7 @@ use crate::libpq::{status, Libpq, SQLSTATE};
 use crate::session::{Sending, Session};
 use crate::socket;
 use crate::stop::{Stop, GRACE};
-use crate::{After, Cancelled, Failure, RawResult, ServerError, Statement, Step, Wait};
+use crate::{abandoned, After, Cancelled, Failure, RawResult, ServerError, Statement, Step, Wait};
 
 /// The longest a blocking wait goes without a look at what else may end it (psycopg's own).
 const SLICE: Duration = Duration::from_millis(100);
@@ -103,6 +103,14 @@ enum Todo {
     Close(CString),
 }
 
+impl Todo {
+    /// Whether it begins or is the caller's statement, not what ends its transaction or keeps the
+    /// session in order.
+    fn is_the_callers(&self) -> bool {
+        matches!(self, Self::Send(Want { part: Part::Begin | Part::Zone | Part::Statement, .. }))
+    }
+}
+
 /// Where a run stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -112,7 +120,7 @@ pub enum Turn {
     Ended,
     /// The connection broke. The name of the step that found out, as psycopg words it.
     Lost(&'static str),
-    /// Told to end, and not ended within `GRACE`; or told to end before it began.
+    /// Told to end, and not ended within `GRACE`; or told to end before its statement was sent.
     Stopped,
 }
 
@@ -231,6 +239,11 @@ impl Run {
             }
             if self.now.is_none() {
                 let Some(next) = self.todo.pop_front() else { return Turn::Ended };
+                // The server was asked to end what ran before: a statement sent now would run on.
+                if next.is_the_callers() && self.stop.asked().is_some() {
+                    self.todo.push_front(next);
+                    return Turn::Stopped;
+                }
                 self.send(next);
                 continue;
             }
@@ -429,6 +442,12 @@ impl Run {
         let after = if keep { After::Keep } else { After::Discard };
         if after == After::Discard {
             self.session.discard();
+            // The server may still run what was sent, whatever has been asked of it so far.
+            if let (Some(_), None, Some(key)) = (&self.now, self.lost, self.session.key()) {
+                if let Err(e) = abandoned::end(key, self.socket()) {
+                    eprintln!("provisa: a statement given up on may still run on its server: {e}");
+                }
+            }
         }
         self.after = Some(after);
         self.session.end();
@@ -616,5 +635,54 @@ unsafe fn server_error(pq: &Libpq, result: *const c_void) -> ServerError {
             .filter(|c| c_int::from(**c) != SQLSTATE)
             .filter_map(|c| field(*c).map(|v| (*c, v)))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::libpq::{unloaded, Opaque};
+    use crate::{Conn, Facts};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SENT: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn send_query(_conn: Opaque, _text: *const c_char) -> c_int {
+        SENT.fetch_add(1, Ordering::SeqCst);
+        1
+    }
+    unsafe extern "C" fn nothing_left(_conn: Opaque) -> c_int {
+        0
+    }
+    unsafe extern "C" fn no_key(_conn: Opaque) -> Opaque {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn free_cancel(_key: Opaque) {}
+
+    /// The cancel found the session between BEGIN and the statement, and ended neither.
+    #[test]
+    fn nothing_of_the_callers_is_sent_once_the_run_was_told_to_end() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            send_query,
+            flush: nothing_left,
+            is_busy: nothing_left,
+            get_cancel: no_key,
+            free_cancel,
+            ..unloaded()
+        }));
+        let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
+        let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
+        assert!(session.begin());
+        let stop = Stop::new();
+        let (text, types) = (c"SELECT 1".to_owned(), Arc::new([]));
+        let mut run = Run::new(session.clone(), stop.clone(), text, types, Values::default(), Some("UTC"));
+        assert_eq!(run.advance(), Turn::Answer);
+        // SAFETY: no result is passed.
+        unsafe { run.took(None) };
+        stop.cancel(Cancelled::Deadline);
+        assert_eq!(run.advance(), Turn::Stopped);
+        assert_eq!(SENT.load(Ordering::SeqCst), 1);
+        assert_eq!(run.end(), After::Discard);
+        assert!(session.discarded());
     }
 }

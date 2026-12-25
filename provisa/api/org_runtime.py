@@ -103,7 +103,8 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, or the push wiring notes of its slots for
-#: its next run, which changes no plan.
+#: its next run, which changes no plan; and what is known of the sources' tables, whose changes say
+#: which plans they end (``source_indexes._put_from``).
 _DECIDES_NO_PLAN = frozenset(
     {
         "attach_failures",
@@ -112,6 +113,7 @@ _DECIDES_NO_PLAN = frozenset(
         "json_form_change",
         "logical_slot_sources",
         "mcp_catalog_index",
+        "source_indexes",
         "source_rows",
         "unreached_retry_at",
     }
@@ -450,6 +452,7 @@ class OrgRuntime:
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
     idp_entitlements = ModelPart[dict[str, dict[str, dict[str, tuple[str, ...]]]]]()
     data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
+    agent_refs = ModelPart[tuple[tuple[str, str, tuple[str, ...]], ...]]()
     glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
     judgment_basis_ids = ModelPart[tuple[str, ...]]()
 

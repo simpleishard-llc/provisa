@@ -83,6 +83,7 @@ vi.mock("../../hooks/useCapability", () => ({
 
 const runSql = vi.fn().mockResolvedValue({ columns: ["id"], rows: [{ id: 1 }] });
 const submitNlQuery = vi.fn().mockReturnValue(new Promise(() => {}));
+const fetchNlExamples = vi.fn().mockResolvedValue([]);
 const nlToSql = vi.fn().mockResolvedValue({ sql: "select 1", attempts: 1 });
 // Spread the real module: vmThreads + fileParallelism:false share one module registry, so a
 // replace-everything factory here leaks into other files and drops exports they need.
@@ -91,6 +92,7 @@ vi.mock("../../api/admin", async (importOriginal) => ({
   runSql: (...a: unknown[]) => runSql(...a),
   nlToSql: (...a: unknown[]) => nlToSql(...a),
   fetchNlMode: async () => ({ non_strict: false }),
+  fetchNlExamples: (...a: unknown[]) => fetchNlExamples(...a),
   submitNlQuery: (...a: unknown[]) => submitNlQuery(...a),
   runSqlEach: async () => ({
     answers: [
@@ -130,6 +132,12 @@ beforeEach(() => {
 });
 
 describe("NL entry points send the selected domains", () => {
+  it("the NL page asks for its examples within the selection, once", async () => {
+    render(<NlPage />);
+    await waitFor(() => expect(fetchNlExamples).toHaveBeenCalledWith("admin", SELECTED, "en"));
+    expect(fetchNlExamples).toHaveBeenCalledTimes(1);
+  });
+
   it("the NL page asks within the selection", async () => {
     render(<NlPage />);
     await userEvent.type(screen.getByTestId("nl-question-input"), "how many pets");

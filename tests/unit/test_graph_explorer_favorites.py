@@ -9,74 +9,83 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Unit tests for Graph Explorer Favorites (REQ-781, REQ-782, REQ-783).
+"""The Graph Explorer's favorites as the server keeps them (REQ-781, REQ-782, REQ-783, REQ-2425):
+Cypher queries in the person's one list, read, renamed and removed through the repository the
+favorites API calls. Ownership, the API and the copy of a browser's favorites are in
+tests/unit/test_favorites.py; what the page draws is in provisa-ui/e2e/graph-favorites.spec.ts."""
 
-TODO: When the favorites model is implemented, replace the inline dataclass
-below with the real import, e.g.:
-    from provisa.cypher.favorites import GraphExplorerFavorite, FavoritesStore
-Model location has not yet been verified — no favorites module found in
-provisa/cypher/, provisa/core/, or provisa/api/rest/ as of writing.
-"""
+# Requirements: REQ-781, REQ-782, REQ-783, REQ-2425
 
 from __future__ import annotations
 
-import uuid
-from dataclasses import dataclass, field
+import pytest
+
+from provisa.core.repositories import favorite as favorite_repo
+from provisa.core.repositories.favorite import Favorite, FavoriteReader, FavoriteRefused
+
+pytestmark = pytest.mark.unit
+
+_PERSON = "ada"
+_UNKNOWN_ID = 999_999
 
 
-# ---------------------------------------------------------------------------
-# Inline model — mirrors the contract the implementation must satisfy.
-# Replace with real imports once the model exists.
-# ---------------------------------------------------------------------------
+def _reads_nothing() -> FavoriteReader:
+    """A query favorite names no object, so keeping one asks nothing of what the person reads."""
+
+    async def _no_relationship(_conn, _relationship_id: str) -> bool:
+        return False
+
+    async def _no_entities() -> set[str]:
+        return set()
+
+    return FavoriteReader(
+        table=lambda _table_id: False,
+        metric=lambda _row: False,
+        domain=lambda _domain_id: False,
+        relationship=_no_relationship,
+        entities=_no_entities,
+    )
 
 
-@dataclass
-class GraphExplorerFavorite:
-    """A saved Cypher query with a user-visible label (REQ-781, REQ-782)."""
+class _Favorites:
+    """One person's favorites in the store, each act on a connection of its own, as the API's are:
+    what is read back was committed."""
 
-    id: str
-    label: str
-    cypher: str
+    def __init__(self, db) -> None:
+        self._db = db
 
+    async def add(self, label: str, cypher: str) -> Favorite:
+        async with self._db.acquire() as conn:
+            return await favorite_repo.create(
+                conn,
+                _PERSON,
+                "query",
+                label,
+                language="cypher",
+                text=cypher,
+                reader=_reads_nothing(),
+            )
 
-@dataclass
-class FavoritesStore:
-    """In-memory store for GraphExplorerFavorite entries."""
+    async def list(self) -> list[Favorite]:
+        async with self._db.acquire() as conn:
+            return await favorite_repo.mine(conn, _PERSON)
 
-    _items: dict[str, GraphExplorerFavorite] = field(default_factory=dict)
+    async def get(self, favorite_id: int) -> Favorite:
+        (found,) = [f for f in await self.list() if f.id == favorite_id]
+        return found
 
-    def add(self, label: str, cypher: str) -> GraphExplorerFavorite:
-        fav_id = str(uuid.uuid4())
-        fav = GraphExplorerFavorite(id=fav_id, label=label, cypher=cypher)
-        self._items[fav_id] = fav
-        return fav
+    async def rename(self, favorite_id: int, label: str) -> Favorite:
+        async with self._db.acquire() as conn:
+            return await favorite_repo.rename(conn, _PERSON, favorite_id, label)
 
-    def get(self, fav_id: str) -> GraphExplorerFavorite | None:
-        return self._items.get(fav_id)
-
-    def list(self) -> list[GraphExplorerFavorite]:
-        return list(self._items.values())
-
-    def rename(self, fav_id: str, new_label: str) -> GraphExplorerFavorite:
-        fav = self._items[fav_id]
-        self._items[fav_id] = GraphExplorerFavorite(id=fav.id, label=new_label, cypher=fav.cypher)
-        return self._items[fav_id]
-
-    def delete(self, fav_id: str) -> None:
-        del self._items[fav_id]
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+    async def delete(self, favorite_id: int) -> None:
+        async with self._db.acquire() as conn:
+            await favorite_repo.remove(conn, _PERSON, favorite_id)
 
 
-def _store_with(*entries: tuple[str, str]) -> FavoritesStore:
-    """Return a FavoritesStore pre-populated with (label, cypher) pairs."""
-    store = FavoritesStore()
-    for label, cypher in entries:
-        store.add(label, cypher)
-    return store
+@pytest.fixture
+def store(control_plane) -> _Favorites:
+    return _Favorites(control_plane.org())
 
 
 # ---------------------------------------------------------------------------
@@ -85,45 +94,45 @@ def _store_with(*entries: tuple[str, str]) -> FavoritesStore:
 
 
 class TestLoadFavoriteCypher:
-    def test_load_returns_saved_cypher(self):
-        """REQ-781: retrieving a favorite by id returns its saved Cypher string."""
-        store = FavoritesStore()
-        fav = store.add("Find actors", "MATCH (a:Actor) RETURN a")
-        result = store.get(fav.id)
-        assert result is not None
-        assert result.cypher == "MATCH (a:Actor) RETURN a"
+    async def test_load_returns_saved_cypher(self, store):
+        """REQ-781: a favorite is read back with its Cypher, as a query in that language."""
+        fav = await store.add("Find actors", "MATCH (a:Actor) RETURN a")
+        result = await store.get(fav.id)
+        assert (result.kind, result.language, result.text) == (
+            "query",
+            "cypher",
+            "MATCH (a:Actor) RETURN a",
+        )
 
-    def test_load_returns_label_unchanged(self):
-        """REQ-781: the label is preserved alongside the Cypher query."""
-        store = FavoritesStore()
-        fav = store.add("My query", "MATCH (n) RETURN n LIMIT 10")
-        result = store.get(fav.id)
-        assert result is not None
-        assert result.label == "My query"
+    async def test_load_returns_label_unchanged(self, store):
+        """REQ-781: the label is kept alongside the Cypher query."""
+        fav = await store.add("My query", "MATCH (n) RETURN n LIMIT 10")
+        assert (await store.get(fav.id)).label == "My query"
 
-    def test_load_unknown_id_returns_none(self):
-        """REQ-781: requesting an unknown id returns None (not an error)."""
-        store = FavoritesStore()
-        assert store.get("nonexistent-id") is None
+    async def test_an_unknown_id_is_not_found(self, store):
+        """REQ-782, REQ-783: an act on an id the person has no favorite under is refused by name."""
+        kept = await store.add("Kept", "MATCH (n) RETURN n")
+        with pytest.raises(FavoriteRefused) as refused:
+            await store.rename(_UNKNOWN_ID, "New label")
+        assert refused.value.code == "favorite.not_found"
+        with pytest.raises(FavoriteRefused) as refused:
+            await store.delete(_UNKNOWN_ID)
+        assert refused.value.code == "favorite.not_found"
+        assert await store.list() == [kept]
 
-    def test_load_one_of_many_returns_correct_cypher(self):
-        """REQ-781: correct Cypher is returned when multiple favorites exist."""
-        store = FavoritesStore()
-        store.add("First", "MATCH (a) RETURN a")
-        target = store.add("Second", "MATCH (b:Movie) RETURN b.title")
-        store.add("Third", "MATCH (c)-[:ACTED_IN]->(m) RETURN c, m")
-        result = store.get(target.id)
-        assert result is not None
-        assert result.cypher == "MATCH (b:Movie) RETURN b.title"
+    async def test_load_one_of_many_returns_correct_cypher(self, store):
+        """REQ-781: each favorite keeps its own Cypher, and the list is oldest first."""
+        await store.add("First", "MATCH (a) RETURN a")
+        target = await store.add("Second", "MATCH (b:Movie) RETURN b.title")
+        await store.add("Third", "MATCH (c)-[:ACTED_IN]->(m) RETURN c, m")
+        assert (await store.get(target.id)).text == "MATCH (b:Movie) RETURN b.title"
+        assert [f.label for f in await store.list()] == ["First", "Second", "Third"]
 
-    def test_multiline_cypher_preserved(self):
-        """REQ-781: multi-line Cypher queries are stored and returned verbatim."""
-        cypher = "MATCH (p:Person)-[:KNOWS]->(q:Person)\nWHERE p.name = 'Alice'\nRETURN q"
-        store = FavoritesStore()
-        fav = store.add("Alice's friends", cypher)
-        result = store.get(fav.id)
-        assert result is not None
-        assert result.cypher == cypher
+    async def test_multiline_cypher_preserved(self, store):
+        """REQ-781: multi-line Cypher is kept and returned verbatim."""
+        cypher = "MATCH (p:Person)-[:KNOWS]->(q:Person)\n  WHERE p.name = 'Alice'\nRETURN q\n"
+        fav = await store.add("Alice's friends", cypher)
+        assert (await store.get(fav.id)).text == cypher
 
 
 # ---------------------------------------------------------------------------
@@ -132,62 +141,48 @@ class TestLoadFavoriteCypher:
 
 
 class TestRenameFavorite:
-    def test_rename_updates_label(self):
-        """REQ-782: rename changes the label of the favorite."""
-        store = FavoritesStore()
-        fav = store.add("Old label", "MATCH (n) RETURN n")
-        store.rename(fav.id, "New label")
-        updated = store.get(fav.id)
-        assert updated is not None
-        assert updated.label == "New label"
+    async def test_rename_updates_label(self, store):
+        """REQ-782: rename changes the label of the favorite, and the change is kept."""
+        fav = await store.add("Old label", "MATCH (n) RETURN n")
+        assert (await store.rename(fav.id, "New label")).label == "New label"
+        assert (await store.get(fav.id)).label == "New label"
 
-    def test_rename_does_not_alter_cypher(self):
+    async def test_rename_does_not_alter_cypher(self, store):
         """REQ-782: rename leaves the saved Cypher query unchanged."""
         cypher = "MATCH (m:Movie) RETURN m.title ORDER BY m.released"
-        store = FavoritesStore()
-        fav = store.add("Movies", cypher)
-        store.rename(fav.id, "All movies ordered")
-        updated = store.get(fav.id)
-        assert updated is not None
-        assert updated.cypher == cypher
+        fav = await store.add("Movies", cypher)
+        await store.rename(fav.id, "All movies ordered")
+        renamed = await store.get(fav.id)
+        assert (renamed.language, renamed.text) == ("cypher", cypher)
 
-    def test_rename_preserves_id(self):
+    async def test_rename_preserves_id(self, store):
         """REQ-782: rename does not change the favorite's identity."""
-        store = FavoritesStore()
-        fav = store.add("Label", "MATCH (n) RETURN n")
-        store.rename(fav.id, "New label")
-        result = store.get(fav.id)
-        assert result is not None
-        assert result.id == fav.id
+        fav = await store.add("Label", "MATCH (n) RETURN n")
+        assert (await store.rename(fav.id, "New label")).id == fav.id
+        assert [f.id for f in await store.list()] == [fav.id]
 
-    def test_rename_does_not_affect_other_favorites(self):
-        """REQ-782: renaming one favorite leaves all others unchanged."""
-        store = FavoritesStore()
-        a = store.add("A", "MATCH (a) RETURN a")
-        b = store.add("B", "MATCH (b) RETURN b")
-        c = store.add("C", "MATCH (c) RETURN c")
-        store.rename(b.id, "B-renamed")
-        a_result = store.get(a.id)
-        c_result = store.get(c.id)
-        assert a_result is not None and a_result.label == "A"
-        assert c_result is not None and c_result.label == "C"
+    async def test_rename_does_not_affect_other_favorites(self, store):
+        """REQ-782: renaming one favorite leaves all others, and the order, unchanged."""
+        a = await store.add("A", "MATCH (a) RETURN a")
+        b = await store.add("B", "MATCH (b) RETURN b")
+        c = await store.add("C", "MATCH (c) RETURN c")
+        renamed = await store.rename(b.id, "B-renamed")
+        assert await store.list() == [a, renamed, c]
 
-    def test_rename_to_empty_string_is_allowed(self):
-        """REQ-782: the store permits setting an empty label (UI validation is separate)."""
-        store = FavoritesStore()
-        fav = store.add("Label", "MATCH (n) RETURN n")
-        store.rename(fav.id, "")
-        result = store.get(fav.id)
-        assert result is not None and result.label == ""
+    async def test_rename_to_a_blank_label_is_refused(self, store):
+        """REQ-782: a favorite always has a label; a blank one is refused and the old one stays."""
+        fav = await store.add("Label", "MATCH (n) RETURN n")
+        for blank in ("", "   "):
+            with pytest.raises(FavoriteRefused) as refused:
+                await store.rename(fav.id, blank)
+            assert refused.value.code == "favorite.label_required"
+        assert (await store.get(fav.id)).label == "Label"
 
-    def test_rename_reflected_in_list(self):
-        """REQ-782: renamed label appears in the full favorites list."""
-        store = FavoritesStore()
-        fav = store.add("Old", "MATCH (n) RETURN n")
-        store.rename(fav.id, "Updated")
-        labels = [f.label for f in store.list()]
-        assert "Updated" in labels
-        assert "Old" not in labels
+    async def test_rename_reflected_in_list(self, store):
+        """REQ-782: the new label is in the list, and the old one is not."""
+        fav = await store.add("Old", "MATCH (n) RETURN n")
+        await store.rename(fav.id, "Updated")
+        assert [f.label for f in await store.list()] == ["Updated"]
 
 
 # ---------------------------------------------------------------------------
@@ -196,51 +191,40 @@ class TestRenameFavorite:
 
 
 class TestDeleteFavorite:
-    def test_delete_removes_favorite(self):
-        """REQ-783: deleted favorite is no longer retrievable."""
-        store = FavoritesStore()
-        fav = store.add("To delete", "MATCH (n) RETURN n")
-        store.delete(fav.id)
-        assert store.get(fav.id) is None
+    async def test_delete_removes_favorite(self, store):
+        """REQ-783: a deleted favorite no longer exists: deleting it again finds nothing."""
+        fav = await store.add("To delete", "MATCH (n) RETURN n")
+        await store.delete(fav.id)
+        with pytest.raises(FavoriteRefused) as refused:
+            await store.delete(fav.id)
+        assert refused.value.code == "favorite.not_found"
 
-    def test_delete_removes_from_list(self):
-        """REQ-783: deleted favorite does not appear in the favorites list."""
-        store = FavoritesStore()
-        fav = store.add("To delete", "MATCH (n) RETURN n")
-        store.delete(fav.id)
-        ids = [f.id for f in store.list()]
-        assert fav.id not in ids
+    async def test_delete_removes_from_list(self, store):
+        """REQ-783: a deleted favorite is not in the list."""
+        fav = await store.add("To delete", "MATCH (n) RETURN n")
+        await store.delete(fav.id)
+        assert fav.id not in [f.id for f in await store.list()]
 
-    def test_delete_does_not_affect_other_favorites(self):
+    async def test_delete_does_not_affect_other_favorites(self, store):
         """REQ-783: deleting one favorite leaves all others intact."""
-        store = FavoritesStore()
-        a = store.add("A", "MATCH (a) RETURN a")
-        b = store.add("B", "MATCH (b) RETURN b")
-        c = store.add("C", "MATCH (c) RETURN c")
-        store.delete(b.id)
-        remaining_ids = {f.id for f in store.list()}
-        assert a.id in remaining_ids
-        assert c.id in remaining_ids
-        assert b.id not in remaining_ids
+        a = await store.add("A", "MATCH (a) RETURN a")
+        b = await store.add("B", "MATCH (b) RETURN b")
+        c = await store.add("C", "MATCH (c) RETURN c")
+        await store.delete(b.id)
+        assert await store.list() == [a, c]
 
-    def test_delete_reduces_list_length(self):
-        """REQ-783: list length decreases by exactly one after a delete."""
-        store = _store_with(
-            ("Q1", "MATCH (a) RETURN a"),
-            ("Q2", "MATCH (b) RETURN b"),
-            ("Q3", "MATCH (c) RETURN c"),
-        )
-        before = len(store.list())
-        target = store.list()[1]
-        store.delete(target.id)
-        assert len(store.list()) == before - 1
+    async def test_delete_reduces_list_length(self, store):
+        """REQ-783: of two favorites of the same query and label, a delete removes one."""
+        for _ in range(2):
+            await store.add("Same", "MATCH (a) RETURN a")
+        first, second = await store.list()
+        await store.delete(first.id)
+        assert await store.list() == [second]
 
-    def test_delete_all_leaves_empty_list(self):
+    async def test_delete_all_leaves_empty_list(self, store):
         """REQ-783: deleting every favorite results in an empty list."""
-        store = _store_with(
-            ("Q1", "MATCH (a) RETURN a"),
-            ("Q2", "MATCH (b) RETURN b"),
-        )
-        for fav in list(store.list()):
-            store.delete(fav.id)
-        assert store.list() == []
+        await store.add("Q1", "MATCH (a) RETURN a")
+        await store.add("Q2", "MATCH (b) RETURN b")
+        for fav in await store.list():
+            await store.delete(fav.id)
+        assert await store.list() == []

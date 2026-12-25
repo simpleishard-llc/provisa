@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-12-03): the Entities page has the Entities, Map, Alias review and Settings tabs (rule 11
-// retires Relationship types and Review, with the review's thresholds), and its Settings tab lays
+// REQ-2281 (amended 2026-12-03): the Entities page has the Entities, Alias review and Settings tabs (rule 11
+// retires Relationship types and Review, with the review's thresholds; REQ-2459 (8) retires Map, whose
+// place the ERD's Entities view takes), and its Settings tab lays
 // out at 1280 and 1900 wide, with nothing pushing the page wider than the window.
 
 import { test, expect } from "./coverage";
@@ -36,7 +37,8 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 1100 });
     await page.goto("/context/entities?tab=settings");
     await expect(page.getByTestId("entities-settings")).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByTestId("entities-tabs").getByRole("tab")).toHaveCount(4);
+    await expect(page.getByTestId("entities-tabs").getByRole("tab")).toHaveCount(3);
+    await expect(page.getByTestId("entities-tab-map")).toHaveCount(0);
     await expect(page.getByTestId("entities-tab-types")).toHaveCount(0);
     await expect(page.getByTestId("entities-tab-review")).toHaveCount(0);
     await expect(page.getByTestId("entity-thresholds-auto")).toHaveCount(0);

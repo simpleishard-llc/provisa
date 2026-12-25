@@ -684,6 +684,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     enable_aggregates: bool = False
     enable_group_by: bool = False
     approval_hook: bool = False  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool = False  # REQ-2281: entity builds read it as an MDM's crosswalk
     can_deploy_to_db: bool = False
     live: LiveDeliveryConfigType | None = None
     delta: DeltaConfigType | None = None  # REQ-874: incremental-reload declaration
@@ -1871,6 +1872,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
     log: JsonScalar | None = strawberry.UNSET  # REQ-2451: {kind, describes, mapping}; null = none
     approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool | None = strawberry.UNSET  # REQ-2281: entity builds read its crosswalk rows
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with

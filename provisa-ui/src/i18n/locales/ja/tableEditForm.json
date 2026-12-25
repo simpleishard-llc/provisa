@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "（GraphQLで_aggregateルートフィールドを公開）",
     "enableGroupByLabel": "Group Byを有効化",
     "enableGroupByDesc": "（GraphQLで_group_byルートフィールドを公開）",
+    "mdmMappingLabel": "MDM マッピング",
+    "mdmMappingDesc": "外部 MDM の統合とは、そのクロスウォークテーブルを Provisa の正規クロスウォークテーブルに変換することです。Provisa はそれを使ってリンクテーブルを構築し、各ソースレコードをハブレコードに結び付けます。これにより、すべてのソースにわたる 1 つのリンクされたモデルが得られます。Provisa は変換の作成を支援できますが、常にできるわけではありません。正規 MDM クロスウォークテーブルに対してこれを有効にします。列は entity、master_id、source、table、columns、keys で、保存時に不足している列が示されます。",
     "apiEndpointLabel": "APIエンドポイント",
     "apiEndpointUnread": "ソースの API ドキュメントを読み取れませんでした",
     "changeSignalLabel": "変更シグナル",

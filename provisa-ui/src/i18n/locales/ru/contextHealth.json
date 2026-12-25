@@ -63,10 +63,10 @@
     "relationshipsCheck_one_to_one_repeats": "Значения связи один к одному, встречающиеся несколько раз: {{count}}",
     "relationshipsCheck_identity_across_terms": "Связь тождества между таблицами двух разных терминов",
     "relationshipsCheck_identity_names_disagree": "Связь тождества, у которой имена на двух концах не совпадают: {{count}}",
-    "relationshipsUncovered": "Связи таблиц, не покрытые ребром термина",
+    "relationshipsUncovered": "Иерархические связи таблиц, не покрытые ребром термина",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, с более узкими терминами",
-    "relationshipsUnstated": "Рёбра терминов, которые не подтверждает ни одна связь таблиц",
+    "relationshipsUnstated": "Рёбра терминов «Часть», которые не подтверждает ни одна связь таблиц",
     "relationshipsNoEntityEdges": "Рёбра терминов между сущностями без рёбер сущностей",
     "relationshipsWaiting": "Связи таблиц, термины таблиц которых всё ещё черновики",
     "relationshipsProposed": "Предложенные рёбра терминов для подтверждения",
@@ -100,14 +100,17 @@
     "bulkAcceptTitle": "Принять предложенные рёбра терминов",
     "bulkAcceptEdge": "Ребро термина",
     "bulkAcceptCovers": "Связи",
-    "crosswalkTitle": "Отклонённые строки перекрёстных ссылок",
-    "crosswalkCount": "Несвязанные строки",
-    "crosswalkRow": "{{entity}} в {{domain}}: {{table}}, система {{system}}, ключ {{key}}",
+    "crosswalkTitle": "Неприменённые строки crosswalk MDM",
+    "crosswalkCount": "Неприменённые строки",
+    "crosswalkRow": "{{entity}} в {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Нет золотого ID",
-      "unmapped_system": "Ни одно сопоставление не называет её исходную систему (золотой ID {{golden}})",
-      "undecodable_key": "Её текст ключа не декодируется в ключ таблицы (золотой ID {{golden}})",
-      "no_source_row": "Ни у одной строки сопоставленной таблицы нет этого ключа (золотой ID {{golden}})"
+      "no_master_id": "Нет мастер-ID",
+      "unknown_table": "Таблица с таким именем не питает сущность (мастер-ID {{master}})",
+      "unknown_columns": "В таблице нет таких столбцов (мастер-ID {{master}})",
+      "bad_keys": "Ключи не читаются (мастер-ID {{master}})",
+      "unknown_key": "Нет строки с такими ключами (мастер-ID {{master}})",
+      "several_rows": "Несколько строк с такими ключами (мастер-ID {{master}})",
+      "mdms_disagree": "MDM расходятся по этой записи (мастер-ID {{master}})"
     }
   }
 }

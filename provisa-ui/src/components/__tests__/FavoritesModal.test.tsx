@@ -138,6 +138,33 @@ describe("Favorites", () => {
     );
   });
 
+  it.each([
+    ["tables", "/tables?view=erd&favorite=5"],
+    ["relationships", "/relationships?view=erd&favorite=5"],
+    ["views", "/views?view=erd&favorite=5"],
+    ["schema", "/schema?favorite=5"],
+    ["entities", "/context/entities?view=erd&favorite=5"],
+  ])("opens a diagram, listed under Diagrams, on the ERD of %s", async (objectId, href) => {
+    fetchFavorites.mockResolvedValue({
+      favorites: [
+        {
+          ...base,
+          id: 5,
+          kind: "diagram",
+          label: "Orders",
+          objectId,
+          available: true,
+          target: null,
+        },
+      ],
+    });
+    renderFavorites();
+    const group = await screen.findByTestId("favorites-group-diagram");
+    expect(within(group).getByText("Diagrams")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("favorite-open-5"));
+    expect(await screen.findByTestId("where")).toHaveTextContent(`${href} {"favoriteOpened":`);
+  });
+
   it("renames a favorite", async () => {
     renameFavorite.mockResolvedValue({ ...FAVORITES[1], label: "By region" });
     renderFavorites();

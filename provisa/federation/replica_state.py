@@ -68,6 +68,7 @@ from sqlalchemy import (
     insert,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.exc import IntegrityError
@@ -259,6 +260,14 @@ IDLE = "idle"
 REQUESTED = "requested"
 BUILDING = "building"
 FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ModelLoaded:
+    """The model a process builds replicas under: its stamp (None: loaded with none)."""
+
+    stamp: int | None
+
 
 # Why a build was requested.
 REASON_MODEL = "model"  # the model declares a replica that has no completed build
@@ -747,6 +756,7 @@ async def request_build(
     model_stamp: int | None = None,
     now: datetime | None = None,
     unless_built: tuple[str, str] | None = None,
+    only_if: Any = None,
 ) -> bool:
     """Ask for a build of the replica ``key``. True when this call made the request; False when
     a build was already requested or running (the caller has joined it), when
@@ -754,7 +764,9 @@ async def request_build(
     a retired replica is never rebuilt).
 
     ``model_stamp`` is the model stamp the asking process has loaded, recorded so that a node
-    with an older model does not take the replica for one whose table is gone.
+    with an older model does not take the replica for one whose table is gone, and does not build
+    it (:func:`_claimable`): the build is of the model it was asked for, or of a newer one. A build
+    already requested under an older model is asked for under this one; the stamp never goes back.
 
     ``retry`` is given by a caller that must not ask again too soon after a failure — a read: a
     build whose wait (:class:`RetryPolicy`) has not passed is not requested again. A caller that
@@ -763,7 +775,10 @@ async def request_build(
     ``unless_built`` is the store and definition hash a build of the caller's model would
     record: a replica recorded as built so is not asked for again. Convergence gives it: it
     decided from records it read before, and another process may have completed the build
-    since (REQ-1915: two servers that see the declaration build the replica once)."""
+    since (REQ-1915: two servers that see the declaration build the replica once).
+
+    ``only_if`` is a further condition on the record as it stands when the request is made
+    (:func:`request_for_read`)."""
     if reason not in REASONS:
         raise ValueError(f"unknown build reason {reason!r}; expected one of {REASONS}")
     at = now if now is not None else datetime.now(UTC)
@@ -773,7 +788,7 @@ async def request_build(
         "requested_reason": reason,
     }
     if model_stamp is not None:
-        requested["model_stamp"] = model_stamp
+        requested["model_stamp"] = _newest(model_stamp)
     askable = _askable(retry, at)
     if unless_built is not None:
         store, definition = unless_built
@@ -785,11 +800,20 @@ async def request_build(
                 _t.definition_hash.is_distinct_from(definition),
             ),
         )
+    if only_if is not None:
+        askable = and_(askable, only_if)
     result = await conn.execute_core(
         update(replica_state).where(_is(key), askable).values(**requested, waiting_on=None)
     )
     if (result.rowcount or 0) > 0:
         return True
+    if model_stamp is not None:
+        await conn.execute_core(
+            update(replica_state)
+            .where(_is(key), _t.retired_at.is_(None), _t.build_state == REQUESTED)
+            .where(or_(_t.model_stamp.is_(None), _t.model_stamp < model_stamp))
+            .values(model_stamp=model_stamp)
+        )
     if reason in CHANGE_REASONS:
         # The rows changed while a build is running: the build may have read past the change.
         # The request is kept on the row, and :func:`record_completed` leaves the replica
@@ -808,7 +832,7 @@ async def request_build(
                 schema_name=key[1],
                 table_name=key[2],
                 for_region=_stored_region(key),
-                **requested,
+                **{**requested, "model_stamp": model_stamp},
             )
         )
     except IntegrityError:
@@ -816,7 +840,53 @@ async def request_build(
     return True
 
 
-def _claimable(now: datetime, retry: RetryPolicy) -> Any:
+async def request_for_read(
+    conn: "Connection",
+    key: ReplicaKey,
+    record: "ReplicaRecord | None",
+    *,
+    retry: RetryPolicy,
+    model_stamp: int | None,
+) -> bool:
+    """Ask for the build a read needs, having judged ``record``, as :func:`request_build` does.
+    Nothing is asked for when a build has completed since ``record`` was read: that build is the
+    one the read needed, and one more would read the source again with nothing calling for it --
+    on the ``signal`` change signal, bringing in a change no signal reported (REQ-1149). The
+    caller reads the record again and judges the copy that landed."""
+    judged = record.completed_at if record is not None else None
+    return await request_build(
+        conn,
+        key,
+        REASON_READ,
+        retry=retry,
+        model_stamp=model_stamp,
+        # NULL: the copy was emptied since (:func:`unbuild`), so its build is still needed.
+        only_if=or_(_t.completed_at.is_(None), _t.completed_at.is_not_distinct_from(judged)),
+    )
+
+
+def _newest(stamp: int) -> Any:
+    """A record's model stamp once a process that has loaded ``stamp`` asks for or starts a build."""
+    return case((_t.model_stamp > stamp, _t.model_stamp), else_=stamp)
+
+
+def _of_model(loaded: ModelLoaded | None) -> Any:
+    """The records a build under ``loaded`` may be made of: those asked for and last built under no
+    newer model. A build under an older one would land what the asker already found wanting."""
+    if loaded is None:
+        return true()
+    if loaded.stamp is None:
+        return _t.model_stamp.is_(None)
+    return or_(_t.model_stamp.is_(None), _t.model_stamp <= loaded.stamp)
+
+
+def _built_under(loaded: ModelLoaded | None) -> dict[str, Any]:
+    if loaded is None or loaded.stamp is None:
+        return {}
+    return {"model_stamp": _newest(loaded.stamp)}
+
+
+def _claimable(now: datetime, retry: RetryPolicy, loaded: ModelLoaded | None) -> Any:
     """A record a runner may build: not retired, and requested; idle with a refresh due;
     building (whose builder may have died — only the runner that gets the replica's lock finds
     out); or failed and its wait has passed (:class:`RetryPolicy` — the runner tries a failed
@@ -824,7 +894,11 @@ def _claimable(now: datetime, retry: RetryPolicy) -> Any:
     wait of a failed build is decided for a runner; a read's request asks the same policy."""
     due = and_(_t.build_state == IDLE, _t.next_refresh_at.is_not(None), _t.next_refresh_at <= now)
     again = and_(_t.build_state == FAILED, _t.failed_at.is_not(None), retry._due(now))
-    return and_(_t.retired_at.is_(None), or_(_t.build_state.in_((REQUESTED, BUILDING)), due, again))
+    return and_(
+        _t.retired_at.is_(None),
+        or_(_t.build_state.in_((REQUESTED, BUILDING)), due, again),
+        _of_model(loaded),
+    )
 
 
 async def mark_awaited(conn: "Connection", keys: list[ReplicaKey], *, at: datetime) -> None:
@@ -844,12 +918,14 @@ async def mark_awaited(conn: "Connection", keys: list[ReplicaKey], *, at: dateti
         )
 
 
-def _candidate_rows(now: datetime, limit: int, retry: RetryPolicy) -> Any:
+def _candidate_rows(
+    now: datetime, limit: int, retry: RetryPolicy, loaded: ModelLoaded | None
+) -> Any:
     """The claimable records (:func:`_claimable`): awaited first, oldest wait first; then the
     rest, oldest request first."""
     return (
         select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.awaited_at)
-        .where(_claimable(now, retry))
+        .where(_claimable(now, retry, loaded))
         .order_by(
             _t.awaited_at.asc().nulls_last(),
             _t.requested_at.asc().nulls_last(),
@@ -860,20 +936,31 @@ def _candidate_rows(now: datetime, limit: int, retry: RetryPolicy) -> Any:
 
 
 async def candidates(
-    conn: "Connection", *, now: datetime, limit: int, retry: RetryPolicy
+    conn: "Connection",
+    *,
+    now: datetime,
+    limit: int,
+    retry: RetryPolicy,
+    loaded: ModelLoaded | None = None,
 ) -> list[ReplicaKey]:
     """The replicas a runner may try to build (:func:`_claimable`): those a read waits on first,
-    oldest wait first, then oldest request first."""
-    result = await conn.execute_core(_candidate_rows(now, limit, retry))
+    oldest wait first, then oldest request first. ``loaded``: the model it would build under
+    (:func:`_of_model`); None from a caller that builds under none."""
+    result = await conn.execute_core(_candidate_rows(now, limit, retry, loaded))
     return [_key_of(*r[:4]) for r in result.fetchall()]
 
 
 async def awaited_first(
-    conn: "Connection", *, now: datetime, limit: int, retry: RetryPolicy
+    conn: "Connection",
+    *,
+    now: datetime,
+    limit: int,
+    retry: RetryPolicy,
+    loaded: ModelLoaded | None = None,
 ) -> tuple[list[ReplicaKey], list[ReplicaKey]]:
     """:func:`candidates` split in two: those a read waits on, oldest wait first, and the rest
     (REQ-2031)."""
-    result = await conn.execute_core(_candidate_rows(now, limit, retry))
+    result = await conn.execute_core(_candidate_rows(now, limit, retry, loaded))
     awaited: list[ReplicaKey] = []
     rest: list[ReplicaKey] = []
     for row in result.fetchall():
@@ -882,40 +969,59 @@ async def awaited_first(
 
 
 async def claim(
-    conn: "Connection", key: ReplicaKey, *, holder: str, now: datetime, retry: RetryPolicy
+    conn: "Connection",
+    key: ReplicaKey,
+    *,
+    holder: str,
+    now: datetime,
+    retry: RetryPolicy,
+    loaded: ModelLoaded | None = None,
 ) -> bool:
     """Move the row to ``building`` for ``holder``. Called only by the process that holds the
     replica's lock; False when the row is no longer a candidate (another runner completed it
-    between this runner's selection and its lock, or the model stopped declaring it)."""
+    between this runner's selection and its lock, the model stopped declaring it, or a newer model
+    than ``loaded``, the one the build is made under, has asked for it since)."""
     result = await conn.execute_core(
         update(replica_state)
-        .where(_is(key), _claimable(now, retry))
+        .where(_is(key), _claimable(now, retry, loaded))
         .values(
             build_state=BUILDING,
             build_started_at=now,
             build_holder=holder,
             rows_copied=0,
             waiting_on=None,
+            # What the copy it makes is of, for the processes that judge that copy.
+            **_built_under(loaded),
         )
     )
     return (result.rowcount or 0) > 0
 
 
-async def claim_sibling(conn: "Connection", key: ReplicaKey, *, holder: str, now: datetime) -> bool:
+async def claim_sibling(
+    conn: "Connection",
+    key: ReplicaKey,
+    *,
+    holder: str,
+    now: datetime,
+    loaded: ModelLoaded | None = None,
+) -> bool:
     """Move the row to ``building`` for ``holder`` because a build of another table of the
     same read is starting: the read gives this table's rows too, so it is built whatever its
     own state -- idle and not yet due, or failed and still waiting. Called only by the process
-    that holds the replica's lock. False when the row is retired or gone. Its failure record
+    that holds the replica's lock. False when the row is retired or gone, or asked for under a
+    newer model than ``loaded``. Its failure record
     is left as it is: the build's completion clears it, and a failed read adds one attempt."""
     result = await conn.execute_core(
         update(replica_state)
-        .where(_is(key), _t.retired_at.is_(None))
+        .where(_is(key), _t.retired_at.is_(None), _of_model(loaded))
         .values(
             build_state=BUILDING,
             build_started_at=now,
             build_holder=holder,
             rows_copied=0,
             waiting_on=None,
+            # What the copy it makes is of, for the processes that judge that copy.
+            **_built_under(loaded),
         )
     )
     return (result.rowcount or 0) > 0

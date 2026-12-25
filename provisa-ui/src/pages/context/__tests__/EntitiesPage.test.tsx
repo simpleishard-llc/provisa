@@ -78,20 +78,13 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
-// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
-// for here by what it is opened on.
-vi.mock(
-  "../../../components/graph3d/OntologyGraph",
-  () => import("../../../test-utils/entityMapStub"),
-);
+// REQ-2459: the ERD is EntitiesPageErd.test's: a canvas jsdom cannot draw.
+vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 // REQ-2450: the Records tab's own parts are RecordView.test's.
 vi.mock("../../../api/entityRecord", () => ({
   fetchRecordCounts: async () => ({ built: true, records: 3, source_rows: 5, review: null }),
 }));
-
-// The instance graph's own reads are EntityMapTab.test's: no hub is served here.
-vi.mock("../../../api/entityInstances", () => import("../../../test-utils/entityMapStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -188,7 +181,6 @@ const detail = (canEdit: boolean): EntityDetail => ({
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [
     {
       id: 3,
@@ -292,7 +284,7 @@ describe("EntitiesPage", () => {
     expect(screen.getByTestId("entities-add")).toHaveTextContent("Entity");
   });
 
-  it("has the Entities, Map, Alias review and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Alias review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=settings"] });
     const tabs = screen.getByTestId("entities-tabs");
@@ -300,7 +292,7 @@ describe("EntitiesPage", () => {
       within(tabs)
         .getAllByRole("tab")
         .map((t) => t.dataset.testid?.replace("entities-tab-", "")),
-    ).toEqual(["entities", "map", "aliases", "settings"]);
+    ).toEqual(["entities", "aliases", "settings"]);
     // REQ-2281 rule 11: the Relationship types and Review tabs, and their thresholds, are retired.
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
@@ -308,17 +300,6 @@ describe("EntitiesPage", () => {
     expect(screen.queryByTestId("entities-table")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
-  });
-
-  it("has a map tab opened on the entity the address names, every entity otherwise", async () => {
-    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=map&focus=party"] });
-    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
-    expect(screen.queryByTestId("entities-table")).toBeNull();
-    await userEvent.click(screen.getByTestId("entities-tab-entities"));
-    expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId("entities-tab-map"));
-    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
   });
 
   it("lists a column set Not a source as withdrawn, apart from an undecided one", async () => {
@@ -646,7 +627,6 @@ describe("EntitiesPage", () => {
       closed: false,
       attribute_survivorship: { nickname: "most_complete" },
       alias_lists: [],
-      crosswalks: [],
     });
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();

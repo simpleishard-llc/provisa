@@ -92,6 +92,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "admin_mutation": "UI confirmation passthrough; each change has its own tool",
     "admin_request": "UI confirmation passthrough",
     "upload_code": "hands written files to the browser as an admin request the person confirms",
+    "request_improvement": "hands a drafted request to the browser for the person to confirm",
     "source_types": "static metadata",
     "navigate": "UI route change",
     "present_choice": "UI widget",
@@ -206,6 +207,8 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "read_channel",
         "list_channels",
     ),
+    # REQ-2467: the signed-in person's own requests.
+    "MCP-CMD-IMPROVEMENTS": ("draft_improvement_request", "list_improvement_requests"),
 }
 
 PENDING: dict[str, str] = {tool: job for job, tools in _JOBS.items() for tool in tools}

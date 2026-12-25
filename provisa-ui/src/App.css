@@ -862,6 +862,11 @@ main {
   display: flex;
   flex-direction: column;
 }
+.schema-explorer-page > .erd-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 .erd-view__bar {
   flex: 0 0 auto;
   padding: 0.35rem 0.75rem;
@@ -3028,7 +3033,9 @@ main {
 .form-read > :not(.form-field, .form-read__heading) {
   display: none;
 }
-.form-read > .form-field {
+/* A value read (a dl), in a read view or among a form's fields. */
+.form-read > .form-field,
+.form-layout dl.form-field {
   margin: 0;
 }
 .form-read > .form-field > dd {

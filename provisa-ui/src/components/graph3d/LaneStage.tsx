@@ -23,6 +23,7 @@ import type { GraphHover } from "./graphScene";
 import { hoverBody } from "./hoverBody";
 import { MoreFacts } from "./nodeFacts";
 import {
+  LANES,
   SECTIONS,
   connectedTo,
   laneMermaid,
@@ -39,7 +40,6 @@ import type { EntityKind } from "../../api/entities";
 export function LaneStage({
   diagram,
   sources,
-  onMap,
   selected,
   setSelected,
   hover,
@@ -54,8 +54,6 @@ export function LaneStage({
   diagram: LaneDiagram;
   /** The entities' confirmed sources (REQ-2459): what a line's card calls it. Null: not read. */
   sources: SourcesByEntity | null;
-  /** This is the entity map. */
-  onMap: boolean;
   selected: string | null;
   setSelected: (id: string) => void;
   hover: GraphHover | null;
@@ -91,12 +89,12 @@ export function LaneStage({
   );
   const lanes = useMemo<LanesOptions>(
     () => ({
-      lanes: diagram.lanes.map((l) => ({ id: l, title: laneTitle(l) })),
-      beside: diagram.beside,
+      lanes: LANES.map((l) => ({ id: l, title: laneTitle(l) })),
+      beside: "term",
       sections: SECTIONS.map((s) => ({ id: s, title: sectionTitle(s) })),
       tight: bare,
     }),
-    [diagram.lanes, diagram.beside, laneTitle, sectionTitle, bare],
+    [laneTitle, sectionTitle, bare],
   );
   const neighbourhood = useCallback((id: string) => connectedTo(diagram, id), [diagram]);
   // A "+N columns" node's line is no edge of the graph: it has no card.
@@ -114,7 +112,6 @@ export function LaneStage({
     ) : (
       hoverBody(diagram.graph, h, t, sources, {
         data: diagram.data,
-        onMap,
         testId: `${testId}-tip-facts`,
       })
     );

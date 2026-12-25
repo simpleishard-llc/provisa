@@ -106,6 +106,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         # REQ-2377: a group's condition has no form in the RETURN this writes; dropping it would
         # return every group, so the statement has no Cypher form.
         return None
+    if any(_has_no_pattern(join) for join in tree.args.get("joins") or []):
+        return None
 
     if params:
         # The Cypher stands on its own -- it is run as written, with no parameters of its own --
@@ -773,7 +775,7 @@ def _build_join_to_rel(
     for rel in label_map.relationships.values():
         tgt_nm = label_map.nodes.get(rel.target_label)
         tgt_display = label_map.display_label(tgt_nm) if tgt_nm is not None else rel.target_label
-        key = (rel.join_source_column, rel.join_target_column, tgt_display)
+        key = (rel.source_read, rel.target_read, tgt_display)
         if key not in join_to_rel:
             join_to_rel[key] = rel
         elif join_to_rel[key] is not None and join_to_rel[key].rel_type != rel.rel_type:  # pyright: ignore[reportOptionalMemberAccess]
@@ -891,6 +893,22 @@ def _resolve_lateral_inner_lim(
         _idx = int(_lim_expr.name) - 1
         return int(params[_idx])
     return None
+
+
+def _has_no_pattern(join: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``join`` is a shape no segment here states (REQ-2377), so that the statement has no
+    Cypher form: one that keeps the joined table's unmatched rows (RIGHT, FULL), one that names no
+    columns it joins on (NATURAL), or a join of its own, within parentheses."""
+    joined = join.this
+    grouped = isinstance(joined, exp.Subquery) and isinstance(
+        joined.this, (exp.Table, exp.Subquery)
+    )
+    return (
+        grouped
+        or (isinstance(joined, exp.Table) and bool(joined.args.get("joins")))
+        or (join.args.get("side") or "").upper() in ("RIGHT", "FULL")
+        or (join.args.get("method") or "").upper() == "NATURAL"
+    )
 
 
 def _resolve_join_segments(

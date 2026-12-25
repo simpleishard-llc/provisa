@@ -70,6 +70,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   edges_out: [{ term_id: 2, rel_type: "KIND_OF", name: "Income", domains: [] }],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [{ user_id: "alice", kind: "expert" }],
   tags: [],

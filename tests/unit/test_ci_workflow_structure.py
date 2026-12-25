@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import fnmatch
@@ -3517,7 +3518,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (
@@ -5083,6 +5088,11 @@ def test_a_cache_prune_workflow_runs_on_branch_delete_and_a_schedule_with_action
     assert "-X DELETE" in run
     sweep = jobs["sweep"]
     assert "github.event_name == 'schedule'" in sweep["if"]
+    # One run waits in the concurrency group at a time, so a deletion's run cancels a waiting
+    # sweep: it does the sweep's work itself, after its own branch's.
+    assert "github.event_name == 'delete'" in sweep["if"]
+    assert "!cancelled()" in sweep["if"]
+    assert sweep["needs"] == "deleted-branch"
     run = "\n".join(s.get("run", "") for s in sweep["steps"])
     assert "repos/$REPO/branches" in run
     assert "images-*" in run
@@ -5095,57 +5105,179 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _run_with_fake_gh(tmp_path, script: str, env: dict[str, str]) -> list[str]:
+def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
+    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+
+
+_SMALL_STORE = [
+    _cache(1, "refs/heads/main", "images-core-1of6-x"),
+    _cache(2, "refs/heads/release/v1", "images-app-x"),
+    _cache(3, "refs/heads/feat/live", "images-core-1of6-x"),
+    _cache(4, "refs/heads/feat/live", "trino-plugins-abc"),
+    _cache(5, "refs/heads/gone", "trino-plugins-abc"),
+    _cache(6, "refs/heads/main", "trino-plugins-abc"),
+    _cache(7, "refs/heads/gone", "images-core-1of6-x"),
+    _cache(9, "refs/pull/12/merge", "images-app-x"),
+]
+
+
+def _run_prune(
+    tmp_path,
+    job: str,
+    caches: list[dict],
+    *,
+    branches: tuple[str, ...] = ("main", "release/v1", "feat/live"),
+    runs: tuple[dict, ...] = (),
+    env: dict[str, str] | None = None,
+) -> tuple[list[int], str]:
+    """Run a cache-prune job's script against a `gh` that answers from recorded API objects
+    through the script's own --jq filter. Returns the ids deleted, in order, and the output."""
     log = tmp_path / "deletes"
+    store = tmp_path / "store.json"
+    store.write_text(
+        json.dumps({"caches": caches, "branches": [{"name": b} for b in branches], "runs": runs})
+    )
     fake = tmp_path / "bin" / "gh"
     fake.parent.mkdir()
     fake.write_text(
         "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
         'if [ "$2" = "-X" ]; then echo "$4" >> "$GH_LOG"; exit 0; fi\n'
+        '[ "$1 $2 $4" = "api --paginate --jq" ] || { echo "unexpected: $*" >&2; exit 1; }\n'
         'case "$3" in\n'
-        '  *branches*) printf "main\\nrelease/v1\\nfeat/live\\n" ;;\n'
-        '  *"ref=refs/heads/gone"*) printf "7 trino-plugins-abc\\n8 images-core-1of6-x\\n" ;;\n'
-        '  *actions/caches*) printf "%s\\n" '
-        '"1 refs/heads/main images-core-1of6-x" '
-        '"2 refs/heads/release/v1 images-app-x" '
-        '"3 refs/heads/feat/live images-core-1of6-x" '
-        '"4 refs/heads/feat/live trino-plugins-abc" '
-        '"5 refs/heads/gone trino-plugins-abc" '
-        '"6 refs/heads/main trino-plugins-abc" '
-        '"9 refs/pull/12/merge images-app-x" ;;\n'
+        "  repos/o/r/branches[?]*) pick=.branches ;;\n"
+        "  repos/o/r/actions/caches[?]*)\n"
+        '    ref=""\n'
+        '    case "$3" in *[?]ref=*) ref="${3#*[?]ref=}"; ref="${ref%%&*}" ;; esac\n'
+        "    pick='{actions_caches: [.caches[] | select($v == \"\" or .ref == $v)]}'\n"
+        '    set -- "$1" "$2" "$ref" "$4" "$5" ;;\n'
+        "  repos/o/r/actions/runs[?]status=*)\n"
+        '    status="${3#*status=}"; status="${status%%&*}"\n'
+        "    pick='{workflow_runs: [.runs[] | select(.status == $v)]}'\n"
+        '    set -- "$1" "$2" "$status" "$4" "$5" ;;\n'
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
+        'jq --arg v "$3" "$pick" "$GH_STORE" | jq -r "$5"\n'
     )
     fake.chmod(0o755)
-    subprocess.run(
-        ["bash", "-c", script],
-        check=True,
+    done = subprocess.run(
+        ["bash", "-c", _prune_script(job)],
+        capture_output=True,
+        text=True,
         env={
             **os.environ,
             "PATH": f"{fake.parent}:{os.environ['PATH']}",
             "GH_LOG": str(log),
+            "GH_STORE": str(store),
             "REPO": "o/r",
-            **env,
+            **(env or {}),
         },
     )
-    return log.read_text().split() if log.exists() else []
+    assert done.returncode == 0, done.stdout + done.stderr
+    deleted = log.read_text().split() if log.exists() else []
+    prefix = "repos/o/r/actions/caches/"
+    assert all(d.startswith(prefix) for d in deleted), deleted
+    return [int(d.removeprefix(prefix)) for d in deleted], done.stdout
 
 
 def test_the_sweep_deletes_gone_branches_caches_and_every_image_cache(tmp_path):
     """An images-* entry saved by a release branch cut before lane.yml stopped saving them is
     swept on main's schedule too, so a release branch's old lane.yml cannot keep filling the quota."""
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("sweep"), {})
-    assert deleted == [
-        "repos/o/r/actions/caches/1",
-        "repos/o/r/actions/caches/2",
-        "repos/o/r/actions/caches/3",
-        "repos/o/r/actions/caches/5",
-        "repos/o/r/actions/caches/9",
-    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", _SMALL_STORE)
+    assert sorted(deleted) == [1, 2, 3, 5, 7, 9]
 
 
 def test_a_deleted_branch_loses_every_cache_it_saved(tmp_path):
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("deleted-branch"), {"BRANCH": "gone"})
-    assert deleted == ["repos/o/r/actions/caches/7", "repos/o/r/actions/caches/8"]
+    deleted, _ = _run_prune(tmp_path, "deleted-branch", _SMALL_STORE, env={"BRANCH": "gone"})
+    assert deleted == [5, 7]
+
+
+_REL_REF = "refs/heads/release/v0.1.0-alpha.522"
+_RELEASE_TAG = "refs/tags/v0.1.0-alpha.520"
+_FIX = "refs/heads/fix/otel-batch-drop"
+
+# The repository's store on 2026-12-25 (10.6 GB in 95 entries), its largest entries. No tag held
+# any that day: 101 and 102 are alpha.520's extension builds as of 2026-12-23, sizes rounded.
+_RECORDED_STORE = [
+    _cache(12724805310, _REL_REF, "buildkit-blob-1-a", 1945884039, "2026-12-25T03:28:11.930576Z"),
+    _cache(12557268519, "refs/heads/main", "pgwire-X64", 1364469292, "2026-12-25T08:28:09.379860Z"),
+    _cache(12690064619, "refs/heads/main", "pgwire-ARM", 1287013820, "2026-12-25T07:01:39.234953Z"),
+    _cache(12559632916, "refs/heads/main", "trino-jars", 818277578, "2026-12-25T08:28:01.037067Z"),
+    _cache(12724644814, _REL_REF, "buildkit-blob-1-b", 781314654, "2026-12-25T03:21:18.708299Z"),
+    _cache(12724609730, _REL_REF, "buildkit-blob-1-c", 441591509, "2026-12-25T03:19:35.393330Z"),
+    _cache(12723260706, _REL_REF, "pgjdbc-gradle-f", 325407162, "2026-12-25T02:34:17.000507Z"),
+    _cache(12728178125, _FIX, "cargo-registry-4", 26093891, "2026-12-25T05:15:29.749343Z"),
+    _cache(101, _RELEASE_TAG, "pgext-v2-Linux-X64", 4000000000, "2026-12-23T04:00:00.000000Z"),
+    _cache(102, _RELEASE_TAG, "vcpkg-Linux-X64", 3000000000, "2026-12-23T04:00:00.000000Z"),
+]
+_RECORDED_BRANCHES = ("main", "release/v0.1.0-alpha.522", "fix/otel-batch-drop")
+_FILLER = 2_000_000_000
+
+
+def _ci_run(branch: str, status: str, event: str = "workflow_dispatch") -> dict:
+    return {"head_branch": branch, "status": status, "event": event}
+
+
+def test_a_finished_tags_caches_go_and_a_live_release_keeps_its_own(tmp_path):
+    """With the tag's 7 GB gone the store is under the limit, so the release keeps every build."""
+    runs = (_ci_run("v0.1.0-alpha.520", "completed"),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert sorted(deleted) == [101, 102]
+
+
+@pytest.mark.parametrize("status", ["requested", "waiting", "pending", "queued", "in_progress"])
+def test_a_tag_a_run_is_using_keeps_its_caches(tmp_path, status):
+    runs = (_ci_run("v0.1.0-alpha.520", status),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert not {101, 102} & set(deleted)
+
+
+def test_a_finished_releases_deleted_branch_loses_its_caches(tmp_path):
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=("main", "fix/otel-batch-drop")
+    )
+    assert sorted(deleted) == [101, 102, 12723260706, 12724609730, 12724644814, 12724805310]
+
+
+def test_a_store_over_the_limit_loses_its_least_recently_used_entries_until_it_fits(tmp_path):
+    """8.99 GB with the filler: the oldest three outside main go (325, 442 and 781 MB), which leaves
+    7.44 GB, and the newer ones stay."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES)
+    assert deleted == [12723260706, 12724609730, 12724644814]
+
+
+def test_a_store_over_the_limit_never_loses_an_entry_of_main_or_of_a_ref_in_use(tmp_path):
+    """The two oldest entries are main's and the running release's; only the idle branch's goes,
+    and a store still over the limit says so without failing."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    runs = (_ci_run("release/v0.1.0-alpha.522", "queued", "push"),)
+    deleted, out = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES, runs=runs)
+    assert deleted == [12728178125]
+    assert "still over" in out
+
+
+@pytest.mark.parametrize(("status", "expected"), [("in_progress", []), ("completed", [104])])
+def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
+    tmp_path, status, expected
+):
+    """A run names its pull request's source branch, not refs/pull/N/merge, so any active
+    pull request run holds every pull request's entries."""
+    store = [
+        _cache(103, "refs/heads/main", "filler", 7_000_000_000),
+        _cache(104, "refs/pull/12/merge", "pgext-v2", _FILLER),
+    ]
+    runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
+    deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
+    assert deleted == expected
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
@@ -5477,17 +5609,41 @@ def test_every_lane_that_starts_the_trino_stack_loads_the_primed_zaychik_image()
     assert seen >= 4
 
 
-def test_a_job_that_runs_the_trino_stack_script_restores_the_zaychik_image_first():
-    def order(steps):
-        return [
-            ("restore" if _action_phase(s) == "restore" else "run")
-            for s in steps
-            if _action_phase(s) == "restore" or "trino-stack-prepare.sh" in (s.get("run") or "")
-        ]
+def test_a_job_that_runs_the_trino_stack_script_has_the_zaychik_image_first():
+    """Conformance (functions) run 51707165734: the trino.shard-3-of-3 leg uploaded the image it had
+    just pulled as the run's artifact and downloaded it 0.6 s later, which GitHub answered with "No
+    artifacts found for ID"; the leg measured nothing. `keep` leaves the image on the runner that
+    uses it, with no artifact between."""
+    steps = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
+    order = [
+        _action_phase(s) or "run"
+        for s in steps
+        if _action_phase(s) or "trino-stack-prepare.sh" in (s.get("run") or "")
+    ]
+    assert order == ["keep", "run"]
 
-    jobs = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
-    assert order(jobs) == ["restore", "run"]
-    assert [_action_phase(s) for s in jobs if _action_phase(s)] == ["prime", "restore"]
+
+def test_no_job_reads_back_the_run_artifact_it_primed_and_no_matrix_job_primes_one():
+    """A prime uploads one artifact for the other jobs of the run. A job that restores what it
+    primed waits on GitHub listing its own upload (run 51707165734), and each leg of a matrix that
+    primes deletes the artifact another leg uploaded (the same run's three trino shards). Both
+    want `keep`. ci-leaf-check.yml proves the round trip itself, so it alone does it in one job."""
+    primed = 0
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            phases: dict[str, set[str]] = {}
+            for step in body.get("steps") or []:
+                if step.get("uses") in _PRIMED_ARTIFACT:
+                    phases.setdefault(step["uses"], set()).add((step.get("with") or {})["phase"])
+            for action, ran in phases.items():
+                if "prime" not in ran:
+                    continue
+                primed += 1
+                where = f"{path.name}:{job} {action}"
+                assert "matrix" not in (body.get("strategy") or {}), f"{where}: a matrix job primes"
+                if path.name != "ci-leaf-check.yml":
+                    assert "restore" not in ran, f"{where}: restores what it primed"
+    assert primed, "no job primes an artifact"
 
 
 def test_the_nixos_lane_loads_the_primed_zaychik_image_into_the_guest():
@@ -6090,6 +6246,39 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "  set -- a\n"
     )
     assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
+
+
+@pytest.mark.parametrize(
+    ("source", "manifests", "ci", "failed"),
+    [
+        ("pub fn f() {}", "", True, ""),
+        ("pub fn f() { let unread = 1; }", "", True, "workspace module chrono-tz"),
+        ("pub fn f() {}", "warning: profiles for the non root package", True, "manifests"),
+        ("pub fn f() { let unread = 1; }", "warning: profiles for the non root", False, ""),
+    ],
+)
+def test_a_rust_warning_fails_the_ci_run_and_only_prints_in_a_local_one(
+    tmp_path, source, manifests, ci, failed
+):
+    """rust/test.sh itself, with a cargo that compiles one source file as cargo has rustc do."""
+    (tmp_path / "rust" / "encoders").mkdir(parents=True)
+    script = tmp_path / "rust" / "test.sh"
+    shutil.copy(REPO / "rust" / "test.sh", script)
+    (tmp_path / "lib.rs").write_text(source + "\n")
+    (tmp_path / "bin").mkdir()
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" != metadata ] || {{ echo "{manifests}" >&2; exit 0; }}\n'
+        f'exec rustc $RUSTFLAGS --crate-type lib --emit metadata --out-dir "{tmp_path}" "{tmp_path}/lib.rs"\n'
+    )
+    cargo.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | ({"CI": "true"} if ci else {})
+    env |= {"PATH": f"{cargo.parent}{os.pathsep}{env['PATH']}", "PYO3_PYTHON": sys.executable}
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+    assert done.returncode == (1 if failed else 0), done.stderr
+    assert ("unused variable: `unread`" in done.stderr) == ("unread" in source)
+    assert re.findall(r"^rust tests failed in: (.*)$", done.stderr, re.M) == [failed] * bool(failed)
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():

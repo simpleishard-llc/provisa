@@ -60,7 +60,7 @@ A role is shown a hub row's name only when it reads the source the name came fro
 
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
-[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#with-an-external-mdm).
+[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#use-the-mdms-names), and its crosswalk is translated into the [canonical MDM crosswalk table](entity-resolution.md#the-canonical-mdm-crosswalk-table).
 
 ### Identifier kinds and foreign keys
 
@@ -173,7 +173,7 @@ A type can also resolve against one of your table-based entities. Organization a
 
 When the rows of a scanned table are themselves records of an entity, such as documents, each mention found in a row's text links the two records. The link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
 
-`MENTIONS` is reserved. It comes from no term edge, no term edge can take it as its alias, and a mention never proposes a term edge.
+`MENTIONS` is reserved. It comes from no table relationship and no term edge, and a mention never proposes a term edge.
 
 #### Placement and budget
 
@@ -202,22 +202,32 @@ The kind checks run when you open Context Health and on a schedule. They look fo
 
 #### Term edges proposed from relationship kinds
 
-A table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
+A hierarchical or lookup table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
 
 | Kind | Proposed edge |
 | --- | --- |
 | Hierarchical | `PART_OF` — the one-side term is the whole |
-| Related | `RELATED_TO` |
 | Lookup | `VALID_VALUE_OF` |
+| Related | None. The term's page lists the relationship itself |
 | Identity | None — it resolves to one subject |
 
 However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
 
+`RELATED_TO` is for a person to state, or for an import to bring in. No table relationship proposes it.
+
+#### Table relationships on a term's page
+
+A term's **Relationships** section also lists the relationships its tables take part in, marked **From the data**. Each one shows its own name and the table or junction it comes from: `pet TREATED_BY vet, from pet_visits`. There is nothing to approve. You see a relationship when you may read every table behind it, the junction included.
+
 #### Entity map
 
-The **Map** tab of the Entities page draws the terms marked as entities, joined by the hierarchical and related table relationships between them. Each line carries its relationship's name. A term edge alone draws no line. Choosing an entity shows its grounded terms, then their columns and tables.
+The entity map is the ERD in its **Entities** view. **View ERD** on the Entities page opens it, narrowed to an entity if one is open. The ERD on Tables, Relationships and Schema has the same **Tables** and **Entities** switch, and each page remembers its own choice.
 
-The map is the entity schema. To see one record, use **Find a record** on the map or in the entity's panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
+Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table, outlined and joined to the box by a dashed line. A table that belongs to no entity is drawn as usual.
+
+Lines are the table relationships, drawn from the box and named as the relationship is. Several of one name between the same two boxes are one line with a count. A junction table is folded into its line, and choosing the line shows the junction and its columns. A term edge alone draws no line. You see only the tables you may read.
+
+The map is the entity schema. To see one record, choose an entity and use **Find a record** in its panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
 
 ## How terms are derived
 
@@ -243,7 +253,7 @@ The generic set covers attribute nouns (`name`, `date`, `status`, `type`, `amoun
 
 A derived term follows the column's **business name**: its alias when the modeler set one, and its physical name otherwise. When `usr_nm` is aliased to `user name`, the derived term is `user name`, where expanding `usr_nm` might have given `user number`.
 
-Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI agents, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. The Draft banner in the UI says so: alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
+Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI agents, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. Alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
 
 Re-aliasing a column re-derives its draft term, so the ontology follows the model and never asks for the same correction twice. Once a curator has added a definition, a relationship, an expert or a tag to a term, an alias edit leaves the column where it is, because that work is the curator's and it stays.
 
@@ -281,10 +291,10 @@ A term's grounding looks down its own paths to data. A path runs from the term, 
 | Grounding | Mark | Meaning |
 | --- | --- | --- |
 | **Grounded** | green ⏚ icon | Some path down has no draft term between the term and the data end. |
-| **Grounded · path pending approval** | muted ⏚ icon | Every path down has a draft term in between. Hover the icon: it reads "Reaches data, but only through terms not yet approved". |
+| **Grounded · via a draft** | muted ⏚ icon | Every path down has a draft term in between. Hover the icon: it reads "Reaches data, but only through terms not yet approved". |
 | **Not grounded** | none | No path reaches data. |
 
-The icon is the electrical-ground symbol. It sits in the term list beside the column count, on the term's page, before the term's name in the graphs, and in the graph legend. A grounded term's hover text says how far it reaches, for example "Grounded: reaches data in 3 columns"; a screen reader reads the same words.
+The icon is the electrical-ground symbol. It sits beside **Grounding** in a term's panel, before the term's name in the graphs, and in the graph legend. While a term is open, the narrowed term list shows it after each Concept's name. A Class or Property holds data of its own, so the list leaves the icon off those. With no term open, the list's **Grounded to** column says it in words. A grounded term's hover text says how far it reaches, for example "Grounded: reaches data in 3 columns"; a screen reader reads the same words.
 
 Some cases follow directly from the rule:
 
@@ -371,14 +381,6 @@ Relationships are directional. The UI shows both outgoing edges (this term → a
 
 The edges live in an associative table declared as a junction relationship. Its relationship-type column is the discriminator, so each type above is a separate Cypher relationship type between two term nodes. Nothing about it is ontology-specific: it is declared the way you would declare a junction over your own tables, and the same code reads it.
 
-### Term edge alias
-
-A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. The alias names the edge between the terms. Edges between two entity records take the name of the table relationship that states them.
-
-The meaning and inference come from the edge's type alone. `PART_OF` is hierarchical whether its alias says `SUBSIDIARY_OF` or anything else. The alias is a name you show to query authors; it changes nothing about how Provisa walks the graph.
-
-A steward adds an alias from the term's edit form.
-
 ## Building a glossary that grounds
 
 A term helps an agent only when it is grounded, meaning some path of relationships leads from it to a column or a table. Agents see only the terms on such paths, as [What an agent sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
@@ -407,7 +409,7 @@ When you add or retype a relationship, the type picker lists Kind of, Part of an
 
 Related to is the last resort. Since it doesn't ground, a term whose only links are Related to reaches no data, however many of them it has. Treat each one as a placeholder for a pair you haven't resolved yet.
 
-To work through the placeholders, tick **Related to** above the term list, beside **Deprecated** and **To review**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
+To work through the placeholders, tick **Related to** above the term list, beside **Grounding** and **Visible to agents**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
 
 A term that reaches no data and has only Related to links shows a note on its page. The note says the pair may lack a term in between and names the shapes that would resolve it. It is guidance only. Nothing about the term is blocked.
 
@@ -532,13 +534,38 @@ What counts is whether the business uses the word. An ETL batch identifier has a
 
 ## Working with the ontology
 
-Open **Context** in the navigation bar, then **Ontology**. The left panel lists every term with its role, its status unless it is approved, and its grounding chip. The **Status** and **Grounding** filters narrow the list by each, the **Deprecated** box shows or hides deprecated terms, **To review** narrows it to terms with findings, and **Related to** narrows it to terms with a Related to link. Click a term to open its panel.
+Open **Context** in the navigation bar, then **Ontology**. With no term open, the term list takes the full width of the page:
 
-The panel shows the term's role, its status and its grounding side by side, and for a Property its PII mark with the number of columns it covers. A muted ⏚ term names the drafts whose approval would ground it. A deprecated or retired term shows who changed its status and why. A term with findings opens with a **To review** section: click a finding to see what was found and the action that fixes it.
+| Column | What it shows |
+| --- | --- |
+| **Term** | The icon of the term's role and its name, with an eye icon when the term is To review. |
+| **Definition** | The first line of the definition. |
+| **Status** | Draft, Approved, Deprecated or Retired. |
+| **Grounded to** | The table or column the term is grounded to, as a link, and how many more there are, for example `+2`. A term with no table or column of its own shows its grounding instead: Grounded, Grounded · via a draft or Not grounded. |
+| **Relationships** | How many relationships the term has. |
+
+When the page is too narrow for every column, **Definition** is hidden first, then **Relationships**.
+
+These controls narrow the list, and they combine:
+
+- **Search** matches any text a row shows, and the whole definition.
+- The status pills beside the search box count the terms in each status. Click one to list only that status.
+- The **To review** pill, after the status pills, narrows the list to terms with findings. It appears only when there are some, or while it is on.
+- **Grounding** narrows the list to one grounding.
+- **Visible to agents** narrows it to the terms agents can see.
+- **Related to** narrows it to terms with a Related to link.
+
+Click a term to open its panel on the right. The list narrows to the names, and a deprecated or retired term keeps its status beside its name. Click another name to switch terms. Close the panel, or click the open term again, and the full list comes back with the same page, sort and filters.
+
+Click a related term in the panel to open it there. **Back to** and the previous term's name, at the top of the panel, returns you to the term you came from. The page address always names the open term, so you can copy it as a link. If you have unsaved edits, Provisa asks before leaving the term.
+
+The panel shows the term's role, its status and its grounding. For a Property, the PII button at the top of the panel shows whether the term is marked, and its tooltip gives the number of columns the mark covers. A muted ⏚ term names the drafts whose approval would ground it. A deprecated or retired term shows who changed its status and why. A term with findings opens with a **To review** section: click a finding to see what was found and the action that fixes it.
 
 ### Stewardship summary
 
-With no term open, the panel shows the stewardship summary. It lists the terms agents can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. **Approve defined, grounded drafts** lists every draft that has a definition and is grounded; untick any whose definition isn't right, and approve the rest together. The clipboard button in the header brings the summary back.
+The stewardship summary is at the top of **Context**, then **Context Health**. It has three lists: the terms agents can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. Each list has its own filter, and each term links to its panel on the Ontology page.
+
+**Approve defined, grounded drafts** lists every draft that has a definition and is grounded; untick any whose definition isn't right, and approve the rest together. You need the `glossary_rw` capability to see the button.
 
 ### Seeing the impact first
 
@@ -558,7 +585,7 @@ Beside Edit, the panel offers the status actions the term allows: **Approve** a 
 
 From the ✨ menu, **Definitions** fills every blank definition in one pass and never overwrites a person's text. **Relationships** adds typed edges across the term list; proposals naming unknown terms, the same term twice or an unrecognized type are dropped. Each Related to it adds is listed for review, as [How the relationship assistant chooses](#how-the-relationship-assistant-chooses) describes. Both assistants work within the domains currently selected in the domain filter: what they read, propose and write is limited to those domains.
 
-The **Draft** banner on a term tells you whether it still needs a definition (alias the column or add one) or only your approval. A separate banner says when a term reaches no data. Relate it to a term that has data.
+Hover the **Draft** status in a term's panel to see whether the term still needs a definition (alias the column or add one) or only your approval. When a draft or approved term reaches no data, a note under **Grounding** says so. Relate the term to one that has data.
 
 ### Finding terms in documents and tables
 
@@ -598,7 +625,7 @@ The ontology is a schema you can query, named `ontology`, beside the `meta` sche
 |---|---|
 | `_terms` | Term, with its status, its grounding, its definition and whether it is a Class, a Property or both |
 | `_term_refs` | Binding of a Property to a column, with the column's table and domain |
-| `_term_edges` | Relationship between two terms, with its alias when one is set |
+| `_term_edges` | Relationship between two terms, with its type |
 | `_domains` | Domain a term belongs to |
 | `_experts` | Expert or author assigned to a term |
 | `_axioms` | Statement of the ontology in RDFS, OWL and SKOS |
@@ -677,7 +704,7 @@ Five views expose the glossary's contents:
 | --- | --- |
 | `_terms` | Every term: its name, role (Class, Property, Concept), definition, status and grounding. |
 | `_term_refs` | Every term-to-column binding: the term name, the source, the table, and the column. |
-| `_term_edges` | Every relationship edge: source term, edge type, target term, and alias when one is set. |
+| `_term_edges` | Every relationship edge: source term, edge type and target term. |
 | `_domains` | Domain membership: the term name and each domain it belongs to. |
 | `_experts` | Expert assignments: the term name, user ID, and role (`expert` or `author`). |
 

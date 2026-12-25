@@ -32,6 +32,10 @@ A replica it says is past its freshness (REQ-860, REQ-2404 amended 2026-12-24):
 - Its source gives the guarantee: the caller re-reads that ONE record, under the per-replica lock
   here, asks for the build and waits. So does a read of a copy that is missing or cannot answer
   the model, and any read in a process with no reader.
+- Its source is a feed whose failed fetch refuses its reads (REQ-1661,
+  ``query_residency.refuses_after_failure``): the caller re-reads the record too, since these
+  facts may be older than a failure. It is answered from the copy, without waiting for the
+  refresh, while the record says none has failed.
 
 The facts are derived state: never written anywhere, and rebuilt by the reads themselves.
 """
@@ -252,19 +256,22 @@ class ReplicaStateView:
         """Whether the copy ``record`` describes may be read once it is past its freshness, its
         refresh asked for after the answer (REQ-860, REQ-2404 amended 2026-12-24): None when not,
         else whether the answer warns that its last refresh failed. Not while nobody would ask
-        (:attr:`kept`), nor of a source with the freshness guarantee; and after a refresh that
-        failed, not of a feed whose failures refuse its reads, nor of a copy that refresh wrote to
-        (``written_in_place``: a copy of two builds is never served). That there is a copy, in the
-        reader's store and fitting the model, is the verdict's to judge."""
+        (:attr:`kept`), nor of a source with the freshness guarantee; nor of a feed whose failures
+        refuse its reads (REQ-1661): the facts may be older than its failure, so each read past
+        its freshness goes by the record itself; and after a refresh that failed, not of a copy
+        that refresh wrote to (``written_in_place``: a copy of two builds is never served). That
+        there is a copy, in the reader's store and fitting the model, is the verdict's to judge."""
+        from provisa.federation.query_residency import refuses_after_failure
+
         with self._guard:
             declared = self._declared.get(((org_id, current_env.get()), key))
         if not self.kept or declared is None or declared.source.freshness_gate or record is None:
             return None
+        if refuses_after_failure(declared.source):
+            return None
         if record.last_error is None:
             return False
-        from provisa.federation.query_residency import refuses_after_failure
-
-        return None if refuses_after_failure(declared.source) or record.written_in_place else True
+        return None if record.written_in_place else True
 
     def await_definition(self, org_id: str | None, key: ReplicaKey, wanted: str | None) -> None:
         """Convergence found that the standing replica cannot answer the model any more (a
@@ -325,13 +332,17 @@ class ReplicaStateView:
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
         loaded: it is not waiting for a definition, or the record is of that definition; and it
-        has the columns the model declares (:func:`_answers`)."""
+        has the columns the model declares (:func:`answers_model`)."""
         with self._guard:
             wanted = self._awaited.get((org_id, key))
             declared = self._declared.get(((org_id, current_env.get()), key))
         if wanted is not None and (record is None or record.definition_hash != wanted):
             return False
-        return record is None or declared is None or _answers(record, declared)
+        return (
+            record is None
+            or declared is None
+            or answers_model(record, declared.columns, stamp=declared.stamp)
+        )
 
     def forget(self, org_id: str | None) -> None:
         """Drop every entry held for ``org_id`` (REQ-826), in each of its environments: the
@@ -563,28 +574,26 @@ class ReplicaStateView:
         return made > 0
 
 
-def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
-    """Whether the copy ``record`` describes can answer what the model ``declared`` is of asks of
-    it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
+def answers_model(
+    record: ReplicaRecord, columns: list[tuple[str, str]] | None, *, stamp: int | None
+) -> bool:
+    """Whether the copy ``record`` describes can answer what the model loaded at ``stamp``, which
+    declares ``columns`` of it (None: one has no resolved type), asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
     no resolved type is not judged, as convergence does not judge it, and one that declares no
     column asks nothing of its copy.
 
     A copy built for a newer model than this process has loaded is not judged by the older one: a
     build could make no other, so to refuse it would ask for builds until this process loads that
-    model (the guard convergence retires a replica under). Only of a record with no build asked
+    model (the guard convergence retires a replica under, ``replica_converge.behind``). Only of a record with no build asked
     for, running or failed: the stamp is written when a build is asked for, and until it completes
     the columns are still those of the copy before, which any model may find wanting."""
-    from provisa.federation.replica_converge import still_answers
+    from provisa.federation.replica_converge import behind, still_answers
 
-    if record.completed_at is None or not declared.columns:
+    if record.completed_at is None or not columns:
         return True
-    if (
-        record.build_state == IDLE
-        and record.model_stamp is not None
-        and (declared.stamp is None or declared.stamp < record.model_stamp)
-    ):
+    if record.build_state == IDLE and behind(record, stamp):
         return True
-    return still_answers(record.built_columns, declared.columns)
+    return still_answers(record.built_columns, columns)
 
 
 _ATTR = "_req_1915_replica_state_view"

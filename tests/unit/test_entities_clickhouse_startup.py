@@ -154,15 +154,17 @@ def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_ru
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}"))
 
 
-def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_runtime):
+def test_an_entity_refresh_on_clickhouse_builds_its_hub(clickhouse, chdb_runtime):
     """Creating an entity on ClickHouse writes into the engine's own tables (no store DSN asked)
     and its build runs its first pass: the name weights divide by the logarithm of a double
     (GitHub #381), and each statement names the qualified columns it selects, so a stage table's
-    columns are the names the next statement reads. The second pass's pins stop it (#384)."""
+    columns are the names the next statement reads. Its second pass's veto pins are an ordered
+    STRING_AGG (GitHub #384), and the hub and the links are served."""
     from provisa.entities.build import Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
     from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.entities.served import link_table
 
     db = "r516_b3_src"
     chdb_runtime.run_sync(ch_authored(f"CREATE DATABASE IF NOT EXISTS {ch_ident(db)}"))
@@ -198,22 +200,28 @@ def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_
         return None
 
     try:
-        # GitHub #384: the lowering writes the veto pins' ordered STRING_AGG as
-        # groupConcat(sep)(x ORDER BY ...), which ClickHouse rejects; this asserts the build as
-        # far as that, and becomes the hub's assertion when #384 is fixed.
-        with pytest.raises(RuntimeError, match=r"Syntax error: failed at position \d+ \(ORDER\)"):
-            asyncio.run(
-                refresh_plan(
-                    plan,
-                    store,
-                    book=book,
-                    now="2026-12-02 10:00:00",
-                    signals=_no_signal,
-                    keys=KEYRING,
-                )
+        asyncio.run(
+            refresh_plan(
+                plan,
+                store,
+                book=book,
+                now="2026-12-02 10:00:00",
+                signals=_no_signal,
+                keys=KEYRING,
             )
+        )
         status = book.status("party")
-        assert status.state == "failed" and "(ORDER)" in (status.error or "")
+        assert (status.state, status.error) == ("built", None)
+
+        def rows(columns: str, table) -> list[tuple]:
+            stored = store.node(table).sql("clickhouse")
+            return chdb_runtime._backend.query(f"SELECT {columns} FROM {stored}")[0]
+
+        ((hub_key, reason),) = rows("hub_key, display_reason", hub_table("party"))
+        assert reason == "no_name"
+        assert rows("entity, raw_value, hub_key", link_table("crm")) == [
+            ("party", "Bob@X.com", hub_key)
+        ]
     finally:
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
         address = clickhouse.federation_engine.replica_address(

@@ -11,12 +11,14 @@
 // REQ-2187: the one ERD view, hosted in place of the list on the Tables and the Relationships page.
 // The pages differ only in the panel: a click on the page's own kind of item opens its panel there,
 // and a click on the other kind goes to the other page's ERD with that item's panel open.
+// REQ-2459 (amended 2026-12-24, ONE ERD SHOWN IN MANY PLACES): so do the Schema and the Entities page.
+// A page sets what the ERD opens on, and nothing of what it does: every option is here on each.
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useScreenInputs } from "../../mcp/screenState";
 import { useTranslation } from "react-i18next";
-import { Button, Group, Loader, Text } from "@mantine/core";
+import { Alert, Button, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { FilterInput } from "../admin/FilterInput";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useUrlFilter } from "../list/useUrlFilter";
@@ -26,13 +28,18 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useAllRelationships, useDomains, useTables } from "../../hooks/useAdminQueries";
 import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
 import type { ListedTable } from "../../types/admin";
+import { ErdFavoriteStar } from "./ErdFavoriteStar";
 import { ErdPanel } from "./ErdPanel";
-import { ErdLayoutMenu } from "./ErdLayoutMenu";
+import { ErdLayoutMenu, ErdProblem } from "./ErdLayoutMenu";
 import { ErdNewTray } from "./ErdNewTray";
-import { focusIsOn, resolveErdFocus, type ResolvedErdFocus } from "./erd-focus";
+import { focusIsOn, NO_FOCUS, resolveErdFocus, type ResolvedErdFocus } from "./erd-focus";
 import { erdFilterTables, tagsByTable } from "./erd-filter";
+import type { StandingLayout } from "./erd-saved-layout";
+import { useErdFavorite } from "./useErdFavorite";
 import { useErdOpens } from "./useErdOpens";
 import { useErdView } from "./useErdView";
+import { useEntityTables } from "./useEntityTables";
+import { erdOpensIn, useErdOptions, type ErdMode, type ErdPlace } from "./useErdOptions";
 import { useErdSavedLayouts } from "./useErdSavedLayouts";
 import { useShowWithdrawn } from "./useShowWithdrawn";
 
@@ -47,6 +54,11 @@ function ErdFocusBar({ resolved, onClear }: { resolved: ResolvedErdFocus; onClea
       {resolved.tables.length > 0 && (
         <Text size="sm">{t("erdModal.focusTables", { names: resolved.tables.join(", ") })}</Text>
       )}
+      {resolved.entities.length > 0 && (
+        <Text size="sm">
+          {t("erdModal.focusEntities", { names: resolved.entities.join(", ") })}
+        </Text>
+      )}
       {resolved.missing.length > 0 && (
         <Text size="sm" c="red" data-testid="erd-focus-missing">
           {t("erdModal.focusMissing", { names: resolved.missing.join(", ") })}
@@ -60,17 +72,53 @@ function ErdFocusBar({ resolved, onClear }: { resolved: ResolvedErdFocus; onClea
 }
 
 const NONE: string[] = [];
+/** The kind of item each page's own panel shows. The Schema page has none. */
+const PANEL_KINDS = {
+  tables: "table",
+  relationships: "relationship",
+  entities: "entity",
+  schema: null,
+} as const;
+
+/** The route each place publishes what it shows under (mcp/screenState). */
+const SCREEN: Record<ErdPlace, string> = {
+  tables: "/tables",
+  views: "/views",
+  relationships: "/relationships",
+  schema: "/schema",
+  entities: "/context/entities",
+};
+
+/** REQ-2459: Tables or Entities. */
+function ErdViewSwitch({ view, onView }: { view: ErdMode; onView: (view: ErdMode) => void }) {
+  const { t } = useTranslation();
+  return (
+    <SegmentedControl
+      size="xs"
+      aria-label={t("erdModal.viewLabel")}
+      value={view}
+      onChange={(next) => onView(next as ErdMode)}
+      data={[
+        { value: "tables", label: t("erdModal.viewTables") },
+        { value: "entities", label: t("erdModal.viewEntities") },
+      ]}
+      data-testid="erd-view-switch"
+    />
+  );
+}
 
 /** REQ-2368: the canvas of an ERD over the graph's node cap -- how many tables the selection holds
  * against the cap, and both ways down: fewer domains, or the ERD's filter. */
 function ErdOverCap({
   count,
   cap,
+  view,
   onDomains,
   onFilter,
 }: {
   count: number;
   cap: number;
+  view: ErdMode;
   /** Opens the domain filter; absent where the page offers none. */
   onDomains: (() => void) | null;
   onFilter: () => void;
@@ -79,7 +127,11 @@ function ErdOverCap({
   return (
     <OverCapHint
       testId="erd"
-      message={t("erdModal.overCap", { tables: count, cap })}
+      message={
+        view === "entities"
+          ? t("erdModal.overCapEntities", { boxes: count, cap })
+          : t("erdModal.overCap", { tables: count, cap })
+      }
       domainsLabel={t("erdModal.overCapDomains")}
       filterLabel={t("erdModal.overCapFilter")}
       onDomains={onDomains}
@@ -95,25 +147,39 @@ export function ErdView({
   viewsOnly = false,
   onOpen,
 }: {
-  page: "tables" | "relationships";
+  page: "tables" | "relationships" | "schema" | "entities";
   /** The Views page's ERD (REQ-1327): its panel opens only views; any other table opens on Tables. */
   viewsOnly?: boolean;
   /** The page's own item whose detail panel is open -- a table's id on Tables, a relationship's
-   * on Relationships -- highlighted as a focus's tables are, however the ERD was opened. */
+   * on Relationships, an entity's name on Entities -- highlighted as a focus's tables are, however the ERD was opened. */
   selected?: string | null;
   /** The page's filter box: highlights what matches and dims the rest; not part of the link. */
   search?: string;
   /** Opens the panel of the page's own kind of item: a table's id on Tables, a relationship's on
-   * Relationships. */
-  onOpen: (id: string) => void;
+   * Relationships, an entity's name on Entities. The Schema page has no panel of its own. */
+  onOpen?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   // A click leaves the form open in the panel, as a list row's does.
   const guard = useLeaveGuard();
-  const { focus, setFocus, collapsed } = useErdView();
+  const place: ErdPlace = viewsOnly ? "views" : page;
+  const { focus, setFocus, collapsed, expanded, mode, clearMode } = useErdView();
+  const [kept, changeOptions] = useErdOptions(place);
+  // REQ-2459: a link that names a view opens in it, and the place's own stands otherwise.
+  const asked = mode ?? kept.view;
+  const needed = asked === "entities" || focus.entities.length > 0;
+  const { entities: sets, error: setsError } = useEntityTables(needed);
+  // The view drawn follows the one asked for once what it needs is read: switching keeps the
+  // diagram, and what is collapsed in it, until then.
+  const ready = !needed || sets !== null;
+  const [drawnView, setDrawnView] = useState<ErdMode | null>(null);
+  if (ready && drawnView !== asked) setDrawnView(asked);
+  const view = ready ? asked : drawnView;
+  const options = useMemo(() => ({ ...kept, view: view ?? kept.view }), [kept, view]);
   const opens = useErdOpens({ viewsPage: viewsOnly });
   const [collapsedDomains, setCollapsedDomains] = useState<string[] | "all">([]);
+  const [expandedEntities, setExpandedEntities] = useState<string[] | "all">([]);
   const {
     checkedDomains,
     domains: filterDomains,
@@ -137,8 +203,9 @@ export function ErdView({
         focus,
         tables,
         domains.map((d) => d.id),
+        sets,
       ),
-    [focus, tables, domains],
+    [focus, tables, domains, sets],
   );
   // The filter hides only the domains it offers and the reader unticked: a domain it does not offer
   // (a system domain the acting roles' domain list leaves out, ops among them) cannot be ticked
@@ -156,22 +223,36 @@ export function ErdView({
   );
   const shownDomains = resolved.shownDomains ?? narrowed;
   const filterDrawn = useCallback(
-    (placed: ListedTable[]) => erdFilterTables(placed, erdFilter, tableTags),
-    [erdFilter, tableTags],
+    (placed: ListedTable[]) =>
+      erdFilterTables(placed, erdFilter, tableTags, view === "entities" ? sets : null),
+    [erdFilter, tableTags, view, sets],
   );
   // REQ-2189: the saved layouts, the one shown (null for Automatic), and what is edited since it
   // was loaded or saved.
+  const favorite = useErdFavorite(place, withdrawn.set);
   const saved = useErdSavedLayouts({
     tables,
     tablesLoading,
     shownDomains,
     filter: filterDrawn,
+    entities: view === "entities" ? sets : null,
+    opened: favorite.opened,
+    pressed: favorite.pressed,
   });
+  // REQ-2189: a saved layout chosen, or a favorite opened (REQ-2425), brings its options, the view
+  // among them.
+  const [applied, setApplied] = useState<StandingLayout | null>(null);
+  if (saved.shown !== applied) {
+    setApplied(saved.shown);
+    if (saved.shown !== null) changeOptions(saved.shown.options);
+  }
   const { layout, drawn, waiting } = saved;
   // Polly's read_screen reads the collapsed domains (the panel's own state) and the saved layout
   // shown, with whether it is edited since it was loaded or saved, from here.
-  useScreenInputs(`/${page}`, {
+  useScreenInputs(SCREEN[place], {
+    erdView: view,
     collapsed: collapsedDomains,
+    expanded: expandedEntities,
     layout,
     layoutUnsaved: saved.unsaved,
   });
@@ -186,17 +267,48 @@ export function ErdView({
     () => (page === "relationships" && selected !== null ? [selected] : NONE),
     [page, selected],
   );
-  if (tablesLoading || relationshipsLoading || domainsLoading) {
+  const highlightEntities = useMemo(
+    () => (page === "entities" && selected !== null ? [selected] : NONE),
+    [page, selected],
+  );
+  const panelKind = PANEL_KINDS[page];
+  const chooseView = (next: ErdMode) => {
+    changeOptions({ view: next });
+    if (mode !== null) clearMode();
+    saved.arrange();
+  };
+  const viewSwitch = <ErdViewSwitch view={asked} onView={chooseView} />;
+  if (setsError !== null && needed) {
+    return (
+      <Stack p="md" gap="sm" align="flex-start" data-testid="erd-entities-problem">
+        {viewSwitch}
+        <Alert color="red">{setsError}</Alert>
+      </Stack>
+    );
+  }
+  if (tablesLoading || relationshipsLoading || domainsLoading || view === null) {
     return <Loader size="sm" aria-label={t("erdModal.title")} />;
   }
+  /** What goes with the reader to another page's ERD: what is drawn. The Schema page's links open the
+   * item alone: a focus carried along could hide it. */
+  const carried = (to: "tables" | "relationships" | "entities") => ({
+    ...(page === "schema" ? {} : { ...focus, layout, filter: erdFilter }),
+    ...(view === erdOpensIn(to) ? {} : { view }),
+  });
   // A focus is what is shown; the page's filter stands underneath it, unchanged.
   return (
     <div className="erd-view" data-testid="erd-view">
-      {focusIsOn(focus) && (
-        <ErdFocusBar resolved={resolved} onClear={() => setFocus({ domains: [], objects: [] })} />
-      )}
+      {focusIsOn(focus) && <ErdFocusBar resolved={resolved} onClear={() => setFocus(NO_FOCUS)} />}
       <div className="erd-view__diagram">
         <ErdPanel
+          place={place}
+          options={options}
+          onOptions={changeOptions}
+          entities={sets}
+          narrowing={resolved.narrowing}
+          expanded={expanded}
+          onExpanded={setExpandedEntities}
+          highlightEntities={highlightEntities}
           tables={drawn}
           relationships={relationships}
           domains={domains}
@@ -206,6 +318,7 @@ export function ErdView({
           placesRef={saved.placesRef}
           layoutMenu={
             <>
+              {viewSwitch}
               <FilterInput
                 value={erdFilter}
                 onChange={setErdFilter}
@@ -214,12 +327,24 @@ export function ErdView({
                 remember={false}
                 inputRef={filterRef}
               />
-              <ErdLayoutMenu {...saved.menu} />
-              {saved.layoutError !== null && (
-                <Text size="sm" c="red" data-testid="erd-layout-error">
-                  {saved.layoutError}
-                </Text>
-              )}
+              <ErdLayoutMenu
+                {...saved.menu}
+                star={
+                  <ErdFavoriteStar
+                    page={place}
+                    filter={erdFilter}
+                    panel={
+                      selected === null || panelKind === null
+                        ? null
+                        : { kind: panelKind, id: selected }
+                    }
+                    showWithdrawn={withdrawn.include}
+                    empty={drawn.length === 0}
+                    diagramState={saved.diagramState}
+                  />
+                }
+              />
+              <ErdProblem message={saved.layoutError ?? favorite.error} />
             </>
           }
           overlay={waiting.length > 0 && <ErdNewTray tables={waiting} onPlace={saved.place} />}
@@ -228,6 +353,7 @@ export function ErdView({
             <ErdOverCap
               count={count}
               cap={cap}
+              view={view}
               onDomains={
                 domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
               }
@@ -237,31 +363,32 @@ export function ErdView({
           highlightTableIds={highlightTableIds}
           highlightRelationshipIds={highlightRelationshipIds}
           search={search}
-          page={page}
           collapsed={collapsed}
           onCollapsed={setCollapsedDomains}
           opens={opens}
           onTableClick={(id) =>
             guard(() =>
-              page === "tables" && (!viewsOnly || tables.some((tb) => tb.id === id && tb.viewSql))
+              onOpen &&
+              page === "tables" &&
+              (!viewsOnly || tables.some((tb) => tb.id === id && tb.viewSql))
                 ? onOpen(String(id))
-                : navigate(
-                    erdViewHref("tables", { ...focus, table: id, layout, filter: erdFilter }),
-                  ),
+                : navigate(erdViewHref("tables", { ...carried("tables"), table: id })),
             )
           }
           onRelationshipClick={(id) =>
             guard(() =>
-              page === "relationships"
+              onOpen && page === "relationships"
                 ? onOpen(id)
                 : navigate(
-                    erdViewHref("relationships", {
-                      ...focus,
-                      relationship: id,
-                      layout,
-                      filter: erdFilter,
-                    }),
+                    erdViewHref("relationships", { ...carried("relationships"), relationship: id }),
                   ),
+            )
+          }
+          onEntityClick={(name) =>
+            guard(() =>
+              onOpen && page === "entities"
+                ? onOpen(name)
+                : navigate(erdViewHref("entities", { ...carried("entities"), entity: name })),
             )
           }
         />

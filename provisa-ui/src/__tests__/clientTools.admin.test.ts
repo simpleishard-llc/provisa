@@ -59,6 +59,28 @@ describe("admin_mutation", () => {
 describe("admin_request", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("asks the person to send a request to the data stewards, and sends none without a yes (REQ-2467)", async () => {
+    const sent = vi.spyOn(globalThis, "fetch");
+    const ctx = context(false);
+    const body = { text: "A team is missing", kind: "not_sure" };
+    await executeClientTool(
+      "admin_request",
+      {
+        method: "POST",
+        path: "/admin/improvement-requests",
+        body,
+        summary: "Ask the data stewards of sales: A team is missing",
+      },
+      ctx,
+    );
+    expect(ctx.confirm).toHaveBeenCalledWith({
+      title: "Send this request?",
+      message: "Ask the data stewards of sales: A team is missing",
+      detail: `POST /admin/improvement-requests\n${JSON.stringify(body, null, 2)}`,
+    });
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it("runs a GET at once, from the user's session", async () => {
     const ctx = context(false);
     const fetchSpy = vi

@@ -49,6 +49,7 @@ interface Drawn {
   graph: GraphSpec;
   testId: string;
   hint?: string;
+  opensOn?: string | null;
   onNodeClick: (id: string, data: (key: string) => unknown) => void;
 }
 const canvas = vi.hoisted(() => ({ drawn: {} as Record<string, unknown> }));
@@ -466,13 +467,12 @@ describe("the source records", () => {
     expect(screen.getByTestId("entity-record-source-values-r1")).toHaveTextContent("Bob Martinez");
   });
 
-  it("names the cross-reference row, and says a key the reader is not served", async () => {
+  it("names the MDM crosswalk row, and says a key the reader is not served", async () => {
     const [contact] = BOB.sources;
     const reference = {
       ...place("mdm", 5, "xref", "gid"),
-      system: "WEB",
-      golden_id: "G9",
-      key_text: "007",
+      master_id: "G9",
+      keys: '["007"]',
     };
     await opened({
       ...BOB,
@@ -485,7 +485,7 @@ describe("the source records", () => {
       ],
     });
     expect(screen.getByTestId("entity-record-reference")).toHaveTextContent(
-      "Golden id G9, system WEB, key 007 in mdm.xref",
+      'Master id G9, keys ["007"] in mdm.xref',
     );
     expect(screen.getByTestId("entity-record-source-key")).toHaveTextContent(
       "Key not available to you",
@@ -523,6 +523,8 @@ describe("the related records", () => {
       expect(related().graph.nodes.map((n) => n.name)).toEqual(["Bob Martinez", "Acme"]),
     );
     expect(related().hint).toBe("Double-click a record to expand or collapse it");
+    // A graph larger than its canvas opens with the record it is about in view.
+    expect(related().opensOn).toBe(related().graph.nodes[0].id);
     act(() => related().onNodeClick("company|c1", () => undefined));
     expect(await screen.findByTestId("entity-instance-open")).toHaveAttribute(
       "href",

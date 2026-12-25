@@ -60,7 +60,7 @@ from provisa.federation.model_answers import answers_in_force, model_answers, se
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
-    from provisa.federation.replica_state import ReplicaKey
+    from provisa.federation.replica_state import ReplicaKey, RetryPolicy
 
 
 log = logging.getLogger(__name__)
@@ -481,9 +481,11 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
         table.table_name,
         for_region=process_region.region(),
     )
-    retry = replica_state.retry_policy()
-    record = await _ask_home(region, table, home, key, retry)
-    if _home_answers(record):
+    asked = _HomeAsk(
+        key, _home_columns(state, region, table), state.model_stamp, replica_state.retry_policy()
+    )
+    record = await _ask_home(region, table, home, asked)
+    if _home_answers(record, asked):
         return record
     own = None if table.read_wait is None else float(table.read_wait)
     started = time.monotonic()
@@ -495,8 +497,8 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
             if _wait_over(own, budget, waited):
                 raise _not_built_in_time(key, home, record, waited)
             await asyncio.sleep(_BUILD_POLL_S)
-            record = await _ask_home(region, table, home, key, retry)
-            if _home_answers(record):
+            record = await _ask_home(region, table, home, asked)
+            if _home_answers(record, asked):
                 return record
 
 
@@ -518,20 +520,46 @@ def _not_built_in_time(key: Any, home: str, record: Any, waited: float) -> Excep
     return unstarted
 
 
-def _home_answers(record: Any) -> bool:
+@dataclass(frozen=True)
+class _HomeAsk:
+    """What a read asks of its calling region's replica in a home region."""
+
+    key: ReplicaKey
+    #: The columns a build there would land for this model; None while one has no resolved type.
+    columns: list[tuple[str, str]] | None
+    stamp: int | None  #: the stamp of the model the read runs under
+    retry: RetryPolicy
+
+
+def _home_columns(state: Any, region: Any, table: Any) -> list[tuple[str, str]] | None:
+    """The columns the build in ``region``, ``table``'s home, lands of this calling region's
+    replica (``calling_region_build``): those the administrator is served, typed for the engine of
+    that region, by the model the regions share."""
+    from provisa.federation.calling_region_build import served_columns
+    from provisa.federation.replica_routing import judging_engine
+    from provisa.federation.residency import declared_columns
+
+    columns = declared_columns(table, judging_engine(region.engine_kind).dialect)
+    return None if columns is None else served_columns(state, table, columns)
+
+
+def _home_answers(record: Any, asked: _HomeAsk) -> bool:
     """Whether a calling region's replica in the home region answers a read: it is built, kept
-    (not retired) and its last build did not fail (REQ-1661: a failed build's leavings are never
-    read)."""
+    (not retired), its last build did not fail (REQ-1661: a failed build's leavings are never
+    read), and it can answer the model the read runs under, as a replica of this region must."""
+    from provisa.federation.replica_state_view import answers_model
+
     return (
         record is not None
         and record.exists
         and record.retired_at is None
         and record.last_error is None
+        and answers_model(record, asked.columns, stamp=asked.stamp)
     )
 
 
-async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) -> Any:
-    """Read the calling region's replica record ``key`` in ``region``'s state store and, when it
+async def _ask_home(region: Any, table: Any, home: str, asked: _HomeAsk) -> Any:
+    """Read the calling region's replica record ``asked.key`` in ``region``'s state store and, when it
     does not answer a read and no build of it is requested or running, request one there (a
     retired one is kept again first: a read declares it). Returns the record as it then stands.
     Raises ``ReplicaBuildFailed`` for a failed build the retry policy holds back, and
@@ -541,15 +569,18 @@ async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) ->
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation import replica_state
 
+    key = asked.key
     try:
         async with region.state_db.acquire() as conn:
             record = await replica_state.read(conn, key)
-            if not _home_answers(record) and not _build_coming(record):
+            if not _home_answers(record, asked) and not _build_coming(record):
                 if record is not None and record.retired_at is not None:
                     await replica_state.unretire(conn, key)
-                await replica_state.request_build(conn, key, replica_state.REASON_READ, retry=retry)
+                await replica_state.request_for_read(
+                    conn, key, record, retry=asked.retry, model_stamp=asked.stamp
+                )
                 record = await replica_state.read(conn, key)
-            if not _home_answers(record):
+            if not _home_answers(record, asked):
                 # REQ-2031: the read waits on this build; the home region's runner takes it first.
                 await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
     except (SQLAlchemyError, OSError) as exc:
@@ -1084,14 +1115,31 @@ async def ensure_resident(
         )
         return asked if gate_source(source, subject, asked.timestamp()).is_fresh else None
 
+    def _may_ask(source: Any, table: Any, key_: ReplicaKey, record: Any) -> bool:
+        """REQ-2031: whether a read asks for a build at all. Of a table that never expires, only
+        when a copy has landed that cannot answer the model any more: its first landing is the
+        model's to ask for (``replica_converge``), and it is asked for once, whoever asks."""
+        return not never_expires(table, source) or (
+            record is not None
+            and record.exists_in(_store())
+            and not view.serves(org_id, key_, record)
+        )
+
+    async def _request(conn: Any, key_: ReplicaKey, record: Any) -> None:
+        """Ask for the build of ``key_``, whose record this read judged as ``record``, under the
+        model this read is governed by."""
+        await replica_state.request_for_read(
+            conn, key_, record, retry=retry, model_stamp=state.model_stamp
+        )
+
     async def _request_if_stale(
         conn: Any, source: Any, table: Any, key_: ReplicaKey, record: Any
     ) -> Any:
         """Ask for the build of a copy past its reader's tolerance, and its record as it then
         stands; ``record`` as it is when the copy needs none."""
-        if not _stale(source, table, record) or never_expires(table, source):
+        if not _stale(source, table, record) or not _may_ask(source, table, key_, record):
             return record
-        await replica_state.request_build(conn, key_, replica_state.REASON_READ, retry=retry)
+        await _request(conn, key_, record)
         return await replica_state.read(conn, key_)
 
     def _old_copy_serves(source: Any, key_: ReplicaKey, record: Any) -> bool:
@@ -1263,8 +1311,8 @@ async def ensure_resident(
                 record is None
                 or record.build_state not in (replica_state.REQUESTED, replica_state.BUILDING)
             ):
-                # REQ-2031: a read never asks the source for a table that never expires. Its one
-                # landing is the model's (replica_converge); a read waits only on that build.
+                # REQ-2031: a read never asks for the first landing of a table that never expires:
+                # it is the model's (replica_converge); a read waits only on that build.
                 if record is not None and record.build_state == replica_state.FAILED:
                     raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
                 raise replica_state.ReplicaNotLanded(".".join(key))
@@ -1345,12 +1393,10 @@ async def ensure_resident(
                     # model asks: a build that began before the node running it loaded the model.
                     landed = _landed_since(record, asked_at) and view.serves(org_id, key, record)
                     if _stale(source, t, record) and not landed:
-                        if not _build_coming(record) and not never_expires(t, source):
+                        if not _build_coming(record) and _may_ask(source, t, key, record):
                             # The build this read joined landed before the read began (its
                             # copy of the record was a moment old): none is coming, so it asks.
-                            await replica_state.request_build(
-                                conn, key, replica_state.REASON_READ, retry=retry
-                            )
+                            await _request(conn, key, record)
                             await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
                             asked_again = True
                         still.append((source, t, key))

@@ -2353,11 +2353,28 @@ async def list_repo_branches(request: Request, org_id: str) -> dict:
 
 @router.get("/-/repo/history")
 async def repo_history(request: Request, org_id: str, ref: str, limit: int = 100) -> dict:
-    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524)."""
+    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524). Each names
+    the improvement requests it was made for (REQ-2467)."""
     from provisa.core.env_repo import history
 
     await _browse(request, org_id, ref)
-    return {"ref": ref, "commits": _readable(org_id, ref, lambda: history(org_id, ref, limit))}
+    commits = _readable(org_id, ref, lambda: history(org_id, ref, limit))
+    asked = await _requests_of(org_id, ref, [c["sha"] for c in commits])
+    return {"ref": ref, "commits": [{**c, "requests": asked.get(c["sha"], [])} for c in commits]}
+
+
+async def _requests_of(org_id: str, ref: str, shas: list[str]) -> dict[str, list[int]]:
+    """The improvement requests each commit was made for (REQ-2467). They are the environment's own
+    record (env_classes.NEVER_RUNTIME), so a ref that is a bare commit has none to name."""
+    from provisa.api.admin.improvement_requests import requests_of
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.core.environments import org_schema
+
+    if await get_env(_admin_pool(), org_id, ref) is None:
+        return {}
+    async with (await _org_model_db(org_id)).acquire() as conn:
+        async with conn.transaction(), conn.in_schema(org_schema(org_id, ref)):
+            return await requests_of(conn, shas)
 
 
 @router.get("/-/repo/files")

@@ -460,6 +460,29 @@ async def test_a_worker_behind_the_model_a_copy_was_built_for_asks_for_no_build(
 
 
 @pytest.mark.asyncio
+async def test_a_kept_for_good_copy_that_lacks_a_column_is_asked_for_by_the_read(wiring, plane):
+    """REQ-2031: its first landing is the model's to ask for, and a read of one that has landed
+    asks for nothing; but one its model cannot be answered from is not left to a convergence this
+    worker never runs."""
+    before = _pets("id", cache_ttl=-1)
+    state = _state([_source("pets-db")], [before], _Backend(), plane)
+    with pytest.raises(replica_state.ReplicaNotLanded):
+        await _residency(state, {"pets-db"})
+    assert await _record(plane, before) is None
+    await _built(plane, before)
+    assert (await _residency(state, {"pets-db"})).built == []
+    after = _pets("id", "name", cache_ttl=-1)
+    wiring.columns[_key(after)] = [_ID, _NAME]
+    _reload(state, after, stamp=2)
+    assert (await _residency(state, {"pets-db"})).built == [("pets-db", "pets")]
+    assert (await _record(plane, after)).model_stamp == 2  # no node behind this model builds it
+    assert (await _residency(state, {"pets-db"})).built == []
+    _reload(state, _pets("id", cache_ttl=-1), stamp=3)  # a column removed: the copy answers
+    assert (await _residency(state, {"pets-db"})).built == []
+    assert wiring.built == [_key(after)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failed", [False, True])
 async def test_a_build_asked_for_by_a_newer_model_says_nothing_of_the_copy_that_stands(
     wiring, plane, failed
@@ -847,8 +870,9 @@ async def test_a_busy_table_whose_retry_runs_is_answered_alike_by_the_facts_and_
 
 
 def test_a_copy_its_record_does_not_allow_to_be_read_old_gets_no_permission():
-    """N1. Not one a failed refresh wrote to in part, not a feed's after a failure, and none of a
-    source with the freshness guarantee."""
+    """N1. Not one a failed refresh wrote to in part, none of a feed whose failed fetch refuses
+    its reads (REQ-1661: the facts may be older than the failure), and none of a source with the
+    freshness guarantee."""
     key = ("src", "public", "t")
     idle = _landed(key, age=600.0)
     failed = _landed(key, age=600.0, state=replica_state.FAILED)
@@ -859,7 +883,7 @@ def test_a_copy_its_record_does_not_allow_to_be_read_old_gets_no_permission():
         ({}, failed, True),
         ({}, mixed, None),
         ({}, None, None),
-        (rss, idle, False),
+        (rss, idle, None),
         (rss, failed, None),
         ({"freshness_gate": True}, idle, None),
         ({"freshness_gate": True}, failed, None),

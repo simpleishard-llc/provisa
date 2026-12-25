@@ -12,7 +12,7 @@
 // source records matched to it with what matched each, its lineage from those rows through the hub
 // to each adopting domain's golden record, the records of other entities it is connected to, and,
 // closed until asked for, the hub row's own fields. Every search for a record opens this one view:
-// the entity panel's Records tab and the Map tab. (Amended 2026-12-24) The golden record and the
+// the entity panel's Records tab. (Amended 2026-12-24) The golden record and the
 // source records are each a table, which scrolls inside its section and cuts no text.
 
 import { useMemo, useState, type ReactNode } from "react";
@@ -227,9 +227,8 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
       {reference !== null && (
         <Text fz="xs" c="dimmed" data-testid="entity-record-reference">
           {t("entityRecord.reference", {
-            golden: reference.golden_id,
-            system: reference.system,
-            key: reference.key_text,
+            master: reference.master_id,
+            keys: reference.keys,
           })}{" "}
           <EntityLink kind="table" id={reference.table_id}>
             {servedTable(reference)}
