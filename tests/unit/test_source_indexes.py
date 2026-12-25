@@ -32,7 +32,7 @@ from sqlalchemy import insert, select, update
 
 from provisa.api import model_reload
 from provisa.api.org_runtime import OrgRuntime
-from provisa.core import config_stamp, config_watch, source_indexes, sync_pool
+from provisa.core import config_stamp, config_watch, model_epochs, source_indexes, sync_pool
 from provisa.core.schema_org import mv_build_state
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
@@ -639,6 +639,34 @@ async def test_the_first_query_after_a_quiet_time_reads_beside_it(worker, ticks,
     # In use again: the next five minutes read it again.
     await ticks()
     assert worker.drivers["a"].reads == 3
+
+
+@pytest.fixture
+def told(worker, monkeypatch):
+    """What each change ended the kept reads of: an org's sources, or every one ("all")."""
+    heard: list[Any] = []
+    monkeypatch.setattr(worker.runtime, "served", True)
+    monkeypatch.setattr(model_epochs, "_watcher", lambda: heard.append("all"))
+    monkeypatch.setattr(
+        model_epochs, "_sources_watcher", lambda org, sources: heard.append((org, set(sources)))
+    )
+    return heard
+
+
+async def test_what_changes_of_a_source_ends_its_own_kept_reads_alone(worker, ticks, told):
+    worker.register("a", _TRIPS)
+    worker.register("b", _TRIPS)
+    await source_indexes.read_sources(worker.state)
+    assert told == [("acme", {"a", "b"})]
+    source_indexes.turn(worker.state, "b")
+    before = model_epochs.current(), model_epochs.sources_current()
+    await ticks()  # ``a`` goes quiet; ``b`` is read, and is as it was
+    assert told[1:] == [("acme", {"a"})]
+    assert model_epochs.current() == before[0]
+    assert model_epochs.sources_current() > before[1]
+    # The engine's reads are stated by the copies' indexes, whatever sources they are of.
+    source_indexes._put(worker.runtime, copies={("s", "t"): (("id",),)})
+    assert told[2:] == ["all"]
 
 
 async def test_a_source_read_only_through_the_adapter_stays_in_use(worker, ticks, monkeypatch):

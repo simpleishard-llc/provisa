@@ -1885,9 +1885,13 @@ CREATE TABLE IF NOT EXISTS agents (
     opening_message     TEXT,
     suggested_questions JSONB NOT NULL DEFAULT '[]',
     chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
-    contract            JSONB               -- its settings, ask, answer and layout (agents/contract.py)
+    contract            JSONB,              -- what it asks and returns (agents/contract.py)
+    settings            JSONB NOT NULL DEFAULT '[]',
+    layout              JSONB NOT NULL DEFAULT '[]'
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS layout JSONB NOT NULL DEFAULT '[]';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
@@ -4114,9 +4118,10 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- REQ-2425: favorites, each person's own. A favorite is a query (its language and text) or a
+-- REQ-2425: favorites, each person's own. A favorite is a query (its language and text), a
 -- reference to a view, metric or report (object_id: a view's or report's registered table id, a
--- metric's name). object_id is no foreign key: a target withdrawn or deleted leaves its favorite,
+-- metric's name), or a diagram (object_id: the page or graph it is on; state: that page as it was
+-- left, one document). object_id is no foreign key: a target withdrawn or deleted leaves its favorite,
 -- shown as unavailable. A favorite grants nothing; it is read, renamed and removed only by its own
 -- user_id. Kind and target are checked by repositories/favorite.py, not here: the kinds grow with
 -- REQ-2425's later pieces, and a table created before them keeps its constraints. copied_from is
@@ -4125,15 +4130,17 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 CREATE TABLE IF NOT EXISTS favorites (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
-    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/favorite.py)
+    kind        TEXT NOT NULL,          -- query, view, metric, report, diagram (repositories/favorite.py)
     label       TEXT NOT NULL,
     language    TEXT,                   -- a query's
     text        TEXT,                   -- a query's
-    object_id   TEXT,                   -- a view's, metric's or report's
+    object_id   TEXT,                   -- a view's, metric's or report's; a diagram's page
+    state       JSONB,                  -- a diagram's
     copied_from TEXT,                   -- a browser's id for it
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, copied_from)
 );
+ALTER TABLE favorites ADD COLUMN IF NOT EXISTS state JSONB;
 CREATE INDEX IF NOT EXISTS favorites_user ON favorites (user_id);
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert

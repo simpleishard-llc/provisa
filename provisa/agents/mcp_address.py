@@ -35,7 +35,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from provisa.agents.contract import contract_of
+from provisa.agents.contract import settings_of
 from provisa.agents.skills import SKILL_FILE, Skill
 
 SEGMENT = "/agents/"
@@ -80,7 +80,7 @@ class ServedAgent:
         """The domains a call here stays within: the agent's that the caller reaches, less what a
         setting of domains leaves out."""
         within = frozenset(self.domains)
-        for setting in contract_of(self.agent).settings:
+        for setting in settings_of(self.agent):
             if setting.type == "domains":
                 within &= frozenset(self.settings[setting.name])
         return within
