@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "FK से",
     "fkBadgeTitle": "स्रोत की एक फ़ॉरेन की से बनाया गया",
+    "generatedBadge": "जनरेट किया गया",
+    "generatedBadgeTitle": "Provisa ने इसे मॉडल से बनाया है। इसे यहाँ संपादित या हटाया नहीं जाता।",
     "yes": "हाँ",
     "no": "नहीं",
     "none": "—",

@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "From FK",
     "fkBadgeTitle": "Created from a foreign key in the source",
+    "generatedBadge": "Generated",
+    "generatedBadgeTitle": "Made by Provisa from the model. It is not edited or deleted here.",
     "yes": "Yes",
     "no": "No",
     "none": "—",

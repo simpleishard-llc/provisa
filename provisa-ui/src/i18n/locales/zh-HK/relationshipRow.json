@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "來自 FK",
     "fkBadgeTitle": "根據來源中的外鍵建立",
+    "generatedBadge": "自動產生",
+    "generatedBadgeTitle": "由 Provisa 根據模型建立。不能在此處編輯或刪除。",
     "yes": "是",
     "no": "否",
     "none": "—",

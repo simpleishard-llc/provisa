@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Van FK",
     "fkBadgeTitle": "Gemaakt op basis van een foreign key in de bron",
+    "generatedBadge": "Gegenereerd",
+    "generatedBadgeTitle": "Door Provisa gemaakt op basis van het model. Deze wordt hier niet bewerkt of verwijderd.",
     "yes": "Ja",
     "no": "Nee",
     "none": "—",

@@ -14,6 +14,7 @@ import type { Relationship } from "../../types/admin";
 import { domainToSqlName } from "../../naming";
 import { DetailFields } from "../detail/DetailFields";
 import { FkBadge } from "./FkBadge";
+import { GeneratedBadge } from "./GeneratedBadge";
 import { kindReading } from "./relationship-types";
 import { EntityLink } from "../EntityLink";
 import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
@@ -76,6 +77,11 @@ export function RelationshipRead({
       {r.autoSuggested && (
         <Group gap="xs" mb="xs" data-testid="relationship-read-fk">
           <FkBadge />
+        </Group>
+      )}
+      {r.generated && (
+        <Group gap="xs" mb="xs" data-testid="relationship-read-generated">
+          <GeneratedBadge />
         </Group>
       )}
       <DetailFields
@@ -150,7 +156,8 @@ export function RelationshipRead({
           },
         ]}
       />
-      {!isFunction && (
+      {/* REQ-2281: a generated one follows from the entities; it yields no edge of its own. */}
+      {!isFunction && !r.generated && (
         <>
           <ReadHeading>{t("entityGraph.relationshipEdges.title")}</ReadHeading>
           <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />

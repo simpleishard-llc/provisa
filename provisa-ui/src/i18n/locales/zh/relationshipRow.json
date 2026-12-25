@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "来自外键",
     "fkBadgeTitle": "根据源中的外键创建",
+    "generatedBadge": "自动生成",
+    "generatedBadgeTitle": "由 Provisa 根据模型创建。不能在此处编辑或删除。",
     "yes": "是",
     "no": "否",
     "none": "—",

@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Depuis FK",
     "fkBadgeTitle": "Créée à partir d'une clé étrangère de la source",
+    "generatedBadge": "Générée",
+    "generatedBadgeTitle": "Créée par Provisa à partir du modèle. Elle n'est ni modifiée ni supprimée ici.",
     "yes": "Oui",
     "no": "Non",
     "none": "—",

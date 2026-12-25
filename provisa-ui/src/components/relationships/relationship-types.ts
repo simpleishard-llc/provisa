@@ -138,8 +138,9 @@ const KIND_LABEL_KEYS: Record<RelationKind, string> = {
   related: "relationshipRow.relationKindRelated",
 };
 
-export function kindLabel(t: TFunction, kind: RelationKind): string {
-  return t(KIND_LABEL_KEYS[kind]);
+/** A generated relationship carries no kind. */
+export function kindLabel(t: TFunction, kind: RelationKind | null): string {
+  return kind === null ? t("relationshipRow.none") : t(KIND_LABEL_KEYS[kind]);
 }
 
 /** REQ-2371: a relationship's kind as its detail reads it, marked suggested until confirmed. */
@@ -200,6 +201,7 @@ export function relationshipRowTexts(
     String(r.id),
     domainsEnabled ? (r.sourceDomainId ?? "") : "",
     r.autoSuggested ? t("relationshipRow.fkBadge") : "",
+    r.generated ? t("relationshipRow.generatedBadge") : "",
     r.properties.length > 0 ? t("relShape.prop") : "",
     `${r.sourceTableName}.${r.sourceColumn}`,
     relationshipTargetLabel(r, tableDomainById, domainsEnabled),

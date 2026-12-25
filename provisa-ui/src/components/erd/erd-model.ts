@@ -43,6 +43,8 @@ export interface ErdEdge {
   id: string;
   // The relationship the line draws: what a click on it opens (REQ-2187).
   relationshipId: string;
+  // REQ-2281: the generated relationship that is this one's other direction, drawn by this line.
+  inverseId?: string;
   source: string;
   target: string;
   cardinality: string;
@@ -136,6 +138,32 @@ function resolveEndpoint(
   return null;
 }
 
+/** The join of a relationship, read from its source end or (`turned`) from its target end. */
+function joinKey(r: Relationship, turned: boolean): string {
+  const source = [r.sourceTableId, r.sourceColumn, r.viaSourceColumn];
+  const target = [r.targetTableId, r.targetColumn, r.viaTargetColumn];
+  const ends = turned ? [target, source] : [source, target];
+  return JSON.stringify([...ends, r.viaTableId, r.viaTypeColumn, r.viaTypeValue]);
+}
+
+/** REQ-2281: an entity's hub and each of its source tables are joined by two generated
+ * relationships, one per direction, each under its own name. The pair is one line, the
+ * many-to-one's: by that one's id, the id of the other. */
+function generatedInverses(relationships: Relationship[]): Map<string, string> {
+  const generated = relationships.filter((r) => r.generated);
+  const back = new Map(
+    generated
+      .filter((r) => r.cardinality === "one-to-many")
+      .map((r) => [joinKey(r, true), String(r.id)]),
+  );
+  const pairs = new Map<string, string>();
+  for (const r of generated) {
+    const inverse = r.cardinality === "many-to-one" ? back.get(joinKey(r, false)) : undefined;
+    if (inverse !== undefined) pairs.set(String(r.id), inverse);
+  }
+  return pairs;
+}
+
 export function buildErdElements(
   tables: ListedTable[],
   relationships: Relationship[],
@@ -207,6 +235,8 @@ export function buildErdElements(
   const drawn = new Map<string, ErdEdge>();
   const pairCounts = new Map<string, number>();
   const edges: ErdElements["edges"] = [];
+  const inverses = generatedInverses(relationships);
+  const drawnByInverse = new Set(inverses.values());
 
   const pushEdge = (
     r: Relationship,
@@ -247,6 +277,7 @@ export function buildErdElements(
       type: "rel",
       id: isProxy ? `rp:${key}` : `r:${r.id}${opts.leg ? `:${opts.leg}` : ""}`,
       relationshipId: String(r.id),
+      inverseId: inverses.get(String(r.id)),
       source: src,
       target: tgt,
       cardinality: r.cardinality,
@@ -263,7 +294,7 @@ export function buildErdElements(
   };
 
   for (const r of relationships) {
-    if (r.targetTableId == null) continue;
+    if (r.targetTableId == null || drawnByInverse.has(String(r.id))) continue;
 
     const src = resolveEndpoint(
       r.sourceTableId,

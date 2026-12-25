@@ -49,6 +49,7 @@ export function ErdRelationshipCard({
   const state = [
     r.needsReview && t("erdModal.cardNeedsReview"),
     r.withdrawn && t("tablesPage.withdrawn"),
+    r.generated && t("relationshipRow.generatedBadge"),
   ].filter(Boolean);
   const rows = [
     { key: "state", label: t("erdModal.cardState"), value: state.join(", ") },
@@ -63,7 +64,11 @@ export function ErdRelationshipCard({
       value: t(CARDINALITY_WORDS[r.cardinality]),
     },
     { key: "via", label: t("addRelationshipForm.viaTableLabel"), value: code(r.viaTableName) },
-    { key: "kind", label: t("relationshipRow.relationKind"), value: kindReading(t, r) },
+    {
+      key: "kind",
+      label: t("relationshipRow.relationKind"),
+      value: r.relationKind && kindReading(t, r),
+    },
     {
       key: "graphql",
       label: t("relationshipRow.queryLinks.surfaces.graphql"),

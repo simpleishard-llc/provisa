@@ -619,13 +619,13 @@ function SelectAllCell({ selection }: { selection: ListSelection }) {
 /**
  * A row's box. Pressing it selects the row without opening it; with shift held it sets every row
  * from the last one pressed. A row with no key (one the page draws itself without `itemKey`)
- * keeps the column, empty.
+ * keeps the column, empty, as does one the list's selection leaves out (a row nobody can delete).
  */
 function SelectRowCell({ selection, rowKey }: { selection: ListSelection; rowKey?: string }) {
   const { t } = useTranslation();
   return (
     <Table.Td className="list-select" onClick={(e) => e.stopPropagation()}>
-      {rowKey !== undefined && (
+      {rowKey !== undefined && selection.shown.includes(rowKey) && (
         <Checkbox
           size="xs"
           aria-label={t("list.selectRow")}

@@ -96,6 +96,7 @@ def _context(served: dict[int, list[str]]):
     return types.SimpleNamespace(
         tables={f"t{i}": types.SimpleNamespace(table_id=i) for i in served},
         physical_to_sql={(i, c): c for i, cols in served.items() for c in cols},
+        joins={},
     )
 
 
