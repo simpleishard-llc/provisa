@@ -15812,7 +15812,7 @@ An external data-quality checker (Soda first; the shape generalizes to GX Core a
 
 **Code:** `provisa/dq/scan.py`, `provisa/core/models.py`, `provisa/core/config_loader.py`, `provisa/events/handlers.py`, `provisa/processors/shell.py`, `config/capabilities.yaml`, `config/provisa-install.yaml`, `pyproject.toml`, `Dockerfile`, `docker-compose.app.yml`, `install.sh`, `scripts/provisa`, `provisa-ui/src/pages/tables`, `provisa-ui/src/tour/tourSteps.ts`, `docs/sources.md`, `provisa/core/derived_tags.py`, `provisa/core/repositories/tag.py`, `provisa/api/admin/schema_mutation.py`, `provisa/api/metadata_export/builder.py`, `provisa/api/metadata_export/model.py`, `provisa/api/metadata_export/openmetadata.py`, `provisa/api/metadata_export/datahub.py`, `provisa/api/metadata_export/collibra.py`, `provisa/api/metadata_export/atlas.py`, `provisa/api/metadata_export/openlineage.py`, `provisa/dq/contract.py`, `provisa/api/metadata_export/dq_outcomes.py`, `provisa/api/metadata_export/publishing.py`, `provisa/dq/registration.py`, `provisa/api/admin/_dq_resolvers.py`, `provisa/api/admin/_dq_registration.py`, `provisa/api/admin/types.py`, `provisa/api/app_loaders.py`, `provisa/events/source_loader.py`, `provisa/events/app_wiring.py`, `provisa-ui/src/pages/TablesPage.tsx`, `provisa/api/admin/schema_helpers.py`, `provisa-ui/src/pages/DataProductsPage.tsx`, `provisa-ui/src/pages/data-products/DataProductDetailPanel.tsx`, `provisa-ui/src/pages/data-products/DqRulesModal.tsx`, `provisa/api/_meta_views.py`, `provisa/api/_meta_seed.py`, `provisa/api/mcp/table_edit.py`, `provisa-ui/src/pages/tables/TableEditForm.tsx`, `provisa-ui/src/pages/tables/helpers.ts`, `provisa-ui/src/pages/data-products/DataProductFormCard.tsx`
 
-**Tests:** `tests/unit/test_app_wiring.py`, `tests/unit/test_metadata_export_data_quality.py`, `tests/unit/test_dq_product_resolver.py`, `provisa-ui/src/pages/tables/__tests__/TableEditForm.checkerProduct.test.tsx`, `provisa-ui/src/pages/data-products/__tests__/DataProductDetailPanel.dataQuality.test.tsx`, `tests/unit/test_metadata_export_dq_outcomes.py`, `tests/unit/test_dq_contract.py`, `tests/unit/test_dq_resolvers.py`, `tests/unit/test_dq_config_validation.py`, `tests/unit/test_dq_scan.py`, `tests/integration/test_dq_scan_history_e2e.py`, `tests/integration/test_dq_registration_path.py`, `tests/helpers.py`, `provisa-ui/src/pages/tables/__tests__/DataQualityPanel.test.tsx`, `tests/unit/test_product_inputs_and_checks.py`
+**Tests:** `tests/unit/test_generated_view_tags.py`, `tests/unit/test_app_wiring.py`, `tests/unit/test_metadata_export_data_quality.py`, `tests/unit/test_dq_product_resolver.py`, `provisa-ui/src/pages/tables/__tests__/TableEditForm.checkerProduct.test.tsx`, `provisa-ui/src/pages/data-products/__tests__/DataProductDetailPanel.dataQuality.test.tsx`, `tests/unit/test_metadata_export_dq_outcomes.py`, `tests/unit/test_dq_contract.py`, `tests/unit/test_dq_resolvers.py`, `tests/unit/test_dq_config_validation.py`, `tests/unit/test_dq_scan.py`, `tests/integration/test_dq_scan_history_e2e.py`, `tests/integration/test_dq_registration_path.py`, `tests/helpers.py`, `provisa-ui/src/pages/tables/__tests__/DataQualityPanel.test.tsx`, `tests/unit/test_product_inputs_and_checks.py`
 
 **Docs:** [admin-graphql.md](../admin-graphql.md), [configuration.md](../configuration.md), [integrations.md](../integrations.md), [sources.md](../sources.md)
 
@@ -21308,7 +21308,7 @@ Randomized workload benchmark with tuning knobs. One benchmark driver generates 
 
 **Code:** `demo/named/perf/bench/request_mix.py`, `demo/named/perf/bench/request_render.py`
 
-**Tests:** `tests/unit/perf_bench/test_mix.py`, `tests/unit/perf_bench/test_filters_knob.py`, `tests/unit/perf_bench/test_soak.py`, `tests/unit/perf_bench/test_bench_features_checks.py`, `tests/integration/test_bench_features_e2e.py`
+**Tests:** `tests/integration/test_bench_features_joins_e2e.py`, `tests/integration/test_bench_features_governance_e2e.py`, `tests/unit/perf_bench/test_mix.py`, `tests/unit/perf_bench/test_filters_knob.py`, `tests/unit/perf_bench/test_soak.py`, `tests/unit/perf_bench/test_bench_features_checks.py`, `tests/integration/test_bench_features_e2e.py`
 
 ## 4. Source Connectors
 
@@ -25152,7 +25152,7 @@ The benchmark contract has governance knobs: row rules per table, the share of c
 
 **Code:** —
 
-**Tests:** `tests/unit/perf_bench/test_governance_knobs.py`, `tests/integration/test_bench_features_e2e.py`
+**Tests:** `tests/integration/test_bench_features_joins_e2e.py`, `tests/integration/test_bench_features_governance_e2e.py`, `tests/unit/perf_bench/test_governance_knobs.py`, `tests/integration/test_bench_features_e2e.py`
 
 ## 4. Source Connectors
 
@@ -26360,7 +26360,7 @@ An org keeps a reference library: documents relevant to its ongoing work in Prov
 
 **Code:** —
 
-**Tests:** `tests/unit/test_reference_library.py`, `tests/unit/test_reference_library_graph.py`, `tests/unit/test_reference_library_terms_embedded.py`, `tests/unit/test_library_background_index.py`, `tests/unit/test_reference_library_config.py`
+**Tests:** `tests/unit/test_document_terms_outcome.py`, `tests/unit/test_reference_library.py`, `tests/unit/test_reference_library_graph.py`, `tests/unit/test_reference_library_terms_embedded.py`, `tests/unit/test_library_background_index.py`, `tests/unit/test_reference_library_config.py`
 
 ## 4. Source Connectors
 

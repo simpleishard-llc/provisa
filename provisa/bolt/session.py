@@ -1822,9 +1822,8 @@ def _system_query(
             ],
         ]
 
-    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW CONSTRAINTS. SHOW INDEXES lists the role's
-    # full-text indexes (REQ-2167, provisa.bolt.fulltext), and in a graph session the session's
-    # own (REQ-2176, provisa.ephemeral.indexes).
+    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW CONSTRAINTS. SHOW INDEXES is answered
+    # before this, by provisa.bolt.fulltext.listing (REQ-2167, REQ-2176).
     if (
         q_upper.startswith("SHOW TRANSACTIONS")
         or q_upper.startswith("SHOW SETTINGS")
@@ -2209,16 +2208,12 @@ async def _execute_cypher(
     except CypherParseError as exc:
         raise ValueError(str(exc)) from exc
 
-    # REQ-2167: an index listing is the role's full-text indexes (provisa.bolt.fulltext); a graph
-    # session holding objects of its own lists its own indexes on SHOW INDEXES (REQ-2176,
-    # provisa.ephemeral.indexes).
+    # An index listing is every index the principal can use: its graph session's own (REQ-2176)
+    # and the role's full-text ones (REQ-2167).
     from provisa.bolt import fulltext
     from provisa.compiler import temp_tables
-    from provisa.ephemeral import read as ephemeral_read
 
-    listed = await fulltext.listing(
-        cypher, app_state, role_id, session_held=ephemeral_read.involved(temp_tables.current())
-    )
+    listed = await fulltext.listing(cypher, app_state, role_id, session=temp_tables.current())
     if listed is not None:
         return (*listed, None)
 

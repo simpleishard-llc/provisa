@@ -797,6 +797,7 @@ class TestWebTools:  # REQ-1796
                 ),
                 _block(
                     type="web_search_tool_result",
+                    tool_use_id="w1",
                     content=_block(type="web_search_tool_result_success"),
                 ),
                 _block(type="text", text="Found the FRED API docs."),
@@ -815,6 +816,7 @@ class TestWebTools:  # REQ-1796
         assert types == ["tool_use", "tool_result", "text", "usage", "done"]
         assert events[0]["name"] == "web_search"
         assert events[1]["name"] == "web_search"
+        assert events[0]["id"] == events[1]["id"] == "w1"  # REQ-2470: the end names its call
         assert events[1]["is_error"] is False
 
 

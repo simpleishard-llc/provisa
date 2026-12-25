@@ -3261,12 +3261,27 @@ export interface NlHowAnswered {
   tables: string[];
   /** The two columns each join equates; null columns where it relates them by another condition. */
   joins: Record<"left" | "right", { table: string; column: string | null }>[];
+  /** REQ-2473: the ontology terms the answer used, and what each was taken to mean. */
+  terms: {
+    name: string;
+    /** "draft": proposed, not yet approved. */
+    status: "approved" | "draft";
+    definition: string | null;
+    same_as: string[];
+    narrower: string[];
+    tables: string[];
+  }[];
+  /** The embedding model did not answer, so terms were matched by name only. */
+  by_name_only: boolean;
   model_input: {
     tables_named: number;
     tables_described: number;
     attempts: number;
     /** Attempts whose error, from running their query, was sent with the next one. */
     run_errors: number;
+    /** REQ-2473: the ontology terms, and the library passages they cite, sent with the question. */
+    terms: number;
+    passages: number;
   };
   row_security: {
     /** The role asked as; several when the reader asked as all of theirs. */

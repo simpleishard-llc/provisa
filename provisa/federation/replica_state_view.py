@@ -41,9 +41,11 @@ The facts are derived state: never written anywhere, and rebuilt by the reads th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,7 +58,14 @@ from provisa.core.database import PoolBusy, checkout_wait
 from provisa.core.request_context import current_env, current_org
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation import replica_state
-from provisa.federation.replica_state import FAILED, IDLE, ReplicaKey, ReplicaRecord
+from provisa.federation.replica_state import (
+    BUILDING,
+    FAILED,
+    IDLE,
+    REQUESTED,
+    ReplicaKey,
+    ReplicaRecord,
+)
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +75,8 @@ _Scoped = tuple[str | None, ReplicaKey]
 
 #: How often the background reader wakes: it re-reads the records of the replicas read past their
 #: freshness since, and asks for their refresh, every time, and re-reads those of every replica
-#: read recently every :data:`EVERY_TICKS` times (once a second).
+#: read recently every :data:`EVERY_TICKS` times (once a second). A replica whose refresh is asked
+#: for, running or failed is left to the latter, so a finished refresh shows up to a second later.
 TICK_S = 0.1
 EVERY_TICKS = 10
 #: A replica a read asked about within this many seconds is one the reader keeps current. An org
@@ -74,6 +84,11 @@ EVERY_TICKS = 10
 RECENT_S = 60.0
 #: The most replica keys one re-read statement names: more are read in several statements.
 READ_BATCH = 200
+#: How many records the reader publishes before it gives way to the requests, and for how long:
+#: they share the interpreter's lock with it, and one that wants it while the reader works on
+#: waits out the interpreter's switch interval (5 ms).
+GIVE_WAY_EVERY = 20
+GIVE_WAY_S = 0.001
 #: While the control plane is unreachable, an org environment's re-reads wait this long after a
 #: failed one, doubling up to :data:`DOWN_MAX_S`, instead of trying every :data:`TICK_S`.
 DOWN_FIRST_S = 0.5
@@ -155,8 +170,8 @@ class ReplicaStateView:
 
     def age(self, org_id: str | None, key: ReplicaKey) -> float | None:
         """Seconds since this process last read the replica's record; None when it never has."""
-        held = self._table(org_id).known(key)
-        return None if held is None else time.monotonic() - held[1]
+        read_at = self._table(org_id).read_at(key)
+        return None if read_at is None else time.monotonic() - read_at
 
     def judge(
         self,
@@ -205,7 +220,9 @@ class ReplicaStateView:
         A new generation (a build completed, or its probe found the source unchanged) ends no kept
         read: the compiled adapter judges each request by these facts, and records what they say
         the copy was built (REQ-2404, amended 2026-12-14)."""
-        table, fits = self._table(org_id), self.serves(org_id, key, record)
+        table, scope = self._table(org_id), (org_id, current_env.get())
+        declared = self._declared.get((scope, key))
+        fits = self.serves(org_id, key, record)
         table.publish(
             key,
             record,
@@ -214,6 +231,7 @@ class ReplicaStateView:
             built_store=record.built_store if record is not None else None,
             fits=fits,
             failed=record is not None and record.build_state == FAILED,
+            pending=record is not None and record.build_state in (REQUESTED, BUILDING),
             read_at=time.monotonic() if read_at is None else read_at,
             judged_at=time.time() if by_read else None,
             old=self._old(org_id, key, record),
@@ -225,6 +243,8 @@ class ReplicaStateView:
             # :meth:`model_declares`): the adapter, which reads ``fits`` alone, is never left
             # one that says otherwise.
             table.forget(key)
+        if self._declared.get((scope, key)) is not declared:
+            table.unsettle(key)  # judged by the model before: the reader publishes it again
 
     def _old(
         self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None
@@ -298,6 +318,9 @@ class ReplicaStateView:
         entry = facts.known(key)
         if entry is not None and not self.serves(org_id, key, entry[0]):
             facts.forget(key)
+        # What was published of the record was judged by the model before: the reader publishes it
+        # again, though its row has not changed.
+        facts.unsettle(key)
 
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
@@ -328,16 +351,18 @@ class ReplicaStateView:
     async def reread(self, state: Any, *, everything: bool) -> None:
         """One pass of the background reader: in each org environment, the records of the replicas
         read past their freshness since the last pass, and (``everything``) of those read in the
-        last :data:`RECENT_S`, are re-read in one statement and published, and the refresh of
-        those still past it is asked for. An org environment none of whose replicas was read in
+        last :data:`RECENT_S`, are re-read in one statement, those that changed are published, and
+        the refresh of those still past it is asked for. A replica read past its freshness whose
+        refresh is asked for or running already waits for the pass after its record says
+        otherwise, and one whose last refresh failed for the next of ``everything``. An org environment none of whose replicas was read in
         the last :data:`RECENT_S`, and that owes no request, is dropped, and so is one whose
         runtime this process no longer holds: a read there builds its table again."""
         for scope, table in self.scopes():
             org_id, env = scope
-            owed = self._owe(scope, table)
-            recent = table.recent(time.time() - RECENT_S) if everything else []
-            keys = list(dict.fromkeys([*owed, *(tuple(k) for k in recent)]))
-            if not keys:
+            owed = self._owe(scope, table.take_due(everything=everything))
+            since = time.time() - RECENT_S if everything else None
+            batches = table.listed(list(owed), since=since, size=READ_BATCH)
+            if not batches:
                 if everything:
                     self._drop(scope, table)
                 continue
@@ -347,7 +372,7 @@ class ReplicaStateView:
             # Bound as the reads that published them were: an org environment, or none.
             tokens = current_org.set(org_id), current_env.set(env)
             try:
-                await self._reread(state, org_id, table, keys, owed)
+                await self._reread(state, org_id, table, batches, owed)
             except RuntimeNotBuilt as gone:
                 left_to_the_next_runtime(gone, "re-reading replica records")
                 self._drop(scope, table)
@@ -399,16 +424,17 @@ class ReplicaStateView:
             if self._tables.get(scope) is table:
                 del self._tables[scope]
                 table.retire()
-                if self._owe(scope, table):
+                if self._owe(scope, table.take_past()):
                     self._tables[scope] = _facts.Table()
                 else:
                     del self._owed[scope]
             self._down.pop(scope, None)
 
-    def _owe(self, scope: _Scope, table: Any) -> dict[ReplicaKey, Any]:
-        """What ``scope`` owes a request for, with what its table was read past since."""
+    def _owe(self, scope: _Scope, past: list[tuple[list[str], Any]]) -> dict[ReplicaKey, Any]:
+        """What ``scope`` owes a request for, with the replicas its table was read ``past`` since."""
         owed = self._owed.setdefault(scope, {})
-        owed.update((tuple(key), rule) for key, rule in table.take_past())
+        keys = replica_state.keys_of(key for key, _rule in past)
+        owed.update(zip(keys, (rule for _key, rule in past), strict=True))
         return owed
 
     async def _reread(
@@ -416,43 +442,75 @@ class ReplicaStateView:
         state: Any,
         org_id: str | None,
         table: Any,
-        keys: list[ReplicaKey],
+        batches: list[Any],
         owed: dict[ReplicaKey, Any],
     ) -> None:
-        """Re-read the records of ``keys`` (those owed a request first) and publish them, a
-        statement's worth at a time, asking for the refresh of the owed ones among them before the
-        next: however many there are, what is done of a pass that fails is done. ``owed`` loses
-        each key once its request is made, or its record says that none is needed."""
+        """Re-read the records of ``batches`` (those owed a request first), a statement's worth at
+        a time, and publish those that changed, asking for the refresh of the owed ones among them
+        before the next: however many there are, what is done of a pass that fails is done. ``owed``
+        loses each key once its request is made, or its record says that none is needed."""
         from provisa.federation import replica_builds
 
         made = False
         try:
-            for at in range(0, len(keys), READ_BATCH):
-                batch = keys[at : at + READ_BATCH]
-                records = await self._publish_reread(state, org_id, table, batch)
-                asked = [key for key in batch if key in owed]
-                due = [k for k in asked if self._due(org_id, k, records.get(k), owed[k])]
+            for listed in batches:
+                records = await self._records(state, org_id, table, listed, owed)
+                due = [k for k, record in records.items() if self._due(org_id, k, record, owed[k])]
                 if due:
                     made |= await self._ask(state, due)
-                for key in asked:
+                    table.asked(due)
+                for key in records:
                     del owed[key]
+                await asyncio.sleep(GIVE_WAY_S)
         finally:
             if made:
                 replica_builds.kick(org_id)
 
-    async def _publish_reread(
-        self, state: Any, org_id: str | None, table: Any, keys: list[ReplicaKey]
-    ) -> dict[ReplicaKey, ReplicaRecord]:
-        """The records of ``keys`` as one statement reads them now, published."""
-        # What each entry held before the records were read: a read that publishes one after this
-        # read a newer record, and the reader leaves it (below).
-        before = {key: table.known(key) for key in keys}
+    async def _records(
+        self, state: Any, org_id: str | None, table: Any, listed: Any, owed: dict[ReplicaKey, Any]
+    ) -> dict[ReplicaKey, ReplicaRecord | None]:
+        """Publish the records of ``listed`` that changed since they were published, as they are
+        read now. The record of each of those ``owed`` a request, whether it changed or not; one
+        dropped meanwhile is left out, and the next pass reads it."""
         asked_at = time.monotonic()
+        async with self._connection(state) as conn:
+            changed = await replica_state.changed(conn, table, listed, read_at=asked_at)
+            # What each entry held before the records were read: a read that publishes one after
+            # this read a newer record, and the reader leaves it (:meth:`_publish_reread`).
+            before = {key: table.known(key) for key in changed}
+            read = await replica_state.read_many(conn, changed) if changed else {}
+        await self._publish_reread(org_id, table, before, read, asked_at)
+        if not owed:
+            return {}
+        records: dict[ReplicaKey, ReplicaRecord | None] = {}
+        for key in replica_state.keys_of(listed.keys()):
+            if key in owed and key in before:
+                records[key] = read.get(key)
+            elif key in owed and (held := table.known(key)) is not None:
+                records[key] = held[0]
+        return records
+
+    @staticmethod
+    @contextlib.asynccontextmanager
+    async def _connection(state: Any) -> AsyncIterator[Any]:
+        """A control-plane connection for one step of a pass."""
         with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
             async with state.tenant_db.acquire() as conn:
-                records = await replica_state.read_many(conn, keys)
-        for key in keys:
-            held = before[key]
+                yield conn
+
+    async def _publish_reread(
+        self,
+        org_id: str | None,
+        table: Any,
+        before: dict[ReplicaKey, Any],
+        records: dict[ReplicaKey, ReplicaRecord],
+        asked_at: float,
+    ) -> None:
+        """Publish the ``records`` read at ``asked_at``, each in place of the entry held
+        ``before``, giving way to the requests every few."""
+        for n, (key, held) in enumerate(before.items()):
+            if n and n % GIVE_WAY_EVERY == 0:
+                await asyncio.sleep(GIVE_WAY_S)
             if held is None:
                 continue  # dropped since it was listed: the next read reads it
             lock = self.lock(org_id, key)
@@ -472,7 +530,6 @@ class ReplicaStateView:
                     read_at=asked_at,
                     if_seq=held[2],
                 )
-        return records
 
     def _due(
         self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None, rule: Any
@@ -496,15 +553,13 @@ class ReplicaStateView:
             return due_at.timestamp() <= now
         return record.build_state == IDLE and not rule.allows(_at(record.current_at), now=now)
 
-    @staticmethod
-    async def _ask(state: Any, keys: list[ReplicaKey]) -> bool:
+    async def _ask(self, state: Any, keys: list[ReplicaKey]) -> bool:
         """Ask for the refresh of ``keys``, as the read that waits for one does. True when this
         made a request."""
-        with request_deadline.within(READ_S), checkout_wait(CHECKOUT_WAIT_S):
-            async with state.tenant_db.acquire() as conn:
-                made = await replica_state.request_refreshes(
-                    conn, keys, retry=replica_state.retry_policy()
-                )
+        async with self._connection(state) as conn:
+            made = await replica_state.request_refreshes(
+                conn, keys, retry=replica_state.retry_policy()
+            )
         return made > 0
 
 
@@ -550,6 +605,10 @@ async def keep(state: Any) -> None:
     (:meth:`ReplicaStateView.reread`), which asks for the refresh of those read past their
     freshness. Runs until the worker stops; from then on every read is Python's until it has read
     the record itself, and no copy is served past its freshness without Python asking first."""
+    # What compares the rows (replica_state.changed), loaded now: the first pass would else load it
+    # within its statement's time (READ_S), holding a connection.
+    import provisa.executor.drivers.postgresql  # noqa: F401, PLC0415
+
     view = view_for(state)
     view.kept = True
     try:
