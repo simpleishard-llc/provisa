@@ -96,6 +96,7 @@
       "column_not_writable": "Роль '{{role}}' не имеет доступа на запись к столбцу '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} здесь недоступен: определения создаются в модели или в источнике данных, а строки удаляются с помощью DELETE.",
+      "statement_not_served": "Эта инструкция не поддерживается: поддерживаются только запрос, запись данных (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) и собственные временные таблицы сеанса.",
       "engine_not_connected": "движок не подключен",
       "grpc_source_not_registered": "Удаленный источник gRPC '{{source_id}}' не зарегистрирован",
       "invalid_as_of": "недействительный X-Provisa-As-Of: {{error}}",

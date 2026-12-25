@@ -96,6 +96,7 @@
       "column_not_writable": "Il ruolo '{{role}}' non ha accesso in scrittura alla colonna '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} non è disponibile qui: le definizioni si creano nel modello o nella sorgente dati, e le righe si rimuovono con DELETE.",
+      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione.",
       "engine_not_connected": "il motore non è connesso",
       "grpc_source_not_registered": "Origine remota gRPC '{{source_id}}' non registrata",
       "invalid_as_of": "X-Provisa-As-Of non valido: {{error}}",

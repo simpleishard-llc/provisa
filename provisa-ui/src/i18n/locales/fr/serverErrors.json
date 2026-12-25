@@ -96,6 +96,7 @@
       "column_not_writable": "Le rôle « {{role}} » n'a pas d'accès en écriture à la colonne « {{column}} »",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} n'est pas disponible ici : les définitions se créent dans le modèle ou dans la source de données, et les lignes se suppriment avec DELETE.",
+      "statement_not_served": "Cette instruction n'est pas prise en charge : seules le sont une requête, une écriture de données (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) et les tables temporaires propres à la session.",
       "engine_not_connected": "le moteur n'est pas connecté",
       "grpc_source_not_registered": "Source distante gRPC « {{source_id}} » non enregistrée",
       "invalid_as_of": "X-Provisa-As-Of invalide : {{error}}",

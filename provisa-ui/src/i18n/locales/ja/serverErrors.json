@@ -96,6 +96,7 @@
       "column_not_writable": "ロール「{{role}}」には列「{{column}}」への書き込みアクセス権がありません",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} はここでは使用できません。定義はモデルまたはデータソースで作成し、行の削除には DELETE を使用します。",
+      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。",
       "engine_not_connected": "エンジンが接続されていません",
       "grpc_source_not_registered": "gRPC リモートソース「{{source_id}}」が登録されていません",
       "invalid_as_of": "X-Provisa-As-Of が無効です：{{error}}",

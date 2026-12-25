@@ -96,6 +96,7 @@
       "column_not_writable": "לתפקיד '{{role}}' אין גישת כתיבה לעמודה '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} אינו זמין כאן: הגדרות נוצרות במודל או במקור הנתונים, ושורות מוסרות באמצעות DELETE.",
+      "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה.",
       "engine_not_connected": "המנוע אינו מחובר",
       "grpc_source_not_registered": "מקור gRPC מרוחק '{{source_id}}' אינו רשום",
       "invalid_as_of": "X-Provisa-As-Of לא תקין: {{error}}",

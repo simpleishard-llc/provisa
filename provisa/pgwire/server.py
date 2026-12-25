@@ -4676,6 +4676,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
+        from provisa.compiler.definitions import definition_refusal
+
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
@@ -4717,7 +4719,11 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("ERROR", "42501", str(exc))
             ctx.mark_error()
         except Exception as exc:
-            self._send_pg_error("ERROR", "42601", str(exc))
+            refusal = definition_refusal(exc)
+            if refusal is not None:
+                self._send_pg_error("ERROR", "0A000", str(refusal))
+            else:
+                self._send_pg_error("ERROR", "42601", str(exc))
             ctx.mark_error()
 
     def _handle_fetch_move(self, ctx: BVContext, stmt: str) -> None:  # REQ-1862

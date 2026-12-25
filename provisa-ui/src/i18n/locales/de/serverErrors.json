@@ -96,6 +96,7 @@
       "column_not_writable": "Rolle '{{role}}' hat keinen Schreibzugriff auf Spalte '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} ist hier nicht verfügbar: Definitionen werden im Modell oder in der Datenquelle angelegt, und Zeilen werden mit DELETE entfernt.",
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
       "engine_not_connected": "Engine nicht verbunden",
       "grpc_source_not_registered": "gRPC-Remotequelle '{{source_id}}' nicht registriert",
       "invalid_as_of": "ungültiges X-Provisa-As-Of: {{error}}",

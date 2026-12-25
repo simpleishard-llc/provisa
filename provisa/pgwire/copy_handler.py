@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.compiler.served_statements import StatementNotServed
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
@@ -109,6 +110,9 @@ _PARSE_FROM_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+#: A COPY whose rows go to or come from the client: the only ones served.
+_WITH_THE_CLIENT_RE = re.compile(r"\b(?:TO\s+STDOUT|FROM\s+STDIN)\b", re.IGNORECASE)
 
 # PG COPY wire message codes (appended to ServerResponse in postgres.py)
 _COPY_OUT_RESPONSE = b"H"
@@ -402,6 +406,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 )
             return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
+        if _WITH_THE_CLIENT_RE.search(sql) is None:
+            # A file or a program of the server's: refused with the message every surface gives.
+            raise StatementNotServed
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
     # ------------------------------------------------------------------
