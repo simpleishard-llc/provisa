@@ -702,12 +702,10 @@ def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[
     return keys
 
 
-async def _replace_columns(  # REQ-1914, REQ-2248
+async def _holds_columns(  # REQ-1914, REQ-2248
     conn: "Connection", table_id: int, rows: list[dict[str, Any]]
-) -> None:
-    """Store ``rows`` as the columns of table ``table_id``, in their order: those in service, then
-    those kept retired. Rows that already are what is stored are left as they are, so a save of a
-    table that changes no column advances no stamp and has no worker build its model again."""
+) -> bool:
+    """Whether the columns stored of table ``table_id`` are ``rows``, in their order."""
     held = [
         row._mapping
         for row in (
@@ -720,14 +718,10 @@ async def _replace_columns(  # REQ-1914, REQ-2248
     ]
     # A row in service names no retirement: written, it holds none.
     wanted = [{"retired": False, **row} for row in rows]
-    if len(held) == len(wanted) and all(
+    return len(held) == len(wanted) and all(
         all(was[name] == value for name, value in row.items())
         for was, row in zip(held, wanted, strict=True)
-    ):
-        return
-    await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
-    for row in rows:
-        await conn.execute_core(table_columns.insert().values(**row))
+    )
 
 
 async def _upsert(
@@ -1294,7 +1288,13 @@ async def _upsert(
                 encrypted=getattr(col, "encrypted", False),  # REQ-1919
             )
         )
-    await _replace_columns(conn, table_id, [*_rows, *_kept_retired])
+    # Those in service, then those kept retired. Rows that already are what is stored are left as
+    # they are, so a save that changes no column advances no stamp and has no worker build again.
+    _rows += _kept_retired
+    if not await _holds_columns(conn, table_id, _rows):
+        await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
+        for _row in _rows:
+            await conn.execute_core(table_columns.insert().values(**_row))
     # REQ-2074: the table's write grants are written with it, as its columns are.
     from provisa.core.repositories import write_grant as write_grant_repo
 
