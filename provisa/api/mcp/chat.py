@@ -72,6 +72,7 @@ from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
+from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -3800,6 +3801,8 @@ async def _run_chat_aisuite(
             if provider_key == "anthropic"
             else {}
         )
+        if "tools" in tooling and provider_key == "openai" and not at_endpoint:
+            tooling |= openai_tool_reasoning(model_name)
         # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
         # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
         resp = await asyncio.to_thread(
