@@ -75,7 +75,12 @@ class TestWhatEachHolds:
     def test_viewer_reads_the_glossary_and_data_products_and_switches_environments(self):
         """REQ-2155 (amended 2026-11-20): environment_switch is viewer's, since which environments
         a person sees is decided by the roles assigned in each."""
-        assert _rights("viewer") == {"glossary_read", "data_product_read", "environment_switch"}
+        assert _rights("viewer") == {
+            "glossary_read",
+            "data_product_read",
+            "environment_switch",
+            "chat",  # REQ-2469
+        }
 
     def test_analyst_queries_and_reads_quality_results(self):
         """REQ-2155 (amended 2026-11-20): dq_reader is folded into analyst."""
@@ -134,6 +139,7 @@ class TestWhatEachHolds:
         assert STANDARD_ROLES["data_steward"].parents == ("security_admin", "analyst")
         assert _rights("security_admin") | _rights("analyst") <= _rights("data_steward")
         assert {"glossary_rw", "create_relationship", "full_results"} <= _rights("data_steward")
+        assert "agent_rw" in _rights("data_steward")  # REQ-2465: a domain's stewards own its agents
         assert "data_product_rw" not in _rights("data_steward")
 
     def test_data_quality_needs_no_table_registration(self):
@@ -170,10 +176,12 @@ class TestWhatEachHolds:
         right an org admin holds."""
         assert _rights("org_admin") == {
             "access_config",
+            "agent_rw",  # REQ-2465, through data_steward
             "approve_relationship",
             "approve_view",
             "assign_entitlements",
             "catalog_read",
+            "chat",  # REQ-2469, through viewer
             "column_grant",
             "command_execution",
             "create_relationship",

@@ -19,6 +19,7 @@ import { ChatPanel } from "../components/ChatPanel";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "analyst" },
     selectedRoles: [{ id: "analyst" }, { id: "org_admin" }],
   }),

@@ -1,6 +1,5 @@
 {
   "glossaryTab": {
-    "title": "オントロジー",
     "searchPlaceholder": "用語を検索…",
     "empty": "用語がありません。",
     "deprecated": "非推奨",
@@ -194,7 +193,6 @@
     "groundingThroughMetrics_other": "メトリクス {{metrics}} 経由",
     "pendingOn": "{{terms}} を承認すると紐付け済みになります。",
     "filterStatus": "ステータス",
-    "filterStatusHint": "これらのステータスのみ表示",
     "filterGrounding": "紐付け",
     "approve": "承認",
     "approveHint": "この用語を承認します。エージェントとカタログは、承認され根拠のある用語を通じてデータを見つけ、引用します。",

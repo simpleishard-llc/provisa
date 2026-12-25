@@ -66,6 +66,7 @@ vi.mock("../../context/DomainFilterContext", () => ({
 
 vi.mock("../../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "admin", capabilities: [] },
     selectedRoles: [],
     actingRoles: "admin",

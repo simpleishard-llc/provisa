@@ -49,6 +49,12 @@ ROLES = {
         "own_domain_access": ["entities", "crm"],
         "domain_access": ["entities", "crm"],
     },
+    "term_steward": {
+        "id": "term_steward",
+        "capabilities": ["table_registration", "create_relationship", "glossary_read"],
+        "own_domain_access": ["entities", "crm"],
+        "domain_access": ["entities", "crm"],
+    },
     "entity_reader": {
         "id": "entity_reader",
         "capabilities": [],
@@ -760,6 +766,7 @@ async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monke
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr(glossary_router, "_pool", _pool)
     monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)
@@ -2461,3 +2468,138 @@ async def test_a_refused_row_of_a_derived_cross_reference_table_is_not_read(
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
     assert out == {"refusals": [], "hidden_count": 0}
     assert refused_rows.asked == []
+
+
+async def _grounded(name: str, table_id: int, column: str, data_type: str | None) -> int:
+    """A new term ``name`` grounded to ``column``, a new column of ``data_type`` (None: one the
+    table has already), with no role confirmed."""
+    async with appmod.state.model_db.acquire() as conn:
+        term_id = await glossary_repo.create_abstract_term(
+            conn, name, definition=f"What a {name} is", domains={"crm"}
+        )
+        if data_type is not None:
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id, domain_id="crm", column_name=column, data_type=data_type
+                )
+            )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=table_id, column_name=column
+            )
+        )
+    return term_id
+
+
+async def _entity_terms(role: str = "term_steward", domains: list[str] | None = None) -> list[dict]:
+    out = await entities_router.list_entity_terms(_request(role), domains)  # type: ignore[arg-type]
+    return out["terms"]
+
+
+@pytest.fixture
+def served(monkeypatch, plane):
+    """The caller is served the customers table's columns, and none of accounts'."""
+    from provisa.api.admin.read_rights import DependentsReader
+
+    _term_id, ids = plane
+    reader = DependentsReader(
+        column=lambda table_id, column: table_id == ids["customers"],
+        metric=lambda row: True,
+        term=lambda term_domains: True,
+        command=lambda name: True,
+        agent=lambda row: True,
+    )
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+    return plane
+
+
+async def test_the_terms_an_entity_can_be_made_of_come_first_and_the_others_say_why(served):
+    """REQ-2281 (amended 2026-12-24, AN ENTITY CAN ALSO BE STARTED FROM THE ENTITIES PAGE): a term
+    whose grounding can take a role is offered with none confirmed, and a term grounded only on its
+    table's integer key too; one that cannot carries the refusal Make an entity gives it."""
+    term_id, ids = served
+    named = await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    keyed = await _grounded("inquiry", ids["customers"], "id", None)
+    number = await _grounded("balance", ids["customers"], "balance", "numeric")
+    async with appmod.state.model_db.acquire() as conn:
+        bare = await glossary_repo.create_abstract_term(
+            conn, "harbor", definition=None, domains={"crm"}
+        )
+    await _create(term_id)
+    listed = await _entity_terms()
+    assert [t["term_id"] for t in listed] == [keyed, named, number, bare, term_id]
+    assert [t["refusal"] for t in listed[:2]] == [None, None]
+    for term in listed[2:]:
+        with pytest.raises(ApiError) as refused:
+            await _create(term["term_id"])
+        assert term["refusal"] == {
+            "code": refused.value.code,
+            "params": refused.value.params,
+            "message": refused.value.detail,
+        }
+    assert [t["refusal"]["code"] for t in listed[2:]] == [
+        "entity.term_without_name_or_identifier",
+        "entity.term_without_name_or_identifier",
+        "entity.name_taken",
+    ]
+    assert [t["entity"] for t in listed] == [None, None, None, None, "party"]
+
+
+async def test_a_term_offered_for_an_entity_makes_one(served):
+    """What the listing offers, Make an entity takes: a text column as the name, a key as keyed."""
+    _term_id, ids = served
+    named = await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    keyed = await _grounded("inquiry", ids["customers"], "id", None)
+    for term_id, column, role, kind in (
+        (named, "vessel_name", "name", "resolved"),
+        (keyed, "id", "key", "keyed"),
+    ):
+        [offered] = [t for t in await _entity_terms() if t["term_id"] == term_id]
+        assert offered["refusal"] is None
+        source = {"table_id": ids["customers"], "column_name": column, "role": role}
+        await entities_router.create_entity(
+            _request("term_steward", {"term_id": term_id, "kind": kind, "sources": [source]})  # type: ignore[arg-type]
+        )
+
+
+async def test_the_terms_for_an_entity_name_only_the_tables_the_caller_is_served(served):
+    term_id, ids = served
+    [party] = await _entity_terms()
+    assert party == {
+        "term_id": term_id,
+        "name": "party",
+        "definition": "Someone we deal with",
+        "domains": ["billing", "crm"],
+        "tables": [{"table_id": ids["customers"], "name": "crm.customers"}],
+        "hidden_tables": 1,
+        "entity": None,
+        "refusal": None,
+    }
+
+
+async def test_the_terms_for_an_entity_are_those_of_the_domains_in_view(served):
+    _term_id, ids = served
+    await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    assert [t["name"] for t in await _entity_terms(domains=["crm"])] == ["party", "vessel"]
+    assert await _entity_terms(domains=["entities"]) == []
+
+
+async def test_a_term_of_the_same_name_as_a_retired_entity_is_listed_with_no_entity_to_open(served):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, _ids = served
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(update(entities_t).values(retired=True))
+    [party] = await _entity_terms()
+    assert party["refusal"]["code"] == "entity.name_taken"
+    assert party["entity"] is None
+
+
+@pytest.mark.parametrize("role", ["entity_reader", "outsider", "entity_steward"])
+async def test_the_terms_for_an_entity_need_the_right_to_make_one_and_to_read_the_glossary(
+    served, role
+):
+    with pytest.raises(ApiError) as refused:
+        await _entity_terms(role)
+    assert refused.value.status_code == 403

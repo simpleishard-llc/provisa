@@ -445,6 +445,29 @@ export const fetchEntity = (name: string) =>
 export const fetchEntityColumns = () =>
   call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
 
+/** REQ-2281 (amended 2026-12-24): a glossary term as + Entity picks from, for the people Make an
+ * entity is shown to. */
+export interface EntityTerm {
+  term_id: number;
+  name: string;
+  definition: string | null;
+  domains: string[];
+  /** The tables it is grounded in that the caller is served, by the names SQL serves them by. */
+  tables: { table_id: number; name: string }[];
+  hidden_tables: number;
+  /** The entity in service that holds its name; null: none. */
+  entity: string | null;
+  /** Make an entity's refusal of it, whatever roles are confirmed; null: it can become one. */
+  refusal: { code: string; params: Record<string, unknown>; message: string } | null;
+}
+
+/** The terms of the domains in view: those that can become an entity first, then the others. */
+export const fetchEntityTerms = (domains: ReadonlySet<string> | null) =>
+  call<{ terms: EntityTerm[] }>(
+    "fetchEntityTerms",
+    `/admin/entities/terms${selectedDomainsQuery(domains)}`,
+  );
+
 /** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
 export const fetchTermGroundings = (termId: number) =>
   call<TermGroundings>("fetchTermGroundings", `/admin/entities/terms/${termId}/groundings`);

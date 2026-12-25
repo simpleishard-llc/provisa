@@ -30,6 +30,7 @@ import yaml
 from sqlglot import exp
 
 from provisa.core.config_loader import apply_config, parse_config_dict
+from tests.helpers import KEYRING
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DOCS = _ROOT / "docs"
@@ -154,7 +155,9 @@ class _Built:
         from provisa.entities.runner import refresh_plan
         from tests.unit.test_entities_runner import Signals
 
-        await refresh_plan(plan, self.store, book=self.book, now=at, signals=Signals())
+        await refresh_plan(
+            plan, self.store, book=self.book, now=at, signals=Signals(), keys=KEYRING
+        )
         for t in served:
             stored = self.store.table(t.schema_name, t.table_name).sql("duckdb")
             self.con.execute(
@@ -203,12 +206,31 @@ def _queries() -> tuple[str, str]:
     return golden, records
 
 
+def _by_shared_key(rows: list[tuple]) -> list[tuple]:
+    """``rows`` of the page's query with each ``hub_key``, which is random, replaced by the number
+    of the first row that has it: equal for two results whose rows share keys alike."""
+    first: dict[str, int] = {}
+    out = []
+    for number, (source_ref, name, rung, hub_key, display_name) in enumerate(rows):
+        assert re.fullmatch(r"[0-9a-f]{8}", hub_key), hub_key
+        out.append((source_ref, name, rung, first.setdefault(hub_key, number), display_name))
+    return out
+
+
 async def test_the_pages_query_gives_the_tables_it_shows_before_and_after(example):
     _, records = _queries()
     before, after = _shown("source_ref")
-    assert example.read(records) == before
+    built_before = example.read(records)
+    assert _by_shared_key(built_before) == _by_shared_key(before)
     await example.join()
-    assert example.read(records) == after
+    # Both tables together: a record that stays in service keeps the key it had before.
+    assert _by_shared_key(built_before + example.read(records)) == _by_shared_key(before + after)
+
+
+def test_the_page_says_its_hub_keys_are_random_examples():
+    page = _PAGE.read_text()
+    assert "Hub keys are random, so the ones shown below are examples" in page
+    assert "derives it from" not in page
 
 
 async def test_two_hub_rows_become_one_and_the_other_is_retired(example):

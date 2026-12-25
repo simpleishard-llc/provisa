@@ -16,7 +16,11 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { render } from "../test-utils/render";
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "org_admin" }, selectedRoles: [{ id: "org_admin" }] }),
+  useAuth: () => ({
+    capabilities: ["chat", "query_development"],
+    role: { id: "org_admin" },
+    selectedRoles: [{ id: "org_admin" }],
+  }),
 }));
 
 import { McpExplorePage } from "../pages/McpExplorePage";

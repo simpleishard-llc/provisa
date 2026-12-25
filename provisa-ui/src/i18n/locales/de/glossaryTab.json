@@ -1,6 +1,5 @@
 {
   "glossaryTab": {
-    "title": "Ontologie",
     "searchPlaceholder": "Begriffe suchen…",
     "empty": "Keine Begriffe.",
     "deprecated": "Veraltet",
@@ -194,7 +193,6 @@
     "groundingThroughMetrics_other": "Über die Metriken {{metrics}}",
     "pendingOn": "Die Freigabe von {{terms}} verankert ihn.",
     "filterStatus": "Status",
-    "filterStatusHint": "Nur diese Status anzeigen",
     "filterGrounding": "Verankerung",
     "approve": "Freigeben",
     "approveHint": "Diesen Begriff genehmigen. Agenten und Kataloge finden und zitieren Daten über genehmigte, verankerte Begriffe.",

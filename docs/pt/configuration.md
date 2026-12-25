@@ -852,6 +852,7 @@ Uma função sem capacidades não pode fazer nada, nem mesmo ler, e não executa
 | `glossary_read` | Ler o glossário de negócio. |
 | `data_product_read` | Ver produtos de dados. |
 | `usage` | Executar consultas sobre dados governados. |
+| `chat` | Usar os chats do Provisa, que consomem o modelo de IA da organização. Outros clientes de IA não precisam disso. |
 | `query_development` | Usar os recursos de desenvolvimento de consultas. Ler dados não a exige. |
 | `full_results` | Obter resultados completos em vez de uma amostra. |
 | `write` | Escrever dados, onde a função tem uma restrição de escrita. |

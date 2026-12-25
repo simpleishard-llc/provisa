@@ -267,3 +267,96 @@ def test_an_unauthenticated_caller_is_refused_on_a_configured_deployment(deploym
     resp = _client(provider=_SignedIn()).post("/setup/", json=_BASIC)
     assert resp.status_code == 401
     assert _nothing_changed(deployment)
+
+
+# --- a setup whose build fails -------------------------------------------------------------------
+
+
+@pytest.fixture
+def real_store(control_plane, tmp_path, monkeypatch):
+    """A deployment with a config file and a platform control plane of its own, whose first model
+    build binds the auth it was given and then fails; the next one succeeds."""
+    import yaml
+
+    from provisa.api import app as app_mod
+    from provisa.auth.wiring import bind_auth_config
+
+    path = tmp_path / "provisa.yaml"
+    path.write_text("# kept as written\nsources: []\ndomains: []\ntables: []\nroles: []\n")
+    seated: list[str] = []
+    fails = [True]
+
+    async def _build(config_path: str) -> None:
+        with open(config_path) as f:
+            bind_auth_config(app_mod.state, yaml.safe_load(f)["auth"])
+        if fails:
+            fails.pop()
+            raise RuntimeError("deadlock detected")
+
+    async def _seat(user_id: str) -> None:
+        seated.append(user_id)
+
+    monkeypatch.setenv("PROVISA_CONFIG", str(path))
+    monkeypatch.setattr("provisa.api.admin._config_io.config_path", lambda: path)
+    monkeypatch.setattr("provisa.api.app._load_and_build", _build)
+    monkeypatch.setattr("provisa.api.auth_router._seat_claimant_in_root", _seat)
+    monkeypatch.setattr(mod, "_is_demo", lambda: False)
+    monkeypatch.delenv("PROVISA_IDP", raising=False)
+    monkeypatch.delenv("PROVISA_MCP_BRIDGE_COMMAND", raising=False)
+    for name in ("auth_config", "auth_middleware_active", "auth_reconfig_generation"):
+        monkeypatch.setattr(app_mod.state, name, getattr(app_mod.state, name))
+    bind_auth_config(app_mod.state, None)
+    monkeypatch.setattr(app_mod.state, "admin_db", control_plane.platform, raising=False)
+    return types.SimpleNamespace(path=path, seated=seated, state=app_mod.state)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_BASIC, id="basic"),
+        pytest.param({"provider": "none", "mode": "single"}, id="no-sign-in"),
+        pytest.param(
+            {"provider": "firebase", "mode": "single", "firebase_project_id": "ours"},
+            id="firebase",
+        ),
+    ],
+)
+async def test_a_setup_whose_build_failed_is_run_again(real_store, body):
+    """The deployment does not say it is set up, asks nobody to sign in, and takes setup again."""
+    before = real_store.path.read_bytes()
+    with pytest.raises(RuntimeError, match="deadlock detected"):
+        await mod.run_setup(mod.SetupRequest(**body))
+    assert real_store.path.read_bytes() == before
+    assert (await mod._setup_state())["needs_setup"] is True
+    assert real_store.state.auth_config is None
+    assert real_store.state.auth_middleware_active is False
+
+    assert (await mod.run_setup(mod.SetupRequest(**body)))["success"] is True
+    assert (await mod._setup_state())["needs_setup"] is False
+    assert len(set(real_store.seated)) == (0 if body["provider"] == "firebase" else 1)
+
+
+async def test_an_environment_configured_setup_whose_build_failed_is_run_again(
+    real_store, monkeypatch
+):
+    """PROVISA_IDP: the status the app loads first configures the deployment, and does so again."""
+    monkeypatch.setenv("PROVISA_IDP", "basic")
+    before = real_store.path.read_bytes()
+    with pytest.raises(RuntimeError, match="deadlock detected"):
+        await mod._setup_state()
+    assert real_store.path.read_bytes() == before
+    assert real_store.state.auth_config is None
+
+    assert (await mod._setup_state())["needs_setup"] is False
+    assert real_store.state.auth_config["provider"] == "basic"
+    assert len(real_store.seated) == 1
+
+
+async def test_a_setup_run_again_takes_over_nobodys_account(real_store):
+    """The account the failed setup made is its maker's: another password is refused."""
+    with pytest.raises(RuntimeError, match="deadlock detected"):
+        await mod.run_setup(mod.SetupRequest(**_BASIC))
+    with pytest.raises(ApiError) as refused:
+        await mod.run_setup(mod.SetupRequest(**{**_BASIC, "admin_password": "another"}))
+    assert (refused.value.status_code, refused.value.code) == (409, "auth.username_exists")
+    assert (await mod._setup_state())["needs_setup"] is True

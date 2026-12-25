@@ -875,6 +875,9 @@ def _warehouse_ui_args(tmp_path: Path, ui_specs: str) -> list[str]:
     npx.chmod(0o755)
     # A glob in a spec name stays the name: the job splits on spaces only.
     (tmp_path / "x.spec.ts").write_text("")
+    scripts = tmp_path.parent / "scripts"
+    if not scripts.exists():
+        scripts.symlink_to(REPO / "scripts")
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PROVISA_UI_SPECS": ui_specs}
     done = subprocess.run(  # noqa: S603 — the job's own command
         ["bash", "-eo", "pipefail", "-c", job["with"]["run"]],  # noqa: S607
@@ -2882,6 +2885,107 @@ def test_a_ui_lane_can_be_run_for_named_specs_only(workflow):
         run = with_["run"]
         assert run.startswith('for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}"'), job
         assert run.endswith("$PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}"), job
+
+
+_CORE_SELECTION = ["--project=core", "--project=core-provisioning"]
+# Each job that hands Playwright a dispatch's named specs: its workflow, the variable they come
+# in, and the selection a line target is looked for in -- every project of the lane, no shard.
+_TARGETED_UI_JOBS = [
+    ("ui-e2e-core.yml", "playwright", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-core.yml", "provisioning", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-trino.yml", "playwright", "PROVISA_E2E_SPECS", ["--project=trino"]),
+    (
+        "ui-e2e-swap-amd64.yml",
+        "playwright",
+        "PROVISA_E2E_SPECS",
+        ["--project=swap", "-g", "exasol|saphana"],
+    ),
+    (
+        "integration-suite-lanes.yml",
+        "warehouse-ui",
+        "PROVISA_UI_SPECS",
+        ["--project=warehouse"],
+    ),
+]
+
+
+def _targeted_ui_run(
+    tmp_path: Path, workflow: str, job: str, variable: str, targets: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]], list[list[str]]]:
+    """Runs a UI job's own command with `npx` standing in for Playwright, whose `--list` finds a
+    test at every line but 266. Returns the outcome, the listings and the test runs."""
+    body = yaml.safe_load((REPO / ".github" / "workflows" / workflow).read_text())
+    ui = tmp_path / "provisa-ui"
+    (ui / "e2e").mkdir(parents=True)
+    for name in ("a", "b"):
+        (ui / "e2e" / f"{name}.spec.ts").write_text("")
+    (tmp_path / "scripts").symlink_to(REPO / "scripts")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npx = bin_dir / "npx"
+    npx.write_text(
+        "#!/usr/bin/env bash\n"
+        f"(IFS=$'\\t'; echo \"$*\") >> '{calls}'\n"
+        '[[ " $* " != *" --list "* || "${!#}" != *:266 ]]\n'
+    )
+    npx.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        variable: targets,
+        "PROVISA_E2E_SHARD": "1/2",
+        "PROVISA_PYSPY": "",
+    }
+    done = subprocess.run(  # noqa: S603 — the job's own command
+        ["bash", "-eo", "pipefail", "-c", body["jobs"][job]["with"]["run"]],  # noqa: S607
+        cwd=ui,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    made = [line.split("\t") for line in calls.read_text().splitlines()]
+    listed = [c for c in made if "--list" in c]
+    return done, listed, [c for c in made if "--list" not in c]
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_a_line_target_no_test_starts_at_fails_the_ui_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """A file:line target whose test moved ran nothing and passed (run 50815826758:
+    e2e/demo-tour-walk.spec.ts:266, the test at :285). It fails the job, by name, before
+    Playwright runs, also beside targets that match."""
+    for case, targets in enumerate(
+        ("e2e/a.spec.ts:266", "e2e/a.spec.ts:285 e2e/b.spec.ts:266 e2e/b.spec.ts")
+    ):
+        done, _, ran = _targeted_ui_run(tmp_path / str(case), workflow, job, variable, targets)
+        assert done.returncode != 0, targets
+        assert ran == [], targets
+        stale = next(t for t in targets.split() if t.endswith(":266"))
+        assert f"::error::{stale} selects no test in this lane" in done.stdout
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_only_line_targets_are_looked_for_and_in_the_whole_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """Each line target is listed on its own, in every project of the lane and in no shard: a job
+    or a shard that holds none of the named tests still passes. A whole file is never listed, so
+    one with no test in a shard stays allowed; so does a run that names nothing."""
+    named = "e2e/a.spec.ts:285 e2e/b.spec.ts"
+    done, listed, ran = _targeted_ui_run(tmp_path / "line", workflow, job, variable, named)
+    assert done.returncode == 0, done.stderr
+    assert listed == [
+        ["playwright", "test", "--list", "--reporter=list", *selection, "e2e/a.spec.ts:285"]
+    ]
+    assert len(ran) == 1 and [a for a in ran[0] if ".spec.ts" in a] == named.split()
+    for case, targets in (("file", "e2e/a.spec.ts e2e/b.spec.ts"), ("whole", "")):
+        done, listed, ran = _targeted_ui_run(tmp_path / case, workflow, job, variable, targets)
+        assert (done.returncode, listed, len(ran)) == (0, [], 1), done.stderr
 
 
 def _refusal_step():

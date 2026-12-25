@@ -499,6 +499,7 @@ function demoTourStep(
     // Act, then explain: the tour opens the last run_sql call's explain; Next closes it.
     return {
       ...page,
+      requires: "query_development", // REQ-2469: the explain is a query developer's
       clickBefore: "[data-mcp-explain-last]",
       readySelector: '[data-testid="mcp-explain-ran"]',
       element: '[data-testid="mcp-explain-panel"]',

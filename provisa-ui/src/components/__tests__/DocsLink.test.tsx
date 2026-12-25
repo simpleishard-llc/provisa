@@ -10,11 +10,16 @@
 
 // Maintainer 2026-11-28: every link to the documentation opens in a new browser tab.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import ReactMarkdown from "react-markdown";
 import { render, screen } from "../../test-utils/render";
 import { DocsLink, MarkdownLink } from "../DocsLink";
 import { isDocsHref } from "../docsTarget";
+
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development", "table_registration"] }),
+}));
 
 function expectNewTab(link: HTMLElement) {
   expect(link.tagName).toBe("A");

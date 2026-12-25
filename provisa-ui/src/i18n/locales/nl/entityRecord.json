@@ -17,6 +17,9 @@
     "nameWithheld": "De naam van dit record komt uit een bron die u niet kunt lezen.",
     "noName": "Geen enkele bron geeft dit record een naam.",
     "adoptedIn": "Overgenomen in",
+    "keptValue": "Waarde",
+    "source": "Bron",
+    "whyKept": "Reden van behoud",
     "sources": "Bronrecords",
     "noSources": "U kunt geen van de bronrijen lezen die aan dit record zijn gekoppeld.",
     "system": "Systeem",
@@ -24,6 +27,7 @@
     "key": "Sleutel",
     "keyUnavailable": "Sleutel niet beschikbaar voor u",
     "matchedBy": "Gekoppeld op",
+    "valuesOf": "Waarden van {{table}}, {{key}}",
     "rung": {
       "locator": "Rijlocator",
       "identifier": "Identificator",

@@ -29,7 +29,13 @@ const AUTH = {
   selectedRole: { id: "org_admin" },
   derivedRoles: [],
   selectedDerivedRoles: [],
-  capabilities: ["source_registration", "create_relationship", "query_development", "org_settings"],
+  capabilities: [
+    "chat",
+    "source_registration",
+    "create_relationship",
+    "query_development",
+    "org_settings",
+  ],
   domainAccess: ["*"],
   activeOrgId: "acme",
 };

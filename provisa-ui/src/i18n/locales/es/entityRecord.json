@@ -17,6 +17,9 @@
     "nameWithheld": "El nombre de este registro procede de una fuente que no puede leer.",
     "noName": "Ninguna fuente da nombre a este registro.",
     "adoptedIn": "Adoptado en",
+    "keptValue": "Valor",
+    "source": "Origen",
+    "whyKept": "Motivo de conservación",
     "sources": "Registros de origen",
     "noSources": "No puede leer ninguna de las filas de origen asociadas a este registro.",
     "system": "Sistema",
@@ -24,6 +27,7 @@
     "key": "Clave",
     "keyUnavailable": "Clave no disponible para usted",
     "matchedBy": "Asociado por",
+    "valuesOf": "Valores de {{table}}, {{key}}",
     "rung": {
       "locator": "Localizador de fila",
       "identifier": "Identificador",

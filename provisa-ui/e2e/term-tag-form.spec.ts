@@ -141,6 +141,23 @@ async function stub(page: Page) {
     (route) => route.fulfill({ json: { documents: [DOCUMENT] } }),
   );
   await page.route(
+    (url) => url.pathname === `/admin/reference-library/documents/${DOCUMENT.id}/terms`,
+    (route) =>
+      route.fulfill({
+        json: {
+          state: "done",
+          reason: null,
+          step: null,
+          batch: null,
+          batches: null,
+          scan_id: null,
+          found: 0,
+          waiting: 0,
+          terms: [],
+        },
+      }),
+  );
+  await page.route(
     (url) => url.pathname === `/admin/reference-library/documents/${DOCUMENT.id}`,
     (route) =>
       route.fulfill({

@@ -27,7 +27,10 @@ const refetchRoles = vi.fn();
 const refetchDomains = vi.fn();
 
 vi.mock("../../lib/firebase", () => ({ currentFirebaseToken: vi.fn(async () => null) }));
-vi.mock("../../lib/sessionToken", () => ({ storedToken: vi.fn(() => "token-1") }));
+vi.mock("../../lib/sessionToken", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/sessionToken")>()),
+  storedToken: vi.fn(() => "token-1"),
+}));
 
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),

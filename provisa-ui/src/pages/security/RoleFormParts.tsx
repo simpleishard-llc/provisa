@@ -24,6 +24,7 @@ const ALL_CAPABILITIES: Capability[] = [
   "glossary_read",
   "data_product_read",
   "usage",
+  "chat",
   "query_development",
   "full_results",
   "write",
@@ -45,6 +46,7 @@ const ALL_CAPABILITIES: Capability[] = [
   "glossary_rw",
   "org_glossary_rw",
   "data_product_rw",
+  "agent_rw", // REQ-2465
   "data_product_owner",
   "relationship_owner",
   "metric_owner",

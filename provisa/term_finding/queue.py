@@ -16,7 +16,7 @@ rejects it. Nothing is re-reviewed automatically: a scan is made only when someo
 and a draft changes only when the steward decides on it.
 """
 
-# Requirements: REQ-2179, REQ-2202
+# Requirements: REQ-2179, REQ-2185, REQ-2202
 
 from __future__ import annotations
 
@@ -29,10 +29,12 @@ from sqlalchemy import func, insert, or_, select, update
 
 from provisa.core.schema_org import glossary_term_drafts as drafts_t
 from provisa.core.schema_org import glossary_term_scans as scans_t
-from provisa.term_finding.scan import Candidate
+from provisa.core.schema_org import glossary_terms as terms_t
+from provisa.core.schema_org import reference_documents as documents_t
+from provisa.term_finding.scan import Candidate, normal
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from provisa.core.database import Connection
 
@@ -158,7 +160,12 @@ async def start_scan(
     source_table: dict[str, str] | None = None,
 ) -> int:
     """A running scan of a library document, or of a table (``source_table``, REQ-2202): a table
-    is no library document, so its scan has no ``document_id``."""
+    is no library document, so its scan has no ``document_id``. A document's note of why its terms
+    were not looked for is answered by the scan, so it is cleared (REQ-2185)."""
+    if document_id is not None:
+        await conn.execute_core(
+            update(documents_t).where(documents_t.c.id == document_id).values(terms_note=None)
+        )
     result = await conn.execute_core(
         insert(scans_t)
         .values(
@@ -358,4 +365,95 @@ async def decide(
         update(drafts_t)
         .where(drafts_t.c.id == draft_id)
         .values(status=status, term_id=term_id, decided_by=by, decided_at=func.now())
+    )
+
+
+# -- what came of a document's terms (REQ-2185, amended 2026-12-24) ------------------------------
+
+#: The document's terms were not looked for: no scan of it is one the reader may read, or its note
+#: says why the last search was not run. Beside a scan's own states.
+NOT_RUN = "not_run"
+
+#: How a term found in a document stands to the ontology.
+IN_ONTOLOGY = "in_ontology"
+WAITING = "waiting"
+OTHER_NAME = "other_name"
+
+
+@dataclass(frozen=True)
+class FoundTerm:
+    """A term a document's search found. ``term_id`` and ``term`` are the ontology term it is, or
+    is another name for; ``draft_id`` its draft while it waits for review."""
+
+    name: str
+    state: str
+    term_id: int | None
+    term: str | None
+    draft_id: int | None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What came of a document's last search for terms: its ``state`` (a scan's status, or
+    :data:`NOT_RUN`), why (``reason``) and how far a running one is. ``scan_id`` is the last search
+    that finished, which ``found``, ``waiting`` and ``terms`` are of."""
+
+    state: str
+    reason: str | None
+    step: str | None
+    batch: int | None
+    batches: int | None
+    scan_id: int | None
+    found: int
+    waiting: int
+    terms: tuple[FoundTerm, ...]
+
+
+async def term_names(conn: Connection, ids: Collection[int]) -> dict[int, str]:
+    """The glossary terms of ``ids`` by name."""
+    if not ids:
+        return {}
+    rows = await conn.execute_core(
+        select(terms_t.c.id, terms_t.c.name).where(terms_t.c.id.in_(sorted(ids)))
+    )
+    return {int(term_id): name for term_id, name in rows.fetchall()}
+
+
+def term_of(d: DraftRow) -> int | None:
+    """The ontology term a draft became, was merged into or, undecided, matches."""
+    return d.match_term_id if d.status == DRAFT else d.term_id
+
+
+def found_term(d: DraftRow, readable: Mapping[int, str]) -> FoundTerm | None:
+    """The draft as its document's panel lists it, or None when it is not listed: it was rejected,
+    or its term is gone or not one of the ``readable``. A draft that waits is listed whatever it
+    matches, and names the term it matches only when that is readable."""
+    if d.status == REJECTED:
+        return None
+    term_id = term_of(d)
+    term = None if term_id is None else readable.get(term_id)
+    draft_id = d.id if d.status == DRAFT else None
+    if term is None:
+        return None if draft_id is None else FoundTerm(d.name, WAITING, None, None, draft_id)
+    state = IN_ONTOLOGY if normal(d.name) == normal(term) else OTHER_NAME
+    return FoundTerm(d.name, state, term_id, term, draft_id)
+
+
+def outcome(
+    note: str | None, last: ScanRow | None, done: Sequence[DraftRow], readable: Mapping[int, str]
+) -> Outcome:
+    """What came of a document's terms: ``note`` is why the last search was not run, ``last`` the
+    last scan, ``done`` the drafts of the last scan that finished."""
+    ran = last if note is None else None
+    listed = (found_term(d, readable) for d in done)
+    return Outcome(
+        state=NOT_RUN if ran is None else ran.status,
+        reason=note if ran is None else ran.error,
+        step=None if ran is None else ran.step,
+        batch=None if ran is None else ran.batch,
+        batches=None if ran is None else ran.batches,
+        scan_id=done[0].scan_id if done else None,
+        found=len(done),
+        waiting=sum(d.status == DRAFT for d in done),
+        terms=tuple(t for t in listed if t is not None),
     )

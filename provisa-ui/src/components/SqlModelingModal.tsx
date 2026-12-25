@@ -10,7 +10,7 @@
 // permission from the copyright holder.
 
 import React, { useState, useCallback, useMemo, useRef } from "react";
-import { X, Play, History, Copy, Check, BarChart2 } from "lucide-react";
+import { X, Play, History, BarChart2 } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { sql, PostgreSQL } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -57,7 +57,8 @@ import { ErrorsPanel } from "./sql-modeling/ErrorsPanel";
 import { HistoryPanel } from "./sql-modeling/HistoryPanel";
 import { Tip } from "./Tip";
 import { useRequiredFields } from "./form/useRequiredFields";
-import { HOVER_BAR_HOST, HOVER_BAR_ICON, HoverBar, HoverBarButton } from "./HoverBar";
+import { CopySymbolButton } from "./CopyButton";
+import { HOVER_BAR_HOST, HoverBar } from "./HoverBar";
 
 // ── SqlModelingModal ─────────────────────────────────────────────────────────
 
@@ -97,7 +98,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
   const [expandedDomains, setExpandedDomains] = useState<Set<string>>(new Set());
   const [expandedTables, setExpandedTables] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState(loadHistory);
-  const [copied, setCopied] = useState(false);
   const [sorts, setSorts] = useState<{ col: string; dir: "asc" | "desc" }[]>([]);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
@@ -184,13 +184,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
       else next.add(t);
       return next;
     });
-
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(sqlText).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }, [sqlText]);
 
   const handleSort = useCallback((col: string) => {
     setSorts((prev) => {
@@ -666,17 +659,23 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                       : t("sqlModelingModal.generateSql")}
                   </Button>
                   {nlCypher && (
-                    <Tip text={nlCypher}>
-                      <Badge
-                        variant="light"
-                        size="sm"
-                        data-testid="sql-modeling-nl-cypher-badge"
-                        style={{ cursor: "pointer", maxWidth: "300px" }}
-                        onClick={() => navigator.clipboard.writeText(nlCypher)}
-                      >
-                        {t("sqlEditorPanel.nlCypherBadge")}
-                      </Badge>
-                    </Tip>
+                    <Group gap={4} wrap="nowrap">
+                      <Tip text={nlCypher}>
+                        <Badge
+                          variant="light"
+                          size="sm"
+                          data-testid="sql-modeling-nl-cypher-badge"
+                          style={{ maxWidth: "300px" }}
+                        >
+                          {t("navBar.itemCypher")}
+                        </Badge>
+                      </Tip>
+                      <CopySymbolButton
+                        text={nlCypher}
+                        title={t("nlPage.copyQuery", { label: "Cypher" })}
+                        testId="sql-modeling-copy-cypher"
+                      />
+                    </Group>
                   )}
                 </Group>
 
@@ -706,13 +705,9 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                     testId="sql-modeling-canvas-bar"
                     label={t("canvasControls.toolbarLabel")}
                   >
-                    <HoverBarButton
-                      label={t("sqlModelingModal.copySql")}
-                      icon={
-                        copied ? <Check size={HOVER_BAR_ICON} /> : <Copy size={HOVER_BAR_ICON} />
-                      }
-                      pressed={copied}
-                      onClick={handleCopy}
+                    <CopySymbolButton
+                      text={sqlText}
+                      title={t("sqlModelingModal.copySql")}
                       testId="sql-modeling-copy-sql"
                     />
                   </HoverBar>

@@ -516,13 +516,12 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
             start = time.monotonic()
             late = _ask(server, sql)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(1)
             pythons = _ask(server, sql, **_PYTHONS)
             _until(lambda: waiting() == 0)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(1)]
         assert _ask(server, sql).status == 200
     finally:
         _set(server, limits__request_timeout=None)

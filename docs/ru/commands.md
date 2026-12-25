@@ -827,6 +827,7 @@ functions:
 | Интроспекция | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Команда `builtin`, отвечающая по карте меток действующей роли |
 | Функции | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Функция `sql_expression`, спускаемая вместе с запросом |
 | Обход | `apoc.path.expand`, `apoc.path.subgraphNodes` | Компилируется в шаблон переменной длины, который они обходят, тот же рекурсивный SQL |
+| Пути | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Команда `builtin`, которая читает связи шаг за шагом от имени действующей роли |
 
 Команда `builtin` запускает код, поставляемый с Provisa, названный в её привязке:
 

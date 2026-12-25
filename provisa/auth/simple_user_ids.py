@@ -47,6 +47,16 @@ class SimpleUserIds:
             raise RuntimeError(f"no id was stored for simple-provider user {username!r}")
         return assigned
 
+    async def username_of(self, user_id: str) -> str | None:  # REQ-1263
+        """The user whose stored id is ``user_id``; None when no user has it."""
+        async with self._pool.acquire() as conn:
+            row = (
+                await conn.execute_core(
+                    select(simple_user_ids.c.username).where(simple_user_ids.c.user_id == user_id)
+                )
+            ).fetchone()
+        return None if row is None else row[0]
+
     async def _read(self, username: str) -> str | None:
         async with self._pool.acquire() as conn:
             row = (

@@ -17,7 +17,8 @@ Two steps, each a model call:
    organization types, policies, processes and regulations, never a named individual -- each with
    the passage it is in, the passage's own words for it (``quote``), whether those words define
    it, the sense the passage uses it in and the variants it is called by. A mention is kept only
-   when its category is one of :data:`CATEGORIES` and its quote is the passage's own text
+   when its category is one of :data:`CATEGORIES`, its quote is the passage's own text and
+   it is not an everyday word the passage uses without explaining (REQ-2185, amended 2026-12-24)
    (:func:`read_mentions`); what is left out is counted, never silently dropped.
 2. **Candidates.** The mentions are resolved into concepts (:func:`resolution_prompt`): the
    mentions of one concept grouped, however worded; one word used with two meanings split into two
@@ -52,7 +53,7 @@ Nothing here touches a database or a model: the caller passes the passages and a
 answers a prompt (:mod:`.model`).
 """
 
-# Requirements: REQ-2179, REQ-2202
+# Requirements: REQ-2179, REQ-2185, REQ-2202
 
 from __future__ import annotations
 
@@ -164,6 +165,8 @@ MENTIONS = _answer(
             "passage": {"type": "integer"},
             "name": _STRING,
             "category": _STRING,
+            "everyday": {"type": "boolean"},
+            "explained": {"type": "boolean"},
             "sense": _STRING,
             "quote": _STRING,
             "explicit": {"type": "boolean"},
@@ -225,6 +228,7 @@ class LeftOut:
     """What a scan read but does not propose, counted by why."""
 
     not_a_concept: int = 0
+    everyday: int = 0
     quote_not_in_passage: int = 0
     unknown_passage: int = 0
     malformed: int = 0
@@ -399,11 +403,22 @@ def extraction_prompt(title: str, batch: Sequence[Passage], kind: str = DOCUMENT
         "or a particular edition of a policy or regulation (not 'Jane Smith', 'Acme Ltd' or "
         "'Privacy Policy v2.1'). The general kind an individual belongs to may be a concept "
         "('employee', 'supplier', 'privacy policy'). Leave out everyday words that are not the "
-        "document's vocabulary.\n\n"
+        # REQ-2185 (amended 2026-12-24): A WORD THE DOCUMENT EXPLAINS IS ITS VOCABULARY.
+        "document's vocabulary. But a word or phrase that a passage explains is the document's "
+        "vocabulary, even an everyday word: always report it, however short the passage, as a "
+        "'business concept' when no other category fits. A passage explains a word when it says "
+        "what the thing is, what it means, what it does or what it is for.\n\n"
         "Report each concept once for every passage it appears in, as an object with:\n"
         '- "passage": the passage number n of [P<n>].\n'
         '- "name": the concept as the passage names it, singular, lowercase.\n'
         f'- "category": one of {", ".join(repr(c) for c in CATEGORIES)}.\n'
+        '- "everyday": true when the name is an ordinary word for a thing, place, time or action '
+        "found in any home or workplace ('gate', 'office', 'noon'), false when it is a concept of "
+        "the document's own business or subject.\n"
+        '- "explained": true when someone who had never met the word would learn from the passage '
+        "what the thing is, means, does or is for ('A crate keeps parts apart in transit' explains "
+        "'crate'), false when the passage only uses it ('parts' and 'transit' there; 'crate' and "
+        "'gate' in 'Crates arrive at noon. Stack them by the gate').\n"
         '- "sense": a few words saying which meaning the passage uses the name in, so the '
         "same word used with two meanings can be told apart.\n"
         '- "quote": the words of the passage that define or explain the concept, copied '
@@ -446,6 +461,8 @@ def read_mentions(
             or not quote.strip()
             or not isinstance(sense, str)
             or not isinstance(item.get("explicit"), bool)
+            or not isinstance(item.get("everyday"), bool)
+            or not isinstance(item.get("explained"), bool)
             or not isinstance(passage, int)
             or isinstance(passage, bool)
         ):
@@ -453,6 +470,10 @@ def read_mentions(
             continue
         if item.get("category") not in CATEGORIES:
             left_out.not_a_concept += 1
+            continue
+        # An everyday word its passage only uses is not the document's vocabulary (REQ-2185).
+        if item["everyday"] and not item["explained"] and not item["explicit"]:
+            left_out.everyday += 1
             continue
         held = by_ordinal.get(passage)
         if held is None:

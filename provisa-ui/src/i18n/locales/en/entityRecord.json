@@ -17,6 +17,9 @@
     "nameWithheld": "This record's name comes from a source you cannot read.",
     "noName": "No source gives this record a name.",
     "adoptedIn": "Adopted in",
+    "keptValue": "Value",
+    "source": "Source",
+    "whyKept": "Why kept",
     "sources": "Source records",
     "noSources": "You can read none of the source rows matched to this record.",
     "system": "System",
@@ -24,6 +27,7 @@
     "key": "Key",
     "keyUnavailable": "Key not available to you",
     "matchedBy": "Matched by",
+    "valuesOf": "Values of {{table}}, {{key}}",
     "rung": {
       "locator": "Row locator",
       "identifier": "Identifier",

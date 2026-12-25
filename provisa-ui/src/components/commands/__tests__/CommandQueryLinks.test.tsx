@@ -22,6 +22,11 @@ import { render, screen } from "../../../test-utils/render";
 import type { ServedCommand, CommandCall } from "../commandQueries";
 import { CommandQueryLinks } from "../CommandQueryLinks";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 const TO_FLOAT: ServedCommand = {
   command: "apoc_convert_to_float",
   domain_id: "meta",

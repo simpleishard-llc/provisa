@@ -278,7 +278,7 @@ describe("EntitiesPage", () => {
     expect(screen.getByTestId("entity-row-order")).toBeInTheDocument();
   });
 
-  it("lists each entity with its description, owner and feeding domains, and has no + Entity", async () => {
+  it("lists each entity with its description, owner and feeding domains", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     render(<EntitiesPage />);
     const row = await screen.findByTestId("entity-row-party");
@@ -288,19 +288,8 @@ describe("EntitiesPage", () => {
     expect(row.textContent).toContain("crm");
     // The feeding table in a domain the reader cannot read is counted, never named.
     expect(row.textContent).toContain("1");
-    // An entity is made from its term on the Ontology page, never here.
-    expect(screen.queryByTestId("entities-add")).not.toBeInTheDocument();
-  });
-
-  it("points an empty list to making an entity from a term on the Ontology page", async () => {
-    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [] });
-    render(<EntitiesPage />);
-    const empty = await screen.findByTestId("entities-empty");
-    expect(empty.textContent).toContain("No entities yet.");
-    expect(within(empty).getByTestId("entities-empty-ontology")).toHaveAttribute(
-      "href",
-      "/context/ontology",
-    );
+    // REQ-2281 (amended 2026-12-24): a steward starts one here too (NewEntity.test).
+    expect(screen.getByTestId("entities-add")).toHaveTextContent("Entity");
   });
 
   it("has the Entities, Map, Alias review and Settings tabs, the tab in the URL", async () => {
