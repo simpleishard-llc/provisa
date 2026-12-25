@@ -672,8 +672,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             )
         if identity.credential == "pat":
             # REQ-1263: a personal access token carries no sign-in. What its owner's identity
-            # provider sent is READ from these mirrors (their roles by
-            # held_assignments.mirrored_claims); a request under the token never rewrites them.
+            # provider sent is READ from these mirrors; a request under the token never rewrites
+            # them.
             return
         await _record_idp_attributes(self._db_pool, identity)
         roles_changed = False
@@ -1293,12 +1293,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if self._assignments_source == "provisa" and self._db_pool:
             platform_assignments = await self._read_assignments(identity)
         elif self._assignments_source == "claims" and identity.credential == "pat":
-            # REQ-1263: a token's owner holds what their identity provider last sent, as every
+            # REQ-1263: a token's owner holds what their identity provider gives them, as every
             # transport reads it for a token (provisa.auth.held_assignments.read_held).
-            from provisa.auth.held_assignments import mirrored_claims
+            from provisa.auth.held_assignments import owner_claims
 
-            assert self._db_pool, "no tenant control plane bound for the active org"
-            platform_assignments = await mirrored_claims(self._db_pool, identity.user_id)
+            platform_assignments = owner_claims(identity)
         else:
             platform_assignments = resolve_assignments(identity)
 

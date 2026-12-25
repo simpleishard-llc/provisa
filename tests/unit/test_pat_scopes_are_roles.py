@@ -71,17 +71,17 @@ def plane(tmp_path) -> Database:
 @pytest.fixture
 def holdings(monkeypatch) -> dict[str, list[str]]:
     """The roles each user holds now, whichever place the deployment reads them from: Provisa's
-    assignments, or what the user's identity provider last sent."""
+    assignments, or what the user's identity provider gives them."""
     held: dict[str, list[str]] = {_OWNER: ["analyst", "org_admin"]}
 
     async def _assigned(db_pool, identity, default_assignments):  # noqa: ARG001  # the reader's
         return [RoleAssignment(r, "*") for r in held.get(identity.user_id, [])]
 
-    async def _mirrored(db_pool, user_id):  # noqa: ARG001  # the reader's
-        return [RoleAssignment(r, "*") for r in held.get(user_id, [])]
+    def _sent(identity):
+        return [RoleAssignment(r, "*") for r in held.get(identity.user_id, [])]
 
     monkeypatch.setattr(held_assignments, "read_assignments", _assigned)
-    monkeypatch.setattr(held_assignments, "mirrored_claims", _mirrored, raising=False)
+    monkeypatch.setattr(held_assignments, "owner_claims", _sent)
     return held
 
 

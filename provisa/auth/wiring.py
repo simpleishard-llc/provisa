@@ -51,6 +51,7 @@ def build_auth_provider(
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
         provider.pat_store.owners = provider
         provider.sign_ins = OwnerSignIns(admin_pool)
+        provider.superuser = auth_config.get("superuser")
         provider.supplies_roles = auth_config.get("assignments_source", CLAIMS) == CLAIMS
     if auth_config.get("directory") is not None:
         _attach_directory(provider, auth_config["directory"])

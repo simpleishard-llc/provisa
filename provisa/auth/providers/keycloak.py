@@ -51,6 +51,13 @@ class KeycloakAuthProvider(AuthProvider):  # REQ-120, REQ-122
             lambda: self._get_jwks_client(), audience=client_id, issuer=lambda: self._issuer
         )
 
+    def sign_in_settings(self) -> dict[str, str | None]:  # REQ-1263
+        return {
+            "issuer": self._issuer,
+            "roles": self._client_id,
+            "lists": self._entitlements_claim,
+        }
+
     def _get_jwks_client(self) -> jwt.PyJWKClient:
         now = time.monotonic()
         if self._jwks_client is None or (now - self._jwks_fetched_at) > self._jwks_ttl:

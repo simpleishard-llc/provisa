@@ -91,7 +91,8 @@ class _Ldap:
     name = "ldap"
 
     def __init__(self, plane, monkeypatch) -> None:
-        from provisa.auth.providers.ldap import LdapAuthProvider, _Entry
+        from provisa.auth.ldap_directory import LdapEntry
+        from provisa.auth.providers.ldap import LdapAuthProvider
 
         settings = SimpleNamespace(
             user_id_attribute="uid", email_attribute=None, display_name_attribute=None
@@ -107,7 +108,7 @@ class _Ldap:
                 raise LDAPSocketOpenError("no route")
             if username != "ada.login":
                 raise ValueError("Invalid credentials")
-            entry = _Entry(dn=f"uid={WHO}", attributes={"uid": WHO})
+            entry = LdapEntry(dn=f"uid={WHO}", attributes={"uid": WHO}, raw_attributes={})
             return provider._identity(entry, username, _flat(self.lists))
 
         provider._lookup_blocking = _lookup  # type: ignore[method-assign]
@@ -127,38 +128,53 @@ class _Ldap:
 
 
 class _Firebase:
-    """An owner whose account the Admin SDK answers for by its id."""
+    """An owner whose account the Admin SDK answers for by its id. Their ID token carries the
+    account's claims and any of its own."""
 
     name = "firebase"
 
-    def __init__(self, _plane, monkeypatch) -> None:
+    def __init__(self, plane, monkeypatch) -> None:
         from provisa.auth.providers import firebase as module
 
         errors = pytest.importorskip("firebase_admin.auth")
         self.lists: dict = {}
+        self.roles: list[str] = []
+        self.plane = plane
         self.down = self.disabled = False
         provider = module.FirebaseAuthProvider.__new__(module.FirebaseAuthProvider)
         provider._entitlements_claim = "lists"
+        provider._project_id = "a-project"
+        provider._mapped_claims = frozenset()
+        self.provider = provider
 
         def _get_user(uid: str):
             if self.down:
                 from firebase_admin.exceptions import UnavailableError
 
                 raise UnavailableError("unavailable")
-            nested = {r: {k: list(i) for k, i in ks.items()} for r, ks in self.lists.items()}
             return SimpleNamespace(
                 uid=uid,
                 email=None,
                 email_verified=False,
                 display_name=None,
+                photo_url=None,
+                phone_number=None,
                 disabled=self.disabled,
-                custom_claims={"lists": nested} if nested else None,
+                custom_claims=self._claims() or None,
             )
 
         monkeypatch.setattr(
             module,
             "firebase_auth",
-            SimpleNamespace(UserNotFoundError=errors.UserNotFoundError, get_user=_get_user),
+            SimpleNamespace(
+                UserNotFoundError=errors.UserNotFoundError,
+                InvalidIdTokenError=errors.InvalidIdTokenError,
+                ExpiredIdTokenError=errors.ExpiredIdTokenError,
+                RevokedIdTokenError=errors.RevokedIdTokenError,
+                UserDisabledError=errors.UserDisabledError,
+                get_user=_get_user,
+                verify_id_token=lambda _token: dict(self.id_token),
+            ),
         )
         monkeypatch.setattr(
             "provisa.auth.wiring._construct_provider", lambda _config, _pool: provider
@@ -167,7 +183,28 @@ class _Firebase:
     def holds(self, lists: dict) -> None:
         self.lists = lists
 
-    signs_in = holds
+    def _claims(self) -> dict:
+        nested = {r: {k: list(i) for k, i in ks.items()} for r, ks in self.lists.items()}
+        return {
+            **({"lists": nested} if nested else {}),
+            **({"roles": self.roles} if self.roles else {}),
+        }
+
+    def signs_in(self, held: dict | None = None, *, issued: int = 0, **own: Any) -> Any:
+        """Signs in, the account holding ``held`` when given; ``own``: the ID token's own claims,
+        beside the account's or over them."""
+        if held is not None:
+            self.holds(held)
+        now = int(time.time())
+        self.id_token = {
+            "uid": WHO,
+            "iat": now + issued,
+            "exp": now + 3600,
+            **self._claims(),
+            **own,
+        }
+        provider = build_auth_provider({"provider": "firebase"}, admin_pool=self.plane.platform)
+        return asyncio.run(provider.validate_credential("an-id-token"))
 
 
 @pytest.fixture(params=[_Oidc, _Ldap, _Firebase], ids=lambda kind: kind.name)
@@ -183,6 +220,13 @@ def issuer(control_plane, monkeypatch) -> _Oidc:
 def _issue(plane, user_id: str = WHO, org_id: str = ORG) -> str:
     issued = PersonalAccessTokenStore(plane.platform).issue(
         user_id=user_id, org_id=org_id, name="ci", env_name="prod", scopes=["analyst"]
+    )
+    return asyncio.run(issued)[0]
+
+
+def _issue_named(plane, name: str) -> str:
+    issued = PersonalAccessTokenStore(plane.platform).issue(
+        user_id=WHO, org_id=ORG, name=name, env_name="prod", scopes=["analyst"]
     )
     return asyncio.run(issued)[0]
 
@@ -203,11 +247,14 @@ def test_a_token_carries_its_owners_lists_and_follows_them(control_plane, owner)
     identity = _uses(control_plane, owner.name, secret)
     assert _lists(identity) == ORDERS
     assert (identity.credential, identity.raw_claims["scopes"]) == ("pat", ["analyst"])
-    # Held at once where the provider can be asked; at the owner's next sign-in where it cannot.
-    if owner.name == "oauth":
+    # Held at once where the provider can be asked for all a sign-in would say; at the owner's next
+    # sign-in where it cannot.
+    if owner.name == "ldap":
+        owner.holds(CUSTOMERS)
+    elif owner.name == "oauth":
         owner.signs_in(CUSTOMERS, seconds=600, issued=-30)
     else:
-        owner.holds(CUSTOMERS)
+        owner.signs_in(CUSTOMERS, issued=1)
     assert _lists(_uses(control_plane, owner.name, secret)) == CUSTOMERS
 
 
@@ -362,6 +409,46 @@ def test_a_provider_that_cannot_be_asked_refuses_the_token_by_name(
         _uses(control_plane, owner.name, secret)
 
 
+NARROW = {"analyst": {"tables": ["sales.orders"]}}
+
+
+def test_a_list_of_the_sign_ins_own_reaches_the_token_until_it_ends(control_plane, monkeypatch):
+    owner = _Firebase(control_plane, monkeypatch)
+    secret = _issue(control_plane)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "firebase", secret, "provisa")  # what it would say is not known
+    session = owner.signs_in({}, lists=NARROW)
+    assert _lists(session) == ORDERS
+    for source in ("provisa", "claims"):
+        assert _lists(_uses(control_plane, "firebase", secret, source)) == ORDERS
+    _ended(control_plane)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "firebase", secret, "provisa")
+
+
+def test_a_list_of_the_accounts_outlasts_the_sign_in(control_plane, monkeypatch):
+    owner = _Firebase(control_plane, monkeypatch)
+    owner.signs_in(ORDERS)
+    _ended(control_plane)
+    assert _lists(_uses(control_plane, "firebase", _issue(control_plane))) == ORDERS
+
+
+def test_a_token_is_held_to_the_account_and_the_sign_in(control_plane, monkeypatch):
+    both = {"analyst": {"tables": ("sales.orders", "sales.customers")}}
+    owner = _Firebase(control_plane, monkeypatch)
+    owner.signs_in(both, issued=-60)
+    secret = _issue(control_plane)
+    owner.holds(ORDERS)  # narrower at once
+    assert _lists(_uses(control_plane, "firebase", secret)) == ORDERS
+    owner.signs_in(issued=-50)
+    owner.holds(both)  # wider with the owner's next sign-in, as for the owner
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "firebase", secret)
+    owner.signs_in(both, issued=-40, lists=NARROW)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "firebase", secret)
+
+
 def test_an_owner_who_no_longer_signs_in_leaves_no_token(control_plane, monkeypatch):
     owner = _Firebase(control_plane, monkeypatch)
     owner.disabled = True
@@ -416,6 +503,94 @@ def test_a_token_request_leaves_what_its_owners_sign_in_recorded(
     asyncio.run(middleware._upsert_profile(session))
     asyncio.run(middleware._upsert_profile(token))
     assert recorded == ["idp", "idp"]
+
+
+@pytest.mark.parametrize("setting", ["_entitlements_claim", "_role_claim", "_discovery_url"])
+def test_a_sign_in_read_under_other_settings_is_no_answer(control_plane, issuer, setting):
+    issuer.signs_in({}, entitlements=NARROW)  # no setting names the claim yet
+    secret = _issue(control_plane)
+    assert _lists(_uses(control_plane, "oauth", secret, "provisa")) == {}
+    setattr(issuer.provider, setting, "entitlements")
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "oauth", secret, "provisa")
+    issuer.signs_in({}, entitlements=NARROW, issued=-90)  # whichever was issued last
+    expected = ORDERS if setting == "_entitlements_claim" else {}
+    assert _lists(_uses(control_plane, "oauth", secret, "provisa")) == expected
+
+
+@pytest.mark.parametrize("longer_first", [True, False])
+def test_a_token_holds_while_an_alike_sign_in_of_its_owner_does(
+    control_plane, issuer, longer_first
+):
+    longer = {"issued": -60, "seconds": 3000}
+    shorter = {"issued": -30, "seconds": 60}
+    presented = [longer, shorter] if longer_first else [shorter, longer]
+    ends = max([issuer.signs_in(ORDERS, **when).credential_ends for when in presented])
+    assert _uses(control_plane, "oauth", _issue(control_plane)).proven_until == ends
+
+
+def test_an_earlier_sign_in_that_says_otherwise_does_not_extend_the_last(control_plane, issuer):
+    issuer.signs_in(ORDERS, issued=-60, seconds=3000)
+    ends = issuer.signs_in(CUSTOMERS, issued=-30, seconds=60).credential_ends
+    issuer.signs_in(ORDERS, issued=-60, seconds=3000)
+    identity = _uses(control_plane, "oauth", _issue(control_plane))
+    assert (_lists(identity), identity.proven_until) == (CUSTOMERS, ends)
+
+
+def test_a_sign_in_presented_again_writes_nothing(control_plane, issuer, monkeypatch):
+    from provisa.core.database import Connection
+
+    issuer.signs_in(ORDERS, issued=-60, seconds=3000)
+    issuer.signs_in(ORDERS, issued=-30, seconds=60)
+
+    async def _written(*_a, **_k):
+        raise AssertionError("written")
+
+    monkeypatch.setattr(Connection, "upsert", _written)
+    issuer.signs_in(ORDERS, issued=-60, seconds=2990)
+    issuer.signs_in(ORDERS, issued=-30, seconds=60)
+
+
+@pytest.mark.parametrize("provider", ["oauth", "ldap", "firebase", "basic"])
+@pytest.mark.parametrize("account", ["root", "platform-admin"])
+def test_a_superusers_token_is_refused_by_what_is_true_of_it(
+    control_plane, monkeypatch, provider, account
+):
+    if provider != "basic":
+        kind = {"oauth": _Oidc, "ldap": _Ldap, "firebase": _Firebase}[provider]
+        kind(control_plane, monkeypatch)
+        if provider == "firebase":
+            from provisa.auth.providers import firebase as module
+
+            sdk: Any = module.firebase_auth
+
+            def _unknown(_uid: str):
+                raise sdk.UserNotFoundError("no such user")
+
+            sdk.get_user = _unknown
+    config = {"provider": provider, "superuser": {"username": "root", "password": "pw"}}
+    built = build_auth_provider(config, admin_pool=control_plane.platform)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*superuser") as refused:
+        asyncio.run(built.validate_credential(_issue(control_plane, account)))
+    assert "sign in again" not in str(refused.value)
+
+
+@pytest.mark.parametrize("groups", [["provisa:analyst:tables:sales.orders"], []])
+def test_a_directorys_groups_of_the_owner_are_the_tokens_too(control_plane, issuer, groups):
+    """REQ-2440: a directory asked for the groups of the issuer's subject."""
+    from provisa.auth.directory_lookup import DirectoryLookup
+
+    lookup = DirectoryLookup(SimpleNamespace(groups_of=lambda _subject: groups))  # type: ignore[arg-type]
+    issuer.provider.directory = lookup
+    session = issuer.signs_in({})
+    token = _uses(control_plane, "oauth", _issue(control_plane), "provisa")
+    assert _lists(token) == _lists(session) == (ORDERS if groups else {})
+    assert token.directory_asked_at == session.directory_asked_at
+    assert token.proven_until is not None
+    assert token.proven_until <= time.time() + 5  # the directory's answer holds no longer
+    _ended(control_plane)  # the token alone carried no list, so nothing of it ends
+    again = _uses(control_plane, "oauth", _issue_named(control_plane, "cd"), "provisa")
+    assert _lists(again) == _lists(session)
 
 
 def test_what_a_removed_accounts_sign_in_said_goes_with_it(control_plane, issuer):
@@ -686,3 +861,183 @@ def test_an_open_connection_takes_the_lists_of_a_later_sign_in(automation, contr
     automation.watched()
     assert connection.asks() == "served"
     assert _lists(connection.session.identity) == ORDERS
+
+
+# --- roles the sign-in supplies -------------------------------------------------------------------
+
+
+@pytest.fixture
+def supplied(automation):
+    """``automation`` with its roles the sign-in's own claims."""
+    automation.state.auth_config.update(assignments_source="claims", default_role="steward")
+    return automation
+
+
+def _roles(plane, identity: Any) -> list[str]:
+    """What ``identity`` may act as in the org; none when it is refused."""
+    from provisa.auth.held_assignments import sign_in_roles
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    async def _held() -> list[str]:
+        try:
+            return (await sign_in_roles(plane.state, identity, ORG))[1]
+        except PermissionError:
+            return []
+
+    bound = set_current_org(ORG)
+    try:
+        return asyncio.run(_held())
+    finally:
+        reset_current_org(bound)
+
+
+def _says(issuer, *roles: str, issued: int, seconds: int = 300) -> str:
+    """A token of the issuer's that names ``roles``."""
+    now = int(time.time())
+    claims = {"sub": PERSON, "iss": _OAuth.ISSUER, "aud": "provisa", "roles": list(roles)}
+    return _signed(issuer.key, {**claims, "groups": [], "iat": now + issued, "exp": now + seconds})
+
+
+def test_a_token_acts_by_the_roles_of_its_owners_last_sign_in(supplied, control_plane, issuer):
+    issuer.signs_in({}, sub=PERSON, roles=["analyst"])
+    secret = supplied.token("analyst")
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == ["analyst"]
+    assert Pgwire(secret).acts_as == "analyst"
+    assert _answer(supplied.state, secret, supplied.model).status_code == 200
+    issuer.signs_in({}, sub=PERSON, roles=[], issued=-30)
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
+
+
+@pytest.mark.parametrize("wire", [Pgwire, Bolt])
+def test_a_sign_in_over_the_wire_says_which_roles_are_held(supplied, control_plane, issuer, wire):
+    Pgwire(_says(issuer, "analyst", issued=-60))
+    secret = supplied.token("analyst")
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == ["analyst"]
+    wire(_says(issuer, issued=-5))
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
+    # The earlier one, presented again, brings nothing back.
+    wire(_says(issuer, "analyst", issued=-60, seconds=900))
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
+
+
+def test_sign_ins_on_two_servers_leave_the_last_ones_roles(supplied, control_plane, issuer):
+    secret = supplied.token("analyst")
+    for roles, issued in (([], -60), (["analyst"], -50), ([], -40)):
+        issuer.signs_in({}, sub=PERSON, roles=roles, issued=issued)
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
+
+
+def test_an_open_connection_follows_its_owners_roles(supplied, control_plane, issuer):
+    issuer.signs_in({}, sub=PERSON, roles=["analyst"])
+    connection = Pgwire(supplied.token("analyst"))
+    supplied.watched()
+    assert connection.asks() == "served"
+    issuer.signs_in({}, sub=PERSON, roles=[], issued=-30)
+    supplied.watched()
+    assert connection.asks() == "ended"
+
+
+def test_a_directorys_answer_says_which_roles_are_held(supplied, control_plane, monkeypatch):
+    owner = _Ldap(control_plane, monkeypatch)
+    owner.signs_in({})
+    groups = [["analyst"]]
+
+    from provisa.auth.ldap_directory import LdapEntry
+
+    entry = LdapEntry(dn=f"uid={WHO}", attributes={"uid": WHO}, raw_attributes={})
+    owner.provider._lookup_blocking = lambda username: owner.provider._identity(
+        entry, username, groups[0]
+    )
+    secret = _issue(control_plane)
+    assert _roles(supplied, _uses(control_plane, "ldap", secret)) == ["analyst"]
+    groups[0] = []
+    assert _roles(supplied, _uses(control_plane, "ldap", secret)) == []
+
+
+def test_a_role_is_held_by_both_the_account_and_the_sign_in(supplied, control_plane, monkeypatch):
+    owner = _Firebase(control_plane, monkeypatch)
+    secret = _issue(control_plane)
+    owner.roles = ["analyst"]
+    owner.signs_in({}, issued=-60)
+    assert _roles(supplied, _uses(control_plane, "firebase", secret)) == ["analyst"]
+    owner.signs_in({}, issued=-50, roles=[])
+    assert _roles(supplied, _uses(control_plane, "firebase", secret)) == []
+    owner.signs_in({}, issued=-40, roles=["analyst"])
+    owner.roles = []
+    assert _roles(supplied, _uses(control_plane, "firebase", secret)) == []
+
+
+# --- what runs on after the request ---------------------------------------------------------------
+
+
+def _stream(plane, identity: Any) -> str:
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.subscriptions import owner as started
+
+    async def _checked() -> str:
+        try:
+            await started.ensure_held(plane.state, started.Owner(identity, ORG, ("analyst",)))
+        except started.OwnerRightEnded as ended:
+            return type(ended).__name__
+        return "goes on"
+
+    bound = set_current_org(ORG)
+    try:
+        return asyncio.run(_checked())
+    finally:
+        reset_current_org(bound)
+
+
+def test_a_stream_follows_the_token_it_was_started_with(supplied, control_plane, issuer):
+    issuer.signs_in({}, sub=PERSON, roles=["analyst"])
+    token = _uses(control_plane, "oauth", supplied.token("analyst"))
+    assert _stream(supplied, token) == "goes on"
+    _ended(control_plane)
+    assert _stream(supplied, token) == "OwnerSignInExpired"
+    issuer.signs_in({}, sub=PERSON, roles=[], issued=-30)
+    assert _stream(supplied, token) == "OwnerRoleLost"
+
+
+def test_a_stream_ends_with_its_token_owners_account(plane, control_plane, monkeypatch):
+    owner = _Firebase(control_plane, monkeypatch)
+    plane.state.auth_config["provider"] = "firebase"
+    plane.grant("analyst")
+    secret = plane.token("analyst")
+    owner.signs_in({}, uid=PERSON)
+    token = _uses(control_plane, "firebase", secret, "provisa")
+    assert _stream(plane, token) == "goes on"
+    owner.disabled = True
+    assert _stream(plane, token) == "OwnerRoleLost"
+
+
+def test_a_services_call_asks_about_the_tokens_owner(plane, control_plane, monkeypatch):
+    from provisa.codesource import developer_services
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    owner = _Firebase(control_plane, monkeypatch)
+    plane.state.auth_config["provider"] = "firebase"
+    secret = _issue(control_plane)
+    refused: list[tuple[str, str]] = []
+
+    async def _audited(_state, _org_id, reason, token_owner) -> None:
+        refused.append((reason, token_owner.user_id))
+
+    async def _env(*_a, **_k) -> str:
+        return "prod"
+
+    monkeypatch.setattr(developer_services, "_audit_refused", _audited)
+    monkeypatch.setattr("provisa.api.env_routing.resolve_selected_env", _env)
+
+    def _identified() -> str:
+        bound = set_current_org(ORG)
+        try:
+            return asyncio.run(developer_services.identify(plane.state, ORG, secret))[0].user_id
+        finally:
+            reset_current_org(bound)
+
+    owner.signs_in({})
+    assert _identified() == WHO
+    owner.disabled = True
+    with pytest.raises(developer_services.ServiceRefused):
+        _identified()
+    assert refused == [("owner_not_confirmed", WHO)]

@@ -252,13 +252,14 @@ class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
 
     def kept_of(self, identity: AuthIdentity) -> SignInKept:  # REQ-1263
         """The login name: the directory is searched by it, and a user id does not say it."""
-        return SignInKept(identity.raw_claims["username"], None, None, None)
+        return SignInKept(
+            login_name=identity.raw_claims["username"], roles=(), lists=None, issued=None, ends=None
+        )
 
     async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263
         """The directory entry of ``user_id``, asked for now by the name they last signed in by;
         None when they have not signed in since those are kept."""
-        assert self.sign_ins is not None  # attached with the token store that knew the token
-        kept = await self.sign_ins.of(self.provider_name, user_id)
+        kept = await self.last_sign_in(user_id)
         if kept is None:
             return None
         return await self.reread(
