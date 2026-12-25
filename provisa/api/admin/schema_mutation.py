@@ -66,6 +66,7 @@ from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.view_builds import view_build_id
 from provisa.api.org_runtime import saved_to_its_end
+from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
@@ -6127,6 +6128,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=_said,
                                 code="glossary.term_is_class",
                                 params={"term": _class.term, "tables": _tables},
+                            )
+                        )
+                    except EntityRefused as _shape:
+                        # REQ-2281: a table marked as an MDM mapping without the canonical MDM crosswalk
+                        # table's columns is not saved; the missing column is named.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_shape),
+                                code=_shape.code,
+                                params=dict(_shape.params),
                             )
                         )
                     except table_repo.ViewLoopRefused as _loop:

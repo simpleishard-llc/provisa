@@ -369,7 +369,7 @@ mod tests {
     fn a_loop_served_before_a_fork_is_served_again_in_the_child() {
         static LOOPS: Serving = Serving::new();
         let (stop, stopped) = channel::<()>();
-        LOOPS.serve("before-the-fork", move || drop(stopped.recv())).unwrap();
+        LOOPS.serve("before-the-fork", move || { let _ = stopped.recv(); }).unwrap();
         assert_eq!(LOOPS.threads(), 1);
         // SAFETY: the child touches only this test's own threads, then ends with _exit, never
         // returning into the test harness.

@@ -54,8 +54,8 @@ export interface MatchEvidence {
     stewards: boolean;
     sources: ColumnPlace[];
   } | null;
-  /** The cross-reference row that matched it. */
-  reference: (ColumnPlace & { system: string; golden_id: string; key_text: string }) | null;
+  /** The row of an MDM crosswalk table that matched it. */
+  reference: (ColumnPlace & { master_id: string; keys: string }) | null;
 }
 
 export interface SourceRow extends TableRowNames {
