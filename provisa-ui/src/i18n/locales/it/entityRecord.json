@@ -50,6 +50,10 @@
     "no": "No",
     "records": "Record",
     "sourceRows": "Righe di origine",
-    "needReview": "Alias da esaminare"
+    "needReview": "Alias da esaminare",
+    "keptValue": "Valore",
+    "source": "Origine",
+    "whyKept": "Motivo della conservazione",
+    "valuesOf": "Valori di {{table}}, {{key}}"
   }
 }

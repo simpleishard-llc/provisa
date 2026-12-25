@@ -50,6 +50,10 @@
     "no": "Non",
     "records": "Enregistrements",
     "sourceRows": "Lignes sources",
-    "needReview": "Alias à examiner"
+    "needReview": "Alias à examiner",
+    "keptValue": "Valeur",
+    "source": "Source",
+    "whyKept": "Raison de la conservation",
+    "valuesOf": "Valeurs de {{table}}, {{key}}"
   }
 }

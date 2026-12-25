@@ -118,7 +118,6 @@
       "matching": "Correspondance",
       "references": "Références"
     },
-    "emptyOntology": "Créez-en une depuis le panneau d'un terme sur la page Ontologie.",
     "closedLabel": "Fermée",
     "closedYes": "Oui : seules les sources canoniques créent des lignes du hub",
     "closedNo": "Non",
@@ -206,6 +205,15 @@
     },
     "definedTitle": "Défini dans",
     "linkCount_many": "{{count}} de liens",
-    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines."
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "newTitle": "Nouvelle entité",
+    "emptyReadOnly": "Un rôle disposant du droit table_registration dans le domaine Entities crée les entités.",
+    "pickIntro": "Une entité est créée à partir d'un terme du glossaire. Choisissez le terme ; ses ancrages deviennent les sources de l'entité.",
+    "pickSearch": "Rechercher des termes du glossaire",
+    "anotherTerm": "Choisir un autre terme",
+    "pickOpenTerm": "Ouvrir le terme",
+    "pickNoTerm": "Aucun terme ne convient ? Une entité a d'abord besoin d'un terme.",
+    "pickCreate": "Créer un terme dans le glossaire",
+    "pickCreateNamed": "Créer le terme « {{name}} » dans le glossaire"
   }
 }

@@ -28,6 +28,11 @@ import {
 } from "../../../components/relationships/__tests__/relationshipQueryFixtures";
 import { QueryRead } from "../TableSectionsRead";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/metaGraph")>()),
   metaReader: vi.fn(),

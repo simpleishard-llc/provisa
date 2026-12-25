@@ -15,6 +15,13 @@ import type { MutationResult, RegisteredTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
 import { keptTags } from "./proseColumns";
 
+/** The column a refused Save names (its ``column``, else the first of its ``columns``), a new object
+ * per refusal; null when the refusal is of no column. */
+export function refusedColumnOf(result: MutationResult): { column: string } | null {
+  const named = result.params?.column ?? result.params?.columns;
+  return typeof named === "string" ? { column: named.split(", ")[0] } : null;
+}
+
 /** REQ-2307: whether a save was refused because someone else changed the table after it was read. */
 export function refusedAsStale(result: MutationResult): boolean {
   return result.code === "schema.version_stale" || result.code === "schema.version_stale_unread";

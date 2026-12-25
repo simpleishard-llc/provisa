@@ -50,6 +50,10 @@
     "no": "No",
     "records": "Records",
     "sourceRows": "Source rows",
-    "needReview": "Aliases to review"
+    "needReview": "Aliases to review",
+    "keptValue": "Value",
+    "source": "Source",
+    "whyKept": "Why kept",
+    "valuesOf": "Values of {{table}}, {{key}}"
   }
 }

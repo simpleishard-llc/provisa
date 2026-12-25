@@ -50,6 +50,10 @@
     "no": "いいえ",
     "records": "レコード",
     "sourceRows": "ソース行",
-    "needReview": "確認待ちの別名"
+    "needReview": "確認待ちの別名",
+    "keptValue": "値",
+    "source": "ソース",
+    "whyKept": "残した理由",
+    "valuesOf": "{{table}}、{{key}} の値"
   }
 }

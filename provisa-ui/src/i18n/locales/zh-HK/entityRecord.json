@@ -50,6 +50,10 @@
     "no": "否",
     "records": "記錄",
     "sourceRows": "來源列",
-    "needReview": "待審核的別名"
+    "needReview": "待審核的別名",
+    "keptValue": "值",
+    "source": "來源",
+    "whyKept": "保留原因",
+    "valuesOf": "{{table}}，{{key}} 的值"
   }
 }

@@ -50,6 +50,10 @@
     "no": "לא",
     "records": "רשומות",
     "sourceRows": "שורות מקור",
-    "needReview": "כינויים לבדיקה"
+    "needReview": "כינויים לבדיקה",
+    "keptValue": "ערך",
+    "source": "מקור",
+    "whyKept": "סיבת השמירה",
+    "valuesOf": "הערכים של {{table}}, {{key}}"
   }
 }

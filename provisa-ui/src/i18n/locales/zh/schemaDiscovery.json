@@ -27,6 +27,7 @@
     "selectColumnRequired": "至少选择一个已命名的列",
     "domainTableRequired": "域 ID 和表名为必填项",
     "selectAllColumns": "选择所有列",
+    "selectedOfAll": "已在所有页面中选择 {{selected}}/{{total}} 列",
     "selectColumn": "选择列 {{name}}",
     "colName": "名称",
     "colType": "类型",

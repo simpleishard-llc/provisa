@@ -233,12 +233,26 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | סופרת את המשולשים שכל צומת הוא חלק מהם |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | מחזירה את חלקם של שכני הצומת שהם שכנים זה של זה |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | נותנת לכל צומת את ערך הליבה שלו: ה-k הגדול ביותר שעבורו הוא שייך לקבוצה שבה לכל צומת יש k קשרים |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | מוצאת את הצמתים הדומים ביותר לפי הצמתים שהקשרים שלהם מובילים אליהם |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | מוצאת את השכנים הקרובים ביותר של כל צומת לפי ערכי מאפייני הצומת שתציינו |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | מוצאת את המסלול הקצר ביותר מצומת אחד לצומת אחר או לכמה צמתים |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | נותנת את המרחק בין כל שני צמתים שמסלול מחבר ביניהם |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | מבקרת בצמתים שצומת מקור מגיע אליהם, הקרובים תחילה |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | מבקרת בצמתים שצומת מקור מגיע אליהם, ועוקבת תחילה אחר כל ענף עד סופו |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | מוצאת עץ שמחבר את צומת המקור לכל צומת שהוא מגיע אליו |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | נותנת מסלול אחד לכל צומת שצומת ההתחלה מגיע אליו, לפי סוג קשר, תווית ועומק |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | מוצאת את המסלול הזול ביותר בין שני צמתים, לפי מאפיין קשר שתציינו |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | נותנת כל מסלול בין שני צמתים שאינו מבקר באף צומת פעמיים, עד לאורך שתציינו |
 | [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | מריצה את `gds.pageRank` ושומרת את הציון של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
 | [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מריצה את `gds.wcc` ושומרת את הרכיב של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
 | `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 
-לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.pageRank` ול-`gds.wcc` יש מצב רביעי: `gds.pageRank.write` ו-`gds.wcc.write` שומרות את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` ו-`gds.kcore` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.pageRank` ול-`gds.wcc` יש מצב רביעי: `gds.pageRank.write` ו-`gds.wcc.write` שומרות את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` ו-`gds.spanningTree` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+
+פרוצדורות הדמיון והמסלולים שונות מכך בארבעה דברים. ל-`gds.shortestPath.dijkstra` ול-`gds.dfs` אין מצב `stats`, ול-`gds.allShortestPaths` יש רק `stream`. ה-`mutate` שלהן מוסיף קשרים לגרף המוטל, מהסוג ש-`mutateRelationshipType` נוקב בו. `gds.knn` משווה מאפייני צומת ש-`mutate` קודם שמר, כי היטל אינו מכיל אחרים. כל קשר נחשב למרחק של 1. שלוש פרוצדורות ה-`apoc` אינן צריכות היטל: הן עוקבות אחר הקשרים שהתפקיד שלכם רשאי לראות.
+
+ארגומנט של צומת, כמו `sourceNode`, `targetNodes` או צומת ההתחלה של פרוצדורת `apoc`, מקבל צומת שהמשפט שלכם מצא או מזהה צומת. עמודת `path` היא מסלול: מנהל התקן של Bolt קורא אותה ככזה, דף Graph מצייר אותה, ו-`nodes(path)`, `relationships(path)` ו-`length(path)` קוראות אותה.
 
 הדוגמה הזו מדרגת את חיות המחמד של הדמו לפי בני הלוויה שלהן. שלחו כל פקודה בנפרד. תחילה הטילו את הגרף:
 

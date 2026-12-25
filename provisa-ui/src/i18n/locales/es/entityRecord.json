@@ -50,6 +50,10 @@
     "no": "No",
     "records": "Registros",
     "sourceRows": "Filas de origen",
-    "needReview": "Alias por revisar"
+    "needReview": "Alias por revisar",
+    "keptValue": "Valor",
+    "source": "Origen",
+    "whyKept": "Motivo de conservación",
+    "valuesOf": "Valores de {{table}}, {{key}}"
   }
 }

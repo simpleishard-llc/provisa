@@ -1482,7 +1482,7 @@ def test_a_recording_time_from_nothing_the_tour_ran_is_refused(steps):
 _MCP_ASK = {
     "key": "q",
     "route": "/explore",
-    "capability": "query_development",
+    "capability": "chat",
     "mcp": "Who ordered?",
 }
 
@@ -1501,7 +1501,7 @@ def test_the_mcp_explorer_s_steps_are_on_the_explorer():
             {
                 "key": "c",
                 "route": "/explore",
-                "capability": "query_development",
+                "capability": "chat",
                 "mcp_connect": True,
             },
             {"key": "e", "mcp_explain": True},
