@@ -35,10 +35,10 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ValueType = Literal["text", "number", "boolean", "date", "choice", "choices", "domains"]
 PartKind = Literal["text", "table", "chart", "queries", "explanation"]
@@ -113,6 +113,13 @@ class _TypedValue(_Named):
     default: Any = None
     # What a choice or choices is made from; no other type has any.
     options: list[str] = Field(default_factory=list)
+
+    @field_validator("default", mode="before")
+    @classmethod
+    def _date_as_written(cls, value: Any) -> Any:
+        """YAML reads an unquoted 2026-12-25 as a date; it is kept as it was written."""
+        dated = isinstance(value, date) and not isinstance(value, datetime)
+        return value.isoformat() if dated else value
 
     @model_validator(mode="after")
     def _is_typed(self) -> "_TypedValue":

@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete
-from sqlalchemy import insert, select
+from sqlalchemy import select
 
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.models import Agent
@@ -160,11 +160,15 @@ async def keep_values(
     holds the transaction."""
     v = agent_setting_values.c
     await conn.execute_core(
-        _delete(agent_setting_values).where(v.agent_name == name, v.user_id == user_id)
+        _delete(agent_setting_values).where(
+            v.agent_name == name, v.user_id == user_id, v.setting.not_in(list(values))
+        )
     )
-    for setting, value in values.items():
-        await conn.execute_core(
-            insert(agent_setting_values).values(
-                user_id=user_id, agent_name=name, setting=setting, value=value
-            )
+    # An upsert, so that two saves of one person at once both succeed.
+    for setting, value in sorted(values.items()):
+        await conn.upsert(
+            agent_setting_values,
+            {"user_id": user_id, "agent_name": name, "setting": setting, "value": value},
+            index_elements=["user_id", "agent_name", "setting"],
+            update_columns=["value"],
         )

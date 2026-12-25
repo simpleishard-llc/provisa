@@ -20,11 +20,14 @@ them, and one description of the contract is read by every surface.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, get_args
 
 import pytest
+import yaml
 from pydantic import ValidationError
 from sqlalchemy import select
 
@@ -157,6 +160,16 @@ def test_a_value_is_held_to_its_type(type_, good, bad):
         assert value_refusal(type_, value, ["a", "b"], ["sales"]) is None, value
     for value in bad:
         assert value_refusal(type_, value, ["a", "b"], ["sales"]) is not None, value
+
+
+def test_a_date_written_without_quotes_in_yaml_is_kept_as_written():
+    written = yaml.safe_load("{name: since, type: date, default: 2026-12-25, setter: person}")
+    [setting] = AgentContract.model_validate({"settings": [written]}).settings
+    assert setting.default == "2026-12-25"
+    with pytest.raises(ValidationError, match="takes a date"):
+        AgentContract.model_validate(
+            {"settings": [{**written, "default": yaml.safe_load("2026-12-25 10:00:00")}]}
+        )
 
 
 async def test_a_refused_contract_saves_nothing_and_says_which_block(org):  # noqa: F811
@@ -340,6 +353,33 @@ async def test_a_kept_value_the_agent_no_longer_takes_is_not_in_force(org):  # n
     assert (values["strict"], values["languages"]) == (True, ["sql"])
 
 
+async def test_a_kept_list_of_domains_is_what_of_it_they_are_still_offered(org):  # noqa: F811
+    await _save("sales_steward", contract=CONTRACT)
+    async with org.acquire() as conn:
+        await agent_repo.keep_values(conn, "sales_desk", "ann", {"within": ["sales", "finance"]})
+        await agent_repo.keep_values(conn, "sales_desk", "bob", {"within": ["finance"]})
+    assert (await _values("ann"))["within"] == ["sales"]
+    assert (await _values("bob"))["within"] == []
+
+
+async def test_two_saves_of_one_person_at_once_both_succeed(org):  # noqa: F811
+    await _save("sales_steward", contract=CONTRACT)
+
+    async def _second() -> None:
+        async with org.acquire() as conn, conn.transaction():
+            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": True})
+
+    # A statement runs on its caller's thread, so the save that waits is on a thread of its own.
+    with ThreadPoolExecutor(1) as pool:
+        async with org.acquire() as conn, conn.transaction():
+            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": False})
+            later = pool.submit(asyncio.run, _second())
+            with pytest.raises(TimeoutError):
+                later.result(0.5)  # it waits on the first, which has not committed
+        later.result(30)
+    assert (await _values("ann"))["strict"] is True
+
+
 async def test_deleting_the_agent_takes_the_values_kept_for_it(org):  # noqa: F811
     await _save("sales_steward", contract=CONTRACT)
     await _set("ann", strict=False)
@@ -423,8 +463,6 @@ async def test_an_import_shows_it_before_it_is_saved(
     monkeypatch,
     tmp_path,
 ):
-    import yaml
-
     definition._acts_as(runtime, monkeypatch, "sales_steward")
     answer = await apply_tests._dry_run(yaml.dump(_config()), monkeypatch, tmp_path)
     [shown] = answer.dry_run.agents
