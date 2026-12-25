@@ -278,10 +278,27 @@ def _error_fields(payload: bytes) -> dict[bytes, str]:
     }
 
 
-def _source_failure(payload: bytes) -> PassthroughFailure:
-    """An ErrorResponse as the source's error: its SQLSTATE (C) and its message (M)."""
+def _refused(payload: bytes) -> PassthroughFailure:
+    """An ErrorResponse to a statement's Parse as the source's error, as it sent it: no row has
+    been read."""
+    from provisa.core.pg_error import raised_in, without_marks
+
     fields = _error_fields(payload)
-    return PassthroughFailure(fields.get(b"M", "unknown Postgres error"), fields.get(b"C"))
+    raised = raised_in(fields[b"M"])
+    if raised is not None:
+        return PassthroughFailure(str(raised), raised.sqlstate)
+    return PassthroughFailure(without_marks(fields[b"M"]), fields.get(b"C"))
+
+
+def _source_failure(payload: bytes, sql: str) -> PassthroughFailure:
+    """An ErrorResponse to a run of ``sql`` as the source's error: its SQLSTATE (C) and its message
+    (M), without a value the source quotes in it (``security.source_errors``, REQ-2087)."""
+    from provisa.security.source_errors import postgres_code, postgres_said
+    from provisa.transpiler.bind_style import BoundStatement
+
+    fields = _error_fields(payload)
+    said = postgres_said(fields, BoundStatement(sql, (), None, of_a_role=True))
+    return PassthroughFailure(said, postgres_code(fields))
 
 
 def _kept_statement_unusable(payload: bytes) -> bool:
@@ -449,7 +466,7 @@ def _prepare(
         if tag == b"n":  # NoData — the statement returns no rows
             break
         if tag == b"E":  # ErrorResponse — the source ignores the rest until Sync
-            failure = _source_failure(payload)
+            failure = _refused(payload)
             exchange.sync()
             exchange.release(discard=False)
             raise failure
@@ -516,7 +533,7 @@ class PassthroughCursor:
                 elif (
                     tag == b"E"
                 ):  # ErrorResponse — ReadyForQuery follows (the Sync is already sent)
-                    failure = _source_failure(payload)
+                    failure = _source_failure(payload, self._sql)
                     stale = _kept_statement_unusable(payload)
                 elif tag == b"Z":  # ReadyForQuery — the exchange is complete, the connection idle
                     if stale and not rows and not self._handed_on and not self._prepared_again:

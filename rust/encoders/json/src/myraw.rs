@@ -87,7 +87,7 @@ pub fn cell(rule: Rule, raw: Option<&[u8]>) -> Res<P<'_>> {
         Value::Float(v) => P::Float(v),
         Value::Decimal(text) => {
             let Some((neg, coef, exp)) = decimal_parts(text) else {
-                return err(format!("not a decimal: {text:?}"));
+                return err("not a decimal");
             };
             // as the row reader reads a Decimal: no negative zero
             P::Dec(Dec { neg: neg && coef != "0", coef: Cow::Owned(coef), exp })
