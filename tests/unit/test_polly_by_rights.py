@@ -22,11 +22,12 @@ import pytest
 from fastapi import FastAPI, Request
 
 from provisa.api.admin.capabilities import require_capability_request
-from provisa.api.mcp import admin_api, admin_rights, chat, improvement_tools, tool_groups
+from provisa.api.mcp import admin_api, admin_rights, chat, tool_groups
 from provisa.api.mcp.polly_person import person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about
 from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.security.rights import Capability
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.polly_people import standard_role
 from tests.role_state import RoleState
 from tests.system_commands import grant_system_commands
@@ -75,10 +76,6 @@ def _request(app, role: str, user_id: str = "ada"):
     )
 
 
-async def _no_news(state, _person):
-    return improvement_tools.News(state, [])
-
-
 async def _sent(monkeypatch, tmp_path, vendor: str, state, role: str, request) -> tuple[dict, str]:
     """The tools, by name, and the system prompt the model was sent for a turn as ``role``."""
     cfg = tmp_path / "provisa.yaml"
@@ -94,8 +91,6 @@ async def _sent(monkeypatch, tmp_path, vendor: str, state, role: str, request) -
         message = SimpleNamespace(content="hi", tool_calls=None)
         choice = SimpleNamespace(message=message, finish_reason="stop")
         holder = _install_fake_aisuite(monkeypatch, [SimpleNamespace(choices=[choice])])
-    # REQ-2467: these stand-in states hold no control plane to read a person's requests from.
-    monkeypatch.setattr(improvement_tools.News, "of", _no_news)
     messages = [{"role": "user", "content": "hi"}]
     async for _ in chat.run_chat(state, role, messages, request=request):
         pass

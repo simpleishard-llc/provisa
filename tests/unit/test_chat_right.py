@@ -24,7 +24,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from provisa.api.mcp import chat, improvement_tools, polly_pages, status
+from provisa.api.mcp import chat, polly_pages, status
 from provisa.api.mcp import tools as mcp_tools
 from provisa.api.mcp.polly_person import person_of
 from provisa.auth.models import AuthIdentity
@@ -33,6 +33,7 @@ from provisa.core.env_authority import ENVIRONMENT_OWNER_CAPABILITIES
 from provisa.security.inheritance import OWN_DOMAIN_ACCESS
 from provisa.security.meta_role import _role as fold_members
 from provisa.security.rights import PUBLIC_READ_RIGHTS, Capability, holds_only_unreading, reads_data
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.role_state import RoleState
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic
 
@@ -106,10 +107,6 @@ def test_a_role_without_chat_is_refused_by_name(monkeypatch, path):
     assert "'chat'" in answer.json()["detail"]
 
 
-async def _no_news(state, _person):
-    return improvement_tools.News(state, [])
-
-
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
     cfg = tmp_path / "provisa.yaml"
@@ -118,8 +115,6 @@ def configured(monkeypatch, tmp_path):
     )
     monkeypatch.setenv("PROVISA_CONFIG", str(cfg))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    # REQ-2467: these stand-in states hold no control plane to read a person's requests from.
-    monkeypatch.setattr(improvement_tools.News, "of", _no_news)
 
 
 def _step(*calls: tuple[str, dict]):
