@@ -37,6 +37,7 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _HOT_WITHIN_S = 30.0
+_LABELS_DATABASE = "shop"  # the one _Postgres creates beside the control plane's
 
 #: Each column of ``typed``: its PostgreSQL type, its registered type and its value.
 _TYPED = {
@@ -58,6 +59,17 @@ _SPANS = {
     "cjson": ("json", "json", '{"b": 1.50, "a": null}'),
 }
 _TABLES = {"typed": _TYPED, "spans": _SPANS}
+#: What each table is joined to: one of its own, since with it hot a table read of its source is the
+#: statement's one source, which is sent straight there and held for nothing (REQ-236).
+_LABELS = {table: f"{table}_labels" for table in _TABLES}
+_LABEL_ROWS = [
+    statement
+    for labels in _LABELS.values()
+    for statement in (
+        f"CREATE TABLE {labels} (id INTEGER PRIMARY KEY, name TEXT)",
+        f"INSERT INTO {labels} VALUES (1, 'one'), (2, 'two')",
+    )
+]
 #: The tables a statement is answered from the rows held of, by engine.
 _INLINED = {"duckdb": ["typed"], "pg": ["typed", "spans"]}
 
@@ -91,6 +103,10 @@ def engine(request) -> Iterator[tuple[str, str, int]]:
     server = _Postgres()
     server.start()
     try:
+        # In a database of its own: sources of one database are read there, not by the engine.
+        with psycopg.connect(server.url(_LABELS_DATABASE), autocommit=True) as conn:
+            for statement in _LABEL_ROWS:
+                conn.execute(statement)  # pyright: ignore[reportArgumentType]
         yield "pg", "127.0.0.1", server.port
     finally:
         server.stop()
@@ -116,18 +132,21 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
                     )
                     for table, columns in _TABLES.items()
                 ),
-                _registered(
-                    "labels-db",
-                    "public" if name == "pg" else "labels",
-                    "labels",
-                    {"id": "integer", "name": "varchar"},
+                *(
+                    _registered(
+                        "labels-db",
+                        "public" if name == "pg" else "labels",
+                        labels,
+                        {"id": "integer", "name": "varchar"},
+                    )
+                    for labels in _LABELS.values()
                 ),
             ],
             "relationships": [
                 {
                     "id": f"{table}-labels",
                     "source_table_id": table,
-                    "target_table_id": "labels",
+                    "target_table_id": _LABELS[table],
                     "source_column": "id",
                     "target_column": "id",
                     "cardinality": "many-to-one",
@@ -143,20 +162,18 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
         )
     path = os.path.join(boot.data_dir, "labels.db")
     with sqlite3.connect(path) as conn:
-        conn.execute("CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT)")
-        conn.execute("INSERT INTO labels VALUES (1, 'one'), (2, 'two')")
+        for statement in _LABEL_ROWS:
+            conn.execute(statement)
     conn.close()
     (source,) = _config(host, port, boot.database)["sources"]
     boot._extra_config["sources"] = [
         source,
-        source | {"id": "labels-db"}
+        source | {"id": "labels-db", "database": _LABELS_DATABASE}
         if name == "pg"
         else {"id": "labels-db", "type": "sqlite", "path": path},
     ]
     boot.create_database()
     try:
-        _at_the_source(boot, "CREATE TABLE public.labels (id integer PRIMARY KEY, name text)")
-        _at_the_source(boot, "INSERT INTO public.labels VALUES (1, 'one'), (2, 'two')")
         for table, columns in _TABLES.items():
             typed = ", ".join(f"{c} {pg}" for c, (pg, _ir, _v) in columns.items())
             _at_the_source(boot, f"CREATE TABLE public.{table} (id integer PRIMARY KEY, {typed})")
@@ -181,7 +198,7 @@ def _at_the_source(boot: WorkerBoot, sql: str, given: dict | None = None) -> Non
 def _sql(table: str) -> str:
     columns = ", ".join(f"t.{c}" for c in ("id", *_TABLES[table]))
     return (
-        f"SELECT {columns}, l.name FROM sales.{table} t JOIN sales.labels l ON l.id = t.id "
+        f"SELECT {columns}, l.name FROM sales.{table} t JOIN sales.{_LABELS[table]} l ON l.id = t.id "
         "ORDER BY t.id"
     )
 
