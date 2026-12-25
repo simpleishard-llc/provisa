@@ -139,7 +139,8 @@ class Board:
                 self._steps.append({"text": name, "status": "pending"})
 
     def running(self, name: str) -> dict:
-        return self._set(name, {"status": "running"})
+        """``seconds`` 0: the server times it, so the browser counts while it runs."""
+        return self._set(name, {"status": "running", "seconds": 0})
 
     def ended(self, name: str, *, failed: bool, seconds: float, **result: Any) -> dict:
         """``result``: ``result``, in words, or ``rows``, how many a lookup read."""

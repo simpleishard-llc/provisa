@@ -11,11 +11,13 @@
 """Polly works on independent parts of a request at once (REQ-2470), and the plan shows it: each
 part running with its name, then its time and result.
 
-A part one lookup answers is a lookup that carries the part's name (``part`` of run_sql): the
+A part one statement answers is a lookup that carries the part's name (``part`` of run_sql): the
 lookups of one reply already run together (``polly_lookups``). A part that takes several lookups,
 each needing the last, may go to a HELPER, through one tool, ``run_helpers``: a conversation of its
 own with the same model, which holds that part's task alone and hands back a short result with the
-queries behind it.
+queries behind it. That is worth its extra model calls only where a part is itself several rounds
+of work: measured on the default demo (2026-12-24, Claude Opus 4.8), helpers took 1.4 to 2 times as
+long as named lookups for parts of one statement each, and a seventh less for parts of several.
 
 A helper acts as the same person, role and domains. It has only the tools that read
 (:func:`helper_tools`), and a call of any other is refused as it is made (:func:`only`), whatever
@@ -59,9 +61,10 @@ SPEC: dict[str, Any] = {
     "description": (
         "Give two or more independent parts of a request to helpers, which work on them at the "
         "same time: each is a separate conversation that can only read, sees nothing but the task "
-        "you write for it, and returns a short result with the queries behind it. For parts that "
-        "each take several lookups one after another; a part one run_sql answers is that run_sql, "
-        "with its `part`. The user sees each part running."
+        "you write for it, and returns a short result with the queries behind it. Only for parts "
+        "that each take several statements, a later one built on what an earlier one returned. A "
+        "part one statement answers, joined or grouped as it may be, is a run_sql with its "
+        "`part`, which is quicker. The user sees each part running."
     ),
     "input_schema": {
         "type": "object",
@@ -93,12 +96,14 @@ SPEC: dict[str, Any] = {
 }
 
 SYSTEM_SECTION = (
-    "HELPERS: where two or more parts of a request do not need each other's results and each takes "
-    "several lookups that build on one another, give them to run_helpers in one call, rather than "
-    "work through them in turn. Never for one line of work, for a part one run_sql answers, or for "
-    "anything that changes something, asks the user or moves the page: those you do yourself, in "
-    "order. Answer from what the helpers return, one section for each part headed with its name, "
-    "and say of a part that failed that it did and why. Do not run their queries again."
+    "HELPERS: run_helpers is for investigations: two or more parts that do not need each other's "
+    "results, each of which takes several statements, a later one built on what an earlier one "
+    "returned. A helper finds everything out anew, so for anything less it is slower: a part that "
+    "one statement answers, joined or grouped as it may be, is yours, as a run_sql with its "
+    "`part`, however many parts there are. Nothing that changes something, asks the user or moves "
+    "the page goes to a helper: that you do yourself, in order. Answer from what the helpers "
+    "return, one section for each part headed with its name, and say of a part that failed that "
+    "it did and why. Do not run their queries again."
 )
 
 #: The first words of a reply that says the task could not be done.

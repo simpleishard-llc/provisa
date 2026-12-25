@@ -69,11 +69,24 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
 }
 
 /** One step of Polly's plan (REQ-2455), in her words. `result` is what an ended step gave, or why
- *  it failed. */
+ *  it failed. A part of the request worked on beside others (REQ-2470) is timed by the server:
+ *  `seconds` is 0 while it runs and what it took once it ended, and `rows` how many a lookup read. */
 export interface ChatPlanStep {
   text: string;
   status: "pending" | "running" | "done" | "failed";
   result?: string;
+  seconds?: number;
+  rows?: number;
+}
+
+/** `steps`, restated after the turn went through the browser, with what the server measured of each
+ *  ended one before it did: it keeps no plan between requests. */
+function withMeasures(steps: ChatPlanStep[], before: ChatPlanStep[]): ChatPlanStep[] {
+  return steps.map((step) => {
+    const was = before.find((s) => s.text === step.text);
+    if (step.status !== "done" && step.status !== "failed") return step;
+    return { seconds: was?.seconds, rows: was?.rows, ...step };
+  });
 }
 
 /** The plan Polly states and updates herself (the server's `plan` event). `live` while the turn
@@ -362,13 +375,16 @@ export function useMcpChat(
     // round the turn takes (each has a message of its own, above).
     let endPlan = () => {};
     let planHolder: AssistantTurn | null = null;
+    let planSteps: ChatPlanStep[] = [];
 
     try {
       for (;;) {
         // Read for each request: the person may switch while a client tool waits for them.
         const acting = actingNow(roleId);
         const turn = beginAssistantTurn(acting);
-        const showPlan = (steps: ChatPlanStep[]) => {
+        const showPlan = (stated: ChatPlanStep[]) => {
+          const steps = withMeasures(stated, planSteps);
+          planSteps = steps;
           const holder = (planHolder ??= turn);
           holder.plan({ steps, live: true });
           endPlan = () => holder.plan({ steps, live: false });
