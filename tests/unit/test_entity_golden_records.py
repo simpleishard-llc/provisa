@@ -167,7 +167,12 @@ async def adopting(plane, monkeypatch):  # noqa: F811
         registered.append((given, kw))
         async with appmod.state.model_db.acquire() as conn:
             await table_repo.upsert(
-                conn, _view(table_name=given.table_name, golden_record=kw["golden_record"])
+                conn,
+                _view(
+                    schema_name="org_acme_mv",  # the store places it
+                    table_name=given.table_name,
+                    golden_record=kw["golden_record"],
+                ),
             )
         return types.SimpleNamespace(success=True, code=None, message="", params=None)
 

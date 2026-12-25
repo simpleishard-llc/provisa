@@ -307,8 +307,9 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
         made = (
             await c.execute_core(
                 select(registered_tables.c.id).where(
+                    # Alone of its name: _require_free refused one any view held. Its schema is
+                    # the store's, which the registration placed it in.
                     registered_tables.c.source_id == DERIVED_SOURCE_ID,
-                    registered_tables.c.schema_name == "views",
                     registered_tables.c.table_name == view,
                     registered_tables.c.retired.is_(False),
                 )
