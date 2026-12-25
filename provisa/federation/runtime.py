@@ -474,6 +474,30 @@ class EngineRuntime:  # REQ-825, REQ-840
         engine :meth:`lends`, to the compiled adapter too."""
         return self._backend.lent_pool(self._state)
 
+    def kept_line(self) -> Any | None:
+        """REQ-2404: what the compiled adapter's line of this engine is made for, when the
+        engine's own driver runs the reads it keeps (:meth:`execute_engine_kept`); else None."""
+        return self._backend.kept_line(self._state)
+
+    def keeps(self, tree: "exp.Expr") -> bool:
+        """REQ-2404: whether the engine's own driver runs a kept read of the lowered ``tree``."""
+        return self._backend.keeps(self._state, tree)
+
+    def execute_engine_kept(
+        self,
+        statement: "BoundStatement",
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> ResultStream | None:
+        """ENGINE terminal of a kept read the engine :meth:`keeps` (REQ-2404), on a thread of the
+        compiled adapter's line: the stream :meth:`execute_engine_sync` answers a request with,
+        and no span of its own (the adapter writes the request's). None when the request is
+        Python's to answer. ``authorization``: as :meth:`execute_engine`'s."""
+        verify_execution_authorization(authorization, statement)
+        refuse_moved(authorization)
+        result = self._backend.kept_read(self._state, statement)
+        return None if result is None else answer(result, authorization)
+
     def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
         without running the statement (the pgwire Describe, REQ-589). ``None`` when this engine
@@ -887,6 +911,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Put ``placed`` in place in the bound engine's store in one step -- delegated to the
         backend (``EngineBackend.place_rows``)."""
         await self._backend.place_rows(self._state, self, placed, reason=reason)
+
+    async def write_store(
+        self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """Run ``statements``, over the bound engine's store alone, then put ``placed`` in place --
+        delegated to the backend (``EngineBackend.write_store``)."""
+        await self._backend.write_store(self._state, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` takes rows put in place in one step --

@@ -158,12 +158,12 @@ def _one_row_edge(
     ``ends``: the mappings ``sa`` and ``ta`` are read by (a part of a session's label, or
     ``nm``)."""
     keys = tuple(key_names(nm))
-    src_cols, tgt_cols = key_list(rm.join_source_column), key_list(rm.join_target_column)
+    src_cols, tgt_cols = key_list(rm.source_read), key_list(rm.target_read)
     computed = rm.source_expr is not None or rm.target_expr is not None
     pairs: list[tuple[exp.Expression, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if rm.via is not None and via_alias is not None and src_cols == tgt_cols == keys:
         pairs = [
-            (via_column(via_alias, s), via_column(via_alias, t))
+            (via_column(via_alias, rm.via.read_as(s)), via_column(via_alias, rm.via.read_as(t)))
             for s, t in zip(rm.via.source_columns, rm.via.target_columns, strict=True)
         ]
     elif rm.via is None and not computed and rm.source_constant is None and tgt_cols == keys:
@@ -224,11 +224,12 @@ def _node_value(nm: "NodeMapping", one_shape: bool) -> exp.Expression:  # pyrigh
     # and ``label`` included, held apart from the node's own keys.
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     for prop in nm.properties if one_shape else sorted(nm.properties):
-        # Its physical column as the column holds it, a list a list and a number a number (each
-        # arm's value is JSON, so the arms need no one type); null with none.
-        phys_col = nm.physical_properties.get(prop)
+        # Its column as the column holds it, a list a list and a number a number (each arm's
+        # value is JSON, so the arms need no one type); null with none.
         value = (
-            exp.Column(this=exp.Identifier(this=phys_col, quoted=True)) if phys_col else exp.null()
+            exp.Column(this=exp.Identifier(this=nm.properties[prop], quoted=True))
+            if nm.physical_properties.get(prop)
+            else exp.null()
         )
         props.append(exp.JSONKeyValue(this=exp.Literal.string(prop), expression=value))
     if one_shape:
@@ -472,7 +473,7 @@ class _UnionMixin:  # mixin for _Translator
                 assert via_alias is not None
                 for prop_name, col in rm.via.attributes.items():
                     edge_props.append(exp.Literal.string(prop_name))
-                    edge_props.append(via_column(via_alias, col))
+                    edge_props.append(via_column(via_alias, rm.via.read_as(col)))
             edge_json: exp.Expression = exp.JSONObject(  # pyright: ignore[reportPrivateImportUsage]
                 return_type=False,
                 encoding=False,
@@ -554,7 +555,7 @@ class _UnionMixin:  # mixin for _Translator
                                 fill_alias(rm.source_expr, sa, quoted=False)
                                 if rm.source_expr is not None
                                 else exp.Column(
-                                    this=exp.Identifier(this=rm.join_source_column, quoted=True),
+                                    this=exp.Identifier(this=rm.source_read, quoted=True),
                                     table=exp.Identifier(this=sa),
                                 )
                             )
@@ -563,7 +564,7 @@ class _UnionMixin:  # mixin for _Translator
                             fill_alias(rm.target_expr, ta, quoted=False)
                             if rm.target_expr is not None
                             else exp.Column(
-                                this=exp.Identifier(this=rm.join_target_column, quoted=True),
+                                this=exp.Identifier(this=rm.target_read, quoted=True),
                                 table=exp.Identifier(this=ta),
                             )
                         ),
@@ -860,10 +861,9 @@ class _UnionMixin:  # mixin for _Translator
             if as_one_value:
                 select_items.append(exp.alias_(_node_value(nm, self._one_shape), alias=NODE_COLUMN))
             for prop in props:
-                phys_col = nm.physical_properties.get(prop)
                 value = (
-                    exp.Column(this=exp.Identifier(this=phys_col, quoted=True))
-                    if phys_col
+                    exp.Column(this=exp.Identifier(this=nm.properties[prop], quoted=True))
+                    if nm.physical_properties.get(prop)
                     else exp.null()
                 )
                 # Each arm's value as the one type the property has in every table holding it.

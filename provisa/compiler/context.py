@@ -107,12 +107,48 @@ def _visible_unique_constraints(
     ]
 
 
+def _published_names(t: _TableInfoProto, raw: Mapping) -> dict[str, str]:  # REQ-040
+    """The name each column of ``t`` the role is served is published under, no two alike and none
+    a computed column's of the table (naming.unique_names)."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in t.visible_columns
+        },
+        [c["name"] for c in raw.get("computed_columns") or []],
+    )
+
+
+def _withheld_names(
+    t: _TableInfoProto, raw: Mapping, published: Mapping[str, str]
+) -> dict[str, str]:  # REQ-039, REQ-040
+    """The name each column of ``t`` the role is not served is published under: none a served
+    column, a computed column or a parameter has."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in raw["columns"]
+            if c["column_name"] not in published and not c.get("native_filter_type")
+        },
+        [
+            *published.values(),
+            *(c["name"] for c in raw.get("computed_columns") or []),
+            *(c["column_name"] for c in t.native_filter_columns),
+        ],
+    )
+
+
 def _register_table_in_ctx(
     t: _TableInfoProto,
     ctx: CompilationContext,
     si: object,  # object-ok: circular import boundary — SchemaInput imported inside function body
     physical_map: dict[tuple[str, str], str],
     declared_unique: dict[int, list[dict]],
+    raw: Mapping,
 ) -> None:
     """Register one visible table and its column metadata into ctx."""
     from provisa.compiler.naming import apply_gql_name, apply_sql_name
@@ -187,6 +223,12 @@ def _register_table_in_ctx(
     if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
         ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
+    published = _published_names(t, raw)
+    ctx.physical_to_sql.update({(t.table_id, phys): name for phys, name in published.items()})
+    ctx.withheld_to_sql.update(
+        {(t.table_id, phys): name for phys, name in _withheld_names(t, raw, published).items()}
+    )
+
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like
     # a sum/avg column — the same expansion the raw-SQL pipeline applies (REQ-1317).
@@ -214,7 +256,7 @@ def _register_table_in_ctx(
             found = _drifts.get(col_name.lower())
             if found is not None:  # REQ-2320: its read is refused, never the build
                 ctx.refused_metrics[(_t.table_id, _name)] = found
-            return col_name
+            return ctx.written(_t.table_id, col_name)
 
         ctx.metric_exprs[(t.table_id, m["name"])] = inline_metric_sql(
             m["name"], m["expression"], m["read_as"], _resolve
@@ -269,10 +311,9 @@ def _register_table_in_ctx(
         gql = col.get("alias") or apply_gql_name(phys, getattr(t, "gql_convention_override", None))
         if gql != phys:
             ctx.exposed_to_physical[(t.table_id, gql)] = phys
-        sql_name = col.get("alias") or apply_sql_name(phys)
+        sql_name = published[phys]
         if sql_name != phys and sql_name != gql:
             ctx.exposed_to_physical[(t.table_id, sql_name)] = phys
-        ctx.physical_to_sql[(t.table_id, phys)] = sql_name
         ctx.physical_to_gql[(t.table_id, phys)] = gql
         if col.get("alias"):
             ctx.column_aliases[(t.table_id, phys)] = col["alias"]
@@ -979,10 +1020,12 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     # REQ-1093: each table's declared UNIQUE constraints, by id (_visible_unique_constraints).
     declared_unique: dict[int, list[dict]] = {}
+    raw: dict[int, dict] = {}
     for tbl in si.tables:
+        raw.setdefault(tbl["id"], tbl)
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
     for t in tables:
-        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique)
+        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique, raw[t.table_id])
     marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
     ctx.row_level_tables = si.row_level_tables

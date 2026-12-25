@@ -435,6 +435,22 @@ def arrow_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
     return list(zip(*(_column(c) for c in data.columns)))
 
 
+def written_as_its_rows(schema: pa.Schema) -> bool:
+    """Whether an encoder writes a batch of ``schema`` as it writes the batch's :func:`arrow_rows`,
+    byte for byte. Not a REAL column, whose row holds a Python float and is written with a
+    double's digits (REQ-2404: a kept read's bytes are Python's), nor a TIME_NS at any depth,
+    whose 24:00:00 only the rows spell."""
+    return not any(pa.types.is_float32(f.type) or _holds_time_ns(f.type) for f in schema)
+
+
+def _holds_time_ns(t: pa.DataType) -> bool:
+    if pa.types.is_time64(t):
+        return t.unit == "ns"
+    if isinstance(t, pa.BaseExtensionType):
+        return _holds_time_ns(t.storage_type)
+    return any(_holds_time_ns(t.field(n).type) for n in range(t.num_fields))
+
+
 def engine_rows(data: pa.RecordBatch | pa.Table) -> list[tuple]:
     """:func:`arrow_rows` of a read of the DuckDB engine: the response cache keeps this reader's
     name beside the engine's batches."""

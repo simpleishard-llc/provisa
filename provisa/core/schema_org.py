@@ -600,8 +600,10 @@ agents = Table(
     Column("opening_message", Text),
     Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
     Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
-    # Its settings, ask, answer and layout (agents.contract); NULL for one that declares none.
+    # What it asks and the results it returns (agents.contract); NULL for one that declares none.
     Column("contract", JSON(none_as_null=True)),
+    Column("settings", JSON, nullable=False, default=list, server_default="[]"),
+    Column("layout", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in

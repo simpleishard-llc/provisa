@@ -168,6 +168,8 @@ export interface GNode {
   propertyValues?: Record<string, unknown>;
   /** A SPARQL node's literals' datatypes under the same names, which a value's hover says. */
   propertyDatatypes?: Record<string, string>;
+  /** REQ-2168: made by the statement (apoc.create.vNode), in its answer alone. */
+  virtual?: boolean;
 }
 
 /** What a caption or a size reads of a node's property. */
@@ -194,6 +196,8 @@ export interface GEdge {
   endNode: GNode;
   // REQ-1586: the junction table this edge traversed; absent on an FK/PK-backed edge.
   junctionTable?: string;
+  /** REQ-2168: made by the statement (apoc.create.vRelationship), in its answer alone. */
+  virtual?: boolean;
 }
 
 export function isNode(v: unknown): v is GNode {

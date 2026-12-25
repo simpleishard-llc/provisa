@@ -164,6 +164,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
     plain, masked, faked or hidden. Only the columns the role is served are listed, so a listed
     column is hidden only where its governance refuses it."""
     from provisa.api.mcp.column_state import column_state
+    from provisa.compiler.stage2 import read_name
 
     tools.require_role(role, state)
     tables = await tools._catalog(state, role)
@@ -186,7 +187,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
                 "name": c.name,
                 "type": c.data_type,
                 "description": c.description,
-                "state": column_state(gov, meta.table_id, c.name),
+                "state": column_state(gov, meta.table_id, read_name(gov, meta.table_id, c.name)),
             }
             for c in match.columns
         ],
@@ -357,7 +358,7 @@ def list_commands(state: Any, role: str) -> list[dict]:
     from provisa.api.data.action_exec import list_visible_commands
     from provisa.api.mcp.tool_commands import TOOL_OF
     from provisa.core.builtin_commands import shipped_kinds
-    from provisa.security.selected_domains import wildcard_admits
+    from provisa.security.selected_domains import admits, wildcard_admits
 
     tools.require_role(role, state)
     mcp = {c["command"]: c["name"] for c in list_visible_commands(state, role, "mcp")}
@@ -374,7 +375,8 @@ def list_commands(state: Any, role: str) -> list[dict]:
             "function": shipped.get(c["command"]) == "sql_expression",
         }
         for c in list_visible_commands(state, role, "sql")
-        if (c["command"] in mcp or c["command"] in shipped) and wildcard_admits(c["domain"])
+        if (c["command"] in shipped or (c["command"] in mcp and admits(c["domain"])))
+        and wildcard_admits(c["domain"])
     ]
 
 

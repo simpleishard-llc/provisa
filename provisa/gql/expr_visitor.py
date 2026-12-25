@@ -33,6 +33,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.gql.mistakes import invalid_regex, regex_problem, type_mismatch
+from provisa.gql import virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -222,6 +223,19 @@ class ExprContext(Protocol):
         self, name: str, var: str | None, lowered: exp.Expression
     ) -> exp.Expression:
         """id(), elementId() of the node ``var`` names, or of the one ``lowered`` is."""
+        ...
+
+    def resolve_node(
+        self, expr: CypherExpr, lower: Callable[[CypherExpr], exp.Expression]
+    ) -> tuple[exp.Expression, exp.Expression] | None:
+        """The graph identity and the JSON object of the node ``expr`` is, null in rows where it
+        is bound to none; None where ``expr`` is no node (REQ-2168)."""
+        ...
+
+    def resolve_path(
+        self, expr: CypherExpr, lower: Callable[[CypherExpr], exp.Expression]
+    ) -> exp.Expression:
+        """The JSON object of the path ``expr`` is; anything else is refused (REQ-2168)."""
         ...
 
     def element_list_kind(self, expr: CypherExpr) -> str | None:
@@ -966,6 +980,7 @@ class ExprLowering:
         if isinstance(node.obj, Variable) and self._element_vars.get(node.obj.name) in (
             "node",
             "rel",
+            "element",
         ):
             # A property of a collected node or relationship: its value in the element's JSON,
             # of the one type its labels give it, else its text.
@@ -1591,9 +1606,35 @@ class ExprLowering:
         checked = self._checked_conversion(node)
         return checked if checked is not None else self._lower_call(node)
 
+    def _virtual(self, node: FunctionCall) -> exp.Expression:
+        """A virtual node or relationship, or a path's elements (REQ-2168, gql/virtual.py)."""
+
+        def element(expr: CypherExpr) -> exp.Expression | None:
+            if not isinstance(expr, Variable):
+                return None
+            if expr.name in self._element_vars:
+                return exp.column(expr.name)
+            return self._ctx.resolve_element_value(expr.name)
+
+        if virtual.is_path_elements(node):
+            (path,) = virtual.checked_args(node)
+            return virtual.path_elements(node, self._ctx.resolve_path(path, self.lower))
+
+        def bound(expr: CypherExpr) -> tuple[exp.Expression, exp.Expression] | None:
+            if isinstance(expr, Variable) and expr.name in self._element_vars:
+                if self._element_vars[expr.name] != "node":
+                    return None
+                held = exp.column(expr.name)
+                return virtual.identity_in(held), held
+            return self._ctx.resolve_node(expr, self.lower)
+
+        return virtual.Made(node, self.lower, bound, element, self._ctx.given_value).sql()
+
     def _lower_call(self, node: FunctionCall) -> exp.Expression:
         if node.star:
             return exp.Count(big_int=True, this=exp.Star())
+        if virtual.called(node) is not None:
+            return self._virtual(node)
         if (
             node.name.lower() in ("nodes", "relationships")
             and len(node.args) == 1
@@ -1792,6 +1833,16 @@ class ExprLowering:
             for i in node.items
         ]
         graph = [isinstance(i, Variable) and self._ctx.graph_kind(i.name) for i in node.items]
+        if any(virtual.kind_of(i) is not None for i in node.items):
+            # A virtual node or relationship (REQ-2168) is its JSON object, and so is each item
+            # beside it.
+            return exp.Array(
+                value_constructor=False,
+                expressions=[
+                    _anon("to_json", self.lower(i) if e is None else e)
+                    for i, e in zip(node.items, elements, strict=True)
+                ],
+            )
         if all(e is None for e in elements) and (all(graph) or not any(graph)):
             if _mixed_literal_kinds(node.items):
                 # [1, 'a', true]: one engine type only as each value's JSON (GraphVarKind.JSON_LIST).

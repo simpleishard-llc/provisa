@@ -19,6 +19,8 @@ the same statements in tests/integration/test_type_io_on_engines.py."""
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -494,6 +496,32 @@ def test_uuid_in_on_clickhouse_answers_or_raises_by_name_never_an_engine_error(
     refusal = from_engine(raised.value)
     assert refusal is not None, str(raised.value)[:300]
     assert str(refusal) in (said, f"uuid_in {NAME_OF_THE_REFUSAL}")
+
+
+#: A process whose random hex is all digits, as some are for their first ten.
+_REFUSED_UNDER_A_KEY_OF_DIGITS = """
+import secrets
+secrets.token_hex = lambda size: "9" * (2 * size)
+import chdb
+from provisa.core.pg_error import from_engine
+from provisa.transpiler.transpile import transpile
+written = transpile("SELECT pg_catalog.uuid_in('x'::cstring) AS v", "clickhouse", generated=False)
+try:
+    chdb.query(written, "TabSeparated")
+except Exception as raised:
+    print(from_engine(raised))
+"""
+
+
+def test_a_refusal_on_clickhouse_is_read_whatever_the_process_key():
+    """ClickHouse raises by casting the message to Int32. Of a text whose leading digits pass an
+    Int32 it says only 'Cannot parse string to type Int32', so a key starting with ten digits lost
+    the refusal in every statement of that process."""
+    ran = subprocess.run(
+        [sys.executable, "-c", _REFUSED_UNDER_A_KEY_OF_DIGITS], capture_output=True, text=True
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == f"uuid_in {NAME_OF_THE_REFUSAL}"
 
 
 @pytest.mark.parametrize(

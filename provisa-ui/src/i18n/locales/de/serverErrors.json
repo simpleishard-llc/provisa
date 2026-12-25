@@ -1196,6 +1196,9 @@
       "note_required": "Geben Sie in einer Notiz an, warum er dorthin gehört.",
       "domain_not_found": "Es gibt keine Domäne {{domain}}.",
       "change_unknown": "{{changes}} ist keine Änderung, die Sie seit dem Senden des Antrags vorgenommen haben."
+    },
+    "nl": {
+      "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
     }
   }
 }
