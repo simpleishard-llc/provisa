@@ -1610,7 +1610,6 @@ def build_mcp_server(state: Any):
         _capability_request,
         lambda: _call_identity().user_id,
         require_current_org,
-        lambda: None if (served := mcp_address.current()) is None else served.name,
         state,
     )
 

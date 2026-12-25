@@ -32,6 +32,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
+from provisa.agents import mcp_address
 from provisa.api.admin import improvement_requests as improvements
 from provisa.api.admin.improvement_objects import OBJECT_TYPES, Asked, Statement, Viewer
 from provisa.api.errors import ApiError
@@ -313,12 +314,10 @@ def register(
     request_of: Callable[[str], Any],
     caller: Callable[[], str],
     org_of: Callable[[], str],
-    agent_of: Callable[[], str | None],
     state: Any,
 ) -> None:
     """Register the improvement tools through ``tool`` (server._tool). ``request_of`` is the
-    request-shaped stand-in of a call as its role; ``caller`` its person, ``org_of`` its org and
-    ``agent_of`` the agent whose address it came to, None at the server's own (REQ-2465)."""
+    request-shaped stand-in of a call as its role; ``caller`` its person, ``org_of`` its org."""
     from mcp import types
 
     @tool
@@ -342,6 +341,7 @@ def register(
         if (object_type is None) != (object_name is None):
             raise ValueError("an object is named by its object_type and object_name together")
         resolved = role_of(role)
+        served = mcp_address.current()  # REQ-2465
         asked = improvements.Improvement(
             text=text,
             kind=kind,
@@ -355,7 +355,7 @@ def register(
                 *(Statement("cypher", s) for s in cypher or ()),
             ),
             # Made at an agent's address, it is about that agent, whatever the call says.
-            agent=agent_of() or agent,
+            agent=agent if served is None else served.name,
         )
         viewer = Viewer(resolved, allowed_domains_request(request_of(resolved)))
         async with state.model_db.acquire() as conn:
