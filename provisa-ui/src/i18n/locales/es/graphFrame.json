@@ -63,6 +63,8 @@
     "cypherPathNoKey": "Las rutas entre {{from}} y {{to}} necesitan la clave de cada nodo, y uno de ellos no tiene.",
     "cypherDropNoLabel": "Los nodos de este resultado no tienen etiqueta y su consulta no tiene ninguna relación que les dé una: dé una etiqueta a un nodo y vuelva a soltar. No se añadió nada.",
     "cypherDropNoPair": "Ninguna relación de la consulta de este resultado une etiquetas dentro de los dominios seleccionados, así que no se pueden dar etiquetas a sus nodos. No se añadió nada.",
-    "cypherDropLabelled": "Los nodos sin etiqueta de este resultado recibieron sus etiquetas del esquema, un MATCH por cada par de etiquetas."
+    "cypherDropLabelled": "Los nodos sin etiqueta de este resultado recibieron sus etiquetas del esquema, un MATCH por cada par de etiquetas.",
+    "cypherVirtualNoRel": "Un nodo virtual no tiene relaciones en el modelo: lo creó la consulta y no está almacenado en ningún sitio. No se añadió nada.",
+    "cypherDropManyDomains": "{{name}} es una etiqueta de varios dominios: escríbala con su dominio y vuelva a soltar. No se añadió nada."
   }
 }

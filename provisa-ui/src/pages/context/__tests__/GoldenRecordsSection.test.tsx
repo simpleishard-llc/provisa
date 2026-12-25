@@ -46,6 +46,20 @@ const ADOPTED: GoldenRecords = {
       made_by: "ann",
       made_at: "2026-12-12T10:00:00+00:00",
       refresh_interval: 900,
+      relationships: [
+        {
+          id: "entity-golden:party:golden_party:crm:customers",
+          name: "IS_GOLDEN_PARTY",
+          source: "customers",
+          target: "golden_party",
+        },
+        {
+          id: "entity-golden:party:golden_party",
+          name: "HAS_GOLDEN_PARTY",
+          source: "party",
+          target: "golden_party",
+        },
+      ],
     },
   ],
   hidden_count: 2,
@@ -64,6 +78,14 @@ describe("GoldenRecordsSection", () => {
     expect(item).toHaveTextContent(new Date("2026-12-12T10:00:00+00:00").toLocaleString());
     expect(item).toHaveTextContent("900");
     expect(screen.getByTestId("entity-golden-hidden")).toHaveTextContent("2");
+  });
+
+  it("names the relationships made with each view", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(ADOPTED);
+    render(<GoldenRecordsSection entity={BUILT} />);
+    const made = await screen.findByTestId("entity-golden-related-7");
+    expect(made).toHaveTextContent("customers → IS_GOLDEN_PARTY → golden_party");
+    expect(made).toHaveTextContent("party → HAS_GOLDEN_PARTY → golden_party");
   });
 
   it("adopts the records in the chosen domain and lists the view made", async () => {

@@ -211,6 +211,7 @@
     "pickOpenTerm": "Begriff öffnen",
     "pickNoTerm": "Kein passender Begriff? Eine Entität braucht zuerst einen Begriff.",
     "pickCreate": "Begriff im Glossar erstellen",
-    "pickCreateNamed": "Begriff „{{name}}“ im Glossar erstellen"
+    "pickCreateNamed": "Begriff „{{name}}“ im Glossar erstellen",
+    "goldenRelationships": "Damit erstellte Beziehungen:"
   }
 }

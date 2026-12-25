@@ -10,6 +10,9 @@
 
 """REQ-2281 (amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW): a domain adopts an
 entity's records as golden records by materializing the entity's record view in that domain.
+ADOPTING RELATES THE VIEW (amended 2026-12-25): the schema build its registration runs relates it,
+both ways, to the entity's source tables and its hub (``served.golden_relationships``), and the
+entity's page names each.
 
 The materialized view is the evidence of the choice: the table carries which entity it was made
 from, who made it and when (``registered_tables.golden_record``), beside its refresh interval. It
@@ -116,8 +119,9 @@ async def golden_records(request: Request, name: str) -> dict:
                 select(domains.c.id).where(domains.c.retired.is_(False)).order_by(domains.c.id)
             )
         ).fetchall()
-    made = [r for r in rows if r.golden_record["entity"] == name]
-    shown = [r for r in made if allowed is None or r.domain_id in allowed]
+        made = [r for r in rows if r.golden_record["entity"] == name]
+        shown = [r for r in made if allowed is None or r.domain_id in allowed]
+        related = await _related(request, c, {r.id for r in shown})
     return {
         "views": [
             {
@@ -127,12 +131,39 @@ async def golden_records(request: Request, name: str) -> dict:
                 "made_by": r.golden_record["made_by"],
                 "made_at": r.golden_record["made_at"],
                 "refresh_interval": r.mv_refresh_interval,
+                "relationships": related[r.id],
             }
             for r in shown
         ],
         "hidden_count": len(made) - len(shown),
         "domains": _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID]),
     }
+
+
+async def _related(request: Request, conn: "Connection", table_ids: set[int]) -> dict[int, list]:
+    """REQ-2281 (amended 2026-12-25, ADOPTING RELATES THE VIEW): the relationships generated with
+    each view of ``table_ids``, those the Relationships page lists the caller: it reads both ends
+    and the link table."""
+    from provisa.api.admin.catalog_scope import catalog_scope
+    from provisa.api.admin.generated_relationships import generated_relationships
+    from provisa.api.admin.schema_query import _listed_relationships, _with_withdrawn
+
+    out: dict[int, list] = {i: [] for i in table_ids}
+    if not table_ids:
+        return out
+    info = cast("Any", types.SimpleNamespace(context={"request": request}))
+    rows = await _with_withdrawn(conn, info, False, await generated_relationships(conn))
+    for r in await _listed_relationships(conn, catalog_scope(info), rows):
+        for view_id in {r.source_table_id, r.target_table_id} & table_ids:
+            out[view_id].append(
+                {
+                    "id": r.id,
+                    "name": r.cypher_type,
+                    "source": r.source_table_name,
+                    "target": r.target_table_name,
+                }
+            )
+    return out
 
 
 def _view_name(value: Any) -> str:
@@ -270,4 +301,24 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
         error = ApiError(409, result.code or "entity.golden_refused", result.message)
         error.params = dict(result.params or {})
         raise error
-    return {"entity": name, "domain_id": domain_id, "table_name": view}
+    # The registration's schema build has made them: they are named in its answer.
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        made = (
+            await c.execute_core(
+                select(registered_tables.c.id).where(
+                    # Alone of its name: _require_free refused one any view held. Its schema is
+                    # the store's, which the registration placed it in.
+                    registered_tables.c.source_id == DERIVED_SOURCE_ID,
+                    registered_tables.c.table_name == view,
+                    registered_tables.c.retired.is_(False),
+                )
+            )
+        ).scalar_one()
+        related = await _related(request, c, {made})
+    return {
+        "entity": name,
+        "domain_id": domain_id,
+        "table_name": view,
+        "relationships": related[made],
+    }

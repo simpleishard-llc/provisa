@@ -292,6 +292,7 @@ describe("SPARQL", () => {
       disableCypher: false,
       graphqlField: "user",
       physicalName: "user",
+      record: null,
     };
     expect(relationshipCypher(rel, graph)).not.toBeNull();
     expect(relationshipSparql(rel, graph, vocabulary)).toContain(
