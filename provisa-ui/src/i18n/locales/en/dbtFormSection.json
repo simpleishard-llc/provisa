@@ -22,6 +22,8 @@
     "warehouseHost": "Account or host",
     "warehouseUser": "Username",
     "warehouseCredential": "Credential",
-    "adapterUnknown": "The {{adapter}} adapter has no matching source type. Register its warehouse first, then add this source."
+    "adapterUnknown": "The {{adapter}} adapter has no matching source type. Register its warehouse first, then add this source.",
+    "warehousesCreated": "Warehouse sources created with {{source}}",
+    "warehousesCreatedOpen": "Open one to register its tables:"
   }
 }

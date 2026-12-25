@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
-      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve."
+      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve.",
+      "coordinator_out_of_hours": "Questo ambiente funziona per un numero limitato di ore al giorno e quelle di oggi sono esaurite. Riaprirà indicativamente: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approvazione negata per '{{name}}': {{reason}}",

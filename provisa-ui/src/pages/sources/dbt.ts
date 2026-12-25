@@ -59,8 +59,8 @@ export const newWarehouse = (id: string, database: string): DbtNewWarehouse => (
 export function warehousesToCreate(
   preview: DbtPreview | null,
   fills: Record<string, DbtNewWarehouse>,
-): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
+): (Record<string, unknown> & { id: string })[] {
+  const out: (Record<string, unknown> & { id: string })[] = [];
   for (const w of preview?.warehouses ?? []) {
     const fill = fills[w.database];
     if (w.source_id || !w.source_type || !fill?.host.trim()) continue;

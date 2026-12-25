@@ -496,7 +496,7 @@ export function JsonApiPage() {
         });
         const json = await res.json();
         if (!res.ok) {
-          setError(serverMessage(json.errors?.[0], JSON.stringify(json)));
+          setError(serverMessage(json.errors?.[0] ?? json, requestFailed("JSON:API", res.status)));
           setParsedDoc(null);
         } else {
           setParsedDoc(json);

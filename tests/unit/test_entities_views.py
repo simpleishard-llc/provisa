@@ -96,6 +96,7 @@ async def test_creating_an_entity_registers_its_hub_values_and_link_views_in_the
         (served.HUB, "party"),
         (served.VALUES, "party"),
         (served.LINKS, "crm"),
+        (served.GOLDEN, "party"),
     }
     hub = held[(served.HUB, "party")]
     assert (hub["domain_id"], hub["alias"]) == (ENTITIES_DOMAIN_ID, "party")
@@ -103,10 +104,11 @@ async def test_creating_an_entity_registers_its_hub_values_and_link_views_in_the
     assert held[(served.VALUES, "party")]["alias"] == "party__values"
     link = held[(served.LINKS, "crm")]
     assert (link["domain_id"], link["alias"]) == ("crm", "crm_entity_links")
-    # Each is a materialized view of the derived source, listed with its columns.
-    for row in held.values():
+    # Each is a view of the derived source, listed with its columns: materialized, but for the
+    # golden record (amended 2026-12-25), which stores nothing.
+    for (kind, _key), row in held.items():
         assert row["source_id"] == DERIVED_SOURCE_ID
-        assert row["materialize"] is True
+        assert row["materialize"] is (kind != served.GOLDEN)
         assert row["view_sql"]
     assert [c["column_name"] for c in hub["columns"]][0] == "hub_key"
     assert {c["column_name"] for c in link["columns"]} >= {"hub_key", "raw_value", "score"}

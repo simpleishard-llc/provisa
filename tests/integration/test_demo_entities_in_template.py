@@ -252,3 +252,48 @@ def test_cypher_walks_the_default_demos_table_relationships_between_records(defa
                 default_demo.backend_log()[-6000:],
             )
             time.sleep(2)
+
+
+#: The query the UI opens from the relationship of ``users`` to the customer's golden record
+#: (provisa-ui recordSql).
+_GOLDEN_EMAIL = (
+    'select s."id", s."email", j."rung", g."email_address" as "golden_email_address", '
+    'h."first_seen" from "pet_store"."users" as s '
+    'join "pet_store"."pet_store_entity_links" as j on s."name" = j."raw_value" '
+    "and j.\"source_ref\" = 'users.name' "
+    'left join "entities"."customer__golden" as g on j."hub_key" = g."hub_key" '
+    'left join "entities"."customer" as h on j."hub_key" = h."hub_key" limit 25'
+)
+
+
+def test_a_customers_email_is_answered_beside_its_golden_email(default_demo):
+    """REQ-2281 (amended 2026-12-25): following users to customer shows the golden values and
+    what matched each row."""
+
+    def asked(path: str, body: dict) -> httpx.Response:
+        return httpx.post(
+            f"{default_demo.url}{path}",
+            json=body,
+            headers={"X-Provisa-Role": "org_admin"},
+            timeout=120,
+        )
+
+    started = time.monotonic()
+    while (answered := asked("/data/sql", {"sql": _GOLDEN_EMAIL})).status_code != 200:
+        assert time.monotonic() - started < _AT_START_S, (
+            answered.text,
+            default_demo.backend_log()[-6000:],
+        )
+        time.sleep(2)
+    rows = answered.json()["data"]["sql"]
+    assert rows, "no user is linked to a customer"
+    for row in rows:
+        assert row["golden_email_address"] == row["email"].lower(), row
+        assert row["rung"] and row["first_seen"], row
+    # Cypher follows the same relationship.
+    walk = "MATCH (u)-[:IS_CUSTOMER_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"
+    walked = asked("/data/cypher", {"query": walk})
+    assert walked.status_code == 200, walked.text
+    assert sorted((r["a"].lower(), r["b"]) for r in walked.json()["rows"]) == sorted(
+        (r["email"].lower(), r["golden_email_address"]) for r in rows
+    )
