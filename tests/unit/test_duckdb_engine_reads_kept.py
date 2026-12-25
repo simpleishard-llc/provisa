@@ -100,13 +100,9 @@ CREATE TABLE public.stops (id integer PRIMARY KEY, trip_id integer, place text);
 INSERT INTO public.stops VALUES (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'c');
 CREATE TABLE public.zones (id integer PRIMARY KEY, name text);
 INSERT INTO public.zones VALUES (1, 'north'), (2, 'south');
-CREATE TABLE public.many (id integer PRIMARY KEY, label text);
-INSERT INTO public.many SELECT i, 'label ' || i FROM generate_series(1, {_ROWS}) i;
+CREATE TABLE public.many (id integer PRIMARY KEY, label text, "of" integer);
+INSERT INTO public.many SELECT i, 'label ' || i, 1 FROM generate_series(1, {_ROWS}) i;
 CREATE TABLE public.live_trips AS SELECT id, note, zone_id FROM public.trips;
-CREATE TABLE public.steps (most bigint);
-INSERT INTO public.steps VALUES (1);
-CREATE VIEW public.live_slow AS
-    SELECT i AS id, 99 AS zone_id FROM public.steps, generate_series(1, most) i;
 """
 
 
@@ -201,21 +197,38 @@ def _launched(postgres: Any, database: str, places: Path) -> Iterator[WorkerBoot
                     {"id": "integer", "trip_id": "integer", "place": "varchar"},
                     **copied,
                 ),
-                _table("fares-pg", "many", {"id": "integer", "label": "varchar"}, **copied),
+                _table(
+                    "fares-pg",
+                    "many",
+                    {"id": "integer", "label": "varchar", "of": "integer"},
+                    **copied,
+                ),
+                # Each row of ``many`` with every other: 22,500 million rows.
+                {
+                    "source_id": "__derived__",
+                    "domain_id": "sales",
+                    "schema": "sales",
+                    "table": "pairs",
+                    "view_sql": 'SELECT "a"."id", "b"."id" AS "other" FROM "sales"."many" "a" '
+                    'JOIN "sales"."many" "b" ON "a"."of" = "b"."of"',
+                    "columns": [
+                        {"name": n, "data_type": "integer", "visible_to": _ROLES}
+                        for n in ("id", "other")
+                    ],
+                },
                 _table("places-pg", "zones", zones, **copied),
                 _table(
                     "fares-pg",
                     "live_trips",
                     {"id": "integer", "note": "varchar", "zone_id": "integer"},
                 ),
-                _table("fares-pg", "live_slow", {"id": "bigint", "zone_id": "integer"}),
                 _table("places-file", "live_zones", zones, schema=places.stem),
             ],
             "relationships": [
                 _relationship("zone", "trips", "zones", ("zone_id", "id"), "many-to-one"),
                 _relationship("stops", "trips", "stops", ("id", "trip_id"), "one-to-many"),
+                _relationship("alike", "many", "many", ("of", "of"), "one-to-many"),
                 _relationship("zone", "live_trips", "live_zones", ("zone_id", "id"), "many-to-one"),
-                _relationship("zone", "live_slow", "live_zones", ("zone_id", "id"), "many-to-one"),
             ],
             "roles": [
                 {
@@ -274,12 +287,13 @@ def _until_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
     since, deadline = None, time.monotonic() + 60
     while since is None or time.monotonic() - since < 1.5:
         served = _state(boot)["served"]
-        _ask(boot, *asked, **how)
+        answer = _ask(boot, *asked, **how)
+        assert answer.status == 200, answer
         if _state(boot)["served"] == served:
             since = None
         elif since is None:
             since = time.monotonic()
-        assert time.monotonic() < deadline, _state(boot)
+        assert time.monotonic() < deadline, _state(boot)["why"]
         time.sleep(0.05)
 
 
@@ -389,7 +403,9 @@ def test_a_bound_variables_other_values_are_the_same_reads(server):
 
 @pytest.mark.parametrize("sent", ["2024-01-01T00:00:00Z", "2024-07-01 08:30:45.123456-04:00"])
 def test_a_bound_instant_is_read_as_python_reads_it(server, sent):
-    query = "query($t: timestamptz!) { trips(where: {picked_up: {_lte: $t}}, order_by: {id: asc}) { id } }"
+    query = (
+        "query($t: DateTime!) { trips(where: {picked_up: {_lte: $t}}, order_by: {id: asc}) { id } }"
+    )
     pythons = _ask(server, query, {"t": sent}, **_PYTHONS)
     assert json.loads(pythons.body)["data"]["trips"], pythons
     _until_kept(server, query, {"t": sent})
@@ -399,17 +415,17 @@ def test_a_bound_instant_is_read_as_python_reads_it(server, sent):
 def test_an_answer_of_several_batches_is_sent_as_it_is_read(server, records):
     """More rows than one of the engine's batches holds."""
     _query_log(server, True)
-    _set(server, limits__default_row_limit=_ROWS + 1)
+    _set(server, limits__default_row_limit=2 * _ROWS)
     try:
         query = f"{{ many(order_by: {{id: asc}}, limit: {_ROWS}) {{ id label }} }}"
-        pythons = _ask(server, query, **_PYTHONS)
+        pythons = _ask(server, query, role="org_admin", **_PYTHONS)
         assert len(json.loads(pythons.body)["data"]["many"]) == _ROWS
-        _until_kept(server, query)
+        _until_kept(server, query, role="org_admin")
         records.settled()
-        kept = _ask(server, query)
+        kept = _ask(server, query, role="org_admin")
         assert (kept.status, kept.body) == (pythons.status, pythons.body)
         its = records.take(2)
-        _ask(server, query, **_PYTHONS)
+        _ask(server, query, role="org_admin", **_PYTHONS)
         assert its == records.take(2)
     finally:
         _set(server, limits__default_row_limit=None)
@@ -503,66 +519,57 @@ def test_the_engines_failure_is_answered_as_python_answers_it(server, records, p
     assert _ask(server, _LIVE).status == 200
 
 
-#: Reads every row of the view, and finds none.
-_SLOW = '{ live_slow(where: {zone: {name: {_eq: "north"}}}, order_by: {id: asc}) { id } }'
+#: The engine joins each of ``n`` rows with every one of the table and answers one row: at ``_ROWS``
+#: of them it takes far longer than any request here waits.
+_JOINED = "query($n: Int!) { s__pairs(where: {id: {lte: $n}}, order_by: {other: desc}, limit: 1) { other } }"
 
 
-@contextmanager
-def _slowed(boot: WorkerBoot, postgres: Any) -> Iterator[Callable[[], int]]:  # noqa: F811
-    """``_SLOW`` runs for minutes. Gives the count of the statements of it the source runs."""
-    with psycopg.connect(postgres.dsn(boot.database), autocommit=True) as conn:
-        conn.execute("UPDATE public.steps SET most = 20000000000")
-
-        def running() -> int:
-            row = conn.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' "
-                "AND pid <> pg_backend_pid() AND query LIKE '%live_slow%'"
-            ).fetchone()
-            assert row is not None
-            return row[0]
-
-        try:
-            yield running
-        finally:
-            conn.execute("UPDATE public.steps SET most = 1")
-
-
-def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records, postgres):  # noqa: F811
+def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records):
     _query_log(server, True)
+    _until_kept(server, _JOINED, {"n": 1})  # its copy is built, which may take a request longer
     _set(server, limits__request_timeout=2)
     try:
-        _until_kept(server, _SLOW)
+        _until_kept(server, _JOINED, {"n": 1})
         records.settled()
-        with _slowed(server, postgres) as running:
-            start = time.monotonic()
-            late = _ask(server, _SLOW)
-            assert 1.5 < time.monotonic() - start < 10
-            _until(lambda: running() == 0)
-            kept = records.take(2)
-            pythons = _ask(server, _SLOW, **_PYTHONS)
-            _until(lambda: running() == 0)
+        runs = _state(server)["duckdb_runs"]
+        start = time.monotonic()
+        late = _ask(server, _JOINED, {"n": _ROWS})
+        assert 1.5 < time.monotonic() - start < 10
+        _until(lambda: _state(server)["duckdb_running"] == 0)
+        assert _state(server)["duckdb_runs"] == runs + 1
+        kept = records.rest()
+        records.settled()
+        pythons = _ask(server, _JOINED, {"n": _ROWS}, **_PYTHONS)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(2)]
-        assert _ask(server, _SLOW).status == 200
+        told = ("status_code", "table_names", "query_hash", "enforced", "sources")
+        [its], [pythons_own] = kept, records.rest()
+        assert {k: its[k] for k in told} == {k: pythons_own[k] for k in told}
+        assert its["status_code"] == 504
+        assert _ask(server, _JOINED, {"n": 1}).status == 200
     finally:
         _set(server, limits__request_timeout=None)
 
 
-def test_a_client_that_leaves_ends_its_kept_reads_statement(server, postgres):  # noqa: F811
-    _until_kept(server, _SLOW)
-    with _slowed(server, postgres) as running:
-        body = json.dumps({"query": _SLOW}).encode()
-        with _connect(server) as sock:
-            sock.sendall(
-                b"POST /data/graphql HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: analyst\r\n"
-                b"Content-Type: application/json\r\n"
-                + f"Content-Length: {len(body)}\r\n\r\n".encode()
-                + body
-            )
-            _until(lambda: running() >= 1)
-        _until(lambda: running() == 0)
-    assert _ask(server, _SLOW).status == 200
+def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
+    _until_kept(server, _JOINED, {"n": 1})
+    body = json.dumps({"query": _JOINED, "variables": {"n": _ROWS}}).encode()
+    with _connect(server) as sock:
+        sock.sendall(
+            b"POST /data/graphql HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: analyst\r\n"
+            b"Content-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        _until(lambda: _state(server)["duckdb_running"] == 1)
+        time.sleep(0.5)
+        assert _state(server)["duckdb_running"] == 1
+    left = time.monotonic()
+    _until(lambda: _state(server)["duckdb_running"] == 0)
+    assert time.monotonic() - left < 5
+    time.sleep(1)
+    assert _state(server)["duckdb_running"] == 0  # nor does Python run it again
+    assert _ask(server, _JOINED, {"n": 1}).status == 200
 
 
 def test_more_requests_than_the_line_has_threads_are_all_answered(server):
