@@ -5078,13 +5078,6 @@
     {
      "fields": [
       {
-       "name": "alias",
-       "type": {
-        "kind": "SCALAR",
-        "name": "String"
-       }
-      },
-      {
        "name": "fromTerm",
        "type": {
         "kind": "SCALAR",

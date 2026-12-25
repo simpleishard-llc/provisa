@@ -269,14 +269,6 @@ Beziehungen sind gerichtet. Die UI zeigt sowohl ausgehende Kanten (dieser Begrif
 
 Die Kanten liegen in einer assoziativen Tabelle, die als Junction-Beziehung deklariert ist. Ihre Spalte für den Beziehungstyp ist der Diskriminator, sodass jeder Typ oben ein eigener Cypher-Beziehungstyp zwischen zwei Begriffsknoten ist. Nichts daran ist ontologiespezifisch: Sie wird so deklariert, wie Sie eine Junction über Ihren eigenen Tabellen deklarieren würden, und derselbe Code liest sie.
 
-### Alias einer Begriffskante {: #term-edge-alias }
-
-Eine Begriffskante kann einen optionalen Alias tragen: einen Namen nach Cypher-Konvention, gelesen von ihrem Von-Begriff zu ihrem Zu-Begriff. Eine `RELATED_TO`-Kante von `company` zu `person` könnte zum Beispiel den Alias `EMPLOYS` tragen. Entitätskanten zwischen Hub-Zeilen dieser beiden Begriffe werden dann unter `EMPLOYS` statt unter `RELATED_TO` bereitgestellt.
-
-Bedeutung und Inferenz ergeben sich allein aus dem Typ der Kante. `PART_OF` ist hierarchisch, ob sein Alias `SUBSIDIARY_OF` lautet oder anders. Der Alias ist ein Name, den Sie Abfrageautoren zeigen; er ändert nichts daran, wie Provisa den Graphen durchläuft.
-
-Ein Steward fügt einen Alias im Bearbeitungsformular des Begriffs hinzu. Die Entitätskarte zeigt jede Kante mit ihrem Alias, wenn einer gesetzt ist.
-
 ## Ein Glossar aufbauen, das verankert {: #building-a-glossary-that-grounds }
 
 Ein Begriff hilft einem Agenten nur, wenn er verankert ist, wenn also ein Pfad aus Beziehungen von ihm zu einer Spalte oder Tabelle führt. Agenten sehen nur die Begriffe auf solchen Pfaden, wie [Was ein Agent sieht](#what-an-agent-sees) beschreibt. Ein verankerter Begriff sagt Ihnen, wo seine Daten liegen. Ein nicht verankerter benennt eine Idee und überlässt es Ihnen, die Daten selbst zu finden.

@@ -331,7 +331,7 @@ glossary_terms:
   definition: A company we sell to, however many records the CRM, billing and support keep for it.
   domains: [crm, billing, support, reference]
   edges:
-  - {to: customer, rel_type: PART_OF, alias: CHILD_OF}
+  - {to: customer, rel_type: PART_OF}
   entity:
     groundings:
     - {table: customers, column: customer_name, role: name}
