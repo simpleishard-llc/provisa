@@ -406,7 +406,11 @@ def test_the_engines_own_zone_does_not_change_an_answer(function: str):
     assert sum(why == REFUSED for why in found.values()) <= REFUSALS.get(function, 0)
 
 
-@pytest.mark.parametrize(("name", "form"), [(r[0], r[2][TRINO.dialects]) for r in ROWS])
+@pytest.mark.parametrize(
+    ("name", "form"),
+    [(r[0], r[2][TRINO.dialects]) for r in ROWS],
+    ids=[r[0] for r in ROWS],  # a form that raises is written differently by each process
+)
 def test_trino_is_handed_nothing_it_refuses_to_analyze(name: str, form: str):
     assert re.search(r"AS INTEGER\) AS (DATE|TIME|VARBINARY|UUID)", form) is None
     assert "[[]" not in form and "[]]" not in form
