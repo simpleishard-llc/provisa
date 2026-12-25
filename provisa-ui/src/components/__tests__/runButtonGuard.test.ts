@@ -58,6 +58,15 @@ describe("the run-button rule fails what it is meant to fail", () => {
     ).toEqual(["the Run shortcut"]);
   });
 
+  it("a button of another name that draws the Play icon", () => {
+    expect(
+      names(`const x = <Button leftSection={<Play />}>{t("sqlModelingModal.run")}</Button>;`),
+    ).toEqual(["the Play icon"]);
+    expect(names(`const x = <ActionIcon>{on ? <Pause /> : <Play />}</ActionIcon>;`)).toEqual([
+      "the Play icon",
+    ]);
+  });
+
   it("but not one that is marked, nor one of another name", () => {
     expect(names(`const x = <Button data-changes="true">Run</Button>;`)).toEqual([]);
     expect(names(`const x = <Button data-changes="false">Run in background</Button>;`)).toEqual([]);

@@ -9,8 +9,8 @@
 // permission from the copyright holder.
 
 // What the run-button guard reads out of one component file (runButtonGuard.test.ts): every button
-// whose English name begins with Run, Send or Execute, or which the app's Run shortcut presses, and
-// that says nothing of whether pressing it changes something.
+// whose English name begins with Run, Send or Execute, which draws the Play icon, or which the app's
+// Run shortcut presses, and that says nothing of whether pressing it changes something.
 
 import ts from "typescript";
 
@@ -51,6 +51,21 @@ function englishIn(root: ts.Node, english: (key: string) => string | undefined):
   return out;
 }
 
+/** Whether `button` draws the Play icon, in an attribute or as its content: "Sample >" is a Run. */
+function drawsPlay(button: ts.Node): boolean {
+  let found = false;
+  const visit = (n: ts.Node): void => {
+    const tag = opening(n)?.tagName.getText();
+    if (tag === "Play") found = true;
+    if (found || (tag !== undefined && PRESSED.test(tag))) return;
+    ts.forEachChild(n, visit);
+  };
+  const open = opening(button)!;
+  ts.forEachChild(open, visit);
+  if (ts.isJsxElement(button)) button.children.forEach(visit);
+  return found;
+}
+
 export function unmarkedRuns(
   file: string,
   source: string,
@@ -81,11 +96,13 @@ export function unmarkedRuns(
           ts.isStringLiteral(a.initializer) &&
           a.initializer.text === "run",
       );
-      const name = names.find((text) => RUNS.test(text));
+      const name =
+        names.find((text) => RUNS.test(text)) ??
+        (shortcut ? "the Run shortcut" : drawsPlay(n) ? "the Play icon" : undefined);
       const mark = OWN_PROP[tag] ?? MARK;
-      if ((name !== undefined || shortcut) && !attrs.some((a) => a.name.getText() === mark)) {
+      if (name !== undefined && !attrs.some((a) => a.name.getText() === mark)) {
         const line = sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-        out.push({ line, name: name ?? "the Run shortcut" });
+        out.push({ line, name });
       }
     }
     ts.forEachChild(n, visit);

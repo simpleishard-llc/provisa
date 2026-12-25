@@ -269,6 +269,7 @@ export function EmbeddedColumns({ search }: { search: string }) {
                                   )}
                                   disabled={busy === keyOf(e)}
                                   onClick={() => act(e, () => setPaused(e, e.state !== "paused"))}
+                                  data-changes="true"
                                   data-testid={`text-embedding-pause-${name}`}
                                 >
                                   {e.state === "paused" ? <Play size={14} /> : <Pause size={14} />}
