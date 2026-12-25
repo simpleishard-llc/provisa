@@ -264,6 +264,43 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
     assert built.sql(f"SELECT hub_key FROM {built.stored(mentions)}") == [("kept",)]
 
 
+async def test_trino_itself_refuses_the_changes_of_a_hub(built, monkeypatch):
+    """Why they are made in the store: each sent to Trino, as every other engine is sent it, at the
+    first refresh of a store made new. Only the hub's, each of which changes nothing done again."""
+    from provisa.entities.runner import ScanBook
+    from provisa.entities.served import hub_table
+    from provisa.federation.backend import EngineBackend, TrinoBackend
+
+    in_store = TrinoBackend.write_store
+    hub = built.store.node(hub_table(PARTY)).name
+    answers: dict[tuple[str, str], str] = {}
+
+    async def and_through_trino(self, state, runtime, statements, placed, *, reason):
+        await in_store(self, state, runtime, statements, placed, reason=reason)
+        for statement in statements:
+            if not isinstance(statement, (exp.Update, exp.Delete)) or statement.this.name != hub:
+                continue
+            sets = statement.args.get("expressions") or []
+            change = (type(statement).__name__, sets[0].this.name if sets else "")
+            try:
+                await EngineBackend.write_store(
+                    self, state, runtime, [statement], (), reason=reason
+                )
+                answers[change] = "taken"
+            except Exception as refused:  # the answer to every change is kept
+                answers[change] = str(refused)
+
+    monkeypatch.setattr(TrinoBackend, "write_store", and_through_trino)
+    await _refresh(built, FIRST, ScanBook(), HubKeyring())
+    refused = {change for change, told in answers.items() if "without primary keys" in told}
+    assert refused >= {
+        ("Delete", ""),
+        ("Update", "last_seen"),
+        ("Update", "retired"),
+        ("Update", "norm_name"),
+    }, answers
+
+
 async def test_a_refresh_that_fails_leaves_the_rows_before_it(built):
     from provisa.entities.build import HUB_COLUMNS
     from provisa.entities.runner import ScanBook
