@@ -176,6 +176,39 @@ def test_a_mixed_create_splits_each_part_to_its_own_path(statement, nodes, rels)
     assert list(kind.rels_governed) == rels
 
 
+_TEMP = Graph(labels={"Temp", "Star"}, tag_types={"Star": {"Person"}})
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "MATCH (x:Temp), (p:Person)",
+        "MATCH (x:Person:Temp) MATCH (p:Person)",
+        "MATCH (y:Temp), (p:Person) WITH y AS x, p",
+        "MATCH (x:Temp), (p:Person) WITH *",
+    ],
+)
+@pytest.mark.parametrize("made", ["(x)-[:KNOWS]->(p)", "(x)<-[:KNOWS]-(p)"])
+def test_a_model_type_with_a_matched_node_of_the_sessions_at_an_end_is_the_sessions(lead, made):
+    kind = _classify(f"{lead} CREATE {made}", _TEMP)
+    assert (kind.governed, kind.rels_governed) == (False, (False,))
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        # A tag may be a model row's; a label nothing made is no node's.
+        "MATCH (x:Star), (p:Person)",
+        "MATCH (x:Other), (p:Person)",
+        "MATCH (x:Temp|Person), (p:Person)",
+        "MATCH (x), (p:Person)",
+        "MATCH (x:Temp) WITH 1 AS one MATCH (x:Person), (p:Person)",
+    ],
+)
+def test_a_matched_node_that_may_be_a_model_row_leaves_a_model_type_governed(lead):
+    assert _classify(f"{lead} CREATE (x)-[:KNOWS]->(p)", _TEMP).governed
+
+
 def test_a_create_of_governed_rows_and_model_relationships_alone_is_the_governed_write():
     kind = _classify("CREATE (a:Person {id: 1}), (b:Person {id: 2}), (a)-[:KNOWS]->(b)")
     assert kind.governed

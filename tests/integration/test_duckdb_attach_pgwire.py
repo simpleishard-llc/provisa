@@ -129,6 +129,10 @@ def _build_state():
         }
     }
     state.schema_build_cache = {"column_types": _COL_TYPES, "tables": [], "domains": []}
+    # As the real state: the org this deployment serves, which a sign-in without a credential's own
+    # org is served in and every request span names (REQ-1266). Left to the mock, the span recorder
+    # refuses it and the connection ends after its first answer.
+    state.org_id = "default"
     # Trust mode: password ignored, username -> role_id.
     state.admin_db = None  # no control plane: no debug-trace settings to read (REQ-1910)
     state.auth_config = {"provider": "none"}
@@ -154,8 +158,9 @@ def _build_state():
 
 
 @pytest.fixture()
-def pgwire_port():
-    """Live ProvisaServer with a real catalog + stubbed data-execution seams."""
+def pgwire_port(recorder_left_on):
+    """Live ProvisaServer with a real catalog + stubbed data-execution seams, its request spans
+    recorded by the span recorder as a served process's are (REQ-2442)."""
     import provisa.pgwire.server as _srv
     from provisa.pgwire import _pipeline as _pl
     from provisa.transpiler.router import Route
