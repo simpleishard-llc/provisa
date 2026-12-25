@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlglot import exp
 
+from provisa.core.cypher_refusal import is_refusal
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
 from provisa.core.pg_error import (
     MARK,
@@ -618,6 +619,8 @@ def _macro_said(raised: PostgresError) -> str:
     """What is said of the error a macro or a function of Provisa's ``raised`` over a row."""
     message = str(raised)
     if raised.sqlstate == "0A000" and _REFUSED_BY_NAME.fullmatch(message):
+        return message
+    if is_refusal(message):  # a Cypher statement's, whose every word is Provisa's
         return message
     return _postgres_words(raised.sqlstate, message, (_WORDS,))
 

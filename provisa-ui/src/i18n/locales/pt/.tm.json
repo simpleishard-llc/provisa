@@ -2332,6 +2332,8 @@
   "pt/dbtFormSection.json::dbtFormSection.warehouseId": "New source ID",
   "pt/dbtFormSection.json::dbtFormSection.warehouseMissing": "No registered source reads the {{adapter}} database {{database}}. Create one:",
   "pt/dbtFormSection.json::dbtFormSection.warehouseUser": "Username",
+  "pt/dbtFormSection.json::dbtFormSection.warehousesCreated": "Warehouse sources created with {{source}}",
+  "pt/dbtFormSection.json::dbtFormSection.warehousesCreatedOpen": "Open one to register its tables:",
   "pt/dbtPublicProducts.json::dbtPublicProducts.alreadyRegistered": "already registered",
   "pt/dbtPublicProducts.json::dbtPublicProducts.columns": "Promised columns: {{columns}}",
   "pt/dbtPublicProducts.json::dbtPublicProducts.confirm_one": "Register and create {{count}} draft product",
