@@ -12,11 +12,12 @@
 hot (REQ-231): two real worker processes, on a deployment with a shared Redis and on one without.
 
 The table is held for the reads the engine runs (REQ-236), so it is read joined to a table of another
-source. It is changed at its source outside Provisa first: a worker that then still answers the old
+source, over HTTP SQL and Cypher: a GraphQL read the engine runs is kept compiled and is of the
+sources' current rows (REQ-2404). It is changed at its source outside Provisa first: a worker that then still answers the old
 rows is answering from memory, so what it answers after the write is not its source read each time.
 """
 
-# Requirements: REQ-231, REQ-236
+# Requirements: REQ-231, REQ-236, REQ-2404
 
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ pytestmark = [pytest.mark.integration]
 
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
-_READ = "{ s__orders { id region label { name } } }"
+_CYPHER = "MATCH (o:Orders)-[]->(l:Labels) RETURN o.id AS id, o.region AS region, l.name AS name"
+_JOINED = "{ s__orders { id region label { name } } }"
 _DIRECT = "{ s__orders { id region } }"
 _HOT_WITHIN_S = 30.0
 _STORES = ["shared-redis", "no-redis"]
@@ -124,7 +126,15 @@ def _each_worker(boot: WorkerBoot) -> Iterator[list[Worker]]:
             worker.conn.close()
 
 
-def _regions(worker: Worker, query: str = _READ) -> dict[int, str]:
+def _regions(worker: Worker) -> dict[int, str]:
+    resp, body = worker._post(
+        "/data/cypher", {"query": _CYPHER, "params": {}}, {"x-provisa-role": "org_admin"}
+    )
+    assert resp.status == 200, body
+    return {row["id"]: row["region"] for row in body["rows"]}
+
+
+def _regions_by_graphql(worker: Worker, query: str) -> dict[int, str]:
     body = worker.data(query, role="org_admin")
     assert "errors" not in body and "data" in body, body
     return {row["id"]: row["region"] for row in body["data"]["s__orders"]}
@@ -196,13 +206,14 @@ def test_the_next_read_on_every_worker_sees_a_write_made_on_one(store):
 @pytest.mark.parametrize("store", _STORES)
 def test_a_read_of_the_table_alone_is_of_its_source_while_it_is_held(store):
     """REQ-236: held for the engine's joins, it is read from its source by a statement that goes
-    straight there."""
+    straight there, and by a GraphQL join, whose compiled route the rows held would cost."""
     with _booted(store) as boot, _each_worker(boot) as (worker, _other):
         _until_hot(worker)
         before = _regions(worker)
         _at_the_source(boot, "outside")
         assert _regions(worker) == before, "the join does not answer from the rows held"
-        assert _regions(worker, _DIRECT)[1] == "outside"
+        for query in (_DIRECT, _JOINED):
+            assert _regions_by_graphql(worker, query)[1] == "outside"
 
 
 @pytest.mark.parametrize("store", _STORES)

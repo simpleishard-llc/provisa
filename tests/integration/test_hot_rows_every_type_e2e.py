@@ -467,10 +467,13 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
             _until_hot(boot, worker, table)
         for table in _TABLES:
             assert _answers(boot, worker, table) == of_the_source[table]
-        # Changed at the source outside Provisa: what is still answered is the rows held.
+        # Changed at the source outside Provisa: what is still answered is the rows held, but over
+        # GraphQL, whose reads on the engine are of the sources' current rows (REQ-236, REQ-2404).
         for table in _INLINED[engine[0]]:
             _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
-            assert _answers(boot, worker, table) == of_the_source[table]
+            current = [r for r in of_the_source[table]["graphql"] if r["id"] != 1]
+            expected = {**of_the_source[table], "graphql": current}
+            assert _answers(boot, worker, table) == expected
         worker.conn.close()
 
 

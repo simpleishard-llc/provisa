@@ -179,7 +179,7 @@ Before is two runs and after is five, on a host other jobs share. The refreshed 
 | `model` | `schema_boot_id`, `schema_version`: every model, role, filter, mask and relationship change |
 | `governance` | a change to the default row limit or high security |
 | `replicas` | `replica_routes.generation` |
-| `hot` | a table held in memory for every read (`hot: true`, or rows a statement fetched) loaded or dropped. One held for the engine's reads alone moves nothing: a kept statement has none of its rows |
+| `hot` | a table held in memory for every read (`hot: true`, or rows a statement fetched) loaded or dropped. One held for the engine's reads alone moves nothing: a kept statement has none of its rows, and a GraphQL read that DuckDB or PostgreSQL runs as the engine is given none and holds none |
 | `views` | `mv_registry.generation` |
 | `sources` | a source attached, detached, rebound or given new credentials |
 | `engine` | the federation engine replaced |
