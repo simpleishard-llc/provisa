@@ -375,6 +375,18 @@ async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
     ]
 
 
+def _carried(rows: list[dict], own: dict, defined: dict) -> dict:
+    """What each of the template's replicas ``rows`` is recorded built from in a sandbox: its
+    model's definition at the template's address is ``own``, at the sandbox's ``defined``
+    (``replica_converge.carried_definition``)."""
+    from provisa.federation.replica_converge import carried_definition
+
+    return {
+        key: carried_definition(row["definition_hash"], own[key], defined[key])
+        for key, row in ((_key(row), row) for row in rows)
+    }
+
+
 def _as_built(
     rows: list[dict], org_id: str, defined: dict, now: datetime, store: str | None = None
 ) -> list[dict]:
@@ -431,9 +443,8 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             f"the {template_org} replica of {', '.join(outgrown)} was not built from the "
             "template's model; the template is landed again at the sandbox tier's next start"
         )
-    copied = _as_built(
-        rows, org_id, await definitions(template_org, keys, org_id), datetime.now(UTC)
-    )
+    defined = _carried(rows, own, await definitions(template_org, keys, org_id))
+    copied = _as_built(rows, org_id, defined, datetime.now(UTC))
     async with _state_db(org_id).acquire() as conn:
         await replica_state.record_copied(conn, copied)
 

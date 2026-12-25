@@ -136,6 +136,20 @@ def forget_built_from(definition: str | None) -> str | None:
     return None if kept is None else f"::{kept}"
 
 
+def carried_definition(recorded: str | None, was: str, now: str) -> str | None:
+    """What a copy recorded as built from ``recorded`` is recorded built from once it is carried to
+    where the model that gave it ``was`` gives it ``now``: ``now``, when it was built from that very
+    model. One the model has changed under since keeps what it was built from, read at the place
+    ``now`` names, so its next refresh still finds it changed and copies it whole."""
+    if recorded == was:
+        return now
+    if recorded is None or ":" not in recorded:
+        return recorded  # what it was built from is not known, there or here
+    place = built_at_place(now) or ""
+    rest = recorded.split(":", 1)[1]
+    return f"{place + _COMMITS if _reads_commits(recorded) else place}:{rest}"
+
+
 def definition_hash(
     source: Any,
     address: Any,

@@ -554,6 +554,7 @@ def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_
     from sqlalchemy import delete, update
 
     from provisa.core.schema_org import registered_tables, table_columns
+    from provisa.federation.replica_converge import built_at_place, needs_build
 
     changed = ("purchases", "neo4j", "bought_together")
 
@@ -578,6 +579,7 @@ def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_
                 .values(is_primary_key=False)
             )
 
+    landed_columns = asyncio.run(_definitions(control_plane, built.org))[changed][1]
     landed = asyncio.run(_land(control_plane, built.org))
     asyncio.run(_drop_a_column())
     assert asyncio.run(_definitions(control_plane, built.org))[changed][0] != landed[changed]
@@ -586,7 +588,12 @@ def test_a_replica_whose_model_changed_and_that_still_answers_it_moves_with_its_
     asyncio.run(demo_templates.serve_ready(node.demo))
     recorded = asyncio.run(_recorded(second_plane, node.org))
     wanted = asyncio.run(_definitions(second_plane, node.org))
-    assert recorded[changed][0] == wanted[changed][0]
+    now, (definition, columns) = recorded[changed][0], wanted[changed]
+    held = [[name, ir_type] for name, ir_type in landed_columns]
+    assert built_at_place(now) == built_at_place(definition) != built_at_place(landed[changed])
+    assert not needs_build(now, held, definition, columns)
+    # Its next refresh still finds it built from the model before, and copies it whole.
+    assert now != definition
 
 
 @pytest.mark.parametrize("built", ["affirmation"], indirect=True)

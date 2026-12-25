@@ -128,7 +128,8 @@ async def test_a_store_with_replicas_built_is_copied_and_recorded_as_built_for_t
 async def test_a_replica_the_model_changed_under_is_a_sandboxs_while_it_answers(
     monkeypatch, built_columns, definition, opens
 ):
-    """A replica is not built again for a change its copy still answers, so its record keeps the definition of before. Held to that, no sandbox of the demo opened."""
+    """A replica is not built again for a change its copy still answers, so its record keeps the
+    definition of before. Held to that, no sandbox of the demo opened."""
     from provisa.federation import replica_converge
 
     key = ("catalog", "public", "products")
@@ -138,15 +139,26 @@ async def test_a_replica_the_model_changed_under_is_a_sandboxs_while_it_answers(
         "definition_hash": definition,
         "built_columns": built_columns,
     }
-    _copied, asked = _copy(monkeypatch, rows=[row])
+    _copy(monkeypatch, rows=[row])
 
     async def _shapes(_state, _keys, *, address_org):
         return {key: ("place:now", [("id", "bigint")])}
 
     monkeypatch.setattr(replica_converge, "wanted_shapes", _shapes)
+    recorded: list[dict] = []
+
+    async def _record_copied(_conn, copied_rows):
+        recorded.extend(copied_rows)
+
+    async def _definitions(_model_org, _keys, address_org):
+        return {key: f"place:now at {address_org}"}
+
+    monkeypatch.setattr("provisa.federation.replica_state.record_copied", _record_copied)
+    monkeypatch.setattr(demo_replicas, "definitions", _definitions)
     if opens:
         await demo_replicas.copy_to_sandbox("sbxtplstorefront", "sbx1234")
-        assert asked[-1] == "recorded 1"
+        # Said to be built from the model of now, the sandbox's next refresh would find it unchanged.
+        assert [r["definition_hash"] for r in recorded] == ["place:before"]
     else:
         with pytest.raises(RuntimeError, match="catalog.public.products was not built from"):
             await demo_replicas.copy_to_sandbox("sbxtplstorefront", "sbx1234")

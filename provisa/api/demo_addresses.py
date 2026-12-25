@@ -263,6 +263,7 @@ async def _move_replicas(
     )
     from provisa.federation.replica_converge import (
         built_at_place,
+        carried_definition,
         needs_build,
         replica_definition,
         same_place,
@@ -321,7 +322,11 @@ async def _move_replicas(
                 state.c.schema_name == row.schema_name,
                 state.c.table_name == row.table_name,
             )
-            .values(definition_hash=replica_definition(at, address, args))
+            .values(
+                definition_hash=carried_definition(
+                    row.definition_hash, built, replica_definition(at, address, args)
+                )
+            )
         )
 
 

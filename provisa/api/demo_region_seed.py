@@ -355,15 +355,21 @@ async def _as_built_here(
     read as it is -- asking for that runtime there would wait on the build that is asking. Each
     table's own replica alone: one another region reads of it has no reader, no node of that
     region running here."""
-    from provisa.api.demo_replicas import _as_built, _bound_definitions, _key, definitions
+    from provisa.api.demo_replicas import (
+        _as_built,
+        _bound_definitions,
+        _carried,
+        _key,
+        definitions,
+    )
 
     rows = _tables_own(rows)
     keys = [_key(row) for row in rows]
-    defined = await (
-        _bound_definitions(template_org, keys, org_id)
-        if bound
-        else definitions(template_org, keys, org_id)
-    )
+    if bound:
+        defined = await _bound_definitions(template_org, keys, org_id)
+    else:
+        own = await definitions(template_org, keys, template_org)
+        defined = _carried(rows, own, await definitions(template_org, keys, org_id))
     return _as_built(rows, org_id, defined, datetime.now(UTC), store.replicas_url)
 
 
