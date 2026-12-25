@@ -16,9 +16,9 @@ name = "ops_freshness"
 crate-type = ["rlib"]
 
 [features]
-python = ["dep:pyo3", "dep:ops_pgexec"]
+python = ["dep:pyo3"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
 # psycopg's loaded libpq, whose results the background reader's rows are read from.
-ops_pgexec = { path = "../pgexec", optional = true }
+ops_pgexec = { path = "../pgexec" }
