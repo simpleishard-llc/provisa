@@ -165,6 +165,29 @@
   right: -7px;
   cursor: nwse-resize;
 }
+/* REQ-2459: a box's own expand and collapse control, on its right edge (BoxToggles places it). */
+.pg-box-toggle {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--mantine-color-dimmed);
+  border-radius: 50%;
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+.pg-box-toggle:hover,
+.pg-box-toggle:focus-visible {
+  border-color: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-filled);
+}
 /* While a layout runs: the drawing is held hidden and the canvas says so, centred (SPEC.md). */
 .pg-laying-out {
   position: absolute;

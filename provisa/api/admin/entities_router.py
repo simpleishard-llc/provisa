@@ -22,10 +22,11 @@ role is the right to create relationships in the column's own domain; a caller w
 an ordinary ``entity_grounding`` request to that domain's stewards.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2459
 
 from __future__ import annotations
 
+import types
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
@@ -498,6 +499,45 @@ async def grounded_columns(request: Request) -> dict:
                 c["entity"]
             )
     return out
+
+
+@router.get("/tables")
+async def entity_tables(request: Request) -> dict:
+    """REQ-2459: what each table the caller reads is to the entities in service, as the ERD's
+    Entities view draws it: per entity the ids of the tables whose rows are it, and of those that
+    only refer to it, with its hub's id; and the ids of the entity views, which are drawn as no
+    table there. A table the caller does not read is left out and not counted, and so is an entity
+    none of whose tables, its hub included, the caller reads. The ERD is drawn for people with no
+    access to the Entities domain too: they are answered no entity, so theirs has none to show."""
+    from provisa.api.admin.catalog_scope import catalog_scope
+    from provisa.api.app import state
+    from provisa.entities.diagram import entity_tables as tables_of
+    from provisa.entities.served import served_ids
+
+    require_active_org_id(request)
+    allowed = allowed_domains_request(request)
+    if allowed is not None and ENTITIES_DOMAIN_ID not in allowed:
+        return {"entities": [], "views": []}
+    reads = catalog_scope(types.SimpleNamespace(context={"request": request})).lists_table
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        found = await tables_of(cast("Connection", conn))
+    entities = []
+    for e in found:
+        hub = _hub_table_id(e.name)
+        shown = {
+            "name": e.name,
+            "definition": e.definition,
+            "hub_table_id": hub if hub is not None and reads(hub) else None,
+            "tables": [t for t in e.tables if reads(t)],
+            "references": [t for t in e.references if reads(t)],
+        }
+        if shown["hub_table_id"] is not None or shown["tables"]:
+            entities.append(shown)
+    return {
+        "entities": entities,
+        "views": sorted(t for t in served_ids(state.tables).values() if reads(t)),
+    }
 
 
 @router.get("/unresolvable")

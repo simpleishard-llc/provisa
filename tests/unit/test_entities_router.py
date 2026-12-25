@@ -2501,3 +2501,135 @@ async def test_the_terms_for_an_entity_need_the_right_to_make_one_and_to_read_th
     with pytest.raises(ApiError) as refused:
         await _entity_terms(role)
     assert refused.value.status_code == 403
+
+
+# -- REQ-2459: what each table is to an entity, for the ERD's Entities view -----------------------
+
+
+async def _register(conn, name: str, domain_id: str = "crm", **attrs) -> int:
+    """A keyed table with an ``id`` and a ``party_id`` column."""
+    await conn.execute_core(
+        insert(registered_tables).values(
+            source_id="pg", domain_id=domain_id, schema_name="public", table_name=name, **attrs
+        )
+    )
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+        )
+    ).scalar_one()
+    for column, primary in (("id", True), ("party_id", False)):
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=table_id,
+                domain_id=domain_id,
+                column_name=column,
+                data_type="integer",
+                is_primary_key=primary,
+            )
+        )
+    return table_id
+
+
+def _reads(monkeypatch, *table_ids: int) -> None:
+    """The caller reads exactly ``table_ids``."""
+    monkeypatch.setattr(
+        "provisa.api.admin.catalog_scope.catalog_scope",
+        lambda _info: types.SimpleNamespace(lists_table=lambda t: t in table_ids),
+    )
+
+
+async def test_an_entitys_box_holds_its_sources_and_not_a_table_that_refers_to_it(
+    plane, monkeypatch
+):
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        inquiries = await _register(conn, "inquiries")
+        visits = await _register(conn, "visits")
+        other = await _register(conn, "other")
+        for rel_id, source, target in (
+            ("inquiry-party", (inquiries, "party_id"), (ids["customers"], "id")),
+            # Declared from the party's side: the visit holds the key all the same.
+            ("party-visits", (ids["customers"], "id"), (visits, "party_id")),
+        ):
+            await conn.execute_core(
+                insert(relationships).values(
+                    id=rel_id,
+                    source_table_id=source[0],
+                    source_column=source[1],
+                    target_table_id=target[0],
+                    target_column=target[1],
+                    cardinality="many-to-one",
+                    relation_kind="related",
+                    relation_kind_confirmed=True,
+                )
+            )
+    _reads(monkeypatch, *ids.values(), inquiries, visits, other)
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    [party] = out["entities"]
+    assert party == {
+        "name": "party",
+        "definition": "Someone we deal with",
+        "hub_table_id": None,
+        "tables": sorted(ids.values()),
+        "references": sorted([inquiries, visits]),
+    }
+
+
+async def test_a_table_the_reader_may_not_see_is_not_in_the_box_nor_counted(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    _reads(monkeypatch, ids["customers"])
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    [party] = out["entities"]
+    assert party["tables"] == [ids["customers"]]
+    assert "hidden" not in str(out)
+    # None of its tables: the entity is not named.
+    _reads(monkeypatch)
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {"entities": [], "views": []}
+
+
+async def test_the_erds_reader_with_no_access_to_the_entities_is_answered_none(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    _reads(monkeypatch, *ids.values())
+    out = await entities_router.entity_tables(_request("outsider"))  # type: ignore[arg-type]
+    assert out == {"entities": [], "views": []}
+
+
+async def test_an_entitys_hub_is_its_box_and_its_views_are_named(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    view = hub_table("party")
+    hub_row = {
+        "id": 9001,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": view.schema_name,
+        "table_name": view.table_name,
+        "alias": view.alias,
+        "domain_id": view.domain_id,
+        "columns": [],
+    }
+    monkeypatch.setattr(appmod.state, "tables", [hub_row], raising=False)
+    # Read by a reader of the hub alone: the box stands, and holds no table.
+    _reads(monkeypatch, 9001)
+    out = await entities_router.entity_tables(_request("entity_reader"))  # type: ignore[arg-type]
+    assert out["views"] == [9001]
+    [party] = out["entities"]
+    assert (party["hub_table_id"], party["tables"]) == (9001, [])
+
+
+async def test_a_table_feeding_a_broader_entity_too_is_in_the_narrower_ones_box():
+    from provisa.entities.diagram import _row_entity
+
+    closures = {"person": {1, 2}, "employee": {2}, "order": {3}}
+    terms = {"person": 1, "employee": 2, "order": 3}
+    assert _row_entity({"person", "employee"}, None, closures, terms) == "employee"
+    # Its Class says what its rows are: an order holding its customer's email is an order.
+    assert _row_entity({"person", "order"}, 3, closures, terms) == "order"
+    # Nothing says which: no box holds it.
+    assert _row_entity({"person", "order"}, None, closures, terms) is None
