@@ -44,8 +44,9 @@ as an equality on any other column of it does.
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Mapping, Set
+from collections.abc import Callable, Collection, Mapping, Set
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
@@ -83,12 +84,14 @@ PARTIAL_KEY = "partial_key"  # joined on part of a composite relationship key (R
 _ANY = "__a"
 
 
-def form_of(side: exp.Expr) -> str:
+def form_of(side: exp.Expr, stored: Callable[[str], str] | None = None) -> str:
     """``side`` -- one side of a condition, every column of it of ONE table -- in the form a
     registered relationship's own side is compared in: the same expression whatever alias the
-    statement reads the table under."""
+    statement reads the table under. ``stored``: the stored name of a column a statement names."""
     shaped = side.copy()
     for column in [shaped] if isinstance(shaped, exp.Column) else shaped.find_all(exp.Column):
+        if stored is not None and stored(column.name) != column.name:
+            column.set("this", exp.to_identifier(stored(column.name), quoted=True))
         column.set("table", exp.to_identifier(_ANY))
         column.set("db", None)
         column.set("catalog", None)
@@ -514,7 +517,14 @@ class _Pieces:
 
 
 class _Resolver:
-    def __init__(self, root: exp.Expr, resolve_table_id: Any, columns_of: Any) -> None:
+    def __init__(
+        self,
+        root: exp.Expr,
+        resolve_table_id: Any,
+        columns_of: Any,
+        stored_name: Callable[[int, str], str] | None = None,
+    ) -> None:
+        self._stored_name = stored_name
         self._number = statement_order(root)
         self._table_id = resolve_table_id
         self._columns_of = columns_of
@@ -593,6 +603,10 @@ class _Resolver:
         instance = self.instance(table)
         self.table_of[instance] = table_id
         return _Base(instance, table_id, "")
+
+    def stored(self, table_id: int, name: str) -> str:
+        """The stored name of the column of ``table_id`` the statement names ``name``."""
+        return name if self._stored_name is None else self._stored_name(table_id, name)
 
     def instance(self, table: exp.Table) -> int:
         """The instance ``table``, a node of the statement, is."""
@@ -696,7 +710,8 @@ class _Resolver:
             if isinstance(source, exp.Table):
                 base = self._base(source)
                 if base is not None:
-                    out.add(_Base(base.instance, base.table_id, column.name))
+                    named = self.stored(base.table_id, column.name)
+                    out.add(_Base(base.instance, base.table_id, named))
             elif isinstance(source, Scope):
                 out |= self._projection(source, column.name, seen)
         return out
@@ -788,6 +803,7 @@ def unrelated_tables(
     constants: Set[tuple[int, int, str, str]] = frozenset(),
     primary_keys: Mapping[int, frozenset[str]] | None = None,
     composite: CompositeKeys = NO_COMPOSITE_KEYS,
+    stored_name: Callable[[int, str], str] | None = None,
 ) -> list[Unrelated]:
     """The pairs of registered tables ``tree`` combines outside the ``registered`` relationships
     -- (table id, table id, column, column), both directions -- the conditions it writes, then
@@ -811,7 +827,11 @@ def unrelated_tables(
     (:func:`composite_keys`). A pair of columns registered only as part of such a key relates two
     instances only when the statement equates every column pair of that key between them
     (REQ-1586); on part of it, it relates rows the relationship does not, and is refused as
-    PARTIAL_KEY."""
+    PARTIAL_KEY.
+
+    ``columns_of(table_id)``: every name a statement reads a column of the table by;
+    ``stored_name(table_id, name)``: the stored name of the one it reads by ``name``, which the
+    relationships are registered by -- itself where none is given."""
     queries = [tree] if isinstance(tree, exp.Query) else []
     if not queries:
         queries = [q for q in tree.find_all(exp.Query) if q.find_ancestor(exp.Query) is None]
@@ -830,6 +850,7 @@ def unrelated_tables(
                 constants,
                 primary_keys or {},
                 composite,
+                stored_name,
             )
     return found
 
@@ -934,8 +955,9 @@ def _unrelated_in(
     constants: Set[tuple[int, int, str, str]],
     primary_keys: Mapping[int, frozenset[str]],
     composite: CompositeKeys,
+    stored_name: Callable[[int, str], str] | None,
 ) -> list[Unrelated]:
-    resolver = _Resolver(root.expression, resolve_table_id, columns_of)
+    resolver = _Resolver(root.expression, resolve_table_id, columns_of, stored_name)
     # (instance, instance) -> the composite-key column pairs the statement equates between them,
     # each in both directions as (table id, table id, column, column)
     part_of_key: dict[frozenset[int], set[tuple[int, int, str, str]]] = {}
@@ -1207,9 +1229,11 @@ def _unrelated_in(
                 if isinstance(condition, exp.EQ) and len(touching) == 1:
                     sides = (condition.left.unnest(), condition.right.unnest())
                     for value, other in (sides, sides[::-1]):
-                        if isinstance(value, exp.Literal) and one_instance(other) is not None:
+                        one = one_instance(other) if isinstance(value, exp.Literal) else None
+                        if one is not None:
+                            form = form_of(other, partial(resolver.stored, table_of[one]))
                             held_to.setdefault(next(iter(touching)), set()).add(
-                                (form_of(other), value.sql(dialect="postgres"))
+                                (form, value.sql(dialect="postgres"))
                             )
                 continue
             if isinstance(condition, exp.EQ):
@@ -1223,8 +1247,8 @@ def _unrelated_in(
                     key = (
                         table_of[left_one],
                         table_of[right_one],
-                        form_of(left_side),
-                        form_of(right_side),
+                        form_of(left_side, partial(resolver.stored, table_of[left_one])),
+                        form_of(right_side, partial(resolver.stored, table_of[right_one])),
                     )
                     if key in computed:
                         edges.add(frozenset({left_one, right_one}))

@@ -28,7 +28,9 @@ What it is kept under (:func:`slot`):
 - the number in force for everything else a plan is decided under (``core.model_epochs``): the
   org runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables,
   the replicas, the source pools and the debug-trace windows. Any change to one moves it, and no
-  plan kept before answers after.
+  plan kept before answers after;
+- beside the plan, what is known of its source's tables (``core.source_indexes.turns``): a change
+  of it ends the plans of that source and no other's (:class:`_At`).
 
 What is answered again on every request, the same as on the full path: its own audit record and
 span attributes (``_Plan.audit_again``, under the principal bound now), a fresh pipeline stamp, the
@@ -56,9 +58,11 @@ import dataclasses
 import time
 from typing import TYPE_CHECKING, Any
 
-from provisa.core import model_epochs
+from provisa.core import model_epochs, source_indexes
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from provisa.pgwire._pipeline import _Plan
     from provisa.pgwire.governed_plan import PlanSlot
 
@@ -94,6 +98,19 @@ def _serves(state: Any) -> bool:
     return not rebuild_in_progress()
 
 
+@dataclasses.dataclass(frozen=True)
+class _At:
+    """A request's place among the kept plans, and each source's turn (``source_indexes.turns``) as
+    the request began, before anything was planned by what is known of one."""
+
+    slot: PlanSlot
+    turns: Mapping[str, int]
+
+    def turn(self, plan: _Plan) -> int:
+        assert plan.source_id is not None  # _keeps()
+        return self.turns.get(plan.source_id, 0)
+
+
 def slot(
     state: Any,
     role_id: str,
@@ -101,7 +118,7 @@ def slot(
     params: list | None,
     wire_formats: list[int] | None,
     as_of: str | None,
-) -> PlanSlot | None:
+) -> _At | None:
     """The kept plan's place for this request, or None when the request is not one a kept plan
     may answer (:func:`_serves`). Taken before the request is planned, so a change while it is
     planned leaves what it keeps under the number the change moved from."""
@@ -112,12 +129,13 @@ def slot(
     from provisa.pgwire.governed_plan import ModelView, acting_runtime
 
     epoch = model_epochs.current()  # taken before anything it stands for is read
+    turns = source_indexes.turns(state)
     runtime = acting_runtime(state)
     if role_id not in runtime.surfaces or role_id not in runtime.roles:
         return None  # refused by the full path, under the acting principal
     view = ModelView(state, role_id, text)
     # The SQL pre-key's stage, told apart from the response-cache pre-key by its first part.
-    return request_prekey.slot(
+    kept_at = request_prekey.slot(
         view,
         "sql",
         "served plan",
@@ -128,6 +146,7 @@ def slot(
         list(wire_formats) if wire_formats is not None else None,
         epoch,
     )
+    return _At(kept_at, turns)
 
 
 #: A plain read's plan holds none of these: each says its answer is more than its one statement
@@ -174,10 +193,12 @@ NOT_KEPT = (
 class _Kept:
     """A kept plan, and when it ends (epoch seconds): as the window of a stored view opens, that
     view may answer the statement in its tables' place (``mv.load_window.readable_now``), and no
-    epoch moves to say so. None: no window is to open."""
+    epoch moves to say so. None: no window is to open. ``turn``: its source's, as its request began
+    (:class:`_At`); it answers no request that began under another."""
 
     plan: _Plan
     valid_until: float | None
+    turn: int
 
 
 def _reads_windowed_view(plan: _Plan, state: Any) -> bool:
@@ -211,7 +232,7 @@ def _keeps(plan: Any, state: Any) -> bool:
     return not _reads_windowed_view(plan, state)
 
 
-def keep(kept_at: PlanSlot | None, plan: Any, state: Any) -> None:
+def keep(kept_at: _At | None, plan: Any, state: Any) -> None:
     """Keep ``plan``, just planned for the request ``kept_at`` was taken for and not yet run, when
     it is a plain read (:func:`_keeps`). What is kept is its own copy: the request's plan goes on
     to its terminal, which records on it what the run did."""
@@ -220,18 +241,20 @@ def keep(kept_at: PlanSlot | None, plan: Any, state: Any) -> None:
     from provisa.mv.load_window import until_a_window_opens
 
     own = dataclasses.replace(plan, warnings=list(plan.warnings))
-    kept_at.keep(_Kept(own, until_a_window_opens(state)))
+    kept_at.slot.keep(_Kept(own, until_a_window_opens(state), kept_at.turn(own)))
 
 
-def served(kept_at: PlanSlot | None, user_id: str, statement: str) -> _Plan | None:
+def served(kept_at: _At | None, user_id: str, statement: str) -> _Plan | None:
     """The plan of the request ``kept_at`` was taken for, from the one kept for it, or None when
     none is kept: the request is then planned in full. ``user_id``: the acting principal, and
     ``statement`` the text as the client said it, which its audit record names."""
     if kept_at is None:
         return None
-    kept: _Kept | None = kept_at.cached()
+    kept: _Kept | None = kept_at.slot.cached()
     if kept is None or (kept.valid_until is not None and time.time() >= kept.valid_until):
         return None  # planned in full, and kept in its place
+    if kept.turn != kept_at.turn(kept.plan):
+        return None  # as above: what is known of its source's tables has changed since
     template = kept.plan
     assert template.audit_again is not None  # _keeps()
     from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity

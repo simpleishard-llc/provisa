@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ERD_FILTER_PARAM } from "../../lib/entityHref";
+import type { ErdDiagramState } from "../../api/erdLayouts";
 import { erdSearch, readErdFocus, writeErdFocus, type ErdFocus } from "./erd-focus";
 
 export function useErdView() {
@@ -21,6 +22,7 @@ export function useErdView() {
   const navigate = useNavigate();
   const domains = params.get("domains");
   const objects = params.get("objects");
+  const favorite = params.get("favorite");
   const focus = useMemo(
     () => readErdFocus(new URLSearchParams({ domains: domains ?? "", objects: objects ?? "" })),
     [domains, objects],
@@ -48,6 +50,7 @@ export function useErdView() {
         next.delete("view");
         next.delete("collapsed");
         next.delete("layout");
+        next.delete("favorite");
         next.delete(ERD_FILTER_PARAM);
         writeErdFocus(next, { domains: [], objects: [] });
       }),
@@ -59,7 +62,19 @@ export function useErdView() {
         if (name === null) next.delete("layout");
         else next.set("layout", name);
         next.delete("collapsed");
+        next.delete("favorite");
       }),
+    /** REQ-2425: the diagram favorite opened, by id; null for none. */
+    favorite: favorite === null ? null : Number(favorite),
+    /** REQ-2425: what a diagram favorite holds of the link -- the focus, the ERD's filter and the
+     * panel open -- taking its place as the favorite opens. */
+    takeDiagram: (held: ErdFocus, { filter, panel }: ErdDiagramState) =>
+      write((next) => {
+        writeErdFocus(next, held);
+        if (filter === "") next.delete(ERD_FILTER_PARAM);
+        else next.set(ERD_FILTER_PARAM, filter);
+        if (panel !== null) next.set(panel.kind, panel.id);
+      }, true),
     /** REQ-2189: the focus a saved layout holds, taking the link's place as the layout loads. */
     takeFocus: (held: ErdFocus) => write((next) => writeErdFocus(next, held), true),
   };

@@ -1083,6 +1083,11 @@ mod here {
             self.0.publish(&epochs.0);
         }
 
+        /// What decided the reads run on `source_ids` has changed: they are served no more.
+        fn end_sources(&self, source_ids: Vec<String>) {
+            self.0.end_sources(&source_ids);
+        }
+
         /// Whether the request of `headers` and `body` has a plan here that can be served.
         #[pyo3(signature = (path, headers, body, role))]
         fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {

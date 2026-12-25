@@ -3,12 +3,13 @@
     "add": "Ajouter aux favoris",
     "added": "{{label}} ajouté aux favoris",
     "title": "Favoris",
-    "empty": "Aucun favori pour l'instant. Ajoutez une requête, une vue, une métrique ou un rapport avec son bouton étoile.",
+    "empty": "Aucun favori pour l'instant. Ajoutez une requête, une vue, une métrique, un rapport ou un diagramme avec son bouton étoile.",
     "kind": {
       "query": "Requêtes",
       "view": "Vues",
       "metric": "Métriques",
-      "report": "Rapports"
+      "report": "Rapports",
+      "diagram": "Diagrammes"
     },
     "unavailable": "Indisponible",
     "unavailableHint": "Vous ne pouvez plus ouvrir cet élément : il a été supprimé ou il est hors de votre accès.",
