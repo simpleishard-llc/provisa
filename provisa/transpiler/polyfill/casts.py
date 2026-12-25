@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import END, MARK
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refused, Rewrite
@@ -54,8 +55,8 @@ _PLAIN = (exp.Cast, exp.Array, exp.Literal, exp.Null, exp.Neg, exp.Paren, exp.Da
 def _array_text(element: str) -> str:
     return (
         "CASE WHEN strpos(typeof($a), 'array(array(') = 1 THEN "
-        "fail('postgresql-error 0A000: ' || 'array_out does not read this value' "
-        "|| ' <end of postgresql-error>') "
+        f"fail('{MARK} 0A000: ' || 'array_out does not read this value' "
+        f"|| ' {END}') "
         f"ELSE '{{' || array_join(transform($a, _x -> {_ELEMENT_TEXT[element]}), ',') || '}}' END"
     )
 

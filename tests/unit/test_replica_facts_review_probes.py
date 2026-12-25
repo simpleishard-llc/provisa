@@ -43,6 +43,7 @@ from tests.unit.test_query_residency import (
     _table,
 )
 from tests.unit.test_replica_facts import (  # noqa: F401 — fixtures
+    NO_ROWS,
     NOW,
     ORG,
     _expired,
@@ -187,7 +188,7 @@ class _Plane:
 
     @contextlib.asynccontextmanager
     async def _conn(self):
-        yield object()
+        yield NO_ROWS
 
     def acquire(self):
         self.acquires += 1
@@ -228,7 +229,7 @@ async def test_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(mo
     state = _reader_state(cp, monkeypatch)
     key = ("src", "public", "t")
     view = _tolerant(key, org=None)
-    older = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    older = _landed(key, age=600.0)
     newer = _landed(key, age=0.0)
     view.read(None, key, older)
     rule = freshness.Rule.timed(60.0)

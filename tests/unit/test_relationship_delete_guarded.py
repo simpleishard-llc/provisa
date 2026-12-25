@@ -192,13 +192,10 @@ async def test_a_declared_set_is_removed_without_the_guard(plane):
 def served(plane, monkeypatch) -> list[int]:
     rebuilds: list[int] = []
 
-    async def _pool():
-        return plane
-
     async def _rebuild() -> None:
         rebuilds.append(1)
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     return rebuilds
 

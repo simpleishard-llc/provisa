@@ -168,14 +168,6 @@ def _served(monkeypatch):
     serve_every_column(monkeypatch)
 
 
-class _Pool:
-    def __init__(self, db: Database):
-        self._db = db
-
-    def acquire(self):
-        return self._db.acquire()
-
-
 async def _plane(control_plane, monkeypatch, *, ruled: bool) -> tuple[Database, dict[str, int]]:
     """Domains sales and finance; orders and customers in sales, joined; invoices in finance.
     ``ruled``: orders carries a table-level row rule (of the seeded analyst role)."""
@@ -249,11 +241,10 @@ def _info(role_id: str) -> Any:
     return types.SimpleNamespace(context={"request": request})
 
 
-def _move_patches(db: Database):
+def _move_patches():
     from provisa.core.models import Column
 
     return (
-        patch.object(schema_mutation, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
         patch.object(
             schema_mutation,
             "_build_columns_for_input",
@@ -271,7 +262,7 @@ def _move_patches(db: Database):
 
 async def _move(db: Database, role_id: str, to: str = "finance"):
     with ExitStack() as stack:
-        for p in _move_patches(db):
+        for p in _move_patches():
             stack.enter_context(p)
         return await schema_mutation.Mutation().update_table(  # pyright: ignore[reportCallIssue]
             _info(role_id), await as_read(db, _input(table_name="orders", domain_id=to))

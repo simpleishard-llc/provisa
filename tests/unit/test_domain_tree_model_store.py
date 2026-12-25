@@ -40,16 +40,13 @@ async def plane(monkeypatch, control_plane) -> Database:
         await domain_repo.upsert(conn, Domain(id="retail_emea", parent_domain_id="retail"))
         await domain_repo.upsert(conn, Domain(id="finance"))
 
-    async def _pool():
-        return db
-
     rebuilds: list[int] = []
 
     async def _rebuild():
         rebuilds.append(1)
 
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     db.rebuilds = rebuilds  # type: ignore[attr-defined]
     return db
@@ -116,13 +113,10 @@ async def test_the_domains_query_reports_the_parent(plane, monkeypatch):
         await domain_repo.upsert(conn, Domain(id="retail_emea", parent_domain_id="retail"))
     scope = types.SimpleNamespace(lists_domain=lambda _domain, _holding: True)
 
-    async def _pool():
-        return plane
-
     async def _no_tables(_conn, _scope):
         return []
 
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_query, "catalog_scope", lambda _info: scope)
     monkeypatch.setattr(schema_query, "_listed_tables", _no_tables)
     monkeypatch.setattr(schema_query, "_resolve_admin_context", lambda _info: None)

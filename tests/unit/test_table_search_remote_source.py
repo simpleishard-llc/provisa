@@ -63,16 +63,13 @@ def shop_state(monkeypatch):
         graphql_remote_sources=held_remote({"shop": _shopify_reg()}),
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         tenant_db=None,
-        model_db=object(),
+        model_db=_Pool(),
         config=SimpleNamespace(graphql_remote=SimpleNamespace(max_rows=10_000)),
     )
     monkeypatch.setattr(app_module, "state", state, raising=False)
 
     async def _cold(*_a, **_k):
         return None
-
-    async def _pool():
-        return _Pool()
 
     async def _no_keys(_db):
         return {}
@@ -81,7 +78,6 @@ def shop_state(monkeypatch):
         return []  # no model to rank with: the text filter's answer is the answer
 
     monkeypatch.setattr("provisa.discovery.catalog_cache.read_cache", _cold)
-    monkeypatch.setattr("provisa.api.admin.schema._get_pool", _pool)
     monkeypatch.setattr("provisa.core.org_secrets.read_org_api_keys", _no_keys)
     monkeypatch.setattr(table_search, "llm_rank", _no_model)
     return state

@@ -78,10 +78,7 @@ async def model(control_plane, monkeypatch):
         await views.sync(conn)
         tables = await fetch_tables(conn)
 
-    async def pool():
-        return db
-
-    monkeypatch.setattr(schema_query, "_get_pool", pool)
+    monkeypatch.setattr(appmod.state, "model_db", db)
     monkeypatch.setattr(appmod.state, "tables", tables, raising=False)
     monkeypatch.setattr(appmod.state, "contexts", {}, raising=False)
     return SimpleNamespace(

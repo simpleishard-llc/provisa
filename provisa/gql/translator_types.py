@@ -24,6 +24,9 @@ class GraphVarKind(str, Enum):
     EDGE = "EDGE"
     PATH = "PATH"
     PASSTHROUGH = "PASSTHROUGH"  # pre-built JSON from rel/node union subquery
+    # A column of a UNION that is a path in one part and another kind in another: what each value
+    # is, its JSON says.
+    ELEMENT = "ELEMENT"
     MAP = "MAP"  # a map property: a declared object column, returned as a map (REQ-1991)
     # REQ-345: a map literal -- bare, in a list, collected, or a COLLECT { } subquery's rows. Built
     # with each value JSON-encoded (so a map of several types is one engine type); the answer
@@ -51,6 +54,11 @@ class GraphVarKind(str, Enum):
 
 # The column a statement carries when one of its paths is bounded by the depth limit.
 CUT_COLUMN = "__cut"
+
+
+#: Meta key on a UNION part's query: the kinds of its own graph variables. One column may be a node
+#: in one part and a relationship in another, each built as what it is there (graph_rewriter).
+PART_KINDS = "provisa_part_kinds"
 
 
 class PathDepthExceeded(RuntimeError):

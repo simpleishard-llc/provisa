@@ -45,16 +45,13 @@ async def plane(monkeypatch, control_plane) -> Database:
         await conn.execute_core(insert(domains).values(id="sales"))
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
     async def _invalidate(_state, _table_ids) -> int:
         return 0
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr("provisa.cache.tenancy.invalidate_tables", _invalidate)
     monkeypatch.setattr(appmod.state, "hot_manager", None, raising=False)
@@ -264,9 +261,6 @@ async def test_a_relationship_is_named_by_its_two_tables(plane, monkeypatch):
             )
         )
 
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr("provisa.api.admin._table_ops._get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     assert await relationship_name("users-to-inquiries") == "users -> inquiries"
     assert await relationship_name("gone") == "gone"

@@ -382,7 +382,8 @@ def named_write_conflict() -> Iterator[None]:
     try:
         yield
     except duckdb.TransactionException as exc:
-        first = str(exc).splitlines()[0]
+        # REQ-2087: its words, without the key it quotes.
+        first = str(exc).splitlines()[0].partition(': "')[0]
         if "conflict" not in first.lower():
             raise
         raise WriteConflict(first) from exc
@@ -2263,7 +2264,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
                 def _batches():
                     try:
-                        for batch in stream.batches():
+                        for batch in answered_batches(stream.batches()):
                             yield batch if convert is None else convert(batch)
                     finally:
                         stream.end()

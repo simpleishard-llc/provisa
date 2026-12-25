@@ -161,17 +161,14 @@ async def test_product_refs_list_every_product(conn):
 
 
 async def test_a_created_product_records_its_creator(monkeypatch, control_plane):
-    from provisa.api.admin import capabilities, schema_mutation
+    from provisa.api.admin import capabilities
     from provisa.api.admin.schema_mutation import DataProductInput, _save_data_product
 
     db = control_plane.org()
     async with db.acquire() as c:
         await c.execute_core(insert(domains).values(id="sales", description="d"))
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(capabilities, "require_right_in_domains", lambda _i, _r, _d: None)
     info = SimpleNamespace(
         context={
