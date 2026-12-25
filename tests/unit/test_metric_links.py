@@ -62,6 +62,7 @@ def _links(*, whole: bool = False) -> MetricLinks:
         metric=lambda row: True,
         term=lambda domains: whole or not domains or "sales" in domains,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     return MetricLinks(scope, reader, TABLES, {7: {"sales"}, 8: {"finance"}})
 

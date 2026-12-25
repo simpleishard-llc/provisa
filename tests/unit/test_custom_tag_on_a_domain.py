@@ -109,6 +109,7 @@ async def test_a_refusal_names_a_domain_tag_only_to_a_reader_of_the_domain(domai
         metric=lambda row: True,
         term=lambda domains: "sales" in domains,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     row = {"object_type": "domain", "domain_id": domain, "table_id": None}
     assert await tag_assignment_readable(None, reads_sales, row) is readable  # type: ignore[arg-type]
