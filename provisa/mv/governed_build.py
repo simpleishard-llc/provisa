@@ -386,7 +386,7 @@ def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
     code command is built once and stored, and a reader's row rules filter its stored rows: its
     build keeps, beside its columns, every input column a role's row rule on one of its inputs
     reads (``transform_view_rules``)."""
-    from provisa.compiler.stage2 import context_table_map
+    from provisa.compiler.stage2 import context_table_map, view_table_ids
     from provisa.mv.transform_view_rules import kept_inputs, roles_rules, with_rule_inputs
     from provisa.mv.view_inputs import model_definition
     from provisa.mv.view_read import lands_stored_read
@@ -398,8 +398,15 @@ def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
         return semantic
     # The inputs its readers find in it: the same definition, named by the model as theirs is.
     definition = model_definition(mv.id, semantic, state.view_context, commands)
-    kept = kept_inputs(definition, context_table_map(state.view_context), roles_rules(state))
-    return with_rule_inputs(semantic, kept)
+    model, table_map = state.view_context, context_table_map(state.view_context)
+    kept = kept_inputs(definition, table_map, roles_rules(state))
+    of_views = set(view_table_ids(table_map, state.view_sql_map).values())
+
+    def written(table_id: int, column: str) -> str:
+        # A view is read here under its body's own names, never its published ones.
+        return column if table_id in of_views else model.rule_column_written(table_id, column)
+
+    return with_rule_inputs(semantic, kept, written)
 
 
 async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:

@@ -10,8 +10,9 @@ description: >-
   (the Actions cache gives a run only its own ref's entries and the default branch's, and evicts).
   image.sh pulls that tag, and builds and pushes it only when it is absent.
 
-  `phase: keep` puts the image on the runner as `tag`: a release's image jobs, and the job that has
-  main's image in the registry before a branch or a release asks (.github/workflows/zaychik-image.yml).
+  `phase: keep` puts the image on the runner as `tag`: a release's image jobs, the job that has
+  main's image in the registry before a branch or a release asks (.github/workflows/zaychik-image.yml),
+  and a job that uses the image itself, for no other job (conformance-functions.yml's Trino shards).
   `phase: prime` is one job's: `keep`, then the image as the run's artifact. `phase: restore` is
   every lane's, in a job that `needs:` the priming one: it loads that artifact, so compose finds
   zaychik:latest and builds nothing, in a run that could not push too.

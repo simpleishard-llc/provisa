@@ -46,6 +46,22 @@ export interface LayoutArrangement {
   tables: TablePlace[];
 }
 
+/** REQ-2425: an ERD as it was left, a diagram favorite's state (favorites_router.py, `ErdState`): a
+ * layout's arrangement and the page's settings around it. */
+export interface ErdDiagramState extends LayoutArrangement {
+  /** The tables the page held and did not draw (filtered out, a domain not shown), and whether the
+   * focus names them: they are not new since the save. */
+  notDrawn: { tableId: number; selected: boolean }[];
+  /** The ERD's own filter. */
+  filter: string;
+  /** The side panel open, by the item it shows; null for none. */
+  panel: { kind: "table" | "relationship"; id: string } | null;
+  showWithdrawn: boolean;
+  includeParameterized: boolean;
+  /** The domains ticked in the top bar. */
+  tickedDomains: string[];
+}
+
 export interface SavedLayout extends LayoutArrangement {
   name: string;
   updatedBy: string | null;

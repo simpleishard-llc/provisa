@@ -21,19 +21,13 @@ gives it another.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from provisa.api.errors import ApiError
+from provisa.gql.virtual import virtual_number
 from provisa.graph_analytics import nodes
-
-#: The numbers of virtual relationships are below this and above twice it: no registered
-#: relationship's (those are positive), no graph session's (those count down from -1), and exact
-#: in a browser, whose numbers hold 53 bits.
-_VIRTUAL = -(2**52)
 
 
 @dataclass(frozen=True)
@@ -44,11 +38,6 @@ class Walk:
     kind: str
     #: The cost at each node, where the relationships carry the cost of each step.
     costs: Sequence[float] | None = None
-
-
-def _virtual_number(*what: Any) -> int:
-    digest = hashlib.sha256(json.dumps(what).encode()).digest()
-    return _VIRTUAL - int.from_bytes(digest[:8], "big") % 2**52
 
 
 def path_of(steps: Sequence[dict[str, Any]], edges: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -87,13 +76,14 @@ async def paths_of(
             cost = None if walk.costs is None else walk.costs[i + 1] - walk.costs[i]
             edges.append(
                 {
-                    "identity": _virtual_number(walk.kind, walk.nodes[0], start, end, cost),
+                    "identity": virtual_number(walk.kind, walk.nodes[0], start, end, cost),
                     "start": held[start]["id"],
                     "end": held[end]["id"],
                     "type": walk.kind,
                     "properties": {} if cost is None else {"cost": cost},
                     "startNode": held[start],
                     "endNode": held[end],
+                    "virtual": True,
                 }
             )
         out.append(path_of([held[n] for n in walk.nodes], edges))

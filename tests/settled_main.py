@@ -23,6 +23,7 @@ import collections
 import os
 import time
 import traceback
+from collections.abc import Collection
 from typing import Any
 
 from starlette.requests import Request
@@ -44,6 +45,17 @@ def _recorded_move() -> None:
 
 
 model_epochs.moved = _recorded_move
+
+_sources_moved = model_epochs.sources_moved
+
+
+def _recorded_sources_move(org_id: str, source_ids: Collection[str]) -> None:
+    """A change of what is known of some sources, which ends the kept reads run on them."""
+    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
+    _sources_moved(org_id, source_ids)
+
+
+model_epochs.sources_moved = _recorded_sources_move
 
 
 async def epoch_moves(_request: Request) -> JSONResponse:
