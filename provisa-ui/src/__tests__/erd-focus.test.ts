@@ -193,6 +193,24 @@ describe("resolveErdFocus", () => {
     ).toEqual([]);
   });
 
+  // REQ-2459: an entity's tables are in any domain, one the page's filter leaves unticked included.
+  it("shows every domain for an entity: the filter does not hide its tables", () => {
+    const entities = {
+      views: [],
+      entities: [
+        { name: "party", definition: null, hub_table_id: null, tables: [2, 3], references: [] },
+      ],
+    };
+    const r = resolveErdFocus(
+      { domains: [], objects: [], entities: ["party"] },
+      TABLES,
+      DOMAINS,
+      entities,
+    );
+    expect(r.shownDomains).toEqual(new Set(DOMAINS));
+    expect(r.narrowing?.entityTables).toEqual(new Set([2, 3]));
+  });
+
   it("shows nothing when nothing named exists", () => {
     const r = resolveErdFocus(
       { domains: [], objects: ["sales.ghosts"], entities: [] },

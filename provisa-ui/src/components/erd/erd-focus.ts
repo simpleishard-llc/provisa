@@ -112,8 +112,9 @@ export function resolveErdFocus(
     const names = held.map((e) => e.name);
     const inDomains = new Set(focus.domains);
     return {
-      // An entity's tables are in any domain: the narrowing, not the domains, says what is drawn.
-      shownDomains: null,
+      // An entity's tables are in any domain: the narrowing, not the page's domain filter, says what
+      // is drawn.
+      shownDomains: existing,
       domains: focus.domains.filter((d) => existing.has(d)),
       tables: objects.map(catalogTableName),
       entities: names,

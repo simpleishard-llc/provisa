@@ -9,9 +9,29 @@
 // permission from the copyright holder.
 
 // REQ-2459: what GET /admin/entities/tables answers for the ERD's Entities view, over whatever tables
-// the backend holds: each entity named is one of them, so its box is drawn.
+// the backend holds: each entity named is one of them, so its box is drawn. One of them the ERD draws
+// as it opens: of no system domain, which the domain filter leaves unticked until it is chosen, and not
+// parameterized, which the ERD leaves out until they are included.
 
 import type { Page } from "@playwright/test";
+import { isAssignableDomain } from "../src/lib/internalDomains";
+
+interface ServedTable {
+  id: number;
+  domainId: string;
+  columns: { nativeFilterType?: string | null }[];
+}
+
+/** The tables of an answer holding what says whether the ERD draws them; none for any other. */
+const drawable = (tables: Partial<ServedTable>[]) =>
+  tables
+    .filter(
+      (t): t is ServedTable =>
+        t.id !== undefined && t.domainId !== undefined && t.columns !== undefined,
+    )
+    .filter((t) => isAssignableDomain(t.domainId))
+    .filter((t) => t.columns.every((c) => c.nativeFilterType === null))
+    .map((t) => t.id);
 
 export async function serveEntityTables(page: Page, names: string[]) {
   let read: (ids: number[]) => void;
@@ -21,10 +41,10 @@ export async function serveEntityTables(page: Page, names: string[]) {
   page.on("response", async (response) => {
     if (!new URL(response.url()).pathname.endsWith("/graphql")) return;
     const body = (await response.json().catch(() => null)) as {
-      data?: { tables?: { id?: number }[] };
+      data?: { tables?: Partial<ServedTable>[] };
     } | null;
-    const held = (body?.data?.tables ?? []).flatMap((t) => (t.id === undefined ? [] : [t.id]));
-    if (held.length > names.length) read(held);
+    const held = drawable(body?.data?.tables ?? []);
+    if (held.length >= names.length) read(held);
   });
   await page.route(
     (url) => url.pathname === "/admin/entities/tables",

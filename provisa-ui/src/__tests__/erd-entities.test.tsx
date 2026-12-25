@@ -384,6 +384,18 @@ describe("one ERD shown in many places", () => {
     await shows(t("pets")[0]);
   });
 
+  it("narrows to an entity whose tables' domains the page's filter leaves unticked, and Show all leaves the filter standing", async () => {
+    FILTER.checkedDomains = new Set(["store"]);
+    open("/context/entities?view=erd&entities=customer");
+    await shows("e:customer");
+    fireEvent.click(await toggleOf("e:customer"));
+    await shows(SOURCES[0]);
+    expect(has(SOURCES)).toEqual(SOURCES);
+    fireEvent.click(screen.getByTestId("erd-show-all"));
+    await shows("e:pet");
+    expect(has(["e:customer", ...SOURCES])).toEqual([]);
+  });
+
   it("filters by an entity's name or a table's, the box kept whole", async () => {
     open("/context/entities?view=erd&erdFilter=visitors");
     await shows("e:customer");
