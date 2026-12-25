@@ -96,7 +96,7 @@
     "withdrawnTitle": "Außer Betrieb: Keine Rolle liest sie, bis sie zurückgeholt wird",
     "sourceWithdrawnTitle": "Ihre Quelle {{source}} ist zurückgezogen: Keine Rolle liest sie, bis die Quelle zurückgeholt wird",
     "suggestProduct": "Produkt vorschlagen",
-    "tagFilter": "Abgeleitetes Tag",
+    "tagFilter": "Tag",
     "tagName": {
       "fact": "Fakt",
       "dimension": "Dimension",

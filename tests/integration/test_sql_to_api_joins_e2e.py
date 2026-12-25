@@ -132,6 +132,27 @@ _STATEMENTS = {
         "JOIN pet_store.vets v ON s.vet_id = v.id",
         False,
     ),
+    "comma": (
+        "SELECT a.id, e.last_name FROM shelter.assignments a, shelter.employees e "
+        "WHERE a.employee_id = e.id AND e.id > 1",
+        False,
+    ),
+    "cross": (
+        "SELECT p.id, b.species AS breed_species FROM pet_store.pets p "
+        "CROSS JOIN shelter.animal_breeds b WHERE b.name = p.breed_name",
+        False,
+    ),
+    "a_later_right_join": (
+        "SELECT b.name AS breed, a.id, e.last_name FROM shelter.assignments a "
+        "JOIN shelter.employees e ON a.employee_id = e.id AND e.id > 1 "
+        "RIGHT JOIN shelter.animal_breeds b ON a.breed_name = b.name",
+        False,
+    ),
+    "right_joined_junction": (
+        "SELECT p.id, v.name AS vet FROM pet_store.pet_visits s "
+        "JOIN pet_store.vets v ON s.vet_id = v.id RIGHT JOIN pet_store.pets p ON s.pet_id = p.id",
+        False,
+    ),
     # Rows alike in every column selected of the root table: each is a row still.
     "no_root_column": (
         "SELECT b.species FROM pet_store.pets p "
@@ -165,6 +186,63 @@ def test_a_joins_graphql_equivalent_answers_its_rows(instance, name):
     if not ordered:
         stated, answered = sorted(stated), sorted(answered)
     assert answered == stated, converted["query"]
+
+
+def test_a_left_joined_group_is_the_right_join_of_it(instance):
+    """``/data/sql`` runs no join within parentheses (V006), so its GraphQL is held to that of the
+    same rows spelled as a RIGHT join, which the statements above compare."""
+    spelled, _ = _STATEMENTS["a_later_right_join"]
+    grouped = (
+        "SELECT b.name AS breed, a.id, e.last_name FROM shelter.animal_breeds b "
+        "LEFT JOIN (shelter.assignments a JOIN shelter.employees e "
+        "ON a.employee_id = e.id AND e.id > 1) ON a.breed_name = b.name"
+    )
+    queries = [
+        _post(instance, "/data/sql/convert", {"sql": sql})["graphql"]["query"]
+        for sql in (grouped, spelled)
+    ]
+    assert queries[0] is not None and queries[0] == queries[1]
+
+
+def test_a_condition_of_two_tables_answers_the_rows_of_each_alternative(instance):
+    """``/data/sql`` refuses a condition of two tables that is no equality of their columns (V002),
+    so the rows stated are those each alternative alone answers, a pet once."""
+    sql = (
+        "SELECT p.id, b.species AS breed_species FROM pet_store.pets p "
+        "LEFT JOIN shelter.animal_breeds b ON p.breed_name = b.name WHERE "
+    )
+    alternatives = ("p.id = 1", "b.species IS NULL", "NOT b.species = 'dog'")
+    each = [
+        {
+            (r["id"], r["breed_species"])
+            for r in _post(instance, "/data/sql", {"sql": sql + a})["data"]["sql"]
+        }
+        for a in alternatives
+    ]
+    stated = set().union(*each)
+    assert stated
+    converted = _post(instance, "/data/sql/convert", {"sql": sql + " OR ".join(alternatives)})
+    query = converted["graphql"]["query"]
+    assert query is not None, converted["graphql"]
+    answered = _values(_graphql_rows(instance, query))
+    assert sorted(answered) == sorted(sorted(map(repr, row)) for row in stated)
+
+
+def test_an_aggregate_over_a_left_join_answers_its_rows(instance):
+    sql = (
+        "SELECT p.species, count(*) AS n FROM pet_store.pets p "
+        "LEFT JOIN shelter.animal_breeds b ON p.breed_name = b.name "
+        "GROUP BY p.species ORDER BY p.species"
+    )
+    converted = _post(instance, "/data/sql/convert", {"sql": sql})["graphql"]
+    assert converted["query"] is not None, converted
+    stated = _post(instance, "/data/sql", {"sql": sql})["data"]["sql"]
+    assert stated
+    data = _post(instance, "/data/graphql", {"query": converted["query"]})["data"]
+    (groups,) = data.values()
+    assert [(g["groupKey"]["species"], g["aggregate"]["count"]) for g in groups] == [
+        (r["species"], r["n"]) for r in stated
+    ]
 
 
 def test_a_left_joins_rest_and_jsonapi_equivalents_read_the_related_row(instance):
