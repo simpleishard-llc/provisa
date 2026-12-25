@@ -233,6 +233,38 @@ def test_bitemporal_refresh_through_refresh_mv(engine):
     assert _store_rows(engine, 'SELECT count(*) FROM mat_store."org_x"."mv_x"') == [(4,)]
 
 
+async def test_the_record_says_since_when_the_log_is_of_the_definition(engine, control_plane):
+    """REQ-2131: the log's first and last recordings are read through the broker."""
+    from provisa.mv.coordination import ensure_mv_row, log_since, record_build
+
+    db, spec = control_plane.org(), BitemporalSpec(key=("id",))
+
+    async def build(mv, month: int, *, whole: bool = False) -> str | None:
+        await ensure_mv_row(db, db, mv)
+        await apply_bitemporal_append(
+            engine,
+            mv,
+            _registered(mv),
+            system_ts=datetime(2026, month, 1),
+            whole=whole,
+            ledger=db,
+        )
+        version = mv.definition.version
+        await record_build(db, mv.id, definition_version=version)
+        return await log_since(db, mv.id, version)
+
+    first, second = (
+        _mv(sql, semantic_sql=sql, bitemporal=spec)
+        for sql in ("SELECT id, amount FROM src", "SELECT id, id AS amount FROM src")
+    )
+    assert await build(first, 1) == "whole"
+    assert await build(first, 2) == "whole"
+    assert await build(second, 3, whole=True) == "2026-03-01T00:00:00"
+    assert await build(second, 4) == "2026-03-01T00:00:00"
+    with pytest.raises(RuntimeError, match="definition has changed"):
+        await build(first, 2, whole=True)
+
+
 def test_reclaim_drops_the_store_table_through_the_broker(engine):
     mv = _mv()
     reg = _refresh(engine, mv)
