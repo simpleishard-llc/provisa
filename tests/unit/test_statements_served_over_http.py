@@ -45,6 +45,20 @@ _REFUSED = [
     "RESET memory_limit",
     "PRAGMA database_list",
     "CALL duckdb_settings()",
+    "CALL duckdb_databases()",
+    "CALL read_text('/etc/hosts')",
+    "CALL query('SELECT name FROM public.people')",
+    "EXPLAIN SELECT t.* FROM LATERAL read_text('/etc/hosts') t",
+    "EXPLAIN ANALYZE SELECT t.* FROM LATERAL read_text('/etc/hosts') t",
+    "PREPARE s AS SELECT t.* FROM LATERAL read_text('/etc/hosts') t",
+    # one that names what pgwire answers of the catalog
+    "CALL read_text('/etc/pg_catalog.pg_class')",
+    "CALL pg_catalog.pg_class()",
+    "EXPLAIN SELECT relname FROM pg_catalog.pg_class",
+    "EXPLAIN SELECT current_user",
+    "DESCRIBE pg_catalog.pg_class",
+    "DESCRIBE SELECT current_schema()",
+    "PREPARE s AS SELECT current_setting('x')",
     "LOAD json",
     "INSTALL json",
     "DETACH shop",
@@ -312,6 +326,30 @@ async def test_pgwire_refuses_what_is_not_served(fronts, prepare):
     assert fronts.routed == []
 
 
+async def test_pgwire_refuses_an_unreadable_statement_that_names_its_catalog(fronts, tmp_path):
+    before = sorted(p.name for p in tmp_path.iterdir())
+    asked = _at(["ATTACH '{path}' AS pg_class", "EXPORT DATABASE '{path}/pg_catalog'"], fronts)
+    said = await fronts.pgwire("hidden", asked)
+    assert [answer for answer in said if not isinstance(answer, Exception)] == []
+    assert fronts.routed == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+async def test_pgwire_refuses_what_is_not_served_inside_its_own_commands(fronts):
+    held = ["CALL read_text('/etc/hosts')", "EXPLAIN SELECT 1", "DESCRIBE public.people"]
+    asked = [f"COPY ({sql}) TO STDOUT" for sql in held]
+    asked += [f"DECLARE c{i} CURSOR WITH HOLD FOR {sql}" for i, sql in enumerate(held)]
+    asked += [f"SELECT 1; {sql}" for sql in held]
+    said = await fronts.pgwire("hidden", asked)
+    wrong = [
+        (sql, answer)
+        for sql, answer in zip(asked, said, strict=True)
+        if getattr(answer, "sqlstate", None) != "0A000" or _WORDS not in str(answer)
+    ]
+    assert wrong == []
+    assert [sql for sql in fronts.routed if sql != "SELECT 1"] == []
+
+
 async def test_pgwire_answers_its_session_statements_itself(fronts):
     said = await fronts.pgwire(
         "hidden",
@@ -455,8 +493,9 @@ async def test_explain_takes_what_is_served(fronts, analyze):
 
 @pytest.mark.parametrize("how", ["ticket", "statement"])
 async def test_flight_answers_a_call_as_cypher_and_runs_nothing(fronts, how):
-    (said,) = await fronts.flight(how, "hidden", ["CALL duckdb_settings()"])
-    assert isinstance(said, Exception), said
+    calls = [sql for sql in _REFUSED if sql.startswith(_FLIGHT_CYPHER)]
+    said = await fronts.flight(how, "hidden", calls)
+    assert [answer for answer in said if not isinstance(answer, Exception)] == []
     assert fronts.routed == []
 
 
