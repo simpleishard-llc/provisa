@@ -25,7 +25,14 @@ const MADE = "RETURN apoc.create.vNode(['Animal'], {name: 'Rex'}) AS n";
 const BREEDS = "Shelter:AnimalBreeds";
 
 type Element = { data: (key: string) => unknown };
-type CyInstance = { nodes: () => Element[]; edges: () => Element[] };
+type Box = { x1: number; y1: number; x2: number; y2: number };
+type CyInstance = {
+  nodes: () => Element[];
+  edges: () => Element[];
+  elements: () => { renderedBoundingBox: (options: object) => Box };
+  width: () => number;
+  height: () => number;
+};
 
 async function run(page: Page, query: string) {
   await page.goto("/graph");
@@ -54,6 +61,22 @@ const drawn = (page: Page) =>
     cy?.edges().forEach((e) => add((e.data("_edge") as { type: string } | undefined)?.type));
     return counts;
   });
+
+/** Once the layout has ended: the whole drawing stands within its canvas, and has stopped moving. */
+async function settled(page: Page) {
+  let last = "";
+  await expect(async () => {
+    const box = await page.evaluate(() => {
+      const cy = (window as unknown as Record<string, unknown>).__cy as CyInstance;
+      const { x1, y1, x2, y2 } = cy.elements().renderedBoundingBox({ includeLabels: false });
+      const within = x1 >= 0 && y1 >= 0 && x2 <= cy.width() && y2 <= cy.height();
+      return { within, at: [x1, y1, x2, y2].map(Math.round).join() };
+    });
+    const still = box.at === last;
+    last = box.at;
+    expect({ ...box, still }).toMatchObject({ within: true, still: true });
+  }).toPass({ timeout: 30_000, intervals: [500] });
+}
 
 for (const width of [1280, 1900]) {
   test.describe(`at ${width}px`, () => {
@@ -88,6 +111,7 @@ for (const width of [1280, 1900]) {
       await expect(page.getByTestId("graph-frame-drop-notice")).not.toContainText(
         "Nothing was added",
       );
+      await settled(page);
       await testInfo.attach(`drop-virtual-${width}.png`, {
         body: await page.screenshot(),
         contentType: "image/png",
