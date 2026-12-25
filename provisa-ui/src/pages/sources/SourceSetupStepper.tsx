@@ -285,6 +285,7 @@ export function SourceSetupStepper({
             size="compact-sm"
             variant="subtle"
             onClick={() => record({ tables: null, relationships: null, query: null })}
+            data-changes="true"
             data-testid="source-setup-again"
           >
             {t("sourceSetup.runAgain")}

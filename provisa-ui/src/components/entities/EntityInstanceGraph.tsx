@@ -402,6 +402,7 @@ export function EntityInstanceGraph({
           <ProvisaGraph
             graph={drawn.spec}
             preset="force"
+            opensOn={rootId}
             testId="entity-instances-graph"
             ariaLabel={t("entityGraph.instance.graphLabel", { name: rowName(root) })}
             exportName={`${root.entity}-records`}

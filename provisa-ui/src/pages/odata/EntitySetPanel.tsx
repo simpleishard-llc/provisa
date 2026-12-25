@@ -298,6 +298,7 @@ export function EntitySetPanel({
             leftSection={<Play size={14} />}
             onClick={() => read.run(url)}
             loading={read.loading}
+            data-changes="true"
             data-testid="odata-run"
           >
             {t("odataPage.run")}

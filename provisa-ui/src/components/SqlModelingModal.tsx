@@ -743,6 +743,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                       void handleRun();
                     }}
                     loading={running}
+                    data-changes="true"
                     data-testid="sql-modeling-run"
                   >
                     {running ? t("sqlModelingModal.runningLabel") : t("sqlModelingModal.run")}
