@@ -634,7 +634,7 @@ def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edg
 
 
 def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each():
-    # REQ-2281 rule 3: RELATED_TO (or one alias) may type edges between several pairs of
+    # REQ-2281 rule 3: one relationship name may type edges between several pairs of
     # entities; each pair is its own relationship, from its from hub to its to hub. Inverse names
     # are retired (06a9b8609d): Cypher walks the one name either way.
     entities = [
