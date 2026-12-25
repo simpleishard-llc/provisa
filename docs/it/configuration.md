@@ -852,6 +852,7 @@ Un ruolo senza capability non può fare nulla, letture comprese, e non esegue al
 | `glossary_read` | Legge il glossario aziendale. |
 | `data_product_read` | Vede i data product. |
 | `usage` | Esegue query sui dati governati. |
+| `chat` | Usare le chat di Provisa, che consumano il modello di IA dell'organizzazione. Gli altri client di IA non ne hanno bisogno. |
 | `query_development` | Usa le funzionalità di sviluppo delle query. Leggere i dati non la richiede. |
 | `full_results` | Ottiene risultati completi invece di un campione. |
 | `write` | Scrive dati, dove il ruolo ha una restrizione di scrittura. |

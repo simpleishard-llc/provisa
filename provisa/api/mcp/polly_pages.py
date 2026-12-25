@@ -24,6 +24,29 @@ from provisa.api.mcp.prompt_guide import CUT, about
 
 FIELDS = "visible fields"
 
+# What a section of the guidance about opening an Explore page is ``about``: open to a person who
+# holds query_development (REQ-2469). No tool or action, and never a word of the text.
+EXPLORE = "explore_pages"
+
+# The pages query_development opens, as App.tsx gates them. /explore is not one: it is a chat.
+EXPLORE_PAGES: frozenset[str] = frozenset(
+    {
+        "/query",
+        "/schema",
+        "/graph",
+        "/sparql",
+        "/sql",
+        "/nl",
+        "/grpc",
+        "/jsonapi",
+        "/odata",
+        "/openapi",
+        "/python",
+        "/notebook",
+        "/science",
+    }
+)
+
 
 class PollyPage(NamedTuple):
     """A page's row. What is said of an action only some may take is a section of its own
@@ -38,7 +61,7 @@ class PollyPage(NamedTuple):
 
 
 PAGES: dict[str, PollyPage] = {
-    "/": PollyPage("redirects to /query"),
+    "/": PollyPage("redirects to the first page the person may open"),
     "/setup": PollyPage("redirects to /"),
     "/login": PollyPage("sign in; only a signed-out visitor sees it"),
     "/register": PollyPage("register; only a signed-out visitor sees it"),
@@ -142,10 +165,12 @@ PAGES: dict[str, PollyPage] = {
     "/explore": PollyPage(
         "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
-        "and a run_sql call's badge shows its statement and its explain. To carry its statement "
+        "and a run_sql call's badge shows its statement and its explain"
+        + about(EXPLORE)
+        + ". To carry its statement "
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
-        "state.code",
+        "state.code" + CUT,
         "state.mcpQuestion, a question sent to its agent at once; state.mcpConnect true opens "
         "its Connect Claude Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
@@ -599,6 +624,9 @@ SYSTEM_SECTION = (
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
     "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
-    + "".join(f"{CUT}\n- {_row(route, page)}" for route, page in PAGES.items())
+    + "".join(
+        f"{about(EXPLORE) if route in EXPLORE_PAGES else CUT}\n- {_row(route, page)}"
+        for route, page in PAGES.items()
+    )
     + CUT
 )

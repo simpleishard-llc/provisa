@@ -852,6 +852,7 @@ Un rol sin capacidades no puede hacer nada, lecturas incluidas, y no ejecuta nin
 | `glossary_read` | Leer el glosario de negocio. |
 | `data_product_read` | Ver los productos de datos. |
 | `usage` | Ejecutar consultas sobre datos gobernados. |
+| `chat` | Usar los chats de Provisa, que consumen el modelo de IA de la organización. Otros clientes de IA no lo necesitan. |
 | `query_development` | Usar las funciones de desarrollo de consultas. Leer datos no la necesita. |
 | `full_results` | Obtener resultados completos en lugar de una muestra. |
 | `write` | Escribir datos, donde el rol tiene una restricción de escritura. |
