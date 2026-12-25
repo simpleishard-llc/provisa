@@ -549,6 +549,7 @@ export function DataQualityPanel({
             <Button
               variant="default"
               leftSection={<Play size={14} />}
+              data-changes="true"
               data-testid="dq-run-now"
               loading={runningNow}
               disabled={contractText.trim() === ""}

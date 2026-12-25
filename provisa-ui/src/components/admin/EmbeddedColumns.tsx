@@ -243,6 +243,7 @@ export function EmbeddedColumns({ search }: { search: string }) {
                                       e.state === "requested"
                                     }
                                     onClick={() => act(e, () => runNow(e))}
+                                    data-changes="true"
                                     data-testid={`text-embedding-run-${name}`}
                                   >
                                     <RefreshCw size={14} />

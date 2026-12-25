@@ -753,6 +753,7 @@ export function DiscoverScopeForm({
                 counted.state === "failed" ||
                 starting
               }
+              data-changes="true"
               data-testid="discover-run"
             >
               {t("discoverDialog.run")}
