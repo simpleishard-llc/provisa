@@ -8,11 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
-import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Plus } from "lucide-react";
 import {
   fetchEntities,
   fetchEntity,
@@ -21,7 +22,11 @@ import {
   type EntitySummary,
 } from "../../api/entities";
 import { TextScanLine, TextScanSettingsForm } from "./EntityTextScan";
-import { EntityPageLink } from "../../components/EntityLink";
+import { CreateButton } from "../../components/CreateButton";
+import { PageActions } from "../../components/PageActions";
+import { PageCommand } from "../../components/PageCommand";
+import { EmptyState } from "../../components/list/EmptyState";
+import { undoNarrowingAction } from "../../components/list/emptyStateAction";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
@@ -44,6 +49,7 @@ import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
 import { GoldenRecordsSection } from "./GoldenRecordsSection";
 import { EntityMapTab } from "./EntityMapTab";
+import { NewEntityPanel } from "./NewEntityPanel";
 
 /** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
  * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
@@ -83,9 +89,9 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
  * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
  * entity map, leading to the instance graph), Alias review (rule 12: the names that may be other
- * names of an entity) and Settings (text scanning). An entity is made
- * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
- * in the URL (?tab=). Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
+ * names of an entity) and Settings (text scanning). The tab is in the URL (?tab=). Amended
+ * 2026-12-24: + Entity, shown to the people Make an entity is shown to on a term, asks in the
+ * detail panel for the term (NewEntityPanel), then opens that same form. Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
  * narrows the list and the map to the entities whose class term is in a selected domain, and
  * clearing it shows every entity the role reads.
  */
@@ -93,6 +99,9 @@ export function EntitiesPage() {
   const { t } = useTranslation();
   const [tab, setTab] = useUrlTab<EntityTab>("tab", ENTITY_TABS);
   const [search, setSearch] = useUrlFilter();
+  const [state, setState] = useState<EntityList | null>(null);
+  // What the panel holds in place of an entity's detail: the form making one, or editing it.
+  const [form, setForm] = useState<EntityForm>(null);
   // No page title (maintainer 2026-12-15): the header is the entities' filter, on their tab only.
   const header = tab === "entities" && (
     <div className="page-header">
@@ -102,12 +111,31 @@ export function EntitiesPage() {
         placeholder={t("entitiesPage.filterPlaceholder")}
         testId="entities-filter"
       />
+      <PageActions>
+        {/* Hidden while a form is open in the panel (it ends in Save, Cancel). */}
+        {state?.can_create && form === null && (
+          <PageCommand description={t("pageCommands.addEntity")} docs="ontology/#entity-settings">
+            <CreateButton
+              label={t("entitiesPage.panelLabel")}
+              onClick={() => setForm("new")}
+              data-testid="entities-add"
+            />
+          </PageCommand>
+        )}
+      </PageActions>
     </div>
   );
   return (
     <div className="page page-sticky-head" data-testid="entities-page">
       {header}
-      <Tabs value={tab} onChange={(v) => v && setTab(v as EntityTab)}>
+      <Tabs
+        value={tab}
+        onChange={(v) => {
+          if (!v) return;
+          setForm(null);
+          setTab(v as EntityTab);
+        }}
+      >
         <Tabs.List aria-label={t("entitiesPage.tabs")} data-testid="entities-tabs">
           {ENTITY_TABS.map((v) => (
             <Tabs.Tab key={v} value={v} data-testid={`entities-tab-${v}`}>
@@ -116,7 +144,16 @@ export function EntitiesPage() {
           ))}
         </Tabs.List>
       </Tabs>
-      {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
+      {tab === "entities" && (
+        <EntitiesTab
+          search={search}
+          setSearch={setSearch}
+          state={state}
+          setState={setState}
+          form={form}
+          setForm={setForm}
+        />
+      )}
       {tab === "map" && <EntityMapTab />}
       {tab === "aliases" && <EntityAliasReview />}
       {tab === "settings" && (
@@ -131,13 +168,31 @@ export function EntitiesPage() {
   );
 }
 
-function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: string) => void }) {
+interface EntityList {
+  can_create: boolean;
+  entities: EntitySummary[];
+}
+type EntityForm = "new" | "edit" | null;
+
+function EntitiesTab({
+  search,
+  setSearch,
+  state,
+  setState,
+  form,
+  setForm,
+}: {
+  search: string;
+  setSearch: (v: string) => void;
+  state: EntityList | null;
+  setState: (list: EntityList) => void;
+  form: EntityForm;
+  setForm: (form: EntityForm) => void;
+}) {
   const { t } = useTranslation();
-  const [state, setState] = useState<{ can_create: boolean; entities: EntitySummary[] } | null>(
-    null,
-  );
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(false);
+  // The new entity's panel head: the term picked, once one is.
+  const [picked, setPicked] = useState<string | null>(null);
   const within = useViewDomains();
   const { ensureDomainChecked } = useDomainFilter();
   const narrowings = [
@@ -172,10 +227,13 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
   const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
   const refusal = refused !== null && refused.name === detail.id ? refused.message : null;
 
-  const load = () =>
-    fetchEntities()
-      .then(setState)
-      .catch((e) => setError(String(e)));
+  const load = useCallback(
+    () =>
+      fetchEntities()
+        .then(setState)
+        .catch((e) => setError(String(e))),
+    [setState],
+  );
   const loadDetail = (name: string) =>
     fetchEntity(name)
       .then((d) => {
@@ -186,22 +244,63 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
   useEffect(() => {
     if (detail.id !== null) void loadDetail(detail.id);
   }, [detail.id]);
+  const closeForm = useCallback(() => {
+    setForm(null);
+    setPicked(null);
+  }, [setForm]);
+  // One thing in the panel at a time. + Entity closes the entity open; one the address names from
+  // then on (a refused term's link, Back) takes the panel from the form.
+  const { id: openId, close } = detail;
+  const starting = useRef<"no" | "closing" | "open">("no");
+  useEffect(() => {
+    if (form !== "new") {
+      starting.current = "no";
+    } else if (openId === null) {
+      starting.current = "open";
+    } else if (starting.current === "no") {
+      starting.current = "closing";
+      close();
+    } else if (starting.current === "open") {
+      closeForm();
+    }
+  }, [form, openId, close, closeForm]);
 
   if (error && !state) return <Alert color="red">{error}</Alert>;
   if (!state) return <Text>{t("entitiesPage.loading")}</Text>;
 
   const shown = shownBy(state.entities, narrowings);
+  const panelTitle =
+    form === "new"
+      ? picked === null
+        ? t("entitiesPage.newTitle")
+        : t("termEntity.makeTitle", { name: picked })
+      : open !== null
+        ? open.name
+        : refusal !== null
+          ? (detail.id ?? "")
+          : "";
   const panelBody =
-    open !== null && editing ? (
+    form === "new" ? (
+      <NewEntityPanel
+        onPicked={setPicked}
+        onCancel={closeForm}
+        onMade={async (name) => {
+          // Read again first: the panel opens only an entity the list holds.
+          await load();
+          closeForm();
+          detail.open(name);
+        }}
+      />
+    ) : open !== null && form === "edit" ? (
       <EntityEditForm
         entity={open}
-        onCancel={() => setEditing(false)}
+        onCancel={closeForm}
         onSaved={async (requested) => {
-          setEditing(false);
+          closeForm();
           notifySuccess(
             requested > 0
               ? t("entitiesPage.savedRequested", { count: requested })
@@ -219,7 +318,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
           onTab={detail.setTab}
           record={record}
           onRecord={(key) => detail.setParam("record", key)}
-          onEdit={() => setEditing(true)}
+          onEdit={() => setForm("edit")}
           onChanged={() => loadDetail(open.name)}
         />
         {/* A record open says itself which domains adopted it, and offers adoption. */}
@@ -240,12 +339,12 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         outOfList={detail.outOfList}
         testId="entities-split"
         storageKey="provisa.entities.detailWidth"
-        title={open !== null ? open.name : refusal !== null ? (detail.id ?? "") : ""}
+        title={panelTitle}
         onClose={() => {
-          setEditing(false);
+          closeForm();
           detail.close();
         }}
-        closeOnEscape={!editing}
+        closeOnEscape={form === null}
         labels={{
           panel: t("entitiesPage.panelLabel"),
           resize: t("tablesPage.resizeDetail"),
@@ -292,15 +391,34 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
             colSpan={5}
             rowKey={(e) => e.name}
             empty={
-              state.entities.length === 0 ? (
-                <span>
-                  {t("entitiesPage.empty")}{" "}
-                  <EntityPageLink href="/context/ontology" testId="entities-empty-ontology">
-                    {t("entitiesPage.emptyOntology")}
-                  </EntityPageLink>
-                </span>
+              // Not while the form making the first entity is open beside it: its button would
+              // start that form over.
+              shown.length > 0 ? undefined : state.entities.length > 0 ? (
+                <EmptyState
+                  message={t("entitiesPage.noMatch")}
+                  action={undoNarrowingAction(t, state.entities, narrowings)}
+                  testId="entities-empty-state"
+                />
+              ) : form === "new" ? undefined : state.can_create ? (
+                <EmptyState
+                  message={t("entitiesPage.empty")}
+                  action={{
+                    label: (
+                      <Group gap={6} wrap="nowrap">
+                        <Plus size={14} />
+                        {t("entitiesPage.panelLabel")}
+                      </Group>
+                    ),
+                    onClick: () => setForm("new"),
+                  }}
+                  testId="entities-empty-state"
+                />
               ) : (
-                t("entitiesPage.noMatch")
+                <EmptyState
+                  message={t("entitiesPage.empty")}
+                  readOnlyReason={t("entitiesPage.emptyReadOnly")}
+                  testId="entities-empty-state"
+                />
               )
             }
             emptyTestId="entities-empty"
@@ -310,7 +428,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
                 testId={`entity-row-${e.name}`}
                 selected={e.name === detail.id}
                 onClick={() => {
-                  setEditing(false);
+                  closeForm();
                   if (detail.id === e.name) detail.close();
                   else detail.open(e.name);
                 }}

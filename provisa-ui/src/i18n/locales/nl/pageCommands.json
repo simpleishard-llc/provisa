@@ -28,6 +28,7 @@
     "addEnvironment": "Maak een omgeving: een kopie van het model om te wijzigen en te testen voordat je die merget.",
     "addSyncTarget": "Voeg een catalogus toe waarin het model wordt gepubliceerd.",
     "addTerm": "Voeg handmatig een term toe, voor een concept dat geen enkele kolom alleen draagt.",
+    "addEntity": "Maak een entiteit van een glossariumterm, zodat de records ervan tussen bronnen worden gekoppeld.",
     "ontologyView": "Teken de termen en hun relaties als een graaf in plaats van de lijst.",
     "ontologyImports": "Importeer een ontologiebestand en beoordeel de termen en afstemmingen die het meebrengt.",
     "ontologyGenerate": "Stel met AI termen op uit een document, of relaties en definities voor uw termen.",

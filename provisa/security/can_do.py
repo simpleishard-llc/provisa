@@ -84,6 +84,7 @@ SAID: dict[str, Said] = {
     "write": Said("write data where a table's write grant names the role", True),
     "command_execution": Said("run the commands assigned to the role", True),
     "data_residency": Said("set the region data is kept in"),
+    "chat": Said("use Provisa's chats"),
 }
 _ABOUT_DATA = frozenset(
     {"full_results", "view_governance", "catalog_read", "no_aggregations", "ignore_relationships"}

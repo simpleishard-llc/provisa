@@ -100,9 +100,12 @@ export interface Change {
   run: (resolve?: TagLossResolution) => Promise<{ termRemoved?: boolean } | void>;
   /** The term the change moves columns to; null when it releases them to no term. */
   moveTo?: number | null;
+  /** The relationship the change writes (`edgeKey`), where it is still in the draft. */
+  edge?: string;
 }
 
-const edgeKey = (from: number, to: number, rel: string) => `${from}>${to}:${rel}`;
+/** A term edge's identity: its two terms and its type. */
+export const edgeKey = (from: number, to: number, rel: string) => `${from}>${to}:${rel}`;
 
 /** What Save does to make ``term`` (grounded in ``tables``) the draft, in order. */
 export function changes(term: GlossaryTermDetail, tables: number[], draft: TermDraft): Change[] {
@@ -219,19 +222,28 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
         ? (wasAlias.get(edgeKey(from, to, rel)) ?? null)
         : null;
       stored.set(edgeKey(from, to, next), carried);
-      out.push({ field: "relationships", run: () => retypeGlossaryEdge(from, to, rel, next) });
+      out.push({
+        field: "relationships",
+        edge: edgeKey(from, to, next),
+        run: () => retypeGlossaryEdge(from, to, rel, next),
+      });
     } else out.push({ field: "relationships", run: () => removeGlossaryEdge(from, to, rel) });
   }
   for (const [from, to, rel] of added) {
     const alias = nowAlias.get(edgeKey(from, to, rel)) ?? null;
     stored.set(edgeKey(from, to, rel), alias);
-    out.push({ field: "relationships", run: () => addGlossaryEdge(from, to, rel, alias) });
+    out.push({
+      field: "relationships",
+      edge: edgeKey(from, to, rel),
+      run: () => addGlossaryEdge(from, to, rel, alias),
+    });
   }
   for (const [key, [from, to, rel]] of now) {
     const alias = nowAlias.get(key) ?? null;
     if (alias !== (stored.get(key) ?? null))
       out.push({
         field: "relationships",
+        edge: key,
         run: () => setGlossaryEdgeAlias(from, to, rel, alias),
       });
   }

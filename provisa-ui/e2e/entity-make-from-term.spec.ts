@@ -28,6 +28,9 @@ import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
 
+// The page reads a term again on its own: a route still answering when a test ends is waited for.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 const SHOTS = process.env.PROVISA_RENDER_DIR;
 
 const GROUNDINGS = (termId: number) => ({

@@ -32,18 +32,21 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
 from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin._platform_guard import _require_right
 from provisa.api.admin.view_domains import in_view, selection
 from provisa.api.admin.capabilities import (
     allowed_domains_request,
     require_domain_request,
     require_right_in_domains_request,
     right_domain_refusal,
+    selected_domains_request,
 )
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.naming import model_column_name
 from provisa.compiler.sql_types import is_integer_type
+from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories.glossary import table_label
 from provisa.entities import groundings, store
 from provisa.entities.crosswalk_store import check_crosswalks
@@ -202,6 +205,74 @@ async def list_entities(request: Request) -> dict:
             for e in entities
         ],
     }
+
+
+@router.get("/terms")
+async def list_entity_terms(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-2281 (amended 2026-12-24, AN ENTITY CAN ALSO BE STARTED FROM THE ENTITIES PAGE): the
+    glossary terms of the ``domains`` in view that + Entity picks from, for the people Make an
+    entity is shown to: each with its definition and the tables it is grounded in, those that can
+    become an entity first, then the others, each with Make an entity's refusal of it and the
+    entity in service that holds its name, if one does. A retired term is not listed. A table the
+    caller is not served is counted, never named."""
+    from provisa.api.admin.read_rights import reader_for_request
+
+    _require_steward(request)
+    _require_right(request, Capability.GLOSSARY_READ.value)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        terms = [
+            t
+            for t in await glossary_repo.list_terms(
+                c, domains=selected_domains_request(request, domains)
+            )
+            if not t["retired"]
+        ]
+        refusals = await store.term_refusals(c, [(t["id"], t["name"]) for t in terms])
+        in_service = {e["name"] for e in await store.list_entities(c)}
+        bindings = await glossary_repo.named_bindings(c)
+    reader = reader_for_request(request)
+    tables: dict[int, dict[int, str | None]] = {}
+    for b in bindings:
+        held = tables.setdefault(b["term_id"], {})
+        if reader.column(b["table_id"], b["column_name"]):
+            held[b["table_id"]] = table_label(b["domain_id"], b["table_name"], b["alias"])
+        else:
+            held.setdefault(b["table_id"], None)
+
+    def listed(term: dict) -> dict[str, Any]:
+        refusal = refusals[term["id"]]
+        held = tables.get(term["id"], {})
+        taken = (
+            refusal.params["name"]
+            if refusal is not None and refusal.code == "entity.name_taken"
+            else None
+        )
+        return {
+            "term_id": term["id"],
+            "name": term["name"],
+            "definition": term["definition"],
+            "domains": term["domains"],
+            "tables": [
+                {"table_id": table_id, "name": label}
+                for label, table_id in sorted((v, k) for k, v in held.items() if v is not None)
+            ],
+            "hidden_tables": sum(label is None for label in held.values()),
+            "entity": taken if taken in in_service else None,
+            "refusal": None
+            if refusal is None
+            else {
+                "code": refusal.code,
+                "params": dict(refusal.params),
+                "message": client_value(str(refusal)),
+            },
+        }
+
+    rows = [listed(t) for t in terms]
+    return {"terms": sorted(rows, key=lambda r: (r["refusal"] is not None, r["name"]))}
 
 
 def _scan(name: str) -> dict:

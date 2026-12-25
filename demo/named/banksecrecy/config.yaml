@@ -41,14 +41,14 @@ roles:
 - id: teller
   parents: [analyst]
   description: "A teller: the cash at the windows and the reports it needs, account numbers and tax ids masked."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - banksecrecy
 # Compliance: everything, account numbers and tax ids in full, and who is structuring.
 - id: compliance_officer
   parents: [analyst]
   description: "The BSA compliance officer: every report and every structuring pattern, account numbers and tax ids in full."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - banksecrecy
 server:

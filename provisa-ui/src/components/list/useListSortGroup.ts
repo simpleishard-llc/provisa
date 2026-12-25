@@ -205,14 +205,57 @@ export function useListSortGroup<T>(
 const NO_COLUMNS: ListColumn<unknown>[] = [];
 
 /**
- * REQ-2367: a list that is not a sorted table -- a book of terms, a file tree, a preview's rows --
- * pages its rows through the same shared paging. Draw `rows` (the one page), then
- * `<ListPager state={state} />` under them.
+ * A row the list is to bring into view: the page holding ``index`` opens once per new ``key`` (a
+ * link's column, one refused Save), so the reader may then page away. An ``index`` of -1 (the row
+ * is not listed yet) waits.
+ */
+export interface OpenRow {
+  key: unknown;
+  index: number;
+}
+
+export interface ListPage<T> {
+  state: ListSortGroup<T>;
+  /** The one page of rows. */
+  rows: T[];
+  /** The place in the whole list of the page's first row: ``rows[i]`` is row ``first + i``. */
+  first: number;
+  /** Opens the page holding the row at ``index`` of the whole list (one just added to it). */
+  showRow: (index: number) => void;
+}
+
+/**
+ * REQ-2367: a list that is not a sorted table -- a book of terms, a file tree, a preview's rows, the
+ * tables or columns inside a detail panel or an edit form -- pages its rows through the same shared
+ * paging. Draw `rows` (the one page), then `<ListPager state={state} />` under them. ``of`` names
+ * what the list is of: another one opens on its first page.
  */
 export function useListPage<T>(
   rows: T[],
   testPrefix: string,
-): { state: ListSortGroup<T>; rows: T[] } {
+  { of, open }: { of?: string | number; open?: OpenRow | null } = {},
+): ListPage<T> {
   const state = useListSortGroup(rows, NO_COLUMNS as ListColumn<T>[], testPrefix);
-  return { state, rows: state.paged.flatMap((item) => (item.type === "row" ? [item.row] : [])) };
+  const { setPage } = state;
+  const showRow = useCallback(
+    (index: number) => setPage(Math.floor(index / LIST_PAGE_SIZE)),
+    [setPage],
+  );
+  const [shownOf, setShownOf] = useState(of);
+  const [opened, setOpened] = useState<unknown>(null);
+  const wanted = open?.key ?? null;
+  if (shownOf !== of) {
+    setShownOf(of);
+    setOpened(null);
+    setPage(0);
+  } else if (wanted !== opened && (wanted === null || (open && open.index >= 0))) {
+    setOpened(wanted);
+    if (open && wanted !== null) showRow(open.index);
+  }
+  return {
+    state,
+    rows: state.paged.flatMap((item) => (item.type === "row" ? [item.row] : [])),
+    first: state.page * LIST_PAGE_SIZE,
+    showRow,
+  };
 }

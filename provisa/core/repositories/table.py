@@ -313,8 +313,7 @@ async def record_first_listed(  # REQ-2320
     """Record each column's type at its source where none is recorded yet, never over one that is:
     another worker's check, or a steward's save, may have recorded it since this one read. Read
     from the source and not authored, so no change is named for it."""
-    from provisa.core.config_stamp import MODEL
-    from provisa.core.schema_org import config_stamp
+    from provisa.core import config_stamp
 
     by_table: dict[tuple[str, str, str], dict[str, Listed]] = {}
     for (source_id, schema_name, table_name, column), typed in listed.items():
@@ -322,9 +321,7 @@ async def record_first_listed(  # REQ-2320
     async with conn.transaction():
         # The model's stamp first, which every writer of the model comes to hold: one part-way
         # through a save is waited for with no row held that it has still to write.
-        await conn.execute_core(
-            select(config_stamp.c.stamp).where(config_stamp.c.kind == MODEL).with_for_update()
-        )
+        await config_stamp.hold_model(conn)
         for (source_id, schema_name, table_name), columns in by_table.items():
             table_id = (
                 select(registered_tables.c.id)
@@ -1503,6 +1500,9 @@ async def require_read_version(
     transaction, and refuse (:class:`provisa.core.object_version.StaleVersion`) when it changed
     after version ``read_at``, or is no longer registered. An update that sends no write grants
     leaves them as stored, so a change to them alone does not refuse it."""
+    from provisa.core import config_stamp
+
+    await config_stamp.hold_model(conn)
     row = (
         await conn.execute_core(
             select(registered_tables.c.id)
@@ -1822,7 +1822,9 @@ async def set_clusters(  # REQ-1919, REQ-2308
     conn: "Connection", clusters: dict[int, tuple[Any, Any, Any]]
 ) -> None:
     """Store each table's computed clusters (``table_id -> (l1, l2, l3)``) and when they were
-    computed: derived at boot, not authored, so no change is named for them."""
+    computed: derived at boot, not authored, so no change is named for them. One statement a
+    table: outside a transaction no lock is held from one to the next, so a deployment of many
+    tables holds up no other writer of the model for the whole pass."""
     for table_id, (l1, l2, l3) in clusters.items():
         await conn.execute_core(
             update(registered_tables)

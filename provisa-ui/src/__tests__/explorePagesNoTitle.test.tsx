@@ -17,7 +17,7 @@ import { render, screen } from "../test-utils/render";
 import i18n from "../i18n";
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ actingRoles: "analyst" }),
+  useAuth: () => ({ capabilities: ["chat", "query_development"], actingRoles: "analyst" }),
 }));
 
 import { McpExplorePage } from "../pages/McpExplorePage";

@@ -149,6 +149,8 @@ export function TermEditForm({
   // REQ-1387: the bound tables the last draft read no samples from.
   const [unsampled, setUnsampled] = useState<string[]>([]);
   const [refused, setRefused] = useState<{ field: Change["field"]; message: string } | null>(null);
+  // REQ-2367: the relationship the last Save was refused over; its page of them opens.
+  const [refusedEdge, setRefusedEdge] = useState<{ edge: string } | null>(null);
   // A column's move refused over the tags it takes off (REQ-2145): which change, and what it does.
   const [loss, setLoss] = useState<{
     at: number;
@@ -406,6 +408,7 @@ export function TermEditForm({
             return;
           }
           setRefused({ field: change.field, message: e instanceof Error ? e.message : String(e) });
+          if (change.edge !== undefined) setRefusedEdge({ edge: change.edge });
           done = false;
           break;
         }
@@ -837,6 +840,7 @@ export function TermEditForm({
         removeGlossaryEdge={removeEdge}
         addGlossaryEdge={addEdge}
         setGlossaryEdgeAlias={aliasEdge}
+        refusedEdge={refusedEdge}
         newTerm={{ domainOptions, domainsEnabled, onCreated: onTermCreated }}
       />
       {said("relationships")}

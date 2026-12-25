@@ -27,6 +27,7 @@
     "selectColumnRequired": "Выберите хотя бы один столбец с именем",
     "domainTableRequired": "Идентификатор домена и имя таблицы обязательны",
     "selectAllColumns": "Выбрать все столбцы",
+    "selectedOfAll": "Выбрано столбцов: {{selected}} из {{total}}, на всех страницах",
     "selectColumn": "Выбрать столбец {{name}}",
     "colName": "Имя",
     "colType": "Тип",

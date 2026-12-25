@@ -92,6 +92,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "column_grant",
     "view_governance",
     "query_development",
+    "chat",
     "full_results",
     "write",
     "usage",

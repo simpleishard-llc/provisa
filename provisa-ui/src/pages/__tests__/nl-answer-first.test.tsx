@@ -23,6 +23,7 @@ import { EMPTY_BRANCH, answerOf, barsOf, chartShape, everyBranch } from "../nl/a
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "analyst" },
     actingRoles: "analyst",
     availableRoles: [{ id: "analyst" }],

@@ -23,7 +23,9 @@ import { SqlEditorPanel } from "../SqlEditorPanel";
 import type { SqlTab } from "../types";
 
 // REQ-2425: the editor's pin control is shown to a signed-in person.
-vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ authEnabled: true }) }));
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"], authEnabled: true }),
+}));
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   convertSql: vi.fn(),
