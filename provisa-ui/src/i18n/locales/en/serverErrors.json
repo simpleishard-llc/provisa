@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "The environment is starting. It will be ready in about five minutes.",
-      "coordinator_updating": "The environment is being updated. It will be back shortly."
+      "coordinator_updating": "The environment is being updated. It will be back shortly.",
+      "coordinator_out_of_hours": "This environment runs a limited number of hours a day, and today's are used up. It opens again at about {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approval denied for '{{name}}': {{reason}}",

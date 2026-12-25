@@ -221,7 +221,8 @@
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",
-      "coordinator_updating": "O ambiente está a ser atualizado. Estará disponível novamente em breve."
+      "coordinator_updating": "O ambiente está a ser atualizado. Estará disponível novamente em breve.",
+      "coordinator_out_of_hours": "Este ambiente funciona um número limitado de horas por dia, e as de hoje já se esgotaram. Voltará a abrir aproximadamente em: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Aprovação negada para '{{name}}': {{reason}}",
