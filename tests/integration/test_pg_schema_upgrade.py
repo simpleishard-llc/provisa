@@ -400,6 +400,7 @@ _CREATE_ONLY = {
         "name domain_id other_domains roles commands instructions skills opening_message "
         "suggested_questions chat_page"
     ),
+    "agent_setting_values": "user_id agent_name setting value",
     "api_endpoints": "id source_id path method table_name columns ttl created_at",
     "api_sources": "id type base_url spec_url auth created_at",
     "calendars": (
@@ -508,7 +509,7 @@ _CREATE_ONLY = {
         "id scan_id ordinal name category sense definition definition_kind proposal match_term_id "
         "match_kind payload status term_id decided_by decided_at tenant_id"
     ),
-    "glossary_term_edges": "id from_term_id to_term_id rel_type alias tenant_id",
+    "glossary_term_edges": "id from_term_id to_term_id rel_type tenant_id",
     "glossary_term_experts": "id term_id user_id kind tenant_id",
     "glossary_term_refs": "id term_id table_id column_name tenant_id",
     "glossary_term_scans": (

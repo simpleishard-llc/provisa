@@ -156,7 +156,6 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 

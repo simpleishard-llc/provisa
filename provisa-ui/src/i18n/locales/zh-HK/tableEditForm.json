@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "（在 GraphQL 中公開 _aggregate 根欄位）",
     "enableGroupByLabel": "啟用分組",
     "enableGroupByDesc": "（在 GraphQL 中公開 _group_by 根欄位）",
+    "mdmMappingLabel": "MDM 對應",
+    "mdmMappingDesc": "整合外部 MDM，就是把它的對照表轉換為 Provisa 的標準對照表。Provisa 用它建立連結表，將每筆來源記錄連接到其中心記錄。這樣您就有了一個橫跨所有資料來源的關聯模型。Provisa 可以協助編寫轉換，但並非總能做到。請為標準 MDM 對照表開啟此項。它的欄為 entity、master_id、source、table、columns 和 keys，儲存時會指出缺少的欄。",
     "apiEndpointLabel": "API 端點",
     "apiEndpointUnread": "無法讀取其來源的 API 文件",
     "changeSignalLabel": "變更訊號",

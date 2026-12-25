@@ -130,13 +130,28 @@ class CreateKind:
     rels_governed: tuple[bool, ...] = ()
 
 
+def of_session(labels: tuple[str, ...], label_map: Any, graph: Graph) -> bool:
+    """Whether every node a MATCH of ``labels`` finds is one of the session's own: one of them is
+    a label the session made, and it tags no model row with it."""
+    return any(
+        label in graph.labels
+        and not graph.tag_types.get(label)
+        and _domain(label_map, label) is None
+        and label_map.canonical_label(label) not in label_map.nodes
+        and label_map.canonical_label(label) not in label_map.nodes_by_table
+        for label in labels
+    )
+
+
 def classify_create(
-    pattern: CreatePattern, bound: set[str], label_map: Any, graph: Graph
+    pattern: CreatePattern, bound: dict[str, tuple[str, ...]], label_map: Any, graph: Graph
 ) -> CreateKind:
     """The governing rule for a CREATE's ``pattern`` (``bound``: the variables its leading
-    clauses bind, which it reaches back to rather than creates). A relationship is governed when
-    it is the model's (a registered junction's row, REQ-665) between governed ends: a node the
-    statement matched, or a governed row it makes."""
+    clauses bind, which it reaches back to rather than creates, each with its node's labels --
+    pattern.bound_by). A relationship is governed when it is the model's (a registered junction's
+    row, REQ-665) between governed ends: a node the statement matched, unless it is the session's
+    own, or a governed row it makes. One of a model type's name with an end of the session's is
+    the session's."""
     created: list[Created] = []
     named: set[str] = set(bound)
     made: dict[str, Created] = {}
@@ -148,7 +163,11 @@ def classify_create(
                     f"Variable `{node.variable}` already declared: a CREATE cannot give it "
                     f"labels or properties"
                 )
-            ends.append(made[node.variable].governed if node.variable in made else True)
+            ends.append(
+                made[node.variable].governed
+                if node.variable in made
+                else not of_session(bound[node.variable], label_map, graph)
+            )
             continue
         if node.variable is not None:
             named.add(node.variable)

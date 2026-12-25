@@ -24,6 +24,7 @@ hash, and a locator is a digest of values, so it is in no answer."""
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -31,7 +32,6 @@ from typing import Any
 from sqlglot import exp
 
 from provisa.entities.build import HUB_COLUMNS, alias_side
-from provisa.entities.crosswalk import Crosswalk, CrosswalkMapping, rows_of_key
 from provisa.entities.model import KEY_ROLE
 
 #: How a link that made its row part of the record matched. A candidate, a fuzzy and an unmatched
@@ -208,10 +208,63 @@ def row_key(entity: str, table: str, key: Mapping[str, str | None]) -> str:
     return hashlib.md5(f"{entity}|{table}|{parts}".encode(), usedforsecurity=False).hexdigest()
 
 
-def crosswalk_row_sql(crosswalk: Crosswalk, mapping: CrosswalkMapping, key: Sequence[str]) -> str:
-    """The governed read of the cross-reference rows (golden id, key text) that hold ``key``, the
-    source row's key in ``mapping``'s column order."""
-    return rows_of_key(crosswalk, mapping, key).sql(dialect="postgres")
+def _names_table(entity: str, source_id: str, name: str) -> exp.Expr:
+    """The rows of an MDM crosswalk table naming a row of one table for ``entity``."""
+    said = (("entity", entity), ("source", source_id), ("table", name))
+    return exp.and_(
+        *(exp.EQ(this=exp.column(c, quoted=True), expression=_text(v)) for c, v in said)
+    )
+
+
+def crosswalk_columns_sql(marked: exp.Table, entity: str, source_id: str, name: str) -> str:
+    """The governed read of each set of columns the rows of the MDM crosswalk table ``marked``
+    name rows of table ``name`` of ``source_id`` by."""
+    return (
+        exp.select(exp.column("columns", quoted=True))
+        .distinct()
+        .from_(marked)
+        .where(_names_table(entity, source_id, name))
+        .sql(dialect="postgres")
+    )
+
+
+def _runs(held: Iterable[tuple[str, str]]) -> list[str]:
+    """A run of characters each value's JSON text holds however it is written (a number's zeros,
+    a UUID's or a boolean's case, a timestamp's ``T``, a string's escapes), so an index or a scan
+    leaves the other rows out. ``crosswalk.names_row`` decides."""
+    out: list[str] = []
+    for kind, text in held:
+        plain = re.findall("[0-9A-Za-z]+" if kind == "text" else "[1-9][0-9]*[1-9]|[1-9]", text)
+        out += [max(plain, key=len)] if plain else []
+    return out
+
+
+def crosswalk_rows_sql(
+    marked: exp.Table,
+    entity: str,
+    source_id: str,
+    name: str,
+    columns: str,
+    held: Iterable[tuple[str, str]],
+) -> str:
+    """The governed read of the master id and keys of the crosswalk rows that may name, by
+    ``columns`` (as they write them), the row holding ``held`` (each column's kind and text)."""
+    return (
+        exp.select(*(exp.column(c, quoted=True) for c in ("master_id", "keys")))
+        .from_(marked)
+        .where(
+            exp.and_(
+                _names_table(entity, source_id, name),
+                exp.EQ(this=exp.column("columns", quoted=True), expression=_text(columns)),
+                *(
+                    exp.Like(this=exp.column("keys", quoted=True), expression=_text(f"%{r}%"))
+                    for r in _runs(held)
+                ),
+            )
+        )
+        .order_by(exp.column("master_id", quoted=True))
+        .sql(dialect="postgres")
+    )
 
 
 @dataclass(frozen=True)

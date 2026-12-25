@@ -1315,7 +1315,7 @@ class StoreWriter:
             _user_now(rec.user_id, rec.made_at or rec.logged_at + ahead, erased) for rec in records
         ]
 
-    def _made_at(self, rec: AuditRecord) -> datetime | None:
+    def _when_made(self, rec: AuditRecord) -> datetime | None:
         """When ``rec`` was made, by the control database's clock."""
         return self._control_time(rec.logged_at) if rec.made_at is None else rec.made_at
 
@@ -1656,7 +1656,7 @@ class StoreWriter:
         try:
             row = rec.row(None, None)
             env = None if rec.meter_pool is None else rec.model_env
-            return kept_files.denial(row, env, self._made_at(rec))
+            return kept_files.denial(row, env, self._when_made(rec))
         except Exception as exc:
             log.error("audit record not kept (%s): %s", rec.name, refusal(exc))
             return None

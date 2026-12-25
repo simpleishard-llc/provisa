@@ -24,9 +24,11 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -720,3 +722,28 @@ def test_high_security_in_force_is_guaranteed_whatever_was_saved_since(monkeypat
     assert level.guaranteed() and level.query_log_on()
     said["security.mode"] = "standard"
     assert not level.guaranteed() and not level.query_log_on()
+
+
+# -- a stand-in application ------------------------------------------------------------------------
+
+
+def _session_writer_looks(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The session's writer reads the clock of the application's control plane, as its thread does
+    every minute. What that time is of a time of this server's."""
+    writer = writer_mod.audit_writer()
+    monkeypatch.setattr(writer, "_clock", type(writer._clock)())
+    monkeypatch.setattr(writer, "_clock_at", 0.0)
+    asyncio.run(writer._read_clock())
+    return writer._clock.of(datetime.now(timezone.utc))
+
+
+def test_the_sessions_writer_takes_no_time_from_a_stand_in(monkeypatch):
+    """Its thread may look while a test has a mock for the application's state. A mock's answer,
+    kept as the time, failed every denial recorded in the tests that followed."""
+    with patch("provisa.api.app.state", MagicMock()):
+        assert _session_writer_looks(monkeypatch) is None
+
+
+def test_the_sessions_writer_takes_the_time_of_a_real_control_plane(monkeypatch, control_plane):
+    with patch("provisa.api.app.state", SimpleNamespace(admin_db=control_plane.platform)):
+        assert isinstance(_session_writer_looks(monkeypatch), datetime)

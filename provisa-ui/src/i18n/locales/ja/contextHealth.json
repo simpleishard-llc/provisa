@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "提案された用語エッジを承認",
     "bulkAcceptEdge": "用語エッジ",
     "bulkAcceptCovers": "リレーションシップ",
-    "crosswalkTitle": "拒否された相互参照行",
-    "crosswalkCount": "結び付けられていない行",
-    "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、システム {{system}}、キー {{key}}",
+    "crosswalkTitle": "適用されなかった MDM クロスウォーク行",
+    "crosswalkCount": "適用されなかった行",
+    "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、{{record}}",
     "crosswalkReason": {
-      "no_golden_id": "ゴールデン ID がありません",
-      "unmapped_system": "そのソースシステムを指定する対応付けがありません (ゴールデン ID {{golden}})",
-      "undecodable_key": "キーテキストをテーブルのキーにデコードできません (ゴールデン ID {{golden}})",
-      "no_source_row": "対応付けたテーブルにこのキーを持つ行がありません (ゴールデン ID {{golden}})"
+      "no_master_id": "マスター ID がありません",
+      "unknown_table": "エンティティに供給する該当テーブルがありません (マスター ID {{master}})",
+      "unknown_columns": "テーブルに該当する列がありません (マスター ID {{master}})",
+      "bad_keys": "キーを読み取れません (マスター ID {{master}})",
+      "unknown_key": "このキーを持つ行がありません (マスター ID {{master}})",
+      "several_rows": "このキーを持つ行が複数あります (マスター ID {{master}})",
+      "mdms_disagree": "このレコードについて MDM が一致しません (マスター ID {{master}})"
     }
   }
 }

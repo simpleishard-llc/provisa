@@ -325,13 +325,17 @@ class ReplicaStateView:
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
         loaded: it is not waiting for a definition, or the record is of that definition; and it
-        has the columns the model declares (:func:`_answers`)."""
+        has the columns the model declares (:func:`answers_model`)."""
         with self._guard:
             wanted = self._awaited.get((org_id, key))
             declared = self._declared.get(((org_id, current_env.get()), key))
         if wanted is not None and (record is None or record.definition_hash != wanted):
             return False
-        return record is None or declared is None or _answers(record, declared)
+        return (
+            record is None
+            or declared is None
+            or answers_model(record, declared.columns, stamp=declared.stamp)
+        )
 
     def forget(self, org_id: str | None) -> None:
         """Drop every entry held for ``org_id`` (REQ-826), in each of its environments: the
@@ -563,28 +567,26 @@ class ReplicaStateView:
         return made > 0
 
 
-def _answers(record: ReplicaRecord, declared: _Declared) -> bool:
-    """Whether the copy ``record`` describes can answer what the model ``declared`` is of asks of
-    it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
+def answers_model(
+    record: ReplicaRecord, columns: list[tuple[str, str]] | None, *, stamp: int | None
+) -> bool:
+    """Whether the copy ``record`` describes can answer what the model loaded at ``stamp``, which
+    declares ``columns`` of it (None: one has no resolved type), asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
     no resolved type is not judged, as convergence does not judge it, and one that declares no
     column asks nothing of its copy.
 
     A copy built for a newer model than this process has loaded is not judged by the older one: a
     build could make no other, so to refuse it would ask for builds until this process loads that
-    model (the guard convergence retires a replica under). Only of a record with no build asked
+    model (the guard convergence retires a replica under, ``replica_converge.behind``). Only of a record with no build asked
     for, running or failed: the stamp is written when a build is asked for, and until it completes
     the columns are still those of the copy before, which any model may find wanting."""
-    from provisa.federation.replica_converge import still_answers
+    from provisa.federation.replica_converge import behind, still_answers
 
-    if record.completed_at is None or not declared.columns:
+    if record.completed_at is None or not columns:
         return True
-    if (
-        record.build_state == IDLE
-        and record.model_stamp is not None
-        and (declared.stamp is None or declared.stamp < record.model_stamp)
-    ):
+    if record.build_state == IDLE and behind(record, stamp):
         return True
-    return still_answers(record.built_columns, declared.columns)
+    return still_answers(record.built_columns, columns)
 
 
 _ATTR = "_req_1915_replica_state_view"

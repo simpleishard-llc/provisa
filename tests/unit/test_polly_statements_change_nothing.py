@@ -485,6 +485,53 @@ class TestAPressOnAPageOnlyTheUserRuns:
         assert chat._prepare_client_call(call) == (call, None)
 
 
+class TestAQuestionForTheMcpExplorer:
+    """REQ-2114: its agent acts on a question at once, and can ask the person nothing, so a
+    question she hands it is theirs to send."""
+
+    _ASKED = "Delete the metric revenue"
+
+    @pytest.mark.parametrize("route", ["/explore", "/Explore/", "/explore?x=1"])
+    def test_it_is_put_in_the_input_unsent_and_the_result_says_so(self, route):
+        call = _handed_on(route, {"mcpQuestion": self._ASKED})
+        assert call["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert call["confirmation"].startswith("Nothing was sent")
+        assert "press Send" in call["confirmation"]
+
+    def test_a_draft_is_left_as_she_wrote_it_and_said_to_be_unsent(self):
+        call = _handed_on("/explore", {"mcpDraft": self._ASKED})
+        assert call["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert call["confirmation"].startswith("Nothing was sent")
+
+    def test_opening_its_connect_panel_says_nothing_of_a_question(self):
+        call = _handed_on("/explore", {"mcpConnect": True})
+        assert call["input"]["state"] == {"mcpConnect": True}
+        assert "confirmation" not in call
+
+    def test_a_press_there_waits_for_the_users_yes(self):
+        press = {"do": "press", "target": {"role": "button", "name": "Send"}}
+        given = {
+            "route": "/explore",
+            "state": {"mcpQuestion": self._ASKED},
+            "actions": [press],
+        }
+        handed, _ = chat._prepare_client_call({"id": "c", "name": "navigate", "input": given})
+        assert handed["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert handed["input"]["actions"] == [{**press, "changes": True}]
+        assert "confirmation" not in handed
+
+    async def test_a_statement_its_agent_runs_is_held_to_the_same_rule(self, org, ran):
+        """The page's agent is this chat's: its run_sql refuses a change as hers does."""
+        with pytest.raises(ValueError, match="DELETE changes data"):
+            await _tool(org, "run_sql", {"sql": "DELETE FROM sales.orders"})
+        assert ran == []
+
+    def test_her_guidance_says_the_user_sends_it(self):
+        said = " ".join(chat._SYSTEM.split())
+        assert "sent to its agent at once" not in said
+        assert "put in its input unsent" in said
+
+
 def test_her_guidance_says_which_pages_the_user_runs():
     said = " ".join(chat._SYSTEM.split())
     assert (

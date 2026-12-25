@@ -36,6 +36,7 @@ def _rcol(name, data_type: str | None = "bigint", pk=False, nf=None):
         "data_type": data_type,
         "is_primary_key": pk,
         "native_filter_type": nf,
+        "embedding": False,
     }
 
 
@@ -424,6 +425,77 @@ async def test_a_replica_re_created_empty_is_recorded_unbuilt_and_built_again(mo
     assert calls == [
         ("unbuild", ("api", "default", "events")),
         ("request", ("api", "default", "events"), "model"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stands", [True, False])
+async def test_a_landed_replica_that_never_expires_is_left_for_the_build_that_replaces_it(
+    monkeypatch, stands
+):
+    """REQ-2031: a column added or removed re-created it empty at the next model load, with a
+    build asked for: a removed column cost a read of the source, and an added one left nothing
+    to serve when the source could not be read. Its rebuild swaps the new copy in instead. Keys and
+    descriptions declared for a column it does not have yet are not applied to it. One that is
+    recorded and gone from the store is made, and built."""
+    backend = DuckDBBackend(build_duckdb_engine())
+    rt = _KeyedRuntime()
+    backend._runtime = rt
+    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    pk = _rcol("id", "bigint", pk=True)
+    registered = [
+        _rtbl("api", "gained", [pk, _rcol("added", "text")]),
+        _rtbl("api", "lost", [pk]),
+        _rtbl("api", "other", [pk]),
+    ]
+
+    async def _kept(_state):
+        built = [["id", "bigint"], ["removed", "text"]]
+        return {("api", "default", name): built for name in ("gained", "lost")}
+
+    async def _exists(_state, *, schema, table):
+        return stands
+
+    emptied: list = []
+
+    async def _emptied(_state, key):
+        emptied.append(key[2])
+
+    async def _rels(_conn):
+        return []
+
+    monkeypatch.setattr("provisa.core.repositories.relationship.list_all", _rels)
+    monkeypatch.setattr("provisa.federation.replica_routing.kept_replicas", _kept)
+    monkeypatch.setattr("provisa.federation.native_backend.rebuild_emptied", _emptied)
+    monkeypatch.setattr(backend, "landed_table_exists", _exists)
+    reconciled = await backend.reconcile_landed_tables(_state(cfg, registered, monkeypatch))
+
+    names = ["gained", "lost", "other"]
+    assert reconciled == [("api", name) for name in names]
+    made = [table.removeprefix("api__default__") for _, table, _, _ in rt.landed]
+    assert made == (["other"] if stands else names)
+    assert emptied == ([] if stands else ["gained", "lost"])
+    described = names[1:] if stands else names
+    assert set(rt.plans[0].tables) == {f"api.default.{name}" for name in described}
+
+
+@pytest.mark.asyncio
+async def test_a_published_view_is_made_again_over_a_replica_of_other_columns():
+    """A Snowflake view keeps the columns it was made with, and answers nothing over a table that
+    has others."""
+    backend = DuckDBBackend(build_duckdb_engine())
+    rt = _PublishingRuntime()
+    backend._runtime = rt
+    state = SimpleNamespace(org_id="acme")
+    await backend.republish_replica(
+        state, source_id="api", schema_name="default", table_name="pets"
+    )
+    assert rt.views == [
+        (
+            ("org_acme_export", "api__default__pets"),
+            ("org_acme_replicas", "api__default__pets"),
+            True,
+        )
     ]
 
 
