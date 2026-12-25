@@ -241,10 +241,10 @@ function Add({
   );
 }
 
-/** The heading of a list; read, as every form read heads its fields. */
-function ListHeading({ children }: { children: string }) {
+/** The heading of a list; read, as every form read heads its fields, and none over no entries. */
+function ListHeading({ children, count }: { children: string; count: number }) {
   if (useFormRead())
-    return (
+    return count === 0 ? null : (
       <FormField size="full">
         <Divider label={children} />
       </FormField>
@@ -289,7 +289,7 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
           data-testid="agent-update-when"
         />
       </FormField>
-      <ListHeading>{t("agents.skills")}</ListHeading>
+      <ListHeading count={agent.skills.length}>{t("agents.skills")}</ListHeading>
       {agent.skills.map((skill, i) => {
         const files = Object.entries(skill.files);
         const setFiles = (next: [string, string][]) =>
@@ -433,7 +433,6 @@ function TypedFields<T extends Typed>({
           onChange={(type) => onChange(retyped(value, type as AgentValueType, needsDefault))}
         />
       </FormField>
-      <Remove what={value.name || String(at + 1)} onRemove={onRemove} />
       {chosen && (
         <FormField size="long" hint={t("agents.onePerLine")}>
           <Textarea
@@ -446,6 +445,7 @@ function TypedFields<T extends Typed>({
         </FormField>
       )}
       {value.type !== "domains" && <DefaultInput value={value} onChange={setDefault} />}
+      <Remove what={value.name || String(at + 1)} onRemove={onRemove} />
     </>
   );
 }
@@ -457,15 +457,13 @@ function DefaultInput({ value, onChange }: { value: Typed; onChange: (v: AgentVa
   const options = value.options.filter((o) => o.trim() !== "");
   if (value.type === "boolean")
     return (
-      <FormChecks>
-        <FormField size="medium">
-          <Switch
-            label={label}
-            checked={value.default === true}
-            onChange={(e) => onChange(e.currentTarget.checked)}
-          />
-        </FormField>
-      </FormChecks>
+      <FormField size="short" afterLabel>
+        <Switch
+          label={label}
+          checked={value.default === true}
+          onChange={(e) => onChange(e.currentTarget.checked)}
+        />
+      </FormField>
     );
   if (value.type === "number")
     return (
@@ -520,7 +518,7 @@ function ContractFields({ agent, onChange }: FieldsProps) {
   const without = <T,>(items: T[], i: number) => items.filter((_, n) => n !== i);
   return (
     <>
-      <ListHeading>{t("agents.results")}</ListHeading>
+      <ListHeading count={contract.results.length}>{t("agents.results")}</ListHeading>
       <FormField size="full">
         <Text size="sm" c="dimmed">
           {t("agents.resultsHint")}
@@ -579,7 +577,7 @@ function ContractFields({ agent, onChange }: FieldsProps) {
         }
       />
 
-      <ListHeading>{t("agents.askValues")}</ListHeading>
+      <ListHeading count={contract.ask.length}>{t("agents.askValues")}</ListHeading>
       {contract.ask.map((v, i) => (
         <FieldGroup row key={i} data-testid={`agent-ask-value-${i}`}>
           <TypedFields
@@ -615,7 +613,7 @@ function ContractFields({ agent, onChange }: FieldsProps) {
         }
       />
 
-      <ListHeading>{t("agents.settings")}</ListHeading>
+      <ListHeading count={agent.settings.length}>{t("agents.settings")}</ListHeading>
       {agent.settings.map((s, i) => (
         <FieldGroup row key={i} data-testid={`agent-setting-${i}`}>
           <TypedFields
@@ -771,7 +769,7 @@ function LayoutBlockFields({
   return (
     <FieldGroup row data-testid={`agent-layout-block-${at}`}>
       {read ? (
-        <ListHeading>{t("agents.block", { number: at + 1 })}</ListHeading>
+        <ListHeading count={1}>{t("agents.block", { number: at + 1 })}</ListHeading>
       ) : (
         <FormField size="full">
           <div className="agent-layout-block__head">
@@ -952,7 +950,15 @@ function PageFields({ agent, onChange }: FieldsProps) {
                   data-testid="agent-views"
                 />
               </FormField>
-              {error !== null && <Alert color="red">{error}</Alert>}
+              {error !== null && (
+                <Alert
+                  color="red"
+                  className="form-field form-field--full"
+                  data-testid="agent-widgets-error"
+                >
+                  {error}
+                </Alert>
+              )}
               {agent.layout.length === 0 && (
                 <Text
                   size="sm"

@@ -258,6 +258,17 @@ describe("agents on the Commands page", () => {
     expect(within(live).getByTestId("agent-result-answer")).toBeInTheDocument();
   });
 
+  it("says why the blocks are not shown when their widgets cannot be read", async () => {
+    stored = [{ ...DESK, layout: PLAIN as AgentDefinition["layout"] }];
+    api.fetchAgentWidgets.mockRejectedValue(new Error("Agent widgets failed (503)"));
+    open("/commands?command=agent%3Asales_desk");
+    fireEvent.click(await screen.findByTestId("agent-section-page"));
+    const said = await screen.findByTestId("agent-widgets-error");
+    expect(said).toHaveTextContent("Agent widgets failed (503)");
+    // A read view draws its fields and nothing else (App.css, .form-read).
+    expect(said).toHaveClass("form-field");
+  });
+
   it("reads an agent with its chat and its MCP address, and copies it without its roles", async () => {
     open("/commands?command=agent%3Asales_desk");
     const read = await screen.findByTestId("agent-read");
