@@ -77,7 +77,7 @@ from provisa.pgwire.governed_plan import (
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
-    from provisa.cache.hot_tables import Answering
+    from provisa.cache.hot_tables import Answering, Generation
     from provisa.executor.pool import SourceHandles
     from provisa.federation.query_residency import JudgedReplica
     from provisa.compiler.directives import CacheHint
@@ -1500,11 +1500,22 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         await attach_started(state, {source_id for source_id, _ in served})
 
 
-async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state, role_id, **kw):
+async def _route_by_model(
+    exec_tree: Any,
+    governed_sql: str,
+    gov_ctx,
+    ctx,
+    state,
+    role_id,
+    *,
+    keeps_compiled: bool = False,
+    **kw,
+):
     """The statement routed (:func:`_routed_by_model`), kept or not, and the small tables it reads
     made hot for the next one where its route says so (REQ-236): the engine's reads, and any read
-    of a table declared ``hot: true``. Asked of a kept route too: the hot tier is emptied by a new
-    model stamp with the route still standing."""
+    of a table declared ``hot: true``. One the compiled adapter keeps on the engine
+    (``keeps_compiled``, :func:`_kept_compiled`) promotes as one sent to its source does. Asked of
+    a kept route too: the hot tier is emptied by a new model stamp with the route still standing."""
     from provisa.api.data.materialization import promote_on_read
     from provisa.transpiler.router import Route
 
@@ -1523,7 +1534,7 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
         state,
         routed[0],
         (*kw["table_ids"], *kw["views_read"]),
-        by_engine=routed[1].route == Route.ENGINE,
+        by_engine=routed[1].route == Route.ENGINE and not _kept_compiled(state, keeps_compiled),
     )
     return routed
 
@@ -1837,6 +1848,14 @@ async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaita
     return tree.copy(), decision, optimized, set(sources), labels, dict(held)
 
 
+def _kept_compiled(state: Any, keeps_compiled: bool) -> bool:
+    """Whether a read the engine runs is one the compiled adapter keeps (REQ-2404):
+    ``keeps_compiled``, it is of a front whose engine reads it keeps, and the engine bound is one
+    it keeps reads on. Such a read holds no table for the engine's reads and is given no rows held
+    for them (REQ-236): rows put into a statement are judged on each request, by Python alone."""
+    return keeps_compiled and state.federation_engine.keeps_reads
+
+
 async def _hot_rows(
     state: Any,
     memo: dict[str, Any] | None,
@@ -1850,13 +1869,15 @@ async def _hot_rows(
     is_mutation: bool,
     has_json_extract: bool = False,
     steward_hint: str | None = None,
+    keeps_compiled: bool = False,
 ) -> "Answering | None":
     """The rows held hot a statement may be answered from (``HotTableManager.confirm``, REQ-231):
     of the tables and views it reads and of each table a row rule reads (REQ-1366), as
     :func:`_route_by_model` counts them. None with no hot tier. A write is given none: rows put in
     for the table it writes are not that table, and what it reads is to be its source's own. A
     read that goes straight to its own source is given those of the tables held for every read
-    alone (REQ-236): it reads the others' current rows there, and asks nothing about them."""
+    alone (REQ-236): it reads the others' current rows there, and asks nothing about them. So is
+    one the compiled adapter keeps on the engine (``keeps_compiled``, :func:`_kept_compiled`)."""
     hot = getattr(state, "hot_manager", None)
     if hot is None:
         return None
@@ -1868,6 +1889,9 @@ async def _hot_rows(
         else _kept_read_by(memo, table_ids, governed_tree, gov_ctx)
     )
     read = (*named, *views_read)
+    if _kept_compiled(state, keeps_compiled):
+        given = await hot.confirm(state.federation_engine, hot.of_every_read(read))
+        return given.of_every_read()
     if hot.held_for_the_engine(read) and await _goes_to_its_source(
         state,
         memo,
@@ -1940,7 +1964,7 @@ def _answered_from(given: "Answering | None") -> contextlib.AbstractContextManag
 
 
 def _hot_lowered(
-    memo: dict[str, Any], key: str, generation: int | None, labels: tuple[str, ...]
+    memo: dict[str, Any], key: str, generation: "Generation | None", labels: tuple[str, ...]
 ) -> DecisionSlot | None:
     """Where the direct lowering ``key`` names of a kept statement is kept when the optimization
     stage only put rows held hot into it (REQ-232, REQ-913): under the hot tier's ``generation``,
@@ -7619,6 +7643,7 @@ async def govern_graphql_stream(  # REQ-2399, REQ-1224
         serve_cached=False,
         hold_for_cache=True,
         sdl_joins=True,
+        keeps_compiled=True,
         **common,
     )
     plan.answer_parts = True
@@ -8536,6 +8561,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     extra_selections: dict | None = None,
     sdl_joins: bool,
     explain: bool | None = None,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """Governance + routing for already-physical SQL, with the org's tier ceilings bound.
 
@@ -8566,7 +8592,9 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     ``cache_hint_from_grpc_metadata``, or ``NO_CACHE_HINT`` for a surface with no hint syntax.
     ``serve_cached``: the caller's terminal serves a Route.CACHE plan — see
     :func:`route_governed`. ``hold_for_cache``: the caller looks for the answer itself, and has
-    a plan that may have one routed when it does not (``_Plan.route_when_missed``)."""
+    a plan that may have one routed when it does not (``_Plan.route_when_missed``).
+    ``keeps_compiled``: the statement is of a front whose reads on the engine the compiled
+    adapter keeps (:func:`_kept_compiled`)."""
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     from provisa.core.statement_warnings import collecting
@@ -8641,6 +8669,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 extra_selections=extra_selections,
                 sdl_joins=sdl_joins,
                 explain=explain,
+                keeps_compiled=keeps_compiled,
             )
             if plan.route_when_missed is None:
                 with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
@@ -8726,6 +8755,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     extra_selections: dict | None = None,
     sdl_joins: bool,
     explain: bool | None = None,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """Governance + routing for already-physical SQL. ``statement`` and ``sdl_joins``: see
     :func:`_govern_and_route_compiled`; ``statement.text`` is its key. ``view``: the role's
@@ -8926,6 +8956,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 extra_selections=extra_selections,
                 explain=explain,
                 approval_asked=_asked,
+                keeps_compiled=keeps_compiled,
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
@@ -9635,6 +9666,7 @@ async def _route_compiled(
     extra_selections: dict | None = None,
     explain: bool | None = None,
     approval_asked: bool,
+    keeps_compiled: bool = False,
 ) -> _Plan:
     """The per-call half of the compiled stage: optimization, routing and the plan. ``memo`` is
     the governed statement's own (see :func:`_kept_lowering`). ``as_of`` reads bitemporal views
@@ -9841,6 +9873,7 @@ async def _route_compiled(
         ctx,
         is_mutation=_is_write,
         steward_hint=steward_hint,
+        keeps_compiled=keeps_compiled,
     )
     _hot_gen = (
         _hot.generation
@@ -9880,6 +9913,7 @@ async def _route_compiled(
             read_args=_read_args,
             kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
             memo=memo,
+            keeps_compiled=keeps_compiled,
         )
     _routed_out = _exec_tree if not _history_read else None
     # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that

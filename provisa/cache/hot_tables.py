@@ -16,7 +16,7 @@ import base64
 import itertools
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -135,14 +135,24 @@ class _Reading:
     mark: str
 
 
+#: What a conclusion drawn from hot rows is kept under, compared whole.
+Generation = int | tuple["Generation", str]
+
+
 @dataclass(frozen=True)
 class Answering:
     """The hot rows one statement may be answered from (:meth:`HotTableManager.confirm`), and the
     generation what is concluded from them is kept under."""
 
     place: str
-    generation: int
+    generation: Generation
     entries: Mapping[int, HotTableEntry]
+
+    def of_every_read(self) -> Answering:
+        """The same, of a statement given no rows held for the engine's reads (REQ-236) where
+        another surface's of the same text is given them: what is concluded from the one is not
+        the other's."""
+        return replace(self, generation=(self.generation, "of every read"))
 
 
 #: The hot rows the statement running now was given. Rows made hot after it asked are not among
@@ -278,7 +288,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         return place
 
     @property
-    def generation(self) -> int:  # REQ-2403
+    def generation(self) -> Generation:  # REQ-2403
         """What a conclusion drawn from the acting org and environment's hot rows is kept under:
         it moves whenever a table of theirs becomes hot, is loaded again or stops being hot (a
         model change included). Taken BEFORE :meth:`entries_for` is asked, an equal generation

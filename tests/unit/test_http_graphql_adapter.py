@@ -393,6 +393,25 @@ class Records:
         return self._new()
 
 
+def made_hot(boot: WorkerBoot, records: Records, sql: str, tables: set[str]) -> None:
+    """Ask ``sql``, a join of sources the engine runs for ``/data/sql``, until it is answered from
+    the rows of ``tables`` held in memory (REQ-236): they are loaded in the background."""
+    body, sent = json.dumps({"sql": sql}).encode(), {"X-Provisa-Role": "analyst"}
+    deadline = time.monotonic() + 30
+    while True:
+        records.settled()
+        with _connect(boot) as sock:
+            answer = _send(sock, "POST", "/data/sql", body, sent)
+        assert answer.status == 200, answer
+        read = records.rest()[-1]["data_age"] or {}
+        named = {r["table"] for r in read.get("in_memory", [])}
+        if named == tables:
+            records.settled()
+            return
+        assert time.monotonic() < deadline, named
+        time.sleep(0.2)
+
+
 @pytest.fixture(scope="module")
 def records(server):
     return Records(server)

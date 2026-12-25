@@ -119,6 +119,10 @@ class EngineBackend:
     #: REQ-1494: whether the engine holds Provisa's fake functions (provisa_digest and the rest).
     #: A statement reading a faked column is refused, by the column's name, on one that does not.
     computes_fakes = False
+
+    #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
+    #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
+    keeps_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).

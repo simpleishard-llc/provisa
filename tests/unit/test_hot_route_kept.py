@@ -29,10 +29,12 @@ import pytest
 from provisa.audit.context import audit_identity_scope
 from provisa.cache import hot_tables
 from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, HotTableManager
+from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler import transpile
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
+from tests.sql_text import entry_statement
 from tests.unit import test_req_913_one_parse as one_parse
 from tests.unit.test_req_913_compiled_repeat_no_copy import _Engine
 from tests.hot_rows import ProcessMarks, hold
@@ -317,6 +319,56 @@ async def test_a_direct_read_promotes_a_table_declared_hot(counted, promoted):
     for _ in range(3):
         assert (await _plan(_ONE_TABLE)).route == Route.DIRECT
     assert promoted == [one_parse.CUSTOMERS] * 3
+
+
+async def _compiled(*, keeps_compiled: bool):  # type: ignore[no-untyped-def]
+    """The join as a compiled surface sends it: over HTTP GraphQL (``keeps_compiled``), whose reads
+    on the engine the compiled adapter keeps, or over another."""
+    return await _pipeline._govern_and_route_compiled(
+        entry_statement(_JOIN),
+        "analyst",
+        cache_hint=NO_CACHE_HINT,
+        sdl_joins=True,
+        keeps_compiled=keeps_compiled,
+    )
+
+
+async def test_an_engine_read_the_adapter_keeps_is_given_no_rows_held_for_the_engine(
+    counted, monkeypatch
+):
+    """REQ-236, REQ-2404: whichever surface asks first, each is routed as its own reads are: what
+    was kept of the one statement for the one answers none of the other's."""
+    state, _ = counted
+    state.federation_engine.keeps_reads = True
+    _candidate(state, every_read=False)
+    for _ in range(2):
+        kept = await _compiled(keeps_compiled=True)
+        assert kept.route == Route.ENGINE and not kept.optimizations and not kept.held_read
+        other = await _compiled(keeps_compiled=False)
+        assert other.held_read and "a0@x" in other.sql
+
+
+async def test_an_engine_read_the_adapter_keeps_promotes_only_a_table_declared_hot(
+    counted, promoted
+):
+    state, _ = counted
+    state.federation_engine.keeps_reads = True
+    _candidate(state, every_read=False)
+    await state.hot_manager.invalidate(one_parse.CUSTOMERS)
+    await _compiled(keeps_compiled=True)
+    assert promoted == []
+    await _compiled(keeps_compiled=False)
+    assert promoted == [one_parse.CUSTOMERS]
+    _declared_hot(state)
+    await _compiled(keeps_compiled=True)
+    assert promoted == [one_parse.CUSTOMERS] * 2
+
+
+async def test_on_an_engine_the_adapter_keeps_no_read_of_the_rows_held_answer_it(counted):
+    state, _ = counted
+    state.federation_engine.keeps_reads = False
+    _candidate(state, every_read=False)
+    assert (await _compiled(keeps_compiled=True)).held_read
 
 
 async def test_a_write_is_given_no_hot_rows(counted):

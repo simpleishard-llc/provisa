@@ -55,6 +55,7 @@ from tests.unit.test_http_graphql_adapter import (
     _state,
     _until,
     _with_stats,
+    made_hot,
     postgres,  # noqa: F401 -- the module's fixture
 )
 
@@ -379,6 +380,30 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, query, variables, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+def test_a_kept_join_of_tables_made_hot_stays_the_adapters(server, records):
+    """REQ-236: a statement of another surface has the engine hold both tables of the join in
+    memory. The GraphQL read keeps its compiled route and its sources' current rows, before and
+    after, and Python answers it the same."""
+    _query_log(server, True)
+    _until_kept(server, _LIVE)
+    made_hot(
+        server,
+        records,
+        "SELECT t.id, z.name FROM sales.live_trips t JOIN sales.live_zones z "
+        "ON z.id = t.zone_id ORDER BY t.id",
+        {"live_trips", "live_zones"},
+    )
+    pythons = _ask(server, _LIVE, **_PYTHONS)
+    its = records.take(2)
+    assert not [r for r in its if "in_memory" in (r["data_age"] or {})]
+    _until_kept(server, _LIVE)
+    records.settled()
+    served = _state(server)["served"]
+    assert _ask(server, _LIVE) == pythons
+    assert _state(server)["served"] == served + 1
+    assert records.take(2) == its
 
 
 @pytest.mark.parametrize("name", ["every kind of value", "a join of two sources", "an aggregate"])

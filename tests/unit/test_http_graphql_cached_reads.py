@@ -68,6 +68,7 @@ from tests.unit.test_http_graphql_adapter import (
     _state,
     _with_stats,
     _write,
+    made_hot,
     postgres,  # noqa: F401 -- a fixture
 )
 from tests.unit.test_http_graphql_large_reads import _TABLES, _role, _table
@@ -806,34 +807,9 @@ FEDERATED = {
 }
 
 
-#: The tables each read is given from their rows held in memory. ``hubs`` is declared hot; the
-#: others are small tables a join the engine runs has made hot (REQ-236). With ``orders`` held, the
-#: last read goes straight to the source of ``yards``, so ``yards`` is not.
-IN_MEMORY = {
-    "a replica joined to a source": ["orders"],
-    "a hot table joined to a source": ["hubs"],
-    "a landed table joined to a source": ["orders"],
-    "rows replicated by key joined to a source": ["orders"],
-    "a source of few connections and an operator's hints": ["orders"],
-}
-
-
 @pytest.fixture(scope="module")
 def federated_records(federated):
-    """The records, once the tables the engine's joins make hot are held: they are loaded in the
-    background, and a table that becomes hot changes how the reads after it are answered."""
-    records = Records(federated)
-    for name, tables in IN_MEMORY.items():
-        deadline = time.monotonic() + 30
-        while True:
-            assert _ask(federated, FEDERATED[name]).status == 200
-            read = records.take(2)[-1]["data_age"] or {}
-            named = [r["table"] for r in read.get("in_memory", [])]
-            if named == tables:
-                break
-            assert time.monotonic() < deadline, (name, named)
-            time.sleep(0.2)
-    return records
+    return Records(federated)
 
 
 @pytest.fixture
@@ -846,19 +822,25 @@ def test_a_direct_read_of_a_table_a_join_made_hot_stays_the_adapters(federated, 
     alone goes straight to its source: the adapter answers it, before a join and after it, and its
     record names no table held in memory."""
     query = "{ s__orders(%s) { id region } }" % ORDERED
+    join = (
+        "SELECT o.id, s.carrier FROM sales.orders o JOIN sales.shipments s ON s.id = o.id "
+        "ORDER BY o.id"
+    )
+    _kept(federated, query)
+    made_hot(federated, federated_records, join, {"orders"})
     _kept(federated, query)
     federated_records.settled()
     served = _state(federated)["served"]
     for _ in range(3):
         assert _ask(federated, query).status == 200
     assert _state(federated)["served"] == served + 3
-    assert _ask(federated, FEDERATED["a landed table joined to a source"]).status == 200
+    direct = federated_records.take(6)
+    made_hot(federated, federated_records, join, {"orders"})  # held still
     assert _ask(federated, query).status == 200
     assert _state(federated)["served"] == served + 4
-    records = federated_records.take(10)
-    joined = [r for r in records if "in_memory" in (r["data_age"] or {})]
-    assert len(joined) == 2  # the join's own two, of the ten
-    assert {r["route"] for r in records if r not in joined} == {"direct"}
+    direct += federated_records.take(2)
+    assert {r["route"] for r in direct} == {"direct"}
+    assert not [r for r in direct if "in_memory" in (r["data_age"] or {})]
 
 
 @pytest.mark.usefixtures("_no_federated_answer")
@@ -869,7 +851,7 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
 ):
     query = _cached(FEDERATED[name])
     replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
-    held = IN_MEMORY.get(name)
+    held = ["hubs"] if name == "a hot table joined to a source" else []
     _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas, held)
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
@@ -877,7 +859,7 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
         assert "***" in json.dumps(rows)
 
 
-@pytest.mark.usefixtures("_no_federated_answer", "federated_records")
+@pytest.mark.usefixtures("_no_federated_answer")
 @pytest.mark.parametrize("name", FEDERATED)
 def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federated, store, name):
     """The entry keeps the time the request asked for, and once that time is over the adapter

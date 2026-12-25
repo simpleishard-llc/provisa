@@ -92,6 +92,8 @@ class DuckDBBackend(NativeEngineBackend):
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
 
+    keeps_reads = True  # REQ-2404: kept_read
+
     _kept_line: KeptLine | None = None
 
     def kept_line(self, state: Any) -> KeptLine:
