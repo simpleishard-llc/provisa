@@ -184,6 +184,8 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("held-log-username")).toHaveValue("LOG_READER");
     await expect(page.getByTestId("held-log-error")).toBeVisible();
     await shot("held-edit-snowflake");
+    // The page goes on reading in the background: a read the test answers is let finish, not cut off.
+    await page.unrouteAll({ behavior: "wait" });
     expect(wide).toEqual([]);
   });
 }
