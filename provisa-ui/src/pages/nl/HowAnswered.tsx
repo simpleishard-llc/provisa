@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2427 (5): how the answer was reached, as the NL job recorded it: the tables used, the joins
-// followed, the ontology terms used (REQ-2473), what was sent to the model and the row security applied for the reader's role.
+// followed, the ontology terms used (REQ-2473), what was sent to the model and the row security
+// applied for the reader's role.
 
 import type { ReactNode } from "react";
 import { Code, Paper, Stack, Text } from "@mantine/core";
