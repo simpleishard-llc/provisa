@@ -1205,7 +1205,7 @@ export function acceptMdmMapping(view: {
   domain_id: string;
   sql: string;
 }): Promise<{ name: string; status: "created" | "queued" }> {
-  return discoveryRequest("/mdm-mappings", "MDM mapping", postJson(view));
+  return changesTables(discoveryRequest("/mdm-mappings", "MDM mapping", postJson(view)));
 }
 
 /** Every proposal of a run no reviewer has decided, the highest score first, and the score from

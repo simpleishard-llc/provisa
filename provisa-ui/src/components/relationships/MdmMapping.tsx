@@ -33,6 +33,8 @@ import { useViewDomains } from "../../lib/viewDomains";
 import { CodeEditorField } from "../CodeEditorField";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
+import { ListPager } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Select } from "../Select";
 
@@ -99,7 +101,7 @@ export function MdmMapping({ runId }: { runId: number }) {
         return (
           <Alert
             key={`${s.table}/${s.mapping.entity}`}
-            color={done ? "green" : "blue"}
+            color={done ? "gray" : "blue"}
             mb="md"
             style={{ flexShrink: 0 }}
             data-testid={`mdm-mapping-${i}`}
@@ -169,7 +171,7 @@ function MdmMappingDialog({
   const [written, setWritten] = useState(suggestion.sql ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const required = useRequiredFields({ name });
+  const required = useRequiredFields({ name, sql });
 
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -196,8 +198,10 @@ function MdmMappingDialog({
       setCounted(view.sql === null ? null : { sql: view.sql, preview: view.preview });
     });
   };
-  const countAgain = () =>
-    attempt(async () => setCounted({ sql, preview: await previewMdmMapping(entity, sql) }));
+  const countAgain = () => {
+    if (!required.validate(["sql"])) return undefined;
+    return attempt(async () => setCounted({ sql, preview: await previewMdmMapping(entity, sql) }));
+  };
   const create = () => {
     if (!required.validate()) return undefined;
     return attempt(async () => {
@@ -242,36 +246,27 @@ function MdmMappingDialog({
               onChange={setSql}
               language="sql"
               data-testid="mdm-mapping-sql"
+              {...required.field("sql")}
             />
           </FormField>
-          <FormField size="full">
-            {/* Counting reads the tables; it changes nothing. */}
-            <Stack gap="xs" align="flex-start">
-              {stale && sql !== "" && (
-                <Text fz="sm" data-testid="mdm-mapping-stale">
-                  {t("mdmMapping.edited")}
-                </Text>
-              )}
-              <Button
-                variant="default"
-                onClick={() => void countAgain()}
-                disabled={busy || !stale || sql.trim() === ""}
-                data-changes="false"
-                data-testid="mdm-mapping-count"
-              >
-                {t("mdmMapping.countAgain")}
-              </Button>
-            </Stack>
-          </FormField>
+          {stale && sql !== "" && (
+            <FormField size="full">
+              <Text fz="sm" data-testid="mdm-mapping-stale">
+                {t("mdmMapping.edited")}
+              </Text>
+            </FormField>
+          )}
           {counted !== null && !stale && (
             <FormField size="full">
               <Gives preview={counted.preview} entity={entity} />
             </FormField>
           )}
-          <FormField size="medium">
+          <FormField
+            size="medium"
+            hint={t("mdmMapping.nameHint", { domain: suggestion.domain_id })}
+          >
             <TextInput
               label={t("mdmMapping.name")}
-              description={t("mdmMapping.nameHint", { domain: suggestion.domain_id })}
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
               data-testid="mdm-mapping-name"
@@ -296,7 +291,18 @@ function MdmMappingDialog({
                 </Alert>
               )
             }
-          />
+          >
+            {/* Counting reads the tables; it changes nothing. */}
+            <Button
+              variant="default"
+              onClick={() => void countAgain()}
+              disabled={busy || !stale}
+              data-changes="false"
+              data-testid="mdm-mapping-count"
+            >
+              {t("mdmMapping.countAgain")}
+            </Button>
+          </FormFooter>
         </FormLayout>
       </Stack>
     </ModalLayout>
@@ -316,6 +322,7 @@ function Readings({
   onPick: (place: number, option: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const page = useListPage(places, "mdm-mapping-readings");
   const rowsOf = (p: MdmPlace) => {
     const said = p.where.map(([c, v]) => `${c} = ${v ?? t("mdmMapping.noValue")}`);
     if (p.prefix) {
@@ -338,7 +345,8 @@ function Readings({
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {places.map((p, i) => {
+          {page.rows.map((p, n) => {
+            const i = page.first + n;
             const at = picks[i];
             const option = at === null ? null : p.options[at];
             return (
@@ -352,8 +360,8 @@ function Readings({
                     <Select
                       aria-label={t("mdmMapping.choose")}
                       placeholder={t("mdmMapping.choose")}
-                      data={p.options.map((o, n) => ({
-                        value: String(n),
+                      data={p.options.map((o, nth) => ({
+                        value: String(nth),
                         label: t("mdmMapping.optionLabel", {
                           table: o.table,
                           key: keyText(o.reads),
@@ -380,6 +388,7 @@ function Readings({
           })}
         </Table.Tbody>
       </Table>
+      <ListPager state={page.state} />
     </Stack>
   );
 }
@@ -387,6 +396,7 @@ function Readings({
 /** What the view gives: each table's rows, those not applied with why, and what it leaves out. */
 function Gives({ preview, entity }: { preview: MdmPreview; entity: string }) {
   const { t } = useTranslation();
+  const page = useListPage(preview.lines, "mdm-mapping-lines");
   return (
     <Stack gap="xs" data-testid="mdm-mapping-gives">
       <Text fw={500}>{t("mdmMapping.gives")}</Text>
@@ -400,7 +410,7 @@ function Gives({ preview, entity }: { preview: MdmPreview; entity: string }) {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {preview.lines.map((line) => (
+          {page.rows.map((line) => (
             <Table.Tr key={`${line.source}.${line.table}`}>
               <Table.Td>{`${line.source}.${line.table}`}</Table.Td>
               <Table.Td>{line.rows}</Table.Td>
@@ -420,6 +430,7 @@ function Gives({ preview, entity }: { preview: MdmPreview; entity: string }) {
           ))}
         </Table.Tbody>
       </Table>
+      <ListPager state={page.state} />
       {preview.uncovered.length > 0 && (
         <Stack gap={2} data-testid="mdm-mapping-uncovered">
           <Text fw={500}>{t("mdmMapping.uncovered", { entity })}</Text>

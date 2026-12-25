@@ -15,6 +15,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "../../../i18n";
 import { renderWithProviders } from "../../../test-utils/render";
 import {
   acceptMdmMapping,
@@ -35,8 +36,16 @@ vi.mock("../../../api/admin", async (original) => ({
 }));
 // The editor's own behavior is its tests'; here it is its text.
 vi.mock("../../CodeEditorField", () => ({
-  CodeEditorField: (p: { label: string; value: string; onChange: (v: string) => void }) => (
-    <textarea aria-label={p.label} value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  CodeEditorField: (p: {
+    label: string;
+    value: string;
+    error?: string;
+    onChange: (v: string) => void;
+  }) => (
+    <>
+      <textarea aria-label={p.label} value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+      {p.error && <p>{p.error}</p>}
+    </>
   ),
 }));
 
@@ -113,7 +122,7 @@ describe("MdmMapping", () => {
     await waitFor(() => expect(create()).toBeEnabled());
     const sent = vi.mocked(chooseMdmReadings).mock.calls[0][0];
     expect(sent.rules.map((r) => r.table_id)).toEqual([1, 2]);
-    expect(screen.getByLabelText("SQL of the view")).toHaveValue(SQL_BOTH);
+    expect(screen.getByLabelText(/^SQL of the view/)).toHaveValue(SQL_BOTH);
     await userEvent.click(create());
     await waitFor(() =>
       expect(acceptMdmMapping).toHaveBeenCalledWith({
@@ -130,13 +139,21 @@ describe("MdmMapping", () => {
 
   it("creates edited SQL only once it is counted", async () => {
     await review();
-    await userEvent.type(screen.getByLabelText("SQL of the view"), " ");
+    await userEvent.type(screen.getByLabelText(/^SQL of the view/), " ");
     expect(create()).toBeDisabled();
     expect(screen.queryByTestId("mdm-mapping-gives")).toBeNull();
     await userEvent.click(screen.getByTestId("mdm-mapping-count"));
     await waitFor(() => expect(create()).toBeEnabled());
     expect(previewMdmMapping).toHaveBeenCalledWith("customer", `${SQL_ONE} `);
     expect(screen.getByTestId("mdm-mapping-gives")).toBeInTheDocument();
+  });
+
+  it("asks for the SQL when it is counted empty", async () => {
+    await review();
+    await userEvent.clear(screen.getByLabelText(/^SQL of the view/));
+    await userEvent.click(screen.getByTestId("mdm-mapping-count"));
+    expect(previewMdmMapping).not.toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("common.required"))).toBeInTheDocument();
   });
 
   it("keeps the dialog and says why when the view is refused", async () => {

@@ -183,6 +183,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
+    // The SQL of a suggested view and its counts: read, not saved.
+    "chooseMdmReadings",
+    "previewMdmMapping",
     // People, their accounts and roles, and the orgs.
     "updateProfile",
     "deleteSandboxAccount",
