@@ -102,6 +102,7 @@ from provisa.federation.runtime_support import (
     run_async_materialized,
     stream_rows_from_arrow,
 )
+from provisa.security.source_errors import SaidByDatabase
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import Statement, clickhouse_typed
 from provisa.transpiler.sqlglot_nodes import StatementSettings
@@ -561,7 +562,7 @@ def _answer_of(raw: bytes) -> pa.Table:
     return table
 
 
-class ChdbRefused(RuntimeError):
+class ChdbRefused(SaidByDatabase, RuntimeError):
     """chdb refused a statement. chdb raises a bare RuntimeError, which says nothing of who did."""
 
 

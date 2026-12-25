@@ -655,16 +655,13 @@ class TestStoredAsThePageSendsIt:
 
                 return Held()
 
-        async def pool():
-            return Pool()
-
         async def readable(_conn, _reader, _rel_id):
             return True
 
         async def get(_conn, _rel_id):
             return dict(row)
 
-        monkeypatch.setattr("provisa.api.admin._table_ops._get_pool", pool)
+        monkeypatch.setattr("provisa.api.app.state.model_db", Pool())
         monkeypatch.setattr("provisa.api.admin.read_rights.relationship_readable", readable)
         monkeypatch.setattr("provisa.api.admin.read_rights.reader_for", lambda _info: None)
         monkeypatch.setattr("provisa.core.repositories.relationship.get", get)

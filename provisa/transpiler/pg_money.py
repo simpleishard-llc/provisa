@@ -273,7 +273,7 @@ def _raises(sqlstate: str, message: str, dialect: str) -> exp.Expr | None:
     if raiser is None:
         return None
     return exp.Anonymous(
-        this=raiser, expressions=[exp.Literal.string(f"{MARK} {sqlstate}: {message}")]
+        this=raiser, expressions=[exp.Literal.string(f"{MARK} {sqlstate}: {message}{END}")]
     )
 
 

@@ -232,14 +232,11 @@ async def test_a_caller_without_the_right_gets_the_mutations_refusal(
 ):
     from provisa.core.repositories import tag as tag_repo
 
-    async def pool():
-        return _Pool()
-
     async def a_tag(conn, tag_id):
         return {"id": tag_id, "sensitive": False}
 
     # Only what the refusal is reached through: the tag a citation change reads first.
-    monkeypatch.setattr(schema_mutation, "_get_pool", pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(tag_repo, "get", a_tag)
     with pytest.raises(PermissionError, match="Missing capability: 'table_registration'"):
         await model_tools.__dict__[name](app_state, "viewer", _request("viewer"), **args)

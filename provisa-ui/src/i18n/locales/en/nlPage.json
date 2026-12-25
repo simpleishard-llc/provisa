@@ -69,6 +69,16 @@
     "howSecurity": "Row security",
     "howNoRules": "No row rule for {{role}} applies here",
     "howRules": "Row rules for {{role}} apply here",
-    "howRulesOn": "Row rules for {{role}} apply to {{tables}}"
+    "howRulesOn": "Row rules for {{role}} apply to {{tables}}",
+    "howTerms": "Terms used",
+    "howTermProposed": "proposed, not yet approved",
+    "howTermSame": "Same as {{names}}",
+    "howTermNarrower": "Includes {{names}}",
+    "howTermTables": "Read from {{tables}}",
+    "howTermsByName": "Terms were matched by name only: the embedding model did not answer.",
+    "howSentTerms_one": "The definition of {{count}} term",
+    "howSentTerms_other": "The definitions of {{count}} terms",
+    "howSentPassages_one": "{{count}} passage of the reference library",
+    "howSentPassages_other": "{{count}} passages of the reference library"
   }
 }
