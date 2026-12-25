@@ -1043,7 +1043,9 @@ Provisa 从不使用空的 `user` 询问。既不指明某个人也不指明系�
 
 ### 记住审批 {: #remembered-approvals }
 
-您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，或在钩子的配置块中设置 `remember_s`。在页面中开启时，初始为 5 秒；可设置为 1 到 60。该设置在重启后生效。
+您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，初始为 5 秒。
+
+该时间由设置 `auth.approval_hook.remember_s` 决定，以整秒为单位。为 0 时关闭；可设置为 1 到 60。它也位于设置页面的“安全”卡片中。对于没有已保存值的部署，请设置环境变量 `PROVISA_APPROVAL_HOOK_REMEMBER_S`，或在钩子的配置块中写入 `remember_s`。已保存的值优先于环境变量，环境变量优先于配置文件。
 
 ```yaml
 auth:
@@ -1052,6 +1054,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+保存的更改无需重启。保存更改的服务器进程从下一次查询起使用它，其他进程会在几秒内获取到它。
 
 开启后，您的审批服务将不再看到每一次查询，您在服务端所做的更改最多需要 `remember_s` 秒才能生效。页面会在该设置旁说明这一点。
 
@@ -1062,7 +1066,7 @@ auth:
 - 拒绝与批准记住的时间相同。
 - 批准的 `additional_filter` 会随批准一起记住，并在每次使用该批准时应用。
 - 服务未给出的答复永远不会被记住：服务宕机、过慢或处于断路器打开状态时的 `fallback` 答复只用于该次请求。
-- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始。
+- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始；更改 `remember_s` 后也是如此。
 
 查询审计日志会说明语句何时依据记住的答复被放行或拒绝：其 `enforced` 列包含 `"approval": "remembered"`。
 
