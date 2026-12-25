@@ -519,6 +519,33 @@ async def test_a_source_that_never_answered_has_none_and_is_asked_again(worker, 
     assert source_indexes.unread(worker.state, "a") is None
 
 
+async def test_one_that_did_not_answer_after_a_quiet_time_is_asked_by_its_next_query(
+    worker, ticks, monkeypatch
+):
+    """REQ-2404: with nothing held to stand, its plans are not left without the facts until the
+    next scheduled read."""
+    worker.register("a", _TRIPS)
+    await ticks()
+    await ticks()  # not queried: quiet now, its facts dropped
+    started: list[asyncio.Task] = []
+    monkeypatch.setattr(
+        source_indexes,
+        "spawn_background",
+        lambda work, *, name: started.append(asyncio.create_task(work, name=name)),
+    )
+    worker.drivers["a"].indexes = psycopg_pool.PoolTimeout("no connection")
+    source_indexes.turn(worker.state, "a")
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.unread(worker.state, "a") == "no connection"
+    worker.drivers["a"].indexes = _TRIPS
+    source_indexes.turn(worker.state, "a")
+    assert len(started) == 2
+    await asyncio.gather(*started)
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.unread(worker.state, "a") is None
+
+
 async def test_not_null_columns_stand_where_the_source_did_not_answer(worker, ticks):
     source = worker.drivers["a"] = _Answers([("s", "trips", "id")])
     worker.runtime.source_types["a"] = worker.runtime.source_dialects["a"] = "mysql"
