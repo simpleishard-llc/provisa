@@ -3256,6 +3256,25 @@ export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }
   return res.json();
 }
 
+/** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
+ * `domains` (null: every domain), in `language`. None when no language model is set up. */
+export async function fetchNlExamples(
+  role: string,
+  domains: ReadonlySet<string> | null,
+  language: string,
+): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/query/nl/examples`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
+    body: JSON.stringify({ language, ...selectedDomainsBody(domains) }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(serverMessage(data, data.error || requestFailed("NL examples", res.status)));
+  }
+  return (await res.json()).examples;
+}
+
 /** REQ-2427 (5): how an NL answer was reached, as its job recorded it. */
 export interface NlHowAnswered {
   tables: string[];

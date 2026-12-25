@@ -1196,6 +1196,9 @@
       "note_required": "請在備註中說明為何屬於該網域。",
       "domain_not_found": "沒有網域 {{domain}}。",
       "change_unknown": "{{changes}} 不是你在請求發送之後所作的更改。"
+    },
+    "nl": {
+      "examples_not_written": "語言模型未能寫出示例問題"
     }
   }
 }
