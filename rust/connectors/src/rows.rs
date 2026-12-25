@@ -1,8 +1,9 @@
 // An answer's rows as Arrow: each declared column's value coerced as Python's mapping coerces it
 // (`int`, `float`, `str`, the mapping's boolean, a JSON value as it is), then taken into the field
-// of its name as pyarrow takes that Python value, with both's failures. `arrow-json` reads some of
-// these values otherwise -- a number where text is declared, an integer written "1.5" or past 64
-// bits, NaN, a repeated key -- so the values are read here.
+// of its name as pyarrow takes that Python value, with both's failures. `arrow-json` (56) reads some
+// of these values otherwise -- as text, 1.50 is "1.50" and true is "true", not "1.5" and "True" -- and
+// refuses others: an object where text is declared, a boolean written as text or a number, NaN, a
+// lone surrogate. So the values are read here.
 
 use std::borrow::Cow;
 use std::sync::Arc;

@@ -14,7 +14,8 @@ workspace = "../encoders"
 name = "provisa-connectors"
 path = "src/main.rs"
 
-[dependencies]
+# A code source's host is spoken to over Unix sockets: elsewhere the program says so and ends.
+[target.'cfg(unix)'.dependencies]
 arrow = { version = "56", default-features = false, features = ["ipc"] }
 base64 = "0.22"
 # What an API answers in: its charset, and gzip, deflate and zstd bodies.

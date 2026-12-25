@@ -260,7 +260,7 @@ fn arguments(from: &Value) -> Map<'static> {
     };
     let mut given = Map::new();
     for (name, value) in names.iter().zip(values) {
-        if let (Value::Str(name), Some(value)) = (name, value.clone().owned().from_wire()) {
+        if let (Value::Str(name), Some(value)) = (name, value.clone().owned().decoded_wire()) {
             set(&mut given, Cow::Owned(name.to_vec()), value);
         }
     }
@@ -271,7 +271,7 @@ fn read_call(id: u64, given: &Value) -> Call {
     let text = |name: &str| given.get(name).and_then(Value::as_str).map(str::to_owned);
     let context = |from: &Value| {
         let context = from.get("context").map(|c| c.clone().owned());
-        context.and_then(Value::from_wire).unwrap_or(Value::Null)
+        context.and_then(Value::decoded_wire).unwrap_or(Value::Null)
     };
     let sets = match given.get("calls") {
         Some(Value::List(calls)) => calls.iter().map(|c| (arguments(c), context(c))).collect(),

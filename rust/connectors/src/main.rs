@@ -7,27 +7,40 @@
 // Each connection carries one of Provisa's concurrent calls. A call is a task of its own, whose
 // request in flight or wait before a retry is dropped the moment Provisa cancels it.
 
+#[cfg(unix)]
 mod body;
+#[cfg(unix)]
 mod document;
+#[cfg(unix)]
 mod host;
+#[cfg(unix)]
 mod http;
+#[cfg(unix)]
 mod key;
+#[cfg(unix)]
 mod openapi;
+#[cfg(unix)]
 mod python;
+#[cfg(unix)]
 mod rows;
+#[cfg(unix)]
 mod secret;
+#[cfg(unix)]
 mod unicode;
+#[cfg(unix)]
 mod url;
+#[cfg(unix)]
 mod value;
+#[cfg(unix)]
 mod wait;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
-use std::io::Read;
 use std::process::exit;
 
 /// The most threads the calls run on.
+#[cfg(unix)]
 const THREADS: usize = 8;
 
 fn ended(why: &str) -> ! {
@@ -35,7 +48,10 @@ fn ended(why: &str) -> ! {
     exit(1)
 }
 
+#[cfg(unix)]
 fn main() {
+    use std::io::Read;
+
     // A failure of the worker's own ends it, for Provisa to name and start another: a call it
     // was serving would otherwise be waited for with no one to answer.
     let said = std::panic::take_hook();
@@ -62,4 +78,10 @@ fn main() {
         .build()
         .unwrap_or_else(|e| ended(&format!("no threads to run on: {e}")))
         .block_on(host::run(&address, openapi::Source::new(document)))
+}
+
+/// A code source's host is spoken to over Unix sockets.
+#[cfg(not(unix))]
+fn main() {
+    ended("code sources run on Linux and macOS")
 }

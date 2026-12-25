@@ -113,10 +113,10 @@ impl<'a> Value<'a> {
     }
 
     /// A value the wire carried: its `$...` objects as what they name, None where it is absent.
-    pub fn from_wire(self) -> Option<Value<'a>> {
+    pub fn decoded_wire(self) -> Option<Value<'a>> {
         match self {
             Value::List(items) => Some(Value::List(
-                items.into_iter().filter_map(Value::from_wire).collect(),
+                items.into_iter().filter_map(Value::decoded_wire).collect(),
             )),
             Value::Map(mut map) => {
                 if map.len() == 1 {
@@ -143,7 +143,7 @@ impl<'a> Value<'a> {
                 }
                 Some(Value::Map(
                     map.into_iter()
-                        .filter_map(|(k, v)| Some((k, v.from_wire()?)))
+                        .filter_map(|(k, v)| Some((k, v.decoded_wire()?)))
                         .collect(),
                 ))
             }

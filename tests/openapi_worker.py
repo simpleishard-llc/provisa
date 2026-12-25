@@ -57,6 +57,14 @@ class Remote:
         return [c for c in self.calls if (c.method, c.path) == (method, path)]
 
 
+@dataclass(frozen=True)
+class Refusal:
+    """An answer that asks its caller to come back after ``retry_after``."""
+
+    status: int
+    retry_after: str
+
+
 #: An answer never given: the call is held until its caller hangs up, or the test releases it.
 HOLD = object()
 
@@ -78,6 +86,12 @@ def remote_api() -> Iterator[Remote]:
             status, answer = left.pop(0) if len(left) > 1 else left[0]
             if answer is HOLD:
                 self._hold()
+                return
+            if isinstance(answer, Refusal):
+                self.send_response(answer.status)
+                self.send_header("Retry-After", answer.retry_after)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
                 return
             data = json.dumps(answer).encode()
             self.send_response(status)
