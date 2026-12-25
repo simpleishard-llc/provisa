@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     glossary_term_edges,
     glossary_terms,
     registered_tables,
+    relationships,
     sources,
 )
 
@@ -98,7 +99,7 @@ async def model(control_plane, monkeypatch):
                     source_column="customer_id",
                     target_column="id",
                     cardinality=Cardinality.many_to_one,
-                    relation_kind=RelationKind.related,
+                    relation_kind=RelationKind.hierarchical,
                 ),
             )
         await conn.execute_core(
@@ -153,14 +154,14 @@ async def test_context_health_reads_every_consistency_count(model):
         for a, b in ((ids["Order"], ids["Customer"]), (ids["Payee"], ids["Order"])):
             await conn.execute_core(
                 insert(glossary_term_edges).values(
-                    from_term_id=a, to_term_id=b, rel_type="RELATED_TO", status="confirmed"
+                    from_term_id=a, to_term_id=b, rel_type="PART_OF", status="confirmed"
                 )
             )
         await conn.execute_core(
             insert(glossary_term_edges).values(
                 from_term_id=ids["Payee"],
                 to_term_id=ids["Customer"],
-                rel_type="RELATED_TO",
+                rel_type="PART_OF",
                 status="proposed",
             )
         )
@@ -185,7 +186,7 @@ async def test_context_health_reads_every_consistency_count(model):
             "from_name": "Payee",
             "to_term_id": ids["Customer"],
             "to_name": "Customer",
-            "rel_type": "RELATED_TO",
+            "rel_type": "PART_OF",
         }
     ]
     assert found["waiting"] == {"count": 0, "relationships": []}
@@ -201,14 +202,14 @@ async def _edges(db, ids) -> None:
         for a, b in ((ids["Order"], ids["Customer"]), (ids["Payee"], ids["Order"])):
             await conn.execute_core(
                 insert(glossary_term_edges).values(
-                    from_term_id=a, to_term_id=b, rel_type="RELATED_TO", status="confirmed"
+                    from_term_id=a, to_term_id=b, rel_type="PART_OF", status="confirmed"
                 )
             )
         await conn.execute_core(
             insert(glossary_term_edges).values(
                 from_term_id=ids["Payee"],
                 to_term_id=ids["Customer"],
-                rel_type="RELATED_TO",
+                rel_type="PART_OF",
                 status="proposed",
             )
         )
@@ -269,6 +270,11 @@ async def test_the_suspicious_relationships_cover_the_navbar_selection_only(mode
     assert len(cleared["suspicious"]) == 1
 
 
+async def _base_related(conn) -> None:
+    """The model's two relationships as related, a kind with no data check of its own."""
+    await conn.execute_core(update(relationships).values(relation_kind="related"))
+
+
 async def test_context_health_lists_an_identity_across_terms_as_suspicious(model):
     """REQ-2281 rule 9: an identity relationship between tables grounded to two different terms is
     listed, with the two terms, confirmed or not, and leaves the list once one term is a kind of
@@ -277,6 +283,7 @@ async def test_context_health_lists_an_identity_across_terms_as_suspicious(model
 
     db, ids = model
     async with db.acquire() as conn:
+        await _base_related(conn)
         await rel_repo.upsert(
             conn,
             Relationship(
@@ -326,6 +333,7 @@ async def test_context_health_lists_an_identity_whose_names_disagree(model, monk
 
     db, ids = model
     async with db.acquire() as conn:
+        await _base_related(conn)
         await rel_repo.upsert(
             conn,
             Relationship(
@@ -439,3 +447,84 @@ async def test_a_waiting_relationship_whose_tables_the_caller_does_not_read_is_c
             {"id": "order-customer", "terms": [{"id": ids["Customer"], "name": "Customer"}]}
         ],
     }
+
+
+async def _tables_page(db, ids, monkeypatch, *, served: set[str], terms=lambda domains: True):
+    """Order's visits junction: customers TREATED_BY payroll through orders, related, beside the
+    model's two direct relationships; the reader reads the tables in ``served``."""
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id="customer-payee",
+                source_table_id="customers",
+                target_table_id="payroll",
+                source_column="id",
+                target_column="id",
+                cardinality=Cardinality.one_to_many,
+                relation_kind=RelationKind.related,
+                alias="TREATED_BY",
+                via_table="orders",
+                via_source_column="customer_id",
+                via_target_column="id",
+                via_label_source="fixed",
+            ),
+        )
+    reader = DependentsReader(
+        column=lambda table_id, column: table_id in {ids[t] for t in served},
+        metric=lambda row: True,
+        term=terms,
+        command=lambda name: True,
+        agent=lambda row: True,
+    )
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+
+
+def _said(rows: list[dict]) -> list[tuple]:
+    def end(e: dict) -> str:
+        return e["term"]["name"] if e["term"] else e["table_name"]
+
+    return [(end(r["source"]), r["name"], end(r["target"]), r["from"]["table_name"]) for r in rows]
+
+
+async def test_a_terms_page_lists_its_tables_relationships_by_name_and_origin(model, monkeypatch):
+    """REQ-2281 (amended 2026-12-23, THE TABLES SAY HOW THEY CONNECT): by their own names, with
+    the junction they come from, or the table that holds the reference."""
+    db, ids = model
+    await _tables_page(db, ids, monkeypatch, served={"orders", "customers", "payroll"})
+    term = await glossary_router.get_term(_REQUEST, ids["Customer"])
+    assert _said(term["table_relationships"]) == [
+        ("Order", "BELONGS_TO_CUSTOMER", "Customer", "orders"),
+        ("Payee", "BELONGS_TO_CUSTOMER", "Customer", "payroll"),
+        ("Customer", "TREATED_BY", "Payee", "orders"),
+    ]
+    # The junction's own term lists it too, and a related relationship proposes no term edge.
+    order = await glossary_router.get_term(_REQUEST, ids["Order"])
+    assert [r["name"] for r in order["table_relationships"]] == [
+        "BELONGS_TO_CUSTOMER",
+        "TREATED_BY",
+    ]
+    assert all(e["rel_type"] != "RELATED_TO" for e in term["edges_out"] + term["edges_in"])
+
+
+async def test_a_table_relationship_is_shown_to_a_reader_of_every_table_behind_it(
+    model, monkeypatch
+):
+    db, ids = model
+    # Both ends read, the junction not.
+    await _tables_page(db, ids, monkeypatch, served={"customers", "payroll"})
+    term = await glossary_router.get_term(_REQUEST, ids["Customer"])
+    assert _said(term["table_relationships"]) == [
+        ("Payee", "BELONGS_TO_CUSTOMER", "Customer", "payroll")
+    ]
+
+
+async def test_an_end_whose_term_the_reader_may_not_read_is_named_by_its_table(model, monkeypatch):
+    db, ids = model
+    await _tables_page(
+        db, ids, monkeypatch, served={"customers", "payroll"}, terms=lambda domains: False
+    )
+    term = await glossary_router.get_term(_REQUEST, ids["Customer"])
+    assert _said(term["table_relationships"]) == [
+        ("payroll", "BELONGS_TO_CUSTOMER", "customers", "payroll")
+    ]
