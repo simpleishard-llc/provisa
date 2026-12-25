@@ -294,7 +294,7 @@ def updated_rows(update: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
     values = {item.this.name: item.expression for item in update.expressions}
     unknown = sorted(set(values) - set(columns))
     if unknown:
-        raise ValueError(f"UPDATE of {update.this.sql('clickhouse')} sets no column {unknown[0]!r}")
+        raise ValueError(f"table {update.this.name!r} has no column {unknown[0]!r} to set")
     where = update.args.get("where")
 
     def left(name: str) -> exp.Expr:
