@@ -72,7 +72,8 @@ from provisa.api import catalog_commands, search_commands
 from provisa.api.json_response import dumps_plain
 from provisa.api.mcp import tools as mcp_tools
 from provisa.vector.text_runtime import from_rows as text_from_rows
-from provisa.api.mcp import code_upload, polly_plan
+from provisa.api.admin.improvement_requests import ANONYMOUS
+from provisa.api.mcp import code_upload, improvement_tools, polly_plan
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
@@ -1314,6 +1315,7 @@ _CLIENT_TOOLS: list[Any] = [
             "required": ["files", "summary"],
         },
     },
+    improvement_tools.CHAT_TOOL,  # REQ-2467
     # REQ-2115: what the user is looking at, read in their own browser session.
     {
         "name": "read_screen",
@@ -1614,8 +1616,12 @@ _GUIDANCE = (
     "search_reference_library, answer from the passages it returns and cite each one you use by "
     "its path (document > part > chapter > section), with its page when it has one, and only "
     "those you use. "
+    # REQ-2467: a wrong or missing answer, fixed at its source.
+    + CUT
+    + improvement_tools.GUIDANCE
+    + CUT
     # REQ-2114: the product docs, read by Polly herself.
-    "THE PRODUCT DOCS: a question about Provisa itself -- code resolver annotations, tags "
+    + "THE PRODUCT DOCS: a question about Provisa itself -- code resolver annotations, tags "
     "and types, a source type's setup, table registration, relationships, a setting, a query "
     "surface's syntax -- is answered from the product documentation, which you read yourself: "
     "call search_docs in the user's language, then read_doc for the sections you will use, "
@@ -2143,9 +2149,11 @@ def _system_prompt(
     *,
     person: Person,
     tools: list[dict],
+    news: str | None = None,
 ) -> str:
     """The guidance on what ``person`` may do and the ``tools`` this turn offers, who the person
-    is (REQ-2246), and the frontend's current route, when it sent one (REQ-1800).
+    is (REQ-2246), the frontend's current route, when it sent one (REQ-1800), and the ``news`` of
+    their improvement requests (REQ-2467), last, since it is told once.
 
     There is no tool for "what page is the user on" — the browser already knows its own route on
     every turn, so the frontend just sends it (ChatPanel.tsx) rather than the model spending a
@@ -2163,7 +2171,7 @@ def _system_prompt(
         system = f"{system}\n\nThe user is currently viewing the app at route: {current_route!r}."
     # REQ-2114: the files attached in this chat, named so she reads them with read_attachment.
     listing = polly_files.prompt_listing(attachments)
-    return system if listing is None else f"{system}\n\n{listing}"
+    return "\n\n".join(part for part in (system, listing, news) if part is not None)
 
 
 def _helper_turn(person: Person, *, hosted: bool) -> tuple[list[dict], str]:
@@ -3586,6 +3594,7 @@ async def _run_chat_anthropic(
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
+    news: str | None = None,
 ) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797.
@@ -3611,7 +3620,7 @@ async def _run_chat_anthropic(
         tools, system = _helper_turn(person, hosted=True)
     else:
         tools = _tools_for(person, hosted=True)
-        system = _system_prompt(current_route, attachments, person=person, tools=tools)
+        system = _system_prompt(current_route, attachments, person=person, tools=tools, news=news)
     # REQ-1850: rounds that finish entirely server-side (server tool called, result fed back)
     # before a later round pauses on a CLIENT tool must still reach the frontend's resumed
     # `convo` — otherwise the model resumes having "forgotten" every tool call it made earlier
@@ -3795,6 +3804,11 @@ async def _run_chat_anthropic(
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
         )
+        # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
+        drafted, undrafted = await improvement_tools.proposed(
+            state, role, raw_blocks, convo, request
+        )
+        proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
         # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, raw_blocks, request) | refused | unproposed
@@ -3960,6 +3974,7 @@ async def _run_chat_aisuite(
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
+    news: str | None = None,
 ) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
@@ -4006,7 +4021,9 @@ async def _run_chat_aisuite(
         tools, system_text = _helper_turn(person, hosted=False)
     else:
         tools = _tools_for(person, hosted=False)
-        system_text = _system_prompt(current_route, attachments, person=person, tools=tools)
+        system_text = _system_prompt(
+            current_route, attachments, person=person, tools=tools, news=news
+        )
     openai_tools = [_to_openai_tool(t) for t in tools]
     # REQ-2012: an Anthropic model behind an OpenAI-wire gateway (OpenRouter) caches only where a
     # block says so; a breakpoint on the system prompt caches it and the tool definitions ahead of
@@ -4163,6 +4180,11 @@ async def _run_chat_aisuite(
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
         )
+        # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
+        drafted, undrafted = await improvement_tools.proposed(
+            state, role, client_calls, convo, request
+        )
+        proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
         # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, client_calls, request) | refused | unproposed
@@ -4361,6 +4383,8 @@ async def run_chat(
     from provisa.security import llm_budget
 
     budget = llm_budget.guard(state, role, state.model_db)
+    # REQ-2467: what became of the person's own requests, told in this turn if it answers them.
+    news = await improvement_tools.News.of(state, None if request is None else _asker(request))
     impl = (
         _run_chat_anthropic(
             state,
@@ -4373,6 +4397,7 @@ async def run_chat(
             request=request,
             current_route=current_route,
             attachments=attachments,
+            news=news.prompt(),
         )
         if vendor == "anthropic"
         else _run_chat_aisuite(
@@ -4387,9 +4412,11 @@ async def run_chat(
             request=request,
             current_route=current_route,
             attachments=attachments,
+            news=news.prompt(),
         )
     )
     turn_log = _TurnLog(vendor, role)
+    answered = True
     try:
         # Closed with the turn, so an answer stopped as an event is sent stops its lookups too.
         async with contextlib.aclosing(impl) as events:
@@ -4398,6 +4425,7 @@ async def run_chat(
                     turn_log.round(event)
                     continue
                 turn_log.see(event)
+                answered &= event["type"] not in ("awaiting_client_tools", "error")
                 if event["type"] == "usage":
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
@@ -4405,6 +4433,20 @@ async def run_chat(
         turn_log.finish(failure)
         raise
     turn_log.finish()
+    if answered:
+        await news.told()
+
+
+def _asker(request: Any) -> str | None:
+    """Whose requests a turn may tell of: the signed-in person's, or the one caller's of a
+    deployment with no sign-in."""
+    from provisa.api.admin.capabilities import person_or_none
+
+    person = person_or_none(request)
+    if person is not None:
+        return person
+    caller = getattr(getattr(request.state, "identity", None), "user_id", None)
+    return caller if caller == ANONYMOUS else None
 
 
 def _event_usage(event: dict) -> Any:

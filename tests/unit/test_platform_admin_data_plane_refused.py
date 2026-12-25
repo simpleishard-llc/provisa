@@ -159,7 +159,7 @@ def test_platform_admin_alone_is_refused_every_data_right(right):
 
 async def test_platform_admin_alone_is_refused_the_org_scoped_gates():
     from provisa.api.admin import _platform_guard as guard
-    from provisa.api.admin.creation_requests_router import _require_decider
+    from provisa.api.admin.creation_requests_router import require_decider
     from provisa.api.env_routing import may_switch
     from provisa.security.rights import capabilities_for_claims
 
@@ -174,7 +174,7 @@ async def test_platform_admin_alone_is_refused_the_org_scoped_gates():
         assert err.value.params == {"right": right}
         assert guard.has_right(req, right) is False
     with pytest.raises(HTTPException) as exc:
-        await _require_decider(_NO_STORE, req, SOURCE_REQUEST)
+        await require_decider(_NO_STORE, req, SOURCE_REQUEST)
     assert exc.value.status_code == 403
     assert exc.value.detail == "Missing capability: 'source_registration'"
     assert may_switch(capabilities_for_claims(PLATFORM_ONLY, ROLES)) is False
@@ -359,7 +359,7 @@ def test_the_bootstrap_administrator_holds_every_data_right(right):
 async def test_the_bootstrap_administrator_keeps_both_planes(monkeypatch):
     from provisa.api.admin import _platform_guard as guard
     from provisa.api.admin import audit_query_text_router
-    from provisa.api.admin.creation_requests_router import _require_decider
+    from provisa.api.admin.creation_requests_router import require_decider
     from provisa.api.admin.orgs_router import _require_platform_admin
     from provisa.api.env_routing import may_switch
     from provisa.security.rights import capabilities_for_claims
@@ -370,7 +370,7 @@ async def test_the_bootstrap_administrator_keeps_both_planes(monkeypatch):
     guard.require_platform_settings(req)
     guard.require_deployment_settings(req)
     _require_platform_admin(req)
-    await _require_decider(_NO_STORE, req, SOURCE_REQUEST)
+    await require_decider(_NO_STORE, req, SOURCE_REQUEST)
     caps = capabilities_for_claims(BOOTSTRAP, ROLES)
     assert can_act_cross_org(caps)
     assert may_switch(caps) is True
