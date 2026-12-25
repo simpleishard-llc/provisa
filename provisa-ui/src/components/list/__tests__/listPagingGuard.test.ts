@@ -72,8 +72,9 @@ describe("REQ-2367 every list pages through the shared list paging", () => {
   });
 });
 
-// A LIST INSIDE A PANEL OR DIALOG PAGES TOO (REQ-2367, amended 2026-12-24). A file that draws table
-// rows from an array and has no shared pager is named here with its reason, in one of two lists.
+// A LIST INSIDE A PANEL OR DIALOG PAGES TOO (REQ-2367, amended 2026-12-24). A file with
+// more table bodies drawn from an array than shared pagers is named here with its reason, in one of
+// two lists.
 
 /** The number of rows does not follow the model or the data, or the list pages itself. */
 const NEEDS_NO_PAGER: Record<string, string> = {
@@ -118,6 +119,7 @@ const NOT_YET_PAGED: Record<string, string> = {
   "components/sql-modeling/HistoryPanel.tsx": "the queries run",
   "components/sql-modeling/ProfilePanel.tsx": "a result's columns, profiled",
   "pages/DataSciencePage.tsx": "a table a notebook cell printed",
+  "pages/TablesPage.tsx": "what a column's removal takes with it (its own table list is paged)",
   "pages/commands/CommandColumns.tsx": "a command's output columns with their classifications",
   "pages/data-products/DqRulesModal.tsx": "a product's quality rules",
   "pages/data-products/dataProductDq.tsx": "a product's quality checks",
@@ -135,17 +137,25 @@ const NOT_YET_PAGED: Record<string, string> = {
   "pages/tables/ProfileConstraintsModal.tsx": "the constraints a profile proposes",
   "pages/tables/QueryPreviewRows.tsx": "the rows a query's preview returned",
   "pages/tables/QueryTableFields.tsx": "a query's arguments",
+  "pages/tables/TableReadView.tsx": "a table's columns, profiled (its columns list is paged)",
   "pages/tables/WikidataClassPicker.tsx": "the classes Wikidata offers",
   "pages/tables/qualityReadFields.tsx": "a table's unique keys, checks and checkers",
   "plugins/query-stats-panel.tsx": "the sources a query read",
 };
 
+/** The same, drawn as cards and not as table rows, which the check below does not find by itself. */
+const CARDS_NOT_YET_PAGED: Record<string, string> = {
+  "components/admin/TermReviewQueue.tsx": "the candidate terms a scan proposes",
+};
+
 describe("REQ-2367 a list inside a panel or dialog pages too", () => {
-  // Rows drawn from an array inside a table body.
-  const drawsRows = (text: string) =>
-    [...text.matchAll(/<(Table\.Tbody|tbody)\b[\s\S]*?<\/\1>/g)].some((m) => /\.map\(/.test(m[0]));
+  const count = (text: string, of: RegExp) => [...text.matchAll(of)].length;
+  // Table bodies whose rows are drawn from an array, less the shared pagers beside them.
+  const bodiesWithoutPager = (text: string) =>
+    [...text.matchAll(/<(Table\.Tbody|tbody)\b[\s\S]*?<\/\1>/g)].filter((m) => /\.map\(/.test(m[0]))
+      .length - count(text, /<ListPager\b/g);
   const unpaged = sources
-    .filter((s) => !LIST_PARTS.has(s.rel) && drawsRows(s.text) && !s.text.includes("<ListPager"))
+    .filter((s) => !LIST_PARTS.has(s.rel) && bodiesWithoutPager(s.text) > 0)
     .map((s) => s.rel);
   const named = [...Object.keys(NEEDS_NO_PAGER), ...Object.keys(NOT_YET_PAGED)];
 
@@ -155,6 +165,14 @@ describe("REQ-2367 a list inside a panel or dialog pages too", () => {
 
   it("a file named is one that still draws a table without the pager", () => {
     expect(named.filter((rel) => !unpaged.includes(rel))).toEqual([]);
+  });
+
+  it("a list drawn as cards without the pager is named too", () => {
+    for (const rel of Object.keys(CARDS_NOT_YET_PAGED)) {
+      const text = sources.find((s) => s.rel === rel)?.text;
+      expect(text, rel).toBeDefined();
+      expect(count(text as string, /<ListPager\b/g), rel).toBe(0);
+    }
   });
 
   it("no file is named twice", () => {
