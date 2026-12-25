@@ -27,15 +27,12 @@ from provisa.entities.build import (
     FOUND_SOURCE,
     FOUND_UNTOLD,
     AliasList,
-    MAX_ROUNDS,
     STEWARDS_ALIAS,
     BuildTargets,
     Exclusion,
     Grounding,
     Resolution,
     broader_statements,
-    hub_key_expr,
-    node_expr,
     observation_select,
     observation_store_statements,
     transpiled,
@@ -44,7 +41,7 @@ from provisa.entities.build import (
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
-from tests.helpers import finishing
+from tests.helpers import finishing, hub_key_of, resolve_in_duckdb
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -56,6 +53,8 @@ TARGETS = BuildTargets(
     values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
     weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
     blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
+    hub_keys_table=lambda entity: exp.table_(f"hub_keys_{entity}", quoted=True),
+    row_keys_table=lambda entity: exp.table_(f"row_keys_{entity}", quoted=True),
 )
 PARTY = Entity(name="party")
 
@@ -132,37 +131,27 @@ def _refresh(
     found=(),
     untold=(),
     alias_lists=(),
+    crosswalks=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
-    one), then the resolution of every feeding domain's. A domain holding an alias list feeds it."""
+    one), then the resolution of every feeding domain's. A domain holding an alias list or a
+    cross-reference table feeds it."""
     listed = list(groundings)
     lists = list(alias_lists)
-    feeding = sorted({g.domain_id for g in listed} | {a.domain_id for a in lists})
+    feeding = sorted({x.domain_id for x in (*listed, *lists, *crosswalks)})
     for d in feeding if domains is None else sorted(domains):
         _run(
             con,
             observation_store_statements(
                 entity,
                 exp.table_(f"obs_{d}", quoted=True),
-                observation_select(entity, listed, d, lists),
+                observation_select(entity, listed, d, lists, crosswalks),
             ),
         )
     resolution = Resolution(
         entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found, untold=untold
     )
-    statements = resolution.setup()
-    while statements is not None:
-        _run(con, statements)
-        for _ in range(MAX_ROUNDS):
-            _run(con, resolution.step())
-            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
-            _run(con, resolution.advance())
-            if moved == 0:
-                break
-        else:
-            raise resolution.not_converged()
-        statements = resolution.next_stage()
-    _run(con, finishing(resolution))
+    resolve_in_duckdb(con, resolution)
 
 
 def _hub(con, entity="party"):
@@ -232,11 +221,8 @@ def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
     first = _hub(con)[0][0]
     _refresh(con, at="2026-11-30 11:00:00")
     assert _hub(con)[0][0] == first
-    # The key is the entity and the component's least node hashed, nothing the engine minted.
-    node = node_expr("identifier", "email_address", lit("bob@x.com"))
-    [sql] = transpiled([query([hub_key_expr("party", node)])], "duckdb")
-    expected = con.execute(sql).fetchone()
-    assert expected is not None and expected[0] == first
+    # REQ-2394: it is the key held against the entity and the component's least node.
+    assert first == hub_key_of("party", "i|email_address|bob@x.com")
 
 
 def test_an_identifier_kind_without_rules_is_refused_by_name():
