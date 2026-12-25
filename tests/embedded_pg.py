@@ -308,11 +308,14 @@ _REAP_LOCK = "pv-pg.reap.lock"
 
 
 def _postmaster(data: Path) -> tuple[int, float] | None:
-    """The pid ``data``'s postmaster recorded, and when it recorded it."""
+    """The pid ``data``'s postmaster recorded, and when it recorded it; None when it recorded
+    none: no file, or one a machine that went down had not written out (empty), whose postmaster
+    went with it."""
     pid_file = data / "postmaster.pid"
     if not pid_file.exists():
         return None
-    return int(pid_file.read_text().splitlines()[0]), pid_file.stat().st_mtime
+    recorded = pid_file.read_text().splitlines()
+    return (int(recorded[0]), pid_file.stat().st_mtime) if recorded else None
 
 
 def _stop_orphans() -> None:

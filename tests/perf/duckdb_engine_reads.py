@@ -949,18 +949,20 @@ def checked(
         bodies = [answer(boot, request) for _ in range(5)]
         after = seen(boot)
         did = {k: after[k] - before[k] for k in ("engine", "adapter")}
-        # The PostgreSQL engine and a direct read run nothing through the DuckDB runtime.
-        if did == {"engine": 5 if server == "duckdb" else 0, "adapter": 0}:
+        # The PostgreSQL engine and a direct read run nothing through the DuckDB runtime, which runs
+        # each of the DuckDB engine's reads, Python's and the adapter's.
+        runs = 5 if server == "duckdb" else 0
+        if did == {"engine": runs, "adapter": 0}:
             by = "python"
-            if python or server == "duckdb" or time.monotonic() > deadline:
+            if python or time.monotonic() > deadline:
                 break
-        elif did == {"engine": 0, "adapter": 5} and not python:
+        elif did == {"engine": runs, "adapter": 5} and not python:
             by = "adapter"
             break
         elif time.monotonic() > deadline:
             raise RuntimeError(f"{server} {request}: {did}: {after}")
         time.sleep(0.5)
-    if by == "python" and not python and server != "duckdb":
+    if by == "python" and not python:
         print(f"{server} {shape}/{protocol}/{rows}: left to Python: {after['refused']}", flush=True)
     data = bodies[-1]["data"]
     held = data if isinstance(data, list) else next(iter(data.values()))
@@ -1132,7 +1134,7 @@ def say(kind: str, row: dict[str, Any], results: list[dict[str, Any]]) -> None:
 
 
 def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str, Any]]) -> None:
-    ways = [(s, p) for s in boots for p in ((True,) if s == "duckdb" else (False, True))]
+    ways = [(s, p) for s in boots for p in (False, True)]
     for number in range(args.rounds):
         for shape, protocol, rows in cells(args.only):
             data = {}
@@ -1321,7 +1323,7 @@ def table(args: Any, results: list[dict[str, Any]]) -> None:
     best: dict[tuple, dict[str, Any]] = {}
     given = [json.loads(line) for at in args.given for line in at.read_text().splitlines()]
     for row in [*given, *results]:
-        if row["part"] == "matrix" and row["server"] == "duckdb":
+        if (row["part"], row["server"], row.get("by")) == ("matrix", "duckdb", "python"):
             key = row["shape"], row["protocol"], row["rows"], row["connections"]
             if key not in best or row["server_cpu_ms"] < best[key]["server_cpu_ms"]:
                 best[key] = row
