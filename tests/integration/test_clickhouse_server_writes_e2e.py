@@ -36,13 +36,14 @@ SOURCE = "clickhouse_server_writes"
 
 
 @pytest.fixture
-def server(monkeypatch) -> Iterator[SimpleNamespace]:
+def server(monkeypatch, bind_org) -> Iterator[SimpleNamespace]:
     """The engine ``clickhouse-server`` selects, bound to an app state, on a real server."""
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
     from provisa.federation.engine import build_engine
     from provisa.federation.runtime import EngineRuntime
 
+    bind_org("clickhouse_server_writes")
     connection = ClickHouseFederationRuntime.server(
         host=os.environ["CLICKHOUSE_HOST"],
         port=int(os.environ.get("CLICKHOUSE_PORT", "8123")),
