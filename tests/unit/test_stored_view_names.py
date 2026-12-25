@@ -1496,6 +1496,8 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
         "SELECT p.id, count(p.t) AS a FROM (SELECT id, title AS t FROM s.dept) p "
         "GROUP BY p.id HAVING count(*) > 0",
         "SELECT p.id, 'x' AS a FROM (SELECT id, title AS t FROM s.dept) p WHERE p.id < 9",
+        "SELECT p.id, 'x' AS a FROM (SELECT d.id, (SELECT z.id FROM (SELECT id, title FROM s.dept) "
+        "z WHERE z.id = d.id) AS n FROM s.dept d) p WHERE p.n < 9",
     ],
 )
 async def test_a_view_whose_rows_no_masked_column_chooses_is_read(engine, monkeypatch, definition):
@@ -1579,3 +1581,80 @@ async def test_the_key_of_a_relationship_relates_the_rows_of_a_stored_view(
             await view.read(run, stored, masked=("title",))
     else:
         assert await view.read(run, stored, masked=("title",)) == []
+
+
+# --- a stored view read under other values of its input ---------------------------------------------
+
+#: What ``title`` of the two rows of ``s.dept`` holds.
+_TITLES = [("raw-title", "two-title"), ("same", "same"), ("two-title", "raw-title")]
+_TITLES_OF = "(SELECT DISTINCT d.title FROM s.dept d) z"
+_STRUCT = "SELECT struct_pack(region := title) AS p FROM s.dept ORDER BY id LIMIT 1"
+_OVER_TITLES = {
+    "both": [
+        f"SELECT o.key AS id, (SELECT count(*) FROM {_TITLES_OF}) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT count(*) FROM (SELECT d.title FROM s.dept d INTERSECT "
+        "SELECT 'raw-title') z) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT z.region FROM (SELECT d.region, d.title FROM s.dept d) z "
+        "ORDER BY z.title, z.region LIMIT 1) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT x.region FROM s.dept x ORDER BY "
+        "(SELECT d.title FROM s.dept d WHERE d.id = x.id), x.id LIMIT 1) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT count(*) FROM s.other y JOIN s.dept x ON x.id = y.key AND "
+        f"1 = (SELECT count(*) FROM {_TITLES_OF})) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT count(*) FROM (SELECT min(y.note) FROM s.other y GROUP BY "
+        "(SELECT d.title FROM s.dept d WHERE d.id = y.key)) z) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT count(*) FROM s.other y WHERE "
+        f"1 = (SELECT count(*) FROM {_TITLES_OF})) AS a FROM s.other o",
+        "SELECT o.key AS id, EXISTS (SELECT 1 FROM (SELECT d.title FROM s.dept d WHERE d.id = 1 "
+        "INTERSECT SELECT 'raw-title') z) AS a FROM s.other o",
+        "SELECT o.key AS id, (SELECT count(*) FROM (SELECT y.k FROM (SELECT DISTINCT d.title, "
+        "1 AS k FROM s.dept d) y) z) AS a FROM s.other o",
+        f"SELECT o.key AS id, (WITH w AS (SELECT 1 AS k FROM {_TITLES_OF}) SELECT count(*) FROM w)"
+        " AS a FROM s.other o",
+        f"SELECT o.key AS id, clean((SELECT count(*)::text FROM {_TITLES_OF})) FROM s.other o",
+    ],
+    "duckdb": [
+        "SELECT y.key AS id, y.note AS a FROM (SELECT o.* REPLACE "
+        f"((SELECT count(*)::text FROM {_TITLES_OF}) AS note) FROM s.other o) y",
+        *(
+            definition.format(p)
+            for p in ("s.other p", "s.dept p")
+            for definition in (
+                "SELECT 1 AS id, (SELECT x.region FROM (SELECT p.* FROM "
+                f"({_STRUCT}) y) x) AS a FROM {{}}",
+                "SELECT 1 AS id, q.a FROM {}, LATERAL (SELECT x.region AS a FROM "
+                f"(SELECT p.* FROM ({_STRUCT}) y) x) q",
+                f"WITH y AS ({_STRUCT}) SELECT 1 AS id, (SELECT x.region FROM "
+                "(SELECT p.* FROM y) x) AS a FROM {}",
+            )
+        ),
+    ],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "engine, definition",
+    [
+        (on, definition)
+        for on in ("duckdb", "postgres")
+        for definition in (*_OVER_TITLES["both"], *_OVER_TITLES.get(on, ()))
+    ],
+    indirect=["engine"],
+)
+async def test_a_stored_view_reads_alike_whatever_a_masked_column_holds(
+    engine, monkeypatch, definition
+):
+    """The whole of the view follows ``title``; the read of a reader it is masked for does not, and
+    one it is hidden from is refused it."""
+    view = _View(monkeypatch, "no alias", definition, history="clean(" not in definition)
+    whole, masked = [], []
+    for first, second in _TITLES:
+        run = engine(view.columns)
+        run.execute(f"UPDATE s.dept SET title = CASE id WHEN 1 THEN '{first}' ELSE '{second}' END")
+        stored = await view.build(run)
+        whole.append(await view.read(run, stored))
+        masked.append(await view.read(run, stored, masked=("title",)))
+        with pytest.raises(PermissionError, match="V003"):
+            await view.read(run, stored, hidden=("title",))
+    assert whole[0] and any(rows != whole[0] for rows in whole)
+    assert masked == [[("MASK",)] * len(whole[0])] * len(_TITLES)
