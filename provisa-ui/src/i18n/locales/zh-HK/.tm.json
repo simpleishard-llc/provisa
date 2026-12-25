@@ -7947,6 +7947,7 @@
   "zh-HK/schemaDiscovery.json::schemaDiscovery.selectAllColumns": "Select all columns",
   "zh-HK/schemaDiscovery.json::schemaDiscovery.selectColumn": "Select column {{name}}",
   "zh-HK/schemaDiscovery.json::schemaDiscovery.selectColumnRequired": "Select at least one column with a name",
+  "zh-HK/schemaDiscovery.json::schemaDiscovery.selectedOfAll": "{{selected}} of {{total}} columns selected, across every page",
   "zh-HK/schemaDiscovery.json::schemaDiscovery.table": "Table",
   "zh-HK/schemaDiscovery.json::schemaDiscovery.tableName": "Table Name",
   "zh-HK/schemaDiscovery.json::schemaDiscovery.tableNamePlaceholder": "e.g. user_events",

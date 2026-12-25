@@ -7947,6 +7947,7 @@
   "it/schemaDiscovery.json::schemaDiscovery.selectAllColumns": "Select all columns",
   "it/schemaDiscovery.json::schemaDiscovery.selectColumn": "Select column {{name}}",
   "it/schemaDiscovery.json::schemaDiscovery.selectColumnRequired": "Select at least one column with a name",
+  "it/schemaDiscovery.json::schemaDiscovery.selectedOfAll": "{{selected}} of {{total}} columns selected, across every page",
   "it/schemaDiscovery.json::schemaDiscovery.table": "Table",
   "it/schemaDiscovery.json::schemaDiscovery.tableName": "Table Name",
   "it/schemaDiscovery.json::schemaDiscovery.tableNamePlaceholder": "e.g. user_events",
