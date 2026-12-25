@@ -20,14 +20,13 @@ import { erdGraph } from "./erd-graph";
 import { erdFocusIds, erdSearchMarks, heldTables } from "./erd-focus";
 import type { ErdPanelProps } from "./sections/erd-types";
 import { useErdCollapseLink } from "./useErdCollapseLink";
-import { useErdOptions } from "./useErdOptions";
+import { useErdOptions, useErdParameterized } from "./useErdOptions";
 import { erdPlaces, standOf } from "./erd-saved-layout";
-import type { SavedLayout } from "../../api/erdLayouts";
+import type { LayoutArrangement } from "../../api/erdLayouts";
 import { ProvisaGraph, type GraphHover, type LayeredOptions } from "../provisa-graph/ProvisaGraph";
 import { ErdRelationshipCard } from "./ErdRelationshipCard";
 import { GraphOptionsBar } from "../provisa-graph/GraphOptionsBar";
 import { ParameterizedToggle } from "../provisa-graph/ParameterizedToggle";
-import { useIncludeChoice } from "../provisa-graph/useIncludeChoice";
 import { isParameterized } from "../nativeParams";
 import type { GraphPlaces } from "../provisa-graph/places";
 
@@ -64,10 +63,7 @@ export function ErdPanel({
   // is centred on (a focus's, or the one whose panel is open) is always drawn. The choice is the
   // ERD's own, kept per browser apart from the other graphs' (maintainer 2026-12-21), as its other
   // options are (useErdOptions).
-  const [includeParameterized, setIncludeParameterized] = useIncludeChoice(
-    "graph.erd.includeParameterized",
-    "provisa:erd-include-parameterized",
-  );
+  const [includeParameterized, setIncludeParameterized] = useErdParameterized();
   const tables = useMemo(
     () =>
       includeParameterized
@@ -87,7 +83,7 @@ export function ErdPanel({
   const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(new Set());
   // REQ-2189: a saved layout chosen brings its options and what it collapses; its places are
   // stood after the automatic layout, with what was moved since over them.
-  const [appliedLayout, setAppliedLayout] = useState<SavedLayout | null>(null);
+  const [appliedLayout, setAppliedLayout] = useState<LayoutArrangement | null>(null);
   if (savedLayout !== appliedLayout) {
     setAppliedLayout(savedLayout);
     if (savedLayout !== null) {

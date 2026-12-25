@@ -12,9 +12,9 @@
 // edited, and offers every saved layout, Automatic (the generated one: always there, never
 // deleted), Save, Save as and Delete.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Button, Group, Menu, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Menu, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Check, ChevronDown } from "lucide-react";
 import type { SavedLayoutName } from "../../api/erdLayouts";
@@ -60,6 +60,15 @@ function SaveAsDialog({
   );
 }
 
+/** Why a layout or a favorite was not shown, saved or deleted. */
+export function ErdProblem({ message }: { message: string | null }) {
+  return message === null ? null : (
+    <Text size="sm" c="red" data-testid="erd-layout-error">
+      {message}
+    </Text>
+  );
+}
+
 export function ErdLayoutMenu({
   layouts,
   current,
@@ -67,6 +76,7 @@ export function ErdLayoutMenu({
   onChoose,
   onSave,
   onDelete,
+  star,
 }: {
   layouts: SavedLayoutName[];
   /** The layout shown; null for Automatic. */
@@ -77,6 +87,8 @@ export function ErdLayoutMenu({
    * refused; the bar says why. */
   onSave: (name: string) => Promise<boolean>;
   onDelete: (name: string) => Promise<boolean>;
+  /** REQ-2425: the Favorites star, kept beside the menu however the bar wraps. */
+  star?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [savingAs, setSavingAs] = useState(false);
@@ -135,6 +147,7 @@ export function ErdLayoutMenu({
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
+      {star}
       {unsaved && (
         <Tip text={t("erdLayouts.unsavedHint")}>
           <Badge size="sm" color="orange" variant="light" data-testid="erd-layout-unsaved">

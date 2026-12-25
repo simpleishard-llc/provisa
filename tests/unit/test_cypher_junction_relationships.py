@@ -451,7 +451,7 @@ def test_a_registered_join_marks_its_relationship_mapping_registered():
             cypher_alias="HAS_TABLE",
         ),
     }
-    ctx = CompilationContext(joins=joins)
+    ctx = CompilationContext(tables={"inquiries": _tm(1, "Inquiries")}, joins=joins)
     relationships: dict[str, RelationshipMapping] = {}
 
     _build_relationship_mappings(ctx, relationships)
@@ -632,7 +632,7 @@ def test_a_junction_read_through_another_relation_is_named_by_its_registered_nam
         type_value="KIND_OF",
         label_source="column",
     )
-    mapped = _junction_mapping(via, {}, set())
+    mapped = _junction_mapping(via, {}, set(), ())
     assert mapped is not None
     # SQL reads the relation; the client is told the registered name.
     assert mapped.table_name == "_term_edges_ontology"
