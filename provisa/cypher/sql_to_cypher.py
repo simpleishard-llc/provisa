@@ -24,6 +24,7 @@ from typing import cast
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_types import key_list
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.cypher.sql_to_cypher_helpers import (
     LateralPick,
@@ -33,9 +34,17 @@ from provisa.cypher.sql_to_cypher_helpers import (
     CypherText,
     _src_alias_from_on,
     cypher_expr,
+    cypher_name,
     is_true,
     lateral_pick,
     rel_pattern,
+)
+from provisa.cypher.sql_to_cypher_joins import (
+    Source,
+    bind_names,
+    condition_of,
+    conjuncts,
+    keyed_join,
 )
 from provisa.cypher.sql_to_cypher_junction import (
     JunctionHop,
@@ -44,7 +53,10 @@ from provisa.cypher.sql_to_cypher_junction import (
     junction_exists,
     junction_fields,
     junction_hop,
+    junction_reads,
+    junction_rels,
     junction_selections,
+    junction_type_name,
 )
 from provisa.cypher.sql_to_cypher_agg import (
     _process_array_agg_subqueries,
@@ -106,6 +118,9 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         # REQ-2377: a group's condition has no form in the RETURN this writes; dropping it would
         # return every group, so the statement has no Cypher form.
         return None
+    distinct = tree.args.get("distinct")
+    if distinct is not None and distinct.args.get("on") is not None:
+        return None  # DISTINCT ON keeps one row of each key, which RETURN DISTINCT does not
     if any(_has_no_pattern(join) for join in tree.args.get("joins") or []):
         return None
 
@@ -135,16 +150,37 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     if from_tbl is None:
         return None
 
-    base_label = _resolve_label(from_tbl, domain_to_label)
-    if base_label is None:
-        # A junction the relationships traverse is no node: its rows are those relationships.
+    # A junction the relationships traverse is no node: its rows are those relationships, whether
+    # the statement reads it first or joins it.
+    tables = [from_tbl, *(j.this for j in tree.args.get("joins") or [])]
+    junctions = [
+        (t, rels)
+        for t in tables
+        if isinstance(t, exp.Table)
+        and _resolve_label(t, domain_to_label) is None
+        and (type_name := junction_type_name(t, ctx, domain_to_sql_name)) is not None
+        and (rels := junction_rels(label_map, type_name))
+    ]
+    try:
+        bind_names(tree, _sources(tables, junctions, domain_to_label, label_map, ctx))
+    except UntranslatableSubquery:
+        return None
+    if junctions:
+        junction, rels = junctions[0]
         return _junction_root_cypher(
-            tree, from_tbl, ctx, label_map, domain_to_sql_name, override_limit
+            tree,
+            junction,
+            [t for t in tables if t is not junction],
+            rels,
+            label_map,
+            domain_to_label,
+            override_limit,
         )
 
+    base_label = _resolve_label(from_tbl, domain_to_label)
+    if base_label is None:
+        return None
     sql_base_alias = from_tbl.alias or from_tbl.name
-    if not tree.args.get("joins"):
-        _qualify_own_columns(tree, sql_base_alias)
 
     # A to-many field over a junction is the relationships it holds beside the root's row.
     fields = junction_fields(
@@ -169,7 +205,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         join_segments, skipped_aliases, picks = _resolve_join_segments(
             tree,
             domain_to_label,
-            join_to_rel,
+            label_map,
             src_tgt_to_rel,
             label_to_many,
             sql_base_alias,
@@ -254,12 +290,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         return exp.column(prop_lookup.get(short, {}).get(node.name, node.name), table=short)
 
     # --- Build MATCH pattern ---
-    required_path = _node(base_alias, base_label)
-    for is_optional, pattern, _, tgt_sql_a, label, _, _ in join_segments:
-        if not is_optional:
-            required_path += f"{pattern}{_node(alias_map[tgt_sql_a], label)}"
-
-    cypher_lines = [f"MATCH {required_path}"]
+    cypher_lines = _required_matches(
+        join_segments, sql_base_alias, lambda a: _node(alias_map[a], alias_label[a])
+    )
+    required = len(cypher_lines)
 
     junction_texts: dict[str, str] = {}
     if fields:
@@ -288,6 +322,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
                 alias_prop_map.get(_col.table, {}).get(_col.name, _col.name)
             )
     call_vars: dict[str, dict[str, str]] = {}
+    as_rows = _read_as_rows(tree, join_segments)
     _emit_optional_matches(
         join_segments,
         alias_map,
@@ -304,6 +339,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         alias_prop_map,
         call_props_needed,
         call_vars,
+        as_rows,
     )
 
     array_agg_return: dict[str, str | list[str]] = {**junction_texts}
@@ -384,6 +420,14 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             sql_a: (alias_map[sql_a], alias_label[sql_a])
             for sql_a in [sql_base_alias] + [seg[3] for seg in join_segments if not seg[0]]
         }
+        # A condition reading a LEFT joined table is on the rows with it beside them.
+        beside = {
+            c.table
+            for c in where_expr.find_all(exp.Column)
+            if c.find_ancestor(exp.Select) is tree and c.table not in scope
+        }
+        if beside:
+            scope.update({a: (alias_map[a], alias_label[a]) for a in beside if a in alias_map})
 
         def _pattern_for(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if isinstance(node, exp.Exists):
@@ -418,7 +462,17 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             condition = where_expr.this.copy().transform(_pattern_for)
         except UntranslatableSubquery:
             return None
-        cypher_lines.insert(1, f"WHERE {cypher_expr(condition.transform(_remap))}")
+        line = f"WHERE {cypher_expr(condition.transform(_remap))}"
+        if not beside:
+            cypher_lines.insert(required, line)
+        elif (
+            collected_aliases
+            or call_vars
+            or len(cypher_lines) != required + len([seg for seg in join_segments if seg[0]])
+        ):
+            return None  # a list of a table's values, not its rows, is beside the row
+        else:
+            cypher_lines += [f"WITH {', '.join(alias_map.values())}", line]
 
     if fields:
         # The root's rows are picked before its junction field's rows are set beside them, as the
@@ -436,11 +490,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         cypher_lines[at:at] = hops
 
     # --- RETURN ---
-    default_sql_alias = sql_base_alias if not join_segments else None
-    for _expr in select_exprs:
-        # A column of a join with no Cypher form would be returned unbound.
-        if any(c.table in skipped_aliases for c in _expr.find_all(exp.Column)):
-            return None
+    default_sql_alias = None  # every column is named by its table (bind_names)
+    # A column of a join with no Cypher form would be read unbound.
+    if any(c.table in skipped_aliases for c in tree.find_all(exp.Column)):
+        return None
 
     if node_only:
         node_aliases = _build_node_aliases(
@@ -471,7 +524,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             flat_labels=flat,
             call_vars=call_vars,
         )
-        cypher_lines.append(f"RETURN {', '.join(return_items)}" if return_items else "RETURN *")
+        distinct = "DISTINCT " if tree.args.get("distinct") else ""
+        cypher_lines.append(f"RETURN {distinct}{', '.join(return_items or ['*'])}")
 
     if not node_only:
         _append_order_by(
@@ -496,19 +550,38 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     return "\n".join(cypher_lines)
 
 
-def _qualify_own_columns(tree: exp.Select, alias: str) -> None:
-    """Each unqualified column of ``tree``'s own clauses (not a nested query's), in a statement
-    of one table, qualified by that table's ``alias``: it is the only relation it can name, and
-    the RETURN, WHERE and ORDER BY this writes read a node's property only through its variable
-    (REQ-2377: ``SUM(amount)`` is ``SUM(a.amount)``). A select-list alias an ORDER BY names is
-    left as written."""
-    aliases = {e.alias for e in tree.expressions if isinstance(e, exp.Alias)}
-    for col in list(tree.find_all(exp.Column)):
-        if col.table or col.find_ancestor(exp.Select) is not tree:
-            continue
-        if not isinstance(col.this, exp.Identifier) or col.name in aliases:
-            continue
-        col.set("table", exp.to_identifier(alias))
+def _sources(
+    tables: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    junctions: list[tuple[exp.Table, list[RelationshipMapping]]],
+    domain_to_label: dict[tuple[str, str], str],
+    label_map: CypherLabelMap,
+    ctx: object,  # object-ok: circular-import boundary — CompilationContext lives in provisa.compiler
+) -> list[Source]:
+    """The statement's FROM and JOIN ``tables`` with the columns each is read by: a node's, or
+    those of a junction (``junctions``)."""
+    sources = []
+    for t in tables:
+        columns: set[str] | None = None
+        names: set[str] = set()
+        if isinstance(t, exp.Table):
+            label = _resolve_label(t, domain_to_label)
+            rels = next((r for j, r in junctions if j is t), None)
+            if rels is not None:
+                columns = junction_reads(rels)
+            elif label is not None:
+                nm = next(
+                    n for n in label_map.nodes.values() if label_map.display_label(n) == label
+                )
+                columns = {*nm.properties.values(), *key_list(nm.id_column)}
+                names = {
+                    name
+                    for meta in ctx.tables.values()  # type: ignore[attr-defined]
+                    if meta.type_name == nm.type_name
+                    for name in (meta.field_name, meta.table_name)
+                }
+        table = t if isinstance(t, exp.Table) else None
+        sources.append(Source(t.alias_or_name, table, columns, names))
+    return sources
 
 
 def _call_value(
@@ -545,31 +618,23 @@ def _relationship_exists(node: exp.Expression) -> exp.Expression:  # pyright: ig
         return node
     key = sub.expressions[0]
     where = sub.args.get("where")
-    conjuncts = _conjuncts(where.this) if where is not None else []
-    if not conjuncts or not (
-        isinstance(conjuncts[0], exp.Is)
-        and conjuncts[0].args.get("negate")
-        and isinstance(conjuncts[0].expression, exp.Null)
-        and conjuncts[0].this == key
+    parts = condition_of(where)
+    if not parts or not (
+        isinstance(parts[0], exp.Is)
+        and parts[0].args.get("negate")
+        and isinstance(parts[0].expression, exp.Null)
+        and parts[0].this == key
     ):
         return node
     correlated = exp.and_(
         exp.EQ(this=key.copy(), expression=node.this.this.copy()),
         # transform() does not descend into the node it replaced: a nested condition here.
-        *[c.transform(_relationship_exists) for c in conjuncts[1:]],
+        *[c.transform(_relationship_exists) for c in parts[1:]],
     )
     body = sub.copy()
     body.set("expressions", [exp.Literal.number(1)])
     body.set("where", exp.Where(this=correlated))
     return exp.Exists(this=body)
-
-
-def _conjuncts(node: exp.Expression) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    if isinstance(node, exp.And):
-        return [*_conjuncts(node.this), *_conjuncts(node.expression)]
-    if isinstance(node, exp.Paren):
-        return _conjuncts(node.this)
-    return [node]
 
 
 def _exists_pattern(
@@ -615,11 +680,11 @@ def _exists_pattern(
         )
     inner = tbl.alias or tbl.name
     where = sub.args.get("where")
-    conjuncts = _conjuncts(where.this) if where is not None else []
+    parts = condition_of(where)
     correlation = next(
         (
             c
-            for c in conjuncts
+            for c in parts
             if isinstance(c, exp.EQ)
             and isinstance(c.this, exp.Column)
             and isinstance(c.expression, exp.Column)
@@ -641,7 +706,7 @@ def _exists_pattern(
         rel_type=_rel_type_from_on(correlation, join_to_rel, label),
     )
     inner_scope = {**scope, inner: (var, label)}
-    rest = [c for c in conjuncts if c is not correlation]
+    rest = [c for c in parts if c is not correlation]
 
     def _cypher(n: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(n, exp.Exists):
@@ -914,7 +979,7 @@ def _has_no_pattern(join: exp.Expression) -> bool:  # pyright: ignore[reportPriv
 def _resolve_join_segments(
     tree: exp.Select,
     domain_to_label: dict[tuple[str, str], str],
-    join_to_rel: dict[tuple[str, str, str], RelationshipMapping | None],
+    label_map: CypherLabelMap,
     src_tgt_to_rel: dict[tuple[str, str], str | None],
     label_to_many: dict[str, bool],
     sql_base_alias: str,
@@ -931,6 +996,7 @@ def _resolve_join_segments(
     # earlier segment that introduced the alias. Tracked here because the relationship type is
     # resolved from the ORDERED (source, target) label pair.
     alias_to_label: dict[str, str] = {sql_base_alias: base_label}
+    optional: set[str] = set()  # the LEFT joined tables
 
     for join in joins:
         join_tbl = join.this
@@ -951,29 +1017,39 @@ def _resolve_join_segments(
 
         tgt_label = _resolve_label(join_tbl, domain_to_label)
         if tgt_label is None:
-            skipped_aliases.add(join_tbl.alias or join_tbl.name)
-            continue
+            # The join drops, keeps or repeats rows by a table the graph does not have.
+            raise UntranslatableSubquery(f"a join of {join_tbl.sql()}, which is no node")
 
         tgt_sql_alias = join_tbl.alias or join_tbl.name
-        on_expr = join.args.get("on")
-        src_sql_alias = _src_alias_from_on(on_expr, tgt_sql_alias, sql_base_alias)
-        pattern = rel_pattern(
-            alias_to_label.get(src_sql_alias),
-            tgt_label,
-            src_tgt_to_rel,
-            rel_type=_rel_type_from_on(on_expr, join_to_rel, tgt_label),
-        )
-        alias_to_label[tgt_sql_alias] = tgt_label
+        on = join.args.get("on")
+        conditions = conjuncts(on) if on is not None else []
         is_optional = (join.side or "").upper() == "LEFT"
+        # An inner join's rows are those the WHERE keeps of it: a comma or CROSS join's key is there.
+        where = [] if is_optional else condition_of(tree.args.get("where"))
+        keyed = keyed_join(
+            [*conditions, *where], tgt_sql_alias, tgt_label, alias_to_label, label_map
+        )
+        beside = [c for c in conditions if not any(c is k for k in keyed.keys) and not is_true(c)]
+        if beside and is_optional:
+            raise UntranslatableSubquery("a LEFT join's condition beside its relationship")
+        if beside:
+            tree.set(
+                "where", exp.Where(this=exp.and_(*beside, *condition_of(tree.args.get("where"))))
+            )
+        if keyed.source in optional and not is_optional:
+            raise UntranslatableSubquery("an inner join to a LEFT joined table")
+        if is_optional:
+            optional.add(tgt_sql_alias)
+        alias_to_label[tgt_sql_alias] = tgt_label
         join_segments.append(
             (
                 is_optional,
-                pattern,
-                src_sql_alias,
+                keyed.pattern,
+                keyed.source,
                 tgt_sql_alias,
                 tgt_label,
                 None,
-                label_to_many.get(tgt_label, False),
+                keyed.many and label_to_many.get(tgt_label, False),
             )
         )
 
@@ -1016,12 +1092,12 @@ def _process_lateral_join(
                 also_target=inner_tbl.alias or inner_tbl.name,
             )
             # The field's own pick of each parent's rows, kept exactly or refused.
-            conjuncts = (
+            parts = (
                 (list(inner_where.this.flatten()) if isinstance(inner_where.this, exp.And) else [1])
                 if inner_where is not None
                 else []
             )
-            pick = lateral_pick(inner_select, len(conjuncts) == 1)
+            pick = lateral_pick(inner_select, len(parts) == 1)
             if pick is not None:
                 picks[lateral_alias] = pick
             # A LATERAL carries no ON clause, so the ordered label pair is the only evidence.
@@ -1060,6 +1136,40 @@ def _build_alias_needed_props(
     return alias_needed_props
 
 
+def _required_matches(join_segments: list[JoinSegment], base: str, node) -> list[str]:
+    """The MATCH clauses of the base table and the inner joined ones: one path while each table is
+    joined to the one before it, and a MATCH of its own for a table joined to an earlier one, or by
+    a relationship type its path has already -- a MATCH walks no relationship twice, and a join
+    may read one row as both."""
+    paths = [node(base)]
+    last = base
+    types: set[str] = set()
+    for is_optional, pattern, source, target, _label, _limit, _many in join_segments:
+        if is_optional:
+            continue
+        rel_type = pattern.strip("<>-")
+        if source == last and rel_type not in types:
+            paths[-1] += f"{pattern}{node(target)}"
+        else:
+            paths.append(f"{node(source)}{pattern}{node(target)}")
+            types = set()
+        types.add(rel_type)
+        last = target
+    return [f"MATCH {path}" for path in paths]
+
+
+def _read_as_rows(tree: exp.Select, join_segments: list[JoinSegment]) -> set[str]:
+    """The joined tables a statement reads by more than a plain selected column: joined to by a
+    further table, or read within an expression, a condition or an order. Each is read as rows,
+    never as the list of its values."""
+    plain = {id(e) for e in tree.expressions if isinstance(e, exp.Column)}
+    ons = [j.args["on"] for j in tree.args.get("joins") or [] if j.args.get("on") is not None]
+    keys = {id(c) for on in ons for c in on.find_all(exp.Column)}
+    return {seg[2] for seg in join_segments} | {
+        c.table for c in tree.find_all(exp.Column) if id(c) not in plain and id(c) not in keys
+    }
+
+
 def _emit_optional_matches(
     join_segments: list[JoinSegment],
     alias_map: dict[str, str],
@@ -1076,6 +1186,7 @@ def _emit_optional_matches(
     alias_prop_map: dict[str, dict[str, str]],
     call_props_needed: dict[str, set[str]],
     call_vars: dict[str, dict[str, str]],
+    as_rows: set[str],
 ) -> None:
     """Emit OPTIONAL MATCH or CALL {} blocks for optional join segments."""
     for is_optional, pattern, src_sql_a, tgt_sql_a, label, inner_lim, is_many in join_segments:
@@ -1110,7 +1221,8 @@ def _emit_optional_matches(
                 body.append(f"  LIMIT {pick.limit}")
             cypher_lines.append("CALL {\n" + "\n".join(body) + "\n}")
             continue
-        if not flat and not node_only and (inner_lim is not None or is_many):
+        listed = inner_lim is not None or (is_many and tgt_sql_a not in as_rows)
+        if not flat and not node_only and listed:
             props = alias_needed_props.get(tgt_short, [])
             if props:
                 prop_map: dict[str, str] = {}
@@ -1298,7 +1410,9 @@ def _build_return(
                 else:
                     items.append(f"{val} AS {expr.alias}")
             else:
-                items.append(f"{cypher_expr(expr.this.transform(_aliased))} AS {expr.alias}")
+                items.append(
+                    f"{cypher_expr(expr.this.transform(_aliased))} AS {cypher_name(expr.alias)}"
+                )
         else:
             items.append(cypher_expr(expr.transform(_aliased)))
     return items or ["*"]
