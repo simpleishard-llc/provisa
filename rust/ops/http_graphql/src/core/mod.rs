@@ -21,8 +21,8 @@ pub use record::{pending, record, Meter, Pending, Recorder};
 pub use replicas::{judged, Judged, Judges, Replica};
 pub use run::{Client, Limits};
 pub use source::{
-    bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Short, Source, Started,
-    Statements, Stopped, Thrown, Unwritten, Writing,
+    bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Saying, Short, Source,
+    Started, Statements, Stopped, Teller, Thrown, Untold, Unwritten, Writing,
 };
 
 #[cfg(test)]
