@@ -1148,8 +1148,8 @@ class _JoinReader:
         said of each part, not of their AND or OR: a related row that does not meet a condition is
         not the absence of one that does."""
         of = {self._column(c, among)[0] for c in cond.find_all(exp.Column)}
+        whole = exp.Not(this=exp.Paren(this=cond.copy())) if negated else cond
         if len(of) < 2:
-            whole = exp.Not(this=exp.Paren(this=cond.copy())) if negated else cond
             table = of.pop() if of else min(among)
             return _Of(table, _condition(whole, lambda node: self._column(node, among)[1]))
         if isinstance(cond, exp.Paren):
@@ -1163,7 +1163,7 @@ class _JoinReader:
                 part = self._tree(side, among, negated=negated)
                 same = isinstance(part, _Spanning) and part.kind == kind
                 parts.extend(part.parts if isinstance(part, _Spanning) and same else (part,))
-            return _Spanning(kind, tuple(parts), f"NOT ({_text(cond)})" if negated else _text(cond))
+            return _Spanning(kind, tuple(parts), _text(whole))
         raise NoEquivalent(
             _text(cond),
             "compares columns of two tables; a where compares a column with a literal value",
