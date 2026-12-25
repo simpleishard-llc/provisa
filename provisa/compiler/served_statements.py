@@ -44,8 +44,16 @@ _SERVED = (exp.Query, exp.Values, *WRITES)
 
 #: What the parser reads in a query's place that is none: its reader of a query
 #: (``Parser._parse_select_query``) also reads DESCRIBE, SUMMARIZE, a multi-table insert and, led by
-#: WITH, a CREATE. A common table expression, read as any statement is, is held to ``_SERVED``.
+#: WITH, a CREATE; and its reader of a relation in parentheses, a PIVOT statement (``_is_statement``).
+#: A common table expression, read as any statement is, is held to ``_SERVED``.
 _IN_A_QUERYS_PLACE = (exp.Describe, exp.Summarize, exp.MultitableInserts, exp.DDL)
+
+
+def _is_statement(node: exp.Pivot) -> bool:
+    """Whether a PIVOT or UNPIVOT stands as a statement (``PIVOT t ON c USING ...``), which names
+    its table in words no read of a relation covers, and not after the relation it turns
+    (``FROM t PIVOT (...)``)."""
+    return node.arg_key != "pivots"
 
 
 class StatementNotServed(NotAvailableHere):
@@ -72,7 +80,7 @@ def refuse_unserved(tree: Any) -> None:
         if isinstance(node, exp.CTE):
             if not isinstance(node.this, _SERVED):
                 raise StatementNotServed
-        elif isinstance(node, exp.Into):
+        elif isinstance(node, exp.Into) or (isinstance(node, exp.Pivot) and _is_statement(node)):
             raise StatementNotServed
         elif isinstance(node, _IN_A_QUERYS_PLACE) and not isinstance(node, _SERVED):
             raise StatementNotServed

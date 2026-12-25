@@ -77,6 +77,12 @@ _REFUSED = [
     "WITH t AS (PRAGMA version) SELECT * FROM t",
     "SELECT * FROM (WITH a AS (SELECT 1) CREATE TABLE made AS SELECT 1) t",
     "FROM public.people INSERT INTO public.people SELECT *",
+    # a PIVOT that is a statement, not a relation's
+    "PIVOT public.people ON name USING count(*)",
+    "UNPIVOT public.people ON id INTO NAME n VALUE v",
+    "SELECT * FROM (PIVOT public.people ON name USING count(*)) t",
+    "SELECT * FROM (UNPIVOT public.people ON id INTO NAME n VALUE v) t",
+    "SELECT id FROM public.people UNION ALL (PIVOT public.people ON name USING count(*))",
     # a query that makes a table
     "SELECT id INTO made FROM public.people",
     "SELECT id INTO TEMP made FROM public.people",
@@ -203,8 +209,11 @@ async def fronts(sql_client, org, tmp_path, monkeypatch):  # noqa: F811
     from provisa.api import engine_error_names
     from provisa.api.data import table_written
     from provisa.federation import native_backend
-    from provisa.pgwire import _pipeline, governed_plan
+    from provisa.pgwire import _pipeline, governed_plan, temp_keeper
 
+    # A session's stored tables are recorded in the control plane, which is a stand-in here.
+    for record in ("note_stored", "note_ended"):
+        monkeypatch.setattr(temp_keeper, record, AsyncMock())
     # The engine runs alone: the state's control plane is a stand-in with no database to attach.
     for backend in vars(native_backend).values():
         if isinstance(backend, type) and "_attach_control_plane" in vars(backend):
@@ -227,6 +236,8 @@ async def fronts(sql_client, org, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app_mod, "ensure_serving_runtime", AsyncMock())
     monkeypatch.setattr(app_mod, "state", state)
     state.config.default_org_id = "org-a"
+    (tmp_path / "store").mkdir()
+    state.federation_engine.engine.pin_materialize_store(f"duckdb:///{tmp_path}/store/s.duckdb")
     monkeypatch.setattr(table_written, "after_table_written", AsyncMock())
     logging.getLogger("opentelemetry.attributes").disabled = True
 
@@ -394,6 +405,61 @@ async def test_a_temporary_tables_rows_may_not_come_from_what_is_not_served(fron
     assert fronts.routed == []
 
 
+async def test_a_temporary_table_is_served_and_no_other_statement_on_it(fronts, tmp_path):
+    made = "CREATE TEMP TABLE t AS SELECT id FROM public.people WHERE id > 1; "
+    status, body = await fronts.http(
+        "hidden",
+        made + "INSERT INTO t VALUES (9); SELECT id FROM t ORDER BY id; DROP TABLE t",
+        results="each",
+    )
+    assert status == 200, body
+    assert [r.get("error") for r in body["results"]] == [None] * 4, body
+    assert body["results"][2]["data"] == [[2], [3], [9]]
+    before = sorted(p.name for p in tmp_path.iterdir())
+    for sql in (
+        f"COPY t TO '{fronts.path}'",
+        f"COPY (SELECT id FROM t) TO '{fronts.path}'",
+        "DESCRIBE t",
+        "INSERT INTO t SELECT * FROM (DESCRIBE t) d",
+    ):
+        status, body = await fronts.http("hidden", made + sql, results="each")
+        first, refused = body["results"]
+        assert "error" not in first, body
+        assert refused["error"]["status"] == 400, (sql, refused)
+        assert refused["error"]["body"]["detail"] == _WORDS, sql
+    # Read as an INSERT with no rows, which the temporary table's own rule refuses.
+    status, body = await fronts.http(
+        "hidden", made + "INSERT INTO t (DESCRIBE public.people)", results="each"
+    )
+    assert "error" in body["results"][1], body
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("analyze", [False, True])
+async def test_explain_takes_what_is_served(fronts, analyze):
+    fronts.state.roles["hidden"]["capabilities"].append("query_development")
+
+    async def explained(sql: str) -> Any:
+        return await fronts.client.post(
+            "/data/sql/explain",
+            json={"sql": sql, "role": "hidden", "analyze": analyze},
+            headers={"x-provisa-role": "hidden"},
+        )
+
+    refused = await explained("SET threads = 1")
+    assert (refused.status_code, refused.json()["detail"]) == (400, _WORDS)
+    assert fronts.routed == []
+    answered = await explained("SELECT id FROM public.people")
+    assert answered.status_code == 200, answered.text
+
+
+@pytest.mark.parametrize("how", ["ticket", "statement"])
+async def test_flight_answers_a_call_as_cypher_and_runs_nothing(fronts, how):
+    (said,) = await fronts.flight(how, "hidden", ["CALL duckdb_settings()"])
+    assert isinstance(said, Exception), said
+    assert fronts.routed == []
+
+
 # --- the rule itself ----------------------------------------------------------------------------
 
 
@@ -418,6 +484,9 @@ def _read(sql: str) -> Any:
         "WITH w AS (VALUES (1)) SELECT * FROM w",
         "SELECT ARRAY(SELECT 1), EXISTS (SELECT 1), 1 IN (SELECT 1)",
         "SELECT * FROM a, LATERAL (SELECT 1) t",
+        "SELECT * FROM a PIVOT (count(id) FOR name IN ('x', 'y'))",
+        "SELECT * FROM (SELECT * FROM a) s PIVOT (count(id) FOR name IN ('x', 'y')) AS p",
+        "SELECT * FROM a UNPIVOT (v FOR n IN (b, c))",
     ],
 )
 def test_the_rule_takes_a_query_or_a_write(sql):
@@ -489,7 +558,7 @@ def test_no_other_statement_is_read_inside_a_query(place):
             refuse_unserved(tree)
         except StatementNotServed:
             continue
-        if any(type(node) in statements for node in tree.walk()):
+        if any(type(node) in statements and node.arg_key != "pivots" for node in tree.walk()):
             left.append(written)
     assert left == []
 
