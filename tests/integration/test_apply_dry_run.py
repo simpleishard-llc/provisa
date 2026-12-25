@@ -20,7 +20,10 @@ the same file for real: it proves the assertions above can fail."""
 
 from __future__ import annotations
 
+import asyncio
+import collections
 import os
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -69,13 +72,66 @@ def _config(**table) -> str:
     )
 
 
+async def _model_settled(checks: collections.Counter[str], timeout: float = 120.0) -> None:
+    """Wait until the app is done with what its start leaves behind. The types its sources give
+    their columns are first recorded by a detached check no startup waits on (REQ-2320): a model
+    change with a commit of its own, which these tests would else count as the dry run's."""
+    from provisa.api import build_after_answer, model_reload
+    from provisa.api.app import rebuild_in_progress, state
+    from provisa.core.request_context import current_org
+
+    def ended() -> int:
+        """How many checks have ended, or 0 while a check, a build or a build's pass still runs."""
+        busy = rebuild_in_progress() or build_after_answer.pending()
+        return 0 if busy or checks["asked"] != checks["ended"] else checks["ended"]
+
+    token = current_org.set(state.org_id)
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            seen = ended()
+            held = seen and await model_reload.catch_up_within(state._active_runtime(), 30)
+            # The same count after the model was compared: no check began for a build it caused.
+            if held and ended() == seen:
+                return
+            assert time.monotonic() < deadline, f"the model did not settle in {timeout}s: {checks}"
+            await asyncio.sleep(0.1)
+    finally:
+        current_org.reset(token)
+
+
+@pytest.fixture(scope="module")
+def column_checks():
+    """How many checks of the columns' types were asked for, and how many of them have ended."""
+    from provisa.api import column_drift
+
+    checks: collections.Counter[str] = collections.Counter()
+    check = column_drift._check_one_at_a_time
+
+    def _counted(state):
+        checks["asked"] += 1  # when it is asked for: one still queued has not ended
+
+        async def _run() -> None:
+            try:
+                await check(state)
+            finally:
+                checks["ended"] += 1
+
+        return _run()
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(column_drift, "_check_one_at_a_time", _counted)
+        yield checks
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="session")
-async def client(docker_postgres):
+async def client(docker_postgres, column_checks):
     os.environ.setdefault("PG_PASSWORD", "provisa")
     from provisa.api.app import create_app
 
     app = create_app()
     async with app.router.lifespan_context(app):
+        await _model_settled(column_checks)
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url=BASE_URL, timeout=120
         ) as c:
