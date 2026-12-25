@@ -19,11 +19,14 @@ one bound fails, by name.
 
 The admin modules take ``schema_helpers._get_pool`` at import the same way (``schema_query``,
 ``schema_mutation``), and it reads the process's state on every call. A test that replaces it and is
-the first to import one of them leaves that module reading the test's own database.
+the first to import one of them leaves that module reading the test's own database. Which test is
+first depends on how the tests are split, so the replacement itself is refused
+(``pool_replacements``): a test sets ``state.model_db``, which the real one reads.
 """
 
 from __future__ import annotations
 
+import ast
 import sys
 from collections.abc import Generator
 
@@ -66,6 +69,28 @@ def give_back_the_pool() -> list[str]:
         for name in left:
             setattr(sys.modules[name], "_get_pool", schema_helpers._get_pool)
     return sorted(left)
+
+
+def pool_replacements(source: str) -> list[int]:
+    """The lines of ``source`` that replace a ``_get_pool`` by name: the name (or a dotted path that
+    ends in it) given to a call as text, as ``monkeypatch.setattr`` and ``patch`` take it; a keyword
+    of that name; or an assignment to an attribute of that name. Calling it is no replacement."""
+    lines: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call):
+            given = [*node.args, *(keyword.value for keyword in node.keywords)]
+            by_text = any(
+                isinstance(arg, ast.Constant)
+                and isinstance(arg.value, str)
+                and arg.value.split(".")[-1] == "_get_pool"
+                for arg in given
+            )
+            if by_text or any(keyword.arg == "_get_pool" for keyword in node.keywords):
+                lines.add(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr == "_get_pool":
+            if isinstance(node.ctx, ast.Store):
+                lines.add(node.lineno)
+    return sorted(lines)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)

@@ -27,7 +27,7 @@ import strawberry
 from sqlalchemy import insert, select, update
 
 import provisa.api.app as appmod
-from provisa.api.admin import _table_ops, schema_mutation, schema_mutation_ops
+from provisa.api.admin import schema_mutation, schema_mutation_ops
 from provisa.api.admin.types import (
     ColumnInput,
     PagingInput,
@@ -67,9 +67,6 @@ async def plane(monkeypatch, control_plane) -> Database:
             insert(roles).values(id="support", capabilities=["write"], domain_access=["sales"])
         )
 
-    async def _pool():
-        return db
-
     async def _nothing(*_a, **_k):
         return None
 
@@ -105,12 +102,11 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(appmod.state, "federation_engine", engine, raising=False)
     config = types.SimpleNamespace(graphql_remote=types.SimpleNamespace(max_rows=1000))
     monkeypatch.setattr(appmod.state, "config", config, raising=False)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     for module in (schema_mutation, schema_mutation_ops):
-        monkeypatch.setattr(module, "_get_pool", _pool)
         monkeypatch.setattr(module, "_rebuild_schemas", _nothing)
         monkeypatch.setattr(module, "_build_columns_for_input", _columns)
         monkeypatch.setattr(module, "column_field_refusal", _nothing)
-    monkeypatch.setattr(_table_ops, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation_ops, "reprovision_source_after_registration", _nothing)
     monkeypatch.setattr("provisa.dq.scan.reschedule_org_checkers", _nothing)
     monkeypatch.setattr("provisa.core.deployment_settings.auto_track_fk", lambda: False)

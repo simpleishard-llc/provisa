@@ -123,10 +123,7 @@ def plane(control_plane, tmp_path, monkeypatch):
                     )
                 )
 
-    async def _pool():
-        return database
-
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", database, raising=False)
     from provisa.federation.engine import build_engine
 
     for name, value in (
