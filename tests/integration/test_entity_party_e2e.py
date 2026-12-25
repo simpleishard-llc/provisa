@@ -632,21 +632,22 @@ def test_a_customer_reaches_its_golden_record_in_sql(party):
     assert all(r["rung"] for r in rows)
 
 
-def test_cypher_and_sparql_follow_the_golden_records_relationships(party):
+def test_cypher_follows_the_golden_records_relationships(party):
     # This model names in snake case, where a label is the part of a name after ``__``
     # (naming.table_cypher_label), as party__values is Values.
     for walk in (
-        "(c)-[:IS_PARTY_GOLDEN]->(g:Entities:Golden)",
-        "(g:Entities:Golden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c)",
+        "(c:Crm:Customers)-[:IS_PARTY_GOLDEN]->(g:Entities:Golden)",
+        "(g:Entities:Golden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c:Crm:Customers)",
     ):
-        query = (
-            f"MATCH {walk} WHERE c.sub IS NOT NULL RETURN g.display_name AS golden, c.name AS name"
-        )
+        query = f"MATCH {walk} RETURN g.display_name AS golden, c.name AS name"
         out = _read(party, "steward", "POST", "/data/cypher", json.dumps({"query": query}).encode())
         assert sorted((r["golden"], r["name"]) for r in out["rows"]) == [
             ("ALPHABET INC", "Alphabet Inc."),
             ("GOOGLE LLC", "Google LLC"),
         ]
+
+
+def test_sparql_follows_the_golden_records_relationships(party):
     edges = _sparql_edges(party, "steward")
     for edge in ("HAS_PARTY_GOLDEN", "PARTY_GOLDEN_OF", "PARTY_GOLDEN_HAS_GLEIF"):
         out = _read(
