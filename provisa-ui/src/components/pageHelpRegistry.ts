@@ -32,9 +32,9 @@ export interface PageHelpEntry {
 const p = (id: string) => `pageHelp.purpose.${id}`;
 
 export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
-  // Data and Context management pages (maintainer 2026-12-15): laid out as Explore, with no page
-  // title; their (?) is at the foot of the section's list. Their work surfaces (Lineage, Context
-  // Health, Ontology) keep the one page head of REQ-2277 rule 15.
+  // Data and Context pages (maintainer 2026-12-15, and 2026-12-24 for Lineage, Context Health and
+  // the Ontology): laid out as Explore, with no page title; their (?) is at the foot of the
+  // section's list.
   "/sources": {
     purpose: p("sources"),
     more: ["sourcesPage.purposeBody", "sourcesPage.purposeAdd"],
@@ -66,7 +66,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     placement: "list",
   },
   "/commands": { purpose: p("commands"), docs: "commands/", placement: "list" },
-  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "title" },
+  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "list" },
   "/data-products": {
     purpose: p("dataProducts"),
     more: ["dataProductsTab.purposeBody"],
@@ -128,7 +128,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   "/context/health": {
     purpose: p("contextHealth"),
     docs: "ontology/#to-review",
-    placement: "title",
+    placement: "list",
   },
   "/context/glossary": {
     purpose: p("glossary"),
@@ -139,7 +139,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     purpose: p("ontology"),
     more: ["glossaryTab.purposeBody", "glossaryTab.purposeAdd"],
     docs: "ontology/",
-    placement: "title",
+    placement: "list",
   },
   "/context/metrics": {
     purpose: p("contextMetrics"),

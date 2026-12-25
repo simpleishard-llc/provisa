@@ -21,7 +21,6 @@ import pytest
 from sqlglot import exp
 
 from provisa.entities.build import (
-    MAX_ROUNDS,
     BuildTargets,
     Grounding,
     Resolution,
@@ -31,7 +30,7 @@ from provisa.entities.build import (
 )
 from provisa.entities.crosswalk import REFUSED_ROLE, Crosswalk, CrosswalkMapping
 from provisa.entities.model import Entity
-from tests.helpers import finishing
+from tests.helpers import resolve_in_duckdb
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -43,6 +42,8 @@ TARGETS = BuildTargets(
     values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
     weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
     blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
+    hub_keys_table=lambda entity: exp.table_(f"hub_keys_{entity}", quoted=True),
+    row_keys_table=lambda entity: exp.table_(f"row_keys_{entity}", quoted=True),
 )
 PARTY = Entity(name="party")
 SPACE = "crosswalk:c_party_xref.rowid_object"
@@ -153,19 +154,7 @@ def _refresh(con, groundings=(CUSTOMERS, SUPPLIERS), crosswalks=None):
             ),
         )
     resolution = Resolution(PARTY, listed, [], TARGETS, feeding, now="2026-12-20 10:00:00")
-    statements = resolution.setup()
-    while statements is not None:
-        _run(con, statements)
-        for _ in range(MAX_ROUNDS):
-            _run(con, resolution.step())
-            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
-            _run(con, resolution.advance())
-            if moved == 0:
-                break
-        else:
-            raise resolution.not_converged()
-        statements = resolution.next_stage()
-    _run(con, finishing(resolution))
+    resolve_in_duckdb(con, resolution)
 
 
 def _hub_of(con, domain, raw_value):

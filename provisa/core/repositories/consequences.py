@@ -151,10 +151,11 @@ async def _table(conn: "Connection", change: Change) -> list[Affected]:
     ]
 
 
-async def _glossary_term(conn: "Connection", change: Change) -> list[Affected]:
-    """A glossary term. Its deletion is judged as every kind's. Keeping it in service -- clearing
-    the deprecation the model set when it lost its last column (REQ-2147) -- takes nothing out of
-    it, so nothing that refers to it is affected. A term has no columns to drop."""
+async def _columnless(conn: "Connection", change: Change) -> list[Affected]:
+    """An object with no columns to drop, whose save is judged too. Its deletion is judged as
+    every kind's. Any other save takes nothing out of it that another object refers to, so none is
+    affected: a glossary term kept in service, clearing the deprecation the model set when it lost
+    its last column (REQ-2147); an agent, which is referred to by its name alone (REQ-2465)."""
     if change.deletes:
         return await _deletion(conn, change)
     if change.drops_columns:
@@ -169,8 +170,9 @@ JUDGEMENTS: dict[str, Judgement] = {
     "creation_request": _deletion,  # REQ-2340: the requests held on it go with it
     "data_product": _deletion,
     "domain": _deletion,
-    "glossary_term": _glossary_term,  # REQ-2147: kept in service with nothing taken out
+    "glossary_term": _columnless,  # REQ-2147: kept in service with nothing taken out
     "metric": _deletion,
+    "agent": _columnless,  # REQ-2465
     "reference_collection": _deletion,  # REQ-2389: its documents go with it
     "region": _deletion,
     "relationship": _deletion,

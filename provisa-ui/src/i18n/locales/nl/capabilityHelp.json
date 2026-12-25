@@ -31,6 +31,7 @@
     "org_glossary_rw": "Elke term in de woordenlijst van de organisatie bewerken.",
     "data_product_read": "Dataproducten zien.",
     "data_product_rw": "Dataproducten maken, bewerken en verwijderen.",
+    "agent_rw": "Agents maken, bewerken en verwijderen.",
     "data_product_owner": "Eigenaar van dataproducten zijn: hun afnemers zien, toegangsverzoeken goedkeuren, lees- en schrijfrechten verlenen, hun status wijzigen en het eigendom overdragen.",
     "relationship_owner": "Eigenaar van relaties zijn: toegangsverzoeken ervoor goedkeuren, lees- en schrijfrechten erop verlenen en het eigendom overdragen.",
     "domain_steward": "Domeinen als steward beheren: een domein levert alleen gegoverneerde data zolang een rol dit erop heeft.",

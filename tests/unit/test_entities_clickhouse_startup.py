@@ -39,6 +39,7 @@ from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickh
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.registry import MVRegistry
 from tests.bound_statements import ch_authored  # noqa: E402
+from tests.helpers import KEYRING
 
 
 @pytest.fixture(scope="module")
@@ -202,7 +203,14 @@ def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_
         # far as that, and becomes the hub's assertion when #384 is fixed.
         with pytest.raises(RuntimeError, match=r"Syntax error: failed at position \d+ \(ORDER\)"):
             asyncio.run(
-                refresh_plan(plan, store, book=book, now="2026-12-02 10:00:00", signals=_no_signal)
+                refresh_plan(
+                    plan,
+                    store,
+                    book=book,
+                    now="2026-12-02 10:00:00",
+                    signals=_no_signal,
+                    keys=KEYRING,
+                )
             )
         status = book.status("party")
         assert status.state == "failed" and "(ORDER)" in (status.error or "")

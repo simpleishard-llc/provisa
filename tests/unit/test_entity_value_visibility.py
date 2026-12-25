@@ -356,6 +356,8 @@ async def test_a_clone_is_given_the_record_with_the_tables_built_from_it(plane):
         await conn.execute("CREATE SCHEMA cloned")
         await conn.execute("CREATE TABLE cloned.text_entity_sources (LIKE text_entity_sources)")
         await conn.execute("CREATE TABLE cloned.text_entity_names (LIKE text_entity_names)")
+        await conn.execute("CREATE TABLE cloned.entity_hub_keys (LIKE entity_hub_keys)")
+        await conn.execute("CREATE TABLE cloned.entity_row_keys (LIKE entity_row_keys)")
         await copy_found_texts(conn, "org_default", "cloned")
         rows = await conn.fetch(
             "SELECT entity, table_id, column_name FROM cloned.text_entity_sources"
@@ -388,7 +390,12 @@ async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does
         original = await read(conn)
         await conn.execute("CREATE SCHEMA cloned")
         try:
-            for table in ("text_entity_sources", "text_entity_names"):
+            for table in (
+                "text_entity_sources",
+                "text_entity_names",
+                "entity_hub_keys",
+                "entity_row_keys",
+            ):
                 await conn.execute(f"CREATE TABLE cloned.{table} (LIKE {table} INCLUDING DEFAULTS)")
             await copy_found_texts(conn, "org_default", "cloned")
             # The clone alone: the original holds no name any more, and only the clone is read.

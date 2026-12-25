@@ -85,6 +85,7 @@ MODEL_SECTIONS: tuple[str, ...] = (
     "tables",
     "relationships",
     "metrics",
+    "agents",  # REQ-2465
     "tags",
     "tag_assignments",
     "rls_rules",
@@ -531,7 +532,8 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     """Every model section the store holds, as a configuration writes it, and the naming rules
     (``naming_rules``). Sections are complete lists; an empty one is an empty list."""
     from provisa.core.db import BUILT_IN_SOURCE_IDS, SEEDED_SOURCE_IDS
-    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS
+    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS, Agent
+    from provisa.core.repositories import agent as agent_repo
     from provisa.core.repositories import calendar as calendar_repo
     from provisa.core.repositories import column_rule as column_rule_repo
     from provisa.core.repositories import connector as connector_repo
@@ -700,6 +702,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
             _written(Metric.model_validate(_fields(Metric, row)))
             for row in await metric_repo.list_all(conn)
             if row.get("from_fact") is None
+        ],
+        "agents": [  # REQ-2465
+            _written(Agent.model_validate(_fields(Agent, row)))
+            for row in await agent_repo.list_all(conn)
         ],
         "calendars": [  # REQ-2120: every version, each under its name
             _written(CalendarConfig.model_validate(_fields(CalendarConfig, row)))
