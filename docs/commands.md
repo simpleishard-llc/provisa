@@ -750,6 +750,43 @@ A variant that returns a different result shape is its own command. When APOC's 
 
 One term to keep separate: a term binding attaches an ontology term to a column, visible on the column's **Bound columns** tab. That is a different mechanism. Always write "command binding" in full.
 
+### A template for the result
+
+The MCP command binding can name a template: one HTML file the command's result is shown in, with the output columns it needs. Set it on the command's Bindings tab, or in the config file:
+
+```yaml
+functions:
+  - name: change_map
+    # ...
+    output_columns:
+      - {name: initiative, type: text}
+      - {name: group, type: text}
+      - {name: severity, type: integer}
+    language_bindings:
+      mcp:
+        template:
+          name: change_map.html
+          columns: [initiative, group, severity]
+          html: |
+            <ul id="map"></ul>
+            <script>
+              window.addEventListener("message", (event) => {
+                if (event.data.method !== "ui/notifications/tool-result") return;
+                for (const row of event.data.params.structuredContent.rows) {
+                  const item = document.createElement("li");
+                  item.textContent = `${row.initiative}: ${row.severity}`;
+                  document.getElementById("map").append(item);
+                }
+              });
+            </script>
+```
+
+Saving is refused, naming the column, when the command does not return one the template needs. A column with an alias is needed by its alias, the name the rows carry.
+
+A client that supports MCP Apps opens the template with the rows the caller may read, and so does Provisa's chat. Every client also gets those rows as a table in the tool's answer. A command with a template is listed as a tool in the short tool list as well as the full one.
+
+The template shows what the command returned. Its scripts and styles must be inside the file: the page is served with a content policy that blocks every outside address, and a request it makes to the client is refused.
+
 ### How much work is it?
 
 That depends on where the library runs.

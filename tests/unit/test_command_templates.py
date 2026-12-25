@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from datetime import date
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -280,6 +282,13 @@ async def test_the_template_is_given_the_rows_the_caller_may_read(served, monkey
             shown = await session.call_tool("change_map", {})
     assert shown.structuredContent == {"rows": [{"initiative": "Claims"}]}
     assert shown.content[0].text == "| initiative |\n| --- |\n| Claims |"
+
+
+def test_the_wheel_carries_the_page():
+    root = Path(__file__).resolve().parents[2]
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    carried = pyproject["tool"]["setuptools"]["package-data"]["provisa.api.mcp"]
+    assert "result_view.html" in carried
 
 
 # -- Provisa's own chat ----------------------------------------------------------------------

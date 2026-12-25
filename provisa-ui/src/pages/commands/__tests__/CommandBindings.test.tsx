@@ -14,7 +14,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import { CommandBindingsFields, CommandBindingsRead } from "../CommandBindings";
-import type { LanguageBindings } from "../../../api/actions";
+import type { LanguageBindings } from "../bindingLanguages";
 
 describe("CommandBindingsRead", () => {
   it("shows each language's name, its own where none is declared, and where it is left out", () => {
