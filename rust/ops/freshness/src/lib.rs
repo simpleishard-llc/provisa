@@ -450,16 +450,6 @@ impl<P> Table<P> {
         self.inner().held.clear();
     }
 
-    /// The keys a read asked about at or after `since`.
-    pub fn recent(&self, since: f64) -> Vec<Key> {
-        self.inner()
-            .held
-            .iter()
-            .filter(|(_, h)| h.judged_at >= since)
-            .map(|(k, _)| k.clone())
-            .collect()
-    }
-
     pub fn len(&self) -> usize {
         self.inner().held.len()
     }
@@ -624,18 +614,22 @@ mod tests {
         table.publish(key("b"), entry(0.0, "r2"), None, None, None);
         let (v, held) = table.judge(&key("a"), ask(Rule::Timed(10.0), false, 5.0));
         assert_eq!((v, held.map(|e| e.record)), (Verdict::Fresh, Some("r1")));
-        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert_eq!(recent(&table, 5.0), vec![key("a")]);
         table.publish(key("a"), entry(0.0, "r1"), Some(old(false)), None, None);
         assert_eq!(table.old(&key("a")), Some(old(false)));
         // The background reader's publish keeps when the entry was last asked about.
         let before = table.publish(key("a"), entry(3.0, "r3"), None, None, None);
         assert_eq!(before.map(|e| e.record), Some("r1"));
-        assert_eq!(table.recent(5.0), vec![key("a")]);
+        assert_eq!(recent(&table, 5.0), vec![key("a")]);
         assert_eq!(table.old(&key("a")), None);
         assert!(table.forget(&key("a")));
         assert_eq!(table.len(), 1);
         table.clear();
         assert!(table.is_empty());
+    }
+
+    fn recent<P>(table: &Table<P>, since: f64) -> Vec<Key> {
+        table.listed(Vec::new(), Some(since)).into_iter().map(|(key, _)| key).collect()
     }
 
     fn seq_of(table: &Table<&'static str>, name: &str) -> u64 {
@@ -796,7 +790,7 @@ mod tests {
         let copy = Copied { completed_at: 100.0, current_at: 150.0 };
         let timed = |now| ask(Rule::Timed(60.0), false, now);
         assert_eq!(table.answers(&key("t"), timed(210.0)), (Verdict::Fresh, Some(copy)));
-        assert_eq!(table.recent(210.0), [key("t")]);
+        assert_eq!(recent(&table, 210.0), [key("t")]);
         assert_eq!(table.answers(&key("t"), timed(211.0)), (Verdict::Python, None));
         assert_eq!(table.answers(&key("other"), timed(100.0)), (Verdict::Python, None));
         assert_eq!(table.answers(&key("t"), ask(Rule::Python, true, 100.0)), (Verdict::Python, None));

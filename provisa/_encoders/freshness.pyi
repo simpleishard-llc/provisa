@@ -114,6 +114,4 @@ class Table:
         holds it is Python's, whatever is published here later."""
     @property
     def retired(self) -> bool: ...
-    def recent(self, since: float) -> list[list[str]]:
-        """The keys a read asked about at or after ``since``."""
     def __len__(self) -> int: ...

@@ -295,11 +295,6 @@ impl PyTable {
         self.0.is_retired()
     }
 
-    /// The keys a read asked about at or after `since`.
-    fn recent(&self, since: f64) -> Vec<Key> {
-        self.0.recent(since)
-    }
-
     fn __len__(&self) -> usize {
         self.0.len()
     }

@@ -218,7 +218,6 @@ async def test_a_record_that_has_not_changed_is_not_built_again(
     wiring,  # noqa: F811
     plane,  # noqa: F811
     records_built,
-    monkeypatch,
 ):
     worker = await _worker(plane, "pets", "owners", age=timedelta(0))
     pets, owners = worker.tables
@@ -226,15 +225,13 @@ async def test_a_record_that_has_not_changed_is_not_built_again(
     await worker.second()  # compares their rows for the first time
     records_built.clear()
     before = worker.record(pets)
-    ages = []
     for _ in range(3):
+        began = time.monotonic()
         assert await worker.second() == 1  # one statement for them all
-        ages.append(worker.view.facts(worker.org).read_at(_key(pets)))
+        # Read again all the same: a read that waits for a build goes by how long ago that was.
+        assert worker.view.age(worker.org, _key(pets)) <= time.monotonic() - began
     assert records_built == []
     assert worker.record(pets) is before
-    # Read again all the same: a guaranteed read goes by how long ago that was.
-    assert ages == sorted(set(ages))
-    assert worker.view.age(worker.org, _key(pets)) <= time.monotonic() - ages[-1] + 1.0
     # Any column that changes is seen, and that record alone is built.
     for values in ({"waiting_on": "a build"}, {"waiting_on": None}, {"rows_copied": 7}):
         await _write(plane, owners, **values)
