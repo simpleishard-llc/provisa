@@ -50,6 +50,8 @@ _PERIOD_S = 60.0
 #: How long a borrower of the source's pool waits for a connection (``PostgreSQLDriver``).
 _POOL_WAIT_S = 10.0
 _CLIENTS = 64
+#: The most connections of the source's pool (``core.sync_pool.SOURCE_POOL_MAX``).
+_POOL = 10
 #: What the server logs of a scheduled read of the facts that failed.
 _UNREAD = "the indexes of source shop_pg could not be read"
 _TRIP_ZONE = (
@@ -210,15 +212,42 @@ def _until_unread(srv, ended: threading.Event) -> None:
             )
 
 
+def _keep_the_step(srv) -> None:
+    """The step's read, answered until the compiled adapter keeps it: it sends the statements of
+    all the clients at once, where Python's own request threads are fewer than the pool's
+    connections."""
+    asked = {"query": _STEP, "variables": {"first": 1}}
+    with httpx.Client(headers={"X-Provisa-Role": _ADMIN}, timeout=120) as client:
+        for _ in range(10):
+            client.post(f"{srv.base_url}/data/graphql", json=asked).raise_for_status()
+
+
+def _held(watcher) -> int:
+    """How many of the source's connections wait for the locked table."""
+    return watcher.execute(
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+        " AND query LIKE '%waits%' AND pid <> pg_backend_pid()"
+    ).fetchone()[0]
+
+
 def _step_that_times_out(srv, pg) -> None:
     """64 clients on a table no read of which ends, until a scheduled read of the source's facts
     has had no connection for as long as it waits for one."""
     ended = threading.Event()
     deadline = time.monotonic() + _PERIOD_S + 4 * _POOL_WAIT_S
-    with ThreadPoolExecutor(_CLIENTS) as clients, psycopg.connect(pg.dsn()) as lock:
+    _keep_the_step(srv)
+    with (
+        psycopg.connect(pg.dsn(), autocommit=True) as watcher,
+        ThreadPoolExecutor(_CLIENTS) as clients,
+        psycopg.connect(pg.dsn()) as lock,
+    ):
         lock.execute("LOCK TABLE waits IN ACCESS EXCLUSIVE MODE")
         asked = [clients.submit(_until_unread, srv, ended) for _ in range(_CLIENTS)]
         try:
+            full = time.monotonic() + 20
+            while (held := _held(watcher)) < _POOL:
+                assert time.monotonic() < full, f"the step holds {held} of {_POOL} connections"
+                time.sleep(0.2)
             while _UNREAD not in srv.dump_stderr_debug():
                 assert time.monotonic() < deadline, srv.dump_stderr_debug()[-8000:]
                 time.sleep(0.2)
@@ -232,6 +261,8 @@ def _step_that_times_out(srv, pg) -> None:
 def test_the_warm_up_after_a_step_that_times_out_answers_as_before(stack, tmp_path):
     srv, source = stack
     checked = _settled(srv)
+    # Stated by what is known of the source: the compact form.
+    assert all(b'"locationId":' in body for body in checked), checked[0]
     assert _UNREAD not in srv.dump_stderr_debug()
     _step_that_times_out(srv, source)
     answered = _answers(srv)
