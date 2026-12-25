@@ -684,6 +684,7 @@ class _SyncedStore:
 
         from provisa.federation.replica_indexes import DuplicateKey
         from provisa.federation.sql_nodes import columns as column_nodes
+        from provisa.security.source_errors import told
 
         replica = _store_table(schema, table)
         keys = column_nodes(columns)
@@ -721,7 +722,8 @@ class _SyncedStore:
                     try:
                         con.execute(_duck(add_key))
                     except duckdb.ConstraintException as exc:
-                        raise DuplicateKey(columns, str(exc).splitlines()[0]) from exc
+                        said = told(exc)  # REQ-2087: without the key's values
+                        raise DuplicateKey(columns, str(said).splitlines()[0]) from said
                     finally:
                         if standing:
                             # The catalog's own DDL names the table without its database.

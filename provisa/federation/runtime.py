@@ -31,6 +31,7 @@ from enum import Enum
 from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
+from provisa.security.source_errors import source_errors
 from provisa.federation.execution_auth import (
     answer,
     answer_stream,
@@ -1120,7 +1121,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
-            result = self._backend.ctas_redirect(self._state, physical, output_format, values)
+            with source_errors(of_a_role=True):
+                result = self._backend.ctas_redirect(self._state, physical, output_format, values)
         return answer(result, authorization)
 
     def writes_result_file(self, output_format: str) -> bool:
@@ -1142,7 +1144,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
-            result = self._backend.write_result_file(self._state, statement, output_format, path)
+            with source_errors(statement):
+                result = self._backend.write_result_file(
+                    self._state, statement, output_format, path
+                )
         return answer(result, authorization)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----

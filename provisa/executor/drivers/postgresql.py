@@ -570,6 +570,15 @@ def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
 _FETCH_CHUNK_ROWS = 50_000
 
 
+def condition_name(sqlstate: str) -> str | None:
+    """PostgreSQL's name for ``sqlstate`` (``InvalidTextRepresentation``), None for a code it does
+    not define."""
+    try:
+        return psycopg.errors.lookup(sqlstate).__name__
+    except KeyError:  # what lookup() answers a code PostgreSQL does not define with
+        return None
+
+
 def failed_statement(
     sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
 ) -> psycopg.Error:
@@ -581,8 +590,17 @@ def failed_statement(
     if sqlstate is None:
         step, failed, said = message.partition(" failed: ")
         return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
+    from provisa.security.source_errors import told
+
+    info: dict[int, bytes | None] = {
+        ord("C"): sqlstate.encode(),
+        **dict(fields),
+    }  # the adapter gives it on its own
     kind = psycopg.errors._class_for_state(sqlstate)
-    return kind(strip_severity(message), info=dict(fields), encoding="utf-8")
+    # REQ-2087: told as the driver's own error is.
+    raised = told(kind(strip_severity(message), info=info, encoding="utf-8"), of_a_role=True)
+    assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
+    return raised
 
 
 def trailing_limit(text: str) -> int | str | None:

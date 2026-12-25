@@ -23,7 +23,7 @@ import io
 import json
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable
 
 import logging
@@ -959,6 +959,11 @@ def _upload_result(
     }
 
 
+def _of_the_role(statement: BoundStatement) -> BoundStatement:
+    """``statement``, a delivery's, as the role's it is: its error tells no name of the source's."""
+    return replace(statement, of_a_role=True)
+
+
 async def run_materialize(
     state,
     physical: exp.Expr,
@@ -1003,7 +1008,7 @@ async def run_materialize(
 
     if object_store_configured(config) and not state.federation_engine.writes_result(fmt):
         # Object-store tier, a format the engine does not write there itself: Provisa writes it.
-        statement = state.federation_engine.bound(physical, values)
+        statement = _of_the_role(state.federation_engine.bound(physical, values))
         return await asyncio.to_thread(
             _upload_result, state, statement, fmt, config, authorization=authorization
         )
@@ -1029,7 +1034,7 @@ async def run_materialize(
     # /data/redirect-file/<name> to the user who asked for it, deleted after the TTL.
     from provisa.executor import local_results
 
-    statement = state.federation_engine.bound(physical, values)
+    statement = _of_the_role(state.federation_engine.bound(physical, values))
     return await asyncio.to_thread(
         local_results.write, state, statement, fmt, config.ttl, authorization=authorization
     )

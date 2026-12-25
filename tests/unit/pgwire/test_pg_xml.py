@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from psycopg import pq
 
+from provisa.core.pg_error import END, MARK
 from provisa.pgwire.cast_types import statement_casts
 from provisa.federation import duckdb_pg_xml as xml
 from provisa.compiler import xml_mapping
@@ -257,7 +258,7 @@ class _FixtureReads:
 
     def _cursor(self, name: str) -> None:
         if name != "cx":
-            raise ValueError(f'postgresql-error 34000: cursor "{name}" does not exist')
+            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist{END}')
 
     def cursor_rows(self, name: str, count: int) -> tuple[list[Column], list[Any]]:
         self._cursor(name)

@@ -14,9 +14,12 @@ literal), and they write what they wrote when they were built as SQL text and pa
 
 The fixture holds, for every interval statement of the interval, polyfill and pgwire unit tests'
 sources, a digest (sha256, its first 20 hex digits) of its answer on ClickHouse, DuckDB and Trino
-as transpiled at 19c2b96ca8, before the change: an error's answer is its type and text."""
+as transpiled at 19c2b96ca8, before the change: an error's answer is its type and text. The answers
+that raise with an end mark since, or name an unaliased result that raises (REQ-2087), were recorded
+again with that alone changed. A digest is of the answer as any process writes it: the mark a form
+raises with holds a secret of this one."""
 
-# Requirements: REQ-913, REQ-2236
+# Requirements: REQ-913, REQ-2087, REQ-2236
 
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from pathlib import Path
 import pytest
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.transpiler.polyfill import intervals
 from provisa.transpiler.transpile import transpile
 
@@ -49,7 +53,7 @@ def _answer(statement: str, dialect: str) -> str:
 
 @pytest.mark.parametrize(("dialect", "statement", "want"), _CASES)
 def test_the_forms_write_what_they_wrote(dialect, statement, want):
-    answer = _answer(statement, dialect)
+    answer = as_any_process_writes(_answer(statement, dialect))
     assert hashlib.sha256(answer.encode()).hexdigest()[:20] == want, answer[:2000]
 
 

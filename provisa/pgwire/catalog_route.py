@@ -47,6 +47,7 @@ from provisa.pgwire.ext_surfaces import extension_rows, surface_pg_type_rows
 from provisa.transpiler.metadata_arguments import read_oid_literals, strict_null
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
+from provisa.transpiler.metadata_server_forms import marked_state
 from provisa.transpiler.metadata_views import catalog_view_name
 
 if TYPE_CHECKING:
@@ -368,7 +369,7 @@ def _required(lookup: exp.Expr, reg: str, written: str) -> exp.Expr:
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
     form = (
         "COALESCE(:lookup, CAST(CASE WHEN TRUE THEN "
-        f"provisa_raise({_literal(_UNDEFINED[reg])}, :message) END AS OID))"
+        f"provisa_raise({_literal(marked_state(_UNDEFINED[reg]))}, :message) END AS OID))"
     )
     message = _string(f'{_KIND[reg]} "{written}" does not exist')
     return _fill(form, lookup=lookup, message=message)
@@ -556,7 +557,7 @@ def _computed_oid(reg: str, operand: exp.Expr) -> exp.Expr:
     lookup, said = _computed_form(reg)
     opening, closing = _literal(f'{_KIND[reg]} "'), _literal('" does not exist')
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
-    missing = f"provisa_raise({_literal(_UNDEFINED[reg])}, {opening} || {said} || {closing})"
+    missing = f"provisa_raise({_literal(marked_state(_UNDEFINED[reg]))}, {opening} || {said} || {closing})"
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
     form = (
         "CASE WHEN :text ~ '^[0-9]+$' THEN CAST(:text AS OID) "
