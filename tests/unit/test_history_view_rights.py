@@ -755,6 +755,21 @@ async def test_a_masked_reader_of_a_call_no_one_can_trace_is_refused(model) -> N
         await model.sql("masked", _READS["regional"])
 
 
+_OWN_CALL = "SELECT id, name AS customer_name, pg_catalog.md5({}) AS region FROM sales.people"
+
+
+async def test_a_masked_reader_of_postgresqls_own_functions_is_answered(model) -> None:
+    _define(model, "regional", _OWN_CALL.format("region"))
+    assert [r[1] for r in await model.sql("masked", _READS["regional"])] == ["XXX", "XXX"]
+
+
+@pytest.mark.parametrize("given", ["f(region)", "ops.upper(region)"])
+async def test_a_call_given_to_postgresqls_own_function_is_told_too(model, given) -> None:
+    _define(model, "regional", _OWN_CALL.format(given))
+    with pytest.raises(PermissionError, match="regional.*cannot be told"):
+        await model.sql("masked", _READS["regional"])
+
+
 # --- the rules a role is given otherwise ----------------------------------------------------------
 
 
@@ -1090,6 +1105,91 @@ async def test_a_log_nothing_is_recorded_of_is_read_as_it_is_now_alone(refreshed
     assert await model.sql("region_ruled", read, _as_of(MAR)) == [("east", 1)]
 
 
+async def test_a_definition_saved_while_one_is_built_is_not_the_one_recorded(
+    refreshed, monkeypatch
+) -> None:
+    """The rows are of the definition the build started with, whatever the view is by its end."""
+    from provisa.mv import refresh
+    from provisa.mv.coordination import log_since
+
+    await refreshed.first("totals", _OVER_ALL, JAN)
+    real = refresh._build_refresh_sql
+
+    async def saved_meanwhile(mv, *args):
+        select = await real(mv, *args)
+        refreshed.define("totals", _COUNTS)
+        return select
+
+    monkeypatch.setattr(refresh, "_build_refresh_sql", saved_meanwhile)
+    assert await refreshed.build("totals", FEB) is None
+    mv = refreshed._mv("totals")
+    assert await log_since(refreshed.db, mv.id, mv.definition.version) is None
+
+
+async def test_a_log_copied_with_its_record_is_read_at_any_time(refreshed) -> None:
+    """REQ-2006: a demo's seed or a sandbox's template copies the row and names no definition; the
+    first model there gives it, and the builds after keep what is known of the log."""
+    from sqlalchemy import update
+
+    from provisa.core.schema_org import mv_build_state
+    from provisa.mv.view_rebuild import settle
+
+    model, read = refreshed.model, _READS["totals"]
+    await refreshed.first("totals", _COUNTS, JAN)
+    async with refreshed.db.acquire() as conn:
+        await conn.execute_core(update(mv_build_state).values(materialized_definition_version=None))
+    mv = refreshed._mv("totals")
+    mv.built = mv.settled = mv.recorded = None  # as a process that built nothing
+    monkeypatch = refreshed.monkeypatch
+    monkeypatch.setattr("provisa.federation.replica_converge.builds_here", lambda _region: True)
+    assert await settle(model.state, [mv]) == []
+    assert await model.sql("region_ruled", read, _as_of(FEB)) == [("east", 1)]
+    assert await refreshed.build("totals", MAR) is None
+    assert await model.sql("region_ruled", read, _as_of(FEB)) == [("east", 1)]
+
+
+_HIST_COLUMNS = ("id", "customer_name", "source_from", "source_to", "recorded_at")
+
+
+@pytest.fixture
+def timed(monkeypatch):
+    """The view sales.hist registered with the columns every bitemporal read answers beside its
+    own (REQ-2064)."""
+    made = _table
+
+    def table(table_id: int, name: str, columns: list[str], **more: Any) -> dict:
+        return made(table_id, name, list(_HIST_COLUMNS) if name == "hist" else columns, **more)
+
+    monkeypatch.setitem(globals(), "_table", table)
+
+
+async def test_when_the_next_version_took_effect_is_withheld_of_two_definitions(
+    timed, model, monkeypatch
+) -> None:
+    """The valid time is no part of the key: the next version may be the earlier definition's."""
+    log, _ = model.state.bitemporal_view_reads["sales.hist"]
+    spec = BitemporalSpec(
+        key=("id",), valid_column="taken_at", columns=("id", "customer_name", "taken_at")
+    )
+    model.engine.con.execute("ALTER TABLE pg.mv.bt_hist ADD COLUMN taken_at TIMESTAMP")
+    model.engine.con.execute("UPDATE pg.mv.bt_hist SET taken_at = sys_recorded_at")
+    monkeypatch.setitem(model.state.bitemporal_view_reads, "sales.hist", (log, spec))
+    from provisa.mv.bitemporal import view_read
+
+    body = view_read(log, spec).sql(dialect="postgres")
+    monkeypatch.setitem(model.state.view_sql_map, "sales.hist", body)
+    since = AsyncMock(return_value=JAN)
+    monkeypatch.setattr("provisa.mv.coordination.log_since", since)
+    assert await model.sql("ruled", _READS["hist"]) == [(7, "Ada")]
+    for read in ("SELECT id, source_to FROM sales.hist", "SELECT * FROM sales.hist"):
+        with pytest.raises(PermissionError, match="source_to.*hist"):
+            await model.sql("ruled", read)
+        assert await model.sql("analyst", read)
+
+    since.return_value = "whole"
+    assert await model.sql("ruled", "SELECT source_to, id FROM sales.hist") == [(None, 7)]
+
+
 def _spec(**more: Any) -> BitemporalSpec:
     return BitemporalSpec(key=more.pop("key", ("k", "d")), mode="delta", **more)
 
@@ -1125,5 +1225,7 @@ def test_the_times_a_history_of_two_definitions_is_read_at(
     if answered:
         refuse_earlier_definition("v", history, at, MAR)
     else:
-        with pytest.raises(RowRuleUnheld, match=f"'v'.*{MAR}"):
+        # No time as recorded can be named where that is the source's.
+        readable = "as it is now" if "source_column" in spec else MAR
+        with pytest.raises(RowRuleUnheld, match=f"'v'.*{readable}"):
             refuse_earlier_definition("v", history, at, MAR)

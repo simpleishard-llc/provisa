@@ -465,7 +465,10 @@ async def apply_bitemporal_append(
     _require_registered_definition(registry, mv)
     target = _target_ref(mv)
     reason = f"mv_bitemporal_append:{mv.id}"
-    inherited = await _inherited(engine, mv, reason, full=whole or mv.built_for_another)
+    # Before any input is read: a definition saved meanwhile is not the one built here.
+    version = started_definition(mv).version if ledger is not None else None
+    redefined = whole or mv.built_for_another
+    inherited = await _inherited(engine, mv, reason, full=redefined)
     if inherited is not None and inherited.select is None:
         return target  # REQ-2109: no input row changed since its watermark — nothing appended
     select = (
@@ -473,14 +476,12 @@ async def apply_bitemporal_append(
         if inherited is not None and inherited.select is not None
         else await _build_refresh_sql(mv, engine)
     )
-    if ledger is None:
+    if ledger is None or version is None:  # the one is None with the other
         await _append(engine, mv, target, select, system_ts, inherited, reason)
         return target
     from provisa.mv.coordination import begin_log, log_since, record_log_since  # noqa: PLC0415
 
-    version = started_definition(mv).version
     known = await log_since(ledger, mv.id, version)
-    redefined = whole or mv.built_for_another
     build = await _log_build(
         engine, mv, select, system_ts, known, redefined=redefined, reason=reason
     )

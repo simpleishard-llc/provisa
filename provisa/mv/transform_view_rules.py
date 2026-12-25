@@ -629,12 +629,24 @@ def _merged_keys(grouped: _Grouped, state: Any) -> list[str]:
 def _refuse_untraced(
     view: str, definition: str, transforms: Mapping[str, dict], commands: Mapping[str, dict]
 ) -> None:
-    """Refuse a history whose definition calls a function that is neither registered nor one the
-    SQL reader knows: it may read any table, whose rules would not be applied (REQ-2131, amended
-    2026-12-22)."""
+    """Refuse a history whose definition calls a function that is neither registered nor
+    PostgreSQL's own, or one of those that runs SQL it is given: it may read any table, whose rules
+    would not be applied (REQ-2131, amended 2026-12-22)."""
+    from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS  # noqa: PLC0415
+    from provisa.transpiler.server_functions import (  # noqa: PLC0415
+        refused_in_a_governed_statement,
+    )
+
     registered = {name.lower() for name in (*transforms, *commands)}
     for call in parsed_view(definition).find_all(exp.Anonymous):
-        if call.name.lower() not in registered:
+        name, parent = call.name.lower(), call.parent
+        schema = parent.this.name.lower() if isinstance(parent, exp.Dot) else "pg_catalog"
+        own = (
+            schema == "pg_catalog"
+            and name in FUNCTION_RETURNS
+            and refused_in_a_governed_statement(name, True) is None
+        )
+        if not own and name not in registered:
             raise RowRuleUnheld(
                 f"[V003] View {view!r} calls {call.name!r}, whose reads cannot be told: this "
                 "role's rules on them cannot be applied to its stored rows"
@@ -704,7 +716,11 @@ def refuse_earlier_definition(
         at.recorded is None or (spec.source_column is None and recorded_since(at.recorded))
     ):
         return
-    readable = "as it is now" if began is None else f"as recorded from {began.isoformat()} on"
+    readable = (
+        "as it is now"
+        if began is None or not (by_append or spec.source_column is None)
+        else f"as recorded from {began.isoformat()} on"
+    )
     raise RowRuleUnheld(
         f"[V003] The history of view {view!r} holds versions of an earlier definition of it, "
         f"which this role's rules cannot be applied to: this role can read it {readable}"

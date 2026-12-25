@@ -989,7 +989,10 @@ async def _refuse_earlier(
     refuse_earlier_definition(view, spec, None if said is None else AsOf.from_key(said), since)
     if since == LOG_WHOLE or not tells_next:
         return ()
-    if any(column.name == SOURCE_TO for column in tree.find_all(exp.Column)):
+    # A star that is not COUNT's names it too.
+    if any(column.name == SOURCE_TO for column in tree.find_all(exp.Column)) or any(
+        not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)
+    ):
         raise RowRuleUnheld(
             f"[V003] Column {SOURCE_TO!r} of view {view!r} may be told by a version of an earlier "
             "definition of it, which this role's rules cannot be applied to"
