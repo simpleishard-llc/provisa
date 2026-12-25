@@ -180,6 +180,7 @@ async def _key(
 
 async def _reach(app_state: Any, role: str, scope: frozenset[str] | None) -> _Reach | None:
     from provisa.api.data.endpoint_dev import _build_schema_block, _collect_nl_user_tables
+    from provisa.api.flight.catalog import role_sees_metric
     from provisa.api.role_surface import role_surface
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
@@ -218,8 +219,8 @@ async def _reach(app_state: Any, role: str, scope: frozenset[str] | None) -> _Re
         blocks.append(block)
         (fields[name],) = (frozenset(held) for held in columns.values())
         types[name] = table.type_name
-    # The metrics a question may use, chosen as run_nl_job chooses them.
-    visible = [m for m in app_state.metrics.values() if role in m.visible_to]
+    # The metrics a question may use: those the role is granted, within the chosen domains.
+    visible = [m for m in app_state.metrics.values() if role_sees_metric(app_state, role, m)]
     metrics = metrics_within(visible, ctx, scope, app_state.metrics)
     if not tables and not metrics:
         return None
