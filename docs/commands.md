@@ -861,6 +861,7 @@ Cypher tools and agent frameworks call APOC before they write Cypher. LangChain'
 | Introspection | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | A `builtin` command, answered from the acting role's label map |
 | Functions | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | A `sql_expression` function, pushed down with the query |
 | Traversal | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compiled to the variable-length pattern they walk, the same recursive SQL |
+| Paths | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | A `builtin` command, which reads the relationships one step at a time as the acting role |
 
 A `builtin` command runs code that ships with Provisa, named in its binding:
 

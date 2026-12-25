@@ -3216,6 +3216,10 @@ main {
   flex: 0 0 auto;
   margin-top: var(--form-label-offset);
 }
+/* A field's copy button is as tall as the field's control, so its icon is on the control's centre. */
+.form-field-group > .field-copy {
+  height: 2.25rem;
+}
 /* An unlabelled control (a switch, a segmented choice) beside a labelled input: it starts where
  * the input's control starts, so the two share a centre line. */
 .form-field-group > .form-field--after-label,

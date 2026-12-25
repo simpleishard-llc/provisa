@@ -117,6 +117,16 @@ export function entityHref(
   }
 }
 
+/** The parameter naming the draft a link to a scan's review opens at. */
+export const REVIEW_DRAFT_PARAM = "findTermsDraft";
+
+/** The link to the review of what a scan found (REQ-2179): the Find terms dialog on that scan, at
+ * ``draft`` when it names one. */
+export function termReviewHref(scan: number, draft?: number): string {
+  const at = draft === undefined ? "" : `&${REVIEW_DRAFT_PARAM}=${draft}`;
+  return `/context/ontology?findTerms=${scan}${at}`;
+}
+
 /** REQ-2259: the right that opens the page ``href`` leads to -- the gate of its navigation entry,
  * which is the gate of its route (adminNavCapabilities.test). Every page an entity link names has
  * one, so a path with none is a defect, not a page every member opens. */

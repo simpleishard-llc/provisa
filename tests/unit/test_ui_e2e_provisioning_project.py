@@ -272,15 +272,24 @@ def test_each_core_job_starts_only_the_demo_sources_its_project_reads():
     assert "source-to-query.spec.ts" in provisioning
     assert "hasura-import.spec.ts" not in provisioning
     assert "hasura-import.spec.ts" in resolver
-    # Each job of the lane names exactly one project, so the resolver decides by it.
+    # Each job's Playwright run names exactly one project, so the resolver, which reads that
+    # process's own arguments, decides by it. The line-target check before it names the lane's two
+    # projects, and only lists: no global setup, so no demo source (require-line-targets.sh).
     workflow = yaml.safe_load((REPO / ".github/workflows/ui-e2e-core.yml").read_text())
     runs = {
         job: body["with"]["run"]
         for job, body in workflow["jobs"].items()
         if job != "pgwire-bundles"  # the priming job runs no project
     }
-    assert re.findall(r"--project=([\w-]+)", runs["playwright"]) == ["core"]
-    assert re.findall(r"--project=([\w-]+)", runs["provisioning"]) == ["core-provisioning"]
+    for job, project in (("playwright", "core"), ("provisioning", "core-provisioning")):
+        naming = [c.strip() for c in runs[job].split(";") if "--project" in c]
+        check, run = naming
+        assert check.startswith("bash ../scripts/ci/lanes/require-line-targets.sh "), check
+        assert RUNNER in run, run
+        assert re.findall(r"--project=([\w-]+)", run) == [project]
+    lists = (REPO / "scripts/ci/lanes/require-line-targets.sh").read_text()
+    started = [ln for ln in lists.splitlines() if RUNNER in ln and not ln.startswith("#")]
+    assert started and all(f"{RUNNER} --list " in ln for ln in started), started
 
 
 # --- The provisioning runner's memory (run 44574663250: "The hosted runner lost communication") ---
