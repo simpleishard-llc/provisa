@@ -61,6 +61,8 @@ RULE_INPUT_PREFIX = "__rule_input_"
 
 #: An output's lineage: the (table id, column name as the definition reads it) it derives from.
 Lineage = frozenset[tuple[int, str]]
+#: A relation's outputs in order, each its name and lineage; two may have one name.
+Outputs = list[tuple[str, Lineage]]
 
 
 def rule_input(alias: str, column: str) -> str:
@@ -210,16 +212,33 @@ def with_rule_inputs(definition: str, kept: Collection[tuple[str, int, str]]) ->
 # --- lineage --------------------------------------------------------------------------------------
 
 
+def _same_name(one: str, other: str) -> bool:
+    """Whether a store may take the two for one name: equal ignoring letter case."""
+    return one.casefold() == other.casefold()
+
+
 class _Scope:
     """What each name a SELECT reads from stands for: a registered table (its id) or a derived
-    relation (each of its outputs' lineage)."""
+    relation (its outputs), and how it is joined."""
 
     def __init__(self) -> None:
         self.tables: dict[str, int] = {}
-        self.derived: dict[str, dict[str, Lineage]] = {}
+        self.derived: dict[str, Outputs] = {}
+        self.joins: dict[str, exp.Join | None] = {}
 
     def names(self) -> list[str]:
-        return [*self.tables, *self.derived]
+        """The names read from, in the order the SELECT reads them."""
+        return [name for name in self.joins if name in self.tables or name in self.derived]
+
+    def shares(self, holder: str, column: str) -> bool:
+        """Whether a star gives ``column`` of ``holder`` as one with the column of that name of
+        the relations before it: its join is on the columns named (USING) or all (NATURAL)."""
+        join = self.joins[holder]
+        if join is None:
+            return False
+        if (join.args.get("method") or "").upper() == "NATURAL":
+            return True
+        return any(_same_name(key.name, column) for key in join.args.get("using") or [])
 
 
 class _Lineage:
@@ -242,28 +261,27 @@ class _Lineage:
         self.commands = {name.lower(): command for name, command in commands.items()}
 
     def of_query(
-        self, query: exp.Expr, ctes: Mapping[str, dict[str, Lineage]]
-    ) -> dict[str, Lineage]:  # pyright: ignore[reportPrivateImportUsage]
+        self,
+        query: exp.Expr,
+        ctes: Mapping[str, Outputs],  # pyright: ignore[reportPrivateImportUsage]
+    ) -> Outputs:
         if isinstance(query, exp.Subquery):
             return self.of_query(query.this, ctes)
         if isinstance(query, exp.SetOperation):
             left = self.of_query(query.left, ctes)
-            right = list(self.of_query(query.right, ctes).values())
-            return {
-                name: lineage | (right[i] if i < len(right) else frozenset())
-                for i, (name, lineage) in enumerate(left.items())
-            }
+            right = [lineage for _, lineage in self.of_query(query.right, ctes)]
+            return [
+                (name, lineage | (right[i] if i < len(right) else frozenset()))
+                for i, (name, lineage) in enumerate(left)
+            ]
         if not isinstance(query, exp.Select):
-            return {}
+            return []
         scope, local = self.scope_of(query, ctes)
-        out: dict[str, Lineage] = {}
-        for item in query.expressions:
-            out.update(self._item(item, scope, local))
-        return out
+        return [output for item in query.expressions for output in self._item(item, scope, local)]
 
     def scope_of(
-        self, select: exp.Select, ctes: Mapping[str, dict[str, Lineage]]
-    ) -> tuple[_Scope, dict[str, dict[str, Lineage]]]:
+        self, select: exp.Select, ctes: Mapping[str, Outputs]
+    ) -> tuple[_Scope, dict[str, Outputs]]:
         """What each name ``select`` reads from stands for, and the common table expressions it
         may read, its own among them."""
         local = dict(ctes)
@@ -272,7 +290,7 @@ class _Lineage:
             local[cte.alias_or_name] = self.of_query(cte.this, local)
         return self._scope(select, local), local
 
-    def _of_view(self, view: str) -> dict[str, Lineage]:
+    def _of_view(self, view: str) -> Outputs:
         """The lineage of each output of ``view``, read by the definition: what its own body
         computes it from, and the column of the view's registered table it is, whose mask and
         visibility for the reader hold on it as an input's do."""
@@ -282,14 +300,15 @@ class _Lineage:
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
             return outputs
-        return {name: lineage | {(table_id, name)} for name, lineage in outputs.items()}
+        return [(name, lineage | {(table_id, name)}) for name, lineage in outputs]
 
-    def _scope(self, select: exp.Select, ctes: Mapping[str, dict[str, Lineage]]) -> _Scope:
+    def _scope(self, select: exp.Select, ctes: Mapping[str, Outputs]) -> _Scope:
         from provisa.compiler.naming import table_id_of  # noqa: PLC0415
 
         scope = _Scope()
         for relation in _relations(select):
             alias = relation.alias_or_name
+            scope.joins[alias] = relation.parent if isinstance(relation.parent, exp.Join) else None
             if isinstance(relation, exp.Table):
                 if (command := _command_of(relation, self.commands)) is not None:
                     scope.derived[alias] = self._command(relation, command)
@@ -303,7 +322,7 @@ class _Lineage:
                 scope.derived[alias] = self.of_query(relation.this, ctes)
         return scope
 
-    def _command(self, call: exp.Table, command: dict) -> dict[str, Lineage]:
+    def _command(self, call: exp.Table, command: dict) -> Outputs:
         """REQ-2249: a code command's rows are computed from the whole of each table it is
         given, so each of its output columns derives from every column of those tables."""
         from provisa.compiler.naming import table_id_of  # noqa: PLC0415
@@ -312,11 +331,11 @@ class _Lineage:
         inputs: set[tuple[int, str]] = set()
         for table in command_table_arguments(call, command):
             if (view := view_of(table, self.views, self.view_names)) is not None:
-                for lineage in self._of_view(view).values():
+                for _, lineage in self._of_view(view):
                     inputs |= lineage
             elif (table_id := table_id_of(table, self.table_map)) is not None:
                 inputs |= {(table_id, column) for column in self.columns_of(table_id)}
-        return {c["name"]: frozenset(inputs) for c in command.get("output_columns") or []}
+        return [(c["name"], frozenset(inputs)) for c in command.get("output_columns") or []]
 
     def of_column(self, column: exp.Column, scope: _Scope) -> Lineage:
         holders = [column.table] if column.table else scope.names()
@@ -327,21 +346,23 @@ class _Lineage:
                 if column.table or len(holders) == 1 or column.name in self.columns_of(table_id):
                     found.add((table_id, column.name))
             elif holder in scope.derived:
-                found |= scope.derived[holder].get(column.name, frozenset())
+                for name, lineage in scope.derived[holder]:
+                    if name == column.name:
+                        found |= lineage
         return frozenset(found)
 
     def _expression(
         self,
         node: exp.Expr,
         scope: _Scope,
-        ctes: Mapping[str, dict[str, Lineage]],  # pyright: ignore[reportPrivateImportUsage]
+        ctes: Mapping[str, Outputs],  # pyright: ignore[reportPrivateImportUsage]
     ) -> Lineage:
         found: set[tuple[int, str]] = set()
         for column in node.find_all(exp.Column):
             if column.find_ancestor(exp.Select) is node.find_ancestor(exp.Select):
                 found |= self.of_column(column, scope)
         for nested in node.find_all(exp.Subquery):
-            for lineage in self.of_query(nested.this, ctes).values():
+            for _, lineage in self.of_query(nested.this, ctes):
                 found |= lineage
         return frozenset(found)
 
@@ -349,28 +370,34 @@ class _Lineage:
         self,
         item: exp.Expr,
         scope: _Scope,
-        ctes: Mapping[str, dict[str, Lineage]],  # pyright: ignore[reportPrivateImportUsage]
-    ) -> dict[str, Lineage]:
+        ctes: Mapping[str, Outputs],  # pyright: ignore[reportPrivateImportUsage]
+    ) -> Outputs:
         if isinstance(item, exp.Anonymous) and item.name.lower() in self.transforms:
             # REQ-2131: a transform's call stands for its output columns, each computed from all
             # of its inputs.
             inputs = self._expression(item, scope, ctes)
             command = self.transforms[item.name.lower()]
-            return {c["name"]: inputs for c in command["output_columns"]}
+            return [(c["name"], inputs) for c in command["output_columns"]]
         star = item if isinstance(item, exp.Star) else None
         if isinstance(item, exp.Column) and isinstance(item.this, exp.Star):
             star = item
         if star is not None:
             holders = [item.table] if isinstance(item, exp.Column) else scope.names()
-            out: dict[str, Lineage] = {}
+            out: Outputs = []
             for holder in holders:
                 if holder in scope.tables:
                     table_id = scope.tables[holder]
-                    out.update({c: frozenset({(table_id, c)}) for c in self.columns_of(table_id)})
-                elif holder in scope.derived:
-                    out.update(scope.derived[holder])
+                    held = [(c, frozenset({(table_id, c)})) for c in self.columns_of(table_id)]
+                else:
+                    held = scope.derived.get(holder, [])
+                for name, lineage in held:
+                    before = [i for i, (other, _) in enumerate(out) if _same_name(other, name)]
+                    if star is item and before and scope.shares(holder, name):
+                        out[before[0]] = (out[before[0]][0], out[before[0]][1] | lineage)
+                    else:
+                        out.append((name, lineage))
             return out
-        return {item.alias_or_name: self._expression(item, scope, ctes)}
+        return [(item.alias_or_name, self._expression(item, scope, ctes))]
 
 
 def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | None:
@@ -394,7 +421,10 @@ def output_lineage(
     transform's outputs each from all of its inputs (REQ-2131); a code command's each from every
     column of the tables it is given (REQ-2249)."""
     lineage = _Lineage(table_map, columns_of, views, transforms, commands)
-    return lineage.of_query(parsed_view(definition), {})
+    found: dict[str, Lineage] = {}
+    for name, derived_from in lineage.of_query(parsed_view(definition), {}):
+        found[name] = found.get(name, frozenset()) | derived_from
+    return found
 
 
 def tables_read(
@@ -624,6 +654,23 @@ def _merged_keys(grouped: _Grouped, state: Any) -> list[str]:
         if column.get("subtype") or not all(identical(t) for t in types if t is not None):
             merged.append(name)
     return merged
+
+
+def _refuse_one_name(view: str, outputs: Outputs) -> None:
+    """Refuse a history two outputs of which are one name ignoring letter case: a store that tells
+    no case apart keeps the second under a name of its own, so a rule or a mask read over the name
+    of one may be read over the other's values."""
+    said: dict[str, str] = {}
+    for name, _ in outputs:
+        if name in ("", "*"):  # an expression given no name; a store names it by its text
+            continue
+        other = said.get(name.casefold())
+        if other is not None:
+            raise RowRuleUnheld(
+                f"[V003] View {view!r} outputs {other!r} and {name!r}, one name to a store that "
+                "tells no letter case apart: this role's rules cannot be applied to its stored rows"
+            )
+        said[name.casefold()] = name
 
 
 def _refuse_untraced(
@@ -951,7 +998,8 @@ def reader_rows(
     name where no output does; ``stored`` is not read. A history that groups one table read
     directly (:func:`_grouped`; amended 2026-12-24) is filtered by a rule that reads only group
     keys, since such a rule keeps or drops whole groups, where the history is keyed on those keys
-    and equal values of each are one value (:func:`_merged_keys`); any other is refused.
+    and equal values of each are one value (:func:`_merged_keys`); any other is refused. One two
+    outputs of which are one name ignoring letter case is refused, whatever narrows the reader.
     ``without``: the columns of the view its caller has refused the reader, left out of the read.
 
     REQ-2281 (amended 2026-12-23): a hub or values table the reader reads every source of whole
@@ -963,6 +1011,13 @@ def reader_rows(
     from provisa.entities.governance import held_names, read_whole_by  # noqa: PLC0415
     from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
 
+    def columns_of(table_id: int) -> list[str]:
+        return [name for name, _ in gov.all_columns.get(table_id, [])]
+
+    transforms = getattr(state, "column_transforms", None) or {}
+    reading = _Lineage(gov.table_map, columns_of, views, transforms, commands)
+    if history:
+        _refuse_one_name(view, reading.of_query(parsed_view(definition), {}))
     whole = read_whole_by(state, gov.role_id)
     held = reference.alias_or_name
     # A history keeps no input column beside the view's own (``history``).
@@ -1074,13 +1129,8 @@ def reader_rows(
                 "its stored rows carry no values of that table's columns"
             )
 
-    def columns_of(table_id: int) -> list[str]:
-        return [name for name, _ in gov.all_columns.get(table_id, [])]
-
-    transforms = getattr(state, "column_transforms", None) or {}
     if history:
         _refuse_untraced(view, definition, transforms, commands)
-        reading = _Lineage(gov.table_map, columns_of, views, transforms, commands)
         _refuse_hidden_keys(view, definition, reading, gov)
     lineage = output_lineage(definition, gov.table_map, columns_of, views, transforms, commands)
     for table_id, (_, input_column, view_column) in keys.items():

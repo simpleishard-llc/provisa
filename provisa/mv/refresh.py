@@ -74,11 +74,14 @@ class _LogBuild:
     """One append to a view's log (REQ-1162), and what the region's record says of the log.
     ``stamp``: the time it is recorded at. ``since``: from when the log holds the versions of the
     definition built, as recorded before it (REQ-2131; None: not known). ``after``: the append is
-    recorded after every version the log holds, or replaces them all."""
+    recorded after every version the log holds, or replaces them all. ``held``: when the latest of
+    versions not known to be of the definition built was recorded, and how many rows the log holds;
+    None where it holds none the append must supersede (:func:`_require_superseded`)."""
 
     stamp: datetime
     since: str | None
     after: bool
+    held: tuple[datetime, int] | None = None
 
 
 async def _log_build(
@@ -92,8 +95,9 @@ async def _log_build(
     reason: str,
 ) -> _LogBuild:
     """The append a build of ``mv`` makes now. One of another definition than the log's versions are
-    of (``redefined``) recorded no later than the latest of them is refused before anything is
-    written: a read of the log now would still answer the versions it was to replace."""
+    of (``redefined``) recorded no later than the latest of them, or in the second a store keeping
+    whole seconds holds it at, is refused before anything is written: a read of the log now would
+    still answer the versions it was to replace."""
     spec = mv.bitemporal
     assert spec is not None
     stamp = (system_ts if system_ts is not None else _now()).replace(tzinfo=None)
@@ -101,9 +105,16 @@ async def _log_build(
     if existing is None:
         return _LogBuild(stamp, since, True)
     _, latest = await _log_span(engine, mv, reason)
-    if latest is None or stamp > latest:
+    if latest is None:
         return _LogBuild(stamp, since, True)
-    if not redefined or since is not None:  # known: a build of this definition is held already
+    # A store that keeps whole seconds would keep the two as one time.
+    one_second = latest.microsecond == 0 and stamp.replace(microsecond=0) == latest
+    replaces = redefined and since is None  # else a build of this definition is held already
+    if stamp > latest and not (replaces and one_second):
+        if since is not None:
+            return _LogBuild(stamp, since, True)
+        return _LogBuild(stamp, since, True, (latest, await _landed_count(engine, mv, reason)))
+    if not replaces:
         return _LogBuild(stamp, since, False)
     managed = {name for name, _ in system_columns_ddl(spec)}
     built = list((await run_as_system(engine, shape_probe(select), reason)).column_names)
@@ -111,8 +122,30 @@ async def _log_build(
         return _LogBuild(stamp, since, True)  # its log is rebuilt
     raise RuntimeError(
         f"MV {mv.id}: its definition has changed, and a build of it recorded at "
-        f"{stamp.isoformat()} would be earlier than the last version its history holds "
+        f"{stamp.isoformat()} would be no later than the last version its history holds "
         f"({latest.isoformat()}), which is of the definition before"
+    )
+
+
+async def _require_superseded(engine, mv: MVDefinition, build: _LogBuild, reason: str) -> None:
+    """Fail a build whose append, now made, does not supersede versions of another definition
+    (REQ-2131): the log's latest recorded time has not moved forward, so a read of the log now
+    would still answer them. It has not where the store keeps a coarser time than the two builds
+    are apart, or where a snapshot of the new definition has no row, which leaves no batch. A delta
+    append that wrote nothing found the rows held to be those of the new definition."""
+    if build.held is None:
+        return
+    spec = mv.bitemporal
+    assert spec is not None
+    latest, rows = build.held
+    _, last = await _log_span(engine, mv, reason)
+    if last is None or last > latest:  # none: its log was rebuilt, and holds no row
+        return
+    if spec.is_delta and await _landed_count(engine, mv, reason) == rows:
+        return
+    raise RuntimeError(
+        f"MV {mv.id}: a build of its definition recorded at {build.stamp.isoformat()} left the "
+        f"last version its history holds at {latest.isoformat()}, which is of the definition before"
     )
 
 
@@ -487,6 +520,7 @@ async def apply_bitemporal_append(
     )
     await begin_log(ledger, mv.id, version)
     await _append(engine, mv, target, select, build.stamp, inherited, reason)
+    await _require_superseded(engine, mv, build, reason)
     since = await _log_since(engine, mv, build, reason)
     if since is not None and since != known:
         await record_log_since(ledger, mv.id, version, since)
@@ -1433,6 +1467,8 @@ async def _refresh_mv(
                 )
             ).rows[0][0]
 
+        if log_build is not None:
+            await _require_superseded(engine, mv, log_build, reason)
         refuse_moved_inputs()  # rows read of where one is now are not marked as of this model
         duration = time.time() - start
         if coordinated:

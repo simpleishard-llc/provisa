@@ -1097,6 +1097,91 @@ async def test_a_build_recorded_before_the_definition_it_replaces_is_refused(ref
     assert await refreshed.model.sql("region_ruled", _READS["totals"]) == [("east", 1)]
 
 
+def _keeps_deltas(refreshed, view: str, columns: tuple[str, ...]) -> None:
+    """The view's log as every configured one is: what changed, by key."""
+    from provisa.mv.bitemporal import view_read
+
+    state = refreshed.model.state
+    spec = BitemporalSpec(key=(columns[0],), mode="delta", columns=columns)
+    refreshed._mv(view).bitemporal = spec
+    log, _ = state.bitemporal_view_reads[f"sales.{view}"]
+    state.bitemporal_view_reads[f"sales.{view}"] = (log, spec)
+    state.view_sql_map[f"sales.{view}"] = view_read(log, spec).sql(dialect="postgres")
+
+
+def _held(refreshed) -> list[tuple]:
+    return refreshed.model.engine.con.execute("SELECT * FROM pg.mv.bt_totals").fetchall()
+
+
+@pytest.fixture(params=["snapshot", "delta"])
+def kept(refreshed, request):
+    if request.param == "delta":
+        _keeps_deltas(refreshed, "totals", ("region", "n"))
+    refreshed.mode = request.param
+    return refreshed
+
+
+async def _refused_until_built(refreshed) -> None:
+    from provisa.mv.view_rebuild import ViewBeingRebuilt
+
+    with pytest.raises(ViewBeingRebuilt):
+        await refreshed.model.sql("region_ruled", _READS["totals"])
+
+
+async def test_a_build_within_the_stores_second_of_the_one_it_replaces_is_refused(kept) -> None:
+    """The store keeps one time for both, and nothing says which versions are the later."""
+    con = kept.model.engine.con
+    await kept.first("totals", _OVER_ALL, "2026-01-01T00:00:00")
+    con.execute("ALTER TABLE pg.mv.bt_totals ALTER sys_recorded_at TYPE TIMESTAMP_S")
+    con.execute("INSERT INTO pg.public.people VALUES (9, 'Cy', 'west')")
+    assert await kept.build("totals", "2026-01-02T00:00:00.100000") is None
+    before = _held(kept)
+    kept.define("totals", _COUNTS)
+    failed = await kept.build("totals", "2026-01-02T00:00:00.400000")
+    assert "definition has changed" in (failed or "")
+    assert _held(kept) == before
+    await _refused_until_built(kept)
+    assert await kept.build("totals", "2026-01-02T00:00:01.100000") is None
+    assert await kept.model.sql("region_ruled", _READS["totals"]) == [("east", 1)]
+
+
+async def test_a_build_a_coarser_store_does_not_tell_from_the_last_fails(kept) -> None:
+    con = kept.model.engine.con
+    await kept.first("totals", _OVER_ALL, "2026-01-01T00:00:00")
+    con.execute("ALTER TABLE pg.mv.bt_totals ALTER sys_recorded_at TYPE DATE")
+    kept.define("totals", _COUNTS)
+    failed = await kept.build("totals", "2026-01-01T09:00:00")
+    assert "left the last version" in (failed or "")
+    await _refused_until_built(kept)
+
+
+_NO_ROW = "SELECT region, CAST(COUNT(*) AS INT) AS n FROM sales.people WHERE id < 0 GROUP BY region"
+
+
+async def test_a_new_definition_that_gives_no_row_ends_the_rows_before_it(kept) -> None:
+    """A snapshot of no row leaves no batch, so its build fails each time and none is read."""
+    await kept.first("totals", _OVER_ALL, JAN)
+    kept.define("totals", _NO_ROW)
+    if kept.mode == "snapshot":
+        for at in (FEB, MAR):
+            assert "left the last version" in (await kept.build("totals", at) or "")
+            await _refused_until_built(kept)
+        return
+    assert await kept.build("totals", MAR) is None
+    for at in (None, _as_of(APR)):
+        assert await kept.model.sql("region_ruled", _READS["totals"], at) == []
+
+
+async def test_a_new_definition_that_gives_the_rows_held_is_built(kept) -> None:
+    """A delta of it appends nothing: the rows held are its own."""
+    await kept.first("totals", _COUNTS, JAN)
+    kept.define("totals", _COUNTS + " ORDER BY region")
+    assert await kept.build("totals", MAR) is None
+    assert await kept.build("totals", APR) is None
+    assert await kept.model.sql("region_ruled", _READS["totals"]) == [("east", 1)]
+    assert len(_held(kept)) == (6 if kept.mode == "snapshot" else 2)
+
+
 async def test_a_log_nothing_is_recorded_of_is_read_as_it_is_now_alone(refreshed) -> None:
     """A log built before the record said when: a build since tells from when it is known."""
     from sqlalchemy import update
@@ -1238,3 +1323,67 @@ def test_the_times_a_history_of_two_definitions_is_read_at(
         readable = "as it is now" if "source_column" in spec else MAR
         with pytest.raises(RowRuleUnheld, match=f"'v'.*{readable}"):
             refuse_earlier_definition("v", history, at, MAR)
+
+
+# --- outputs of one name --------------------------------------------------------------------------
+
+_TWINS = {
+    "grouped": (
+        "totals",
+        "SELECT 'east' AS \"Region\", region, COUNT(*) AS n FROM sales.people GROUP BY region",
+    ),
+    "plain rows": (
+        "regional",
+        "SELECT id, name AS customer_name, 'east' AS \"Region\", region FROM sales.people",
+    ),
+    "written alike": (
+        "regional",
+        "SELECT id, name AS customer_name, 'x' AS customer_name, region FROM sales.people",
+    ),
+    "a star's": (
+        "regional",
+        "SELECT p.*, 'east' AS \"REGION\", p.name AS customer_name FROM sales.people p",
+    ),
+    "a derived relation's": (
+        "regional",
+        "SELECT * FROM (SELECT id, name AS customer_name, 'x' AS customer_name, region"
+        " FROM sales.people) d",
+    ),
+}
+
+
+@when
+@pytest.mark.parametrize("role", ["region_ruled", "masked"])
+@pytest.mark.parametrize("form", list(_TWINS))
+async def test_a_history_of_two_outputs_of_one_name_is_refused(model, form, role, as_of) -> None:
+    """A store that tells no letter case apart names one of them otherwise."""
+    view, definition = _TWINS[form]
+    _define(model, view, definition)
+    with pytest.raises(PermissionError, match=f"{view}.*one name"):
+        await model.sql(role, _READS[view], as_of)
+    assert await model.sql("analyst", _READS[view], as_of)  # nothing narrows it
+
+
+@pytest.mark.parametrize(
+    ("joined", "names"),
+    [
+        ("p JOIN sales.people q ON p.id = q.id", ["id", "name", "region", "id", "name", "region"]),
+        ("p JOIN sales.people q USING (ID, region)", ["id", "name", "region", "name"]),
+        ("p NATURAL JOIN (SELECT id, 1 AS n FROM sales.people) q", ["id", "name", "region", "n"]),
+    ],
+)
+def test_a_star_outputs_once_the_columns_a_join_shares(joined, names) -> None:
+    from provisa.compiler.view_expand import parsed_view
+    from provisa.mv.transform_view_rules import _Lineage
+
+    lineage = _Lineage(
+        {"sales.people": PEOPLE}, lambda _table: ["id", "name", "region"], {}, {}, {}
+    )
+    outputs = lineage.of_query(parsed_view(f"SELECT * FROM sales.people {joined}"), {})
+    assert [name for name, _ in outputs] == names
+
+
+async def test_outputs_given_no_name_are_not_one_name(model) -> None:
+    _define(model, "totals", "SELECT region, COUNT(*) AS n, SUM(id), MAX(id) FROM sales.people"
+            " GROUP BY region")  # fmt: skip
+    assert await model.sql("masked", _READS["totals"]) == CURRENT_TOTALS
