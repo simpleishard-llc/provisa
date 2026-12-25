@@ -229,13 +229,32 @@ def _limit(monkeypatch, seconds: float) -> None:
 # -- one final answer: SQL and MCP ---------------------------------------------------------------
 
 
+@pytest.fixture
+def slow_start(monkeypatch) -> None:
+    """Temporary: a process whose first dictionary read takes 5 s, as on a loaded machine."""
+    from provisa.core.inflection import word_forms
+
+    read = threading.Event()
+
+    def slow_forms(word: str) -> tuple[str, ...]:
+        if not read.is_set():
+            read.set()
+            time.sleep(5)
+        return word_forms(word)
+
+    monkeypatch.setattr(text_search, "word_forms", slow_forms)
+    text_search._forms.cache_clear()
+
+
 _UNFINISHED = {
     "broken_notes": text_search.FAILED,
     "slow_notes": text_search.TOO_SLOW,
 }
 
 
-async def test_sql_gives_one_ranked_answer_within_the_limit(databases, state, monkeypatch):
+async def test_sql_gives_one_ranked_answer_within_the_limit(
+    databases, state, slow_start, monkeypatch
+):
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
     _limit(monkeypatch, 1)
@@ -290,7 +309,9 @@ async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):
     assert databases.none_running()
 
 
-async def test_a_search_leaves_its_request_time_to_answer(databases, state, monkeypatch):
+async def test_a_search_leaves_its_request_time_to_answer(
+    databases, state, slow_start, monkeypatch
+):
     _limit(monkeypatch, 60)
     with request_deadline.within(2) as deadline:
         found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
