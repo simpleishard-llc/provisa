@@ -56,7 +56,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -139,9 +139,11 @@ class OwnFile:
         gaps: list[dict[str, Any]],
         denials: list[dict[str, Any]],
         running: "list[int] | None" = None,
+        ahead: timedelta | None = None,
     ) -> None:
         """Keep these, in place of what was kept before. ``denials``: :func:`denial`'s. ``running``:
-        the transactions (``query_log.Written``) that may still commit some of them."""
+        the transactions (``query_log.Written``) that may still commit some of them. ``ahead``:
+        :attr:`Left.ahead`."""
         if not gaps and not denials:
             self._path.with_suffix(".part").unlink(missing_ok=True)
             self._path.unlink(missing_ok=True)
@@ -157,6 +159,7 @@ class OwnFile:
             "gaps": [{**gap, **{at: gap[at].isoformat() for at in _GAP_TIMES}} for gap in gaps],
             "denials": denials,
             "running": running or [],
+            "ahead_s": None if ahead is None else ahead.total_seconds(),
         }
         _put(self._path, said)
 
@@ -220,6 +223,9 @@ class Left:
     denials: list[Denial]
     #: The transactions that may still commit some of these.
     running: list[int] = field(default_factory=list)
+    #: How far the control database's clock was ahead of the one these were timed by; None: the
+    #: process that kept them could not tell, or was of a version that did not say.
+    ahead: timedelta | None = None
     done: bool = field(default=False, init=False)
 
     @property
@@ -235,6 +241,21 @@ class Left:
     def region(self) -> str | None:
         rows = [*self.gaps, *(denied.row for denied in self.denials)]
         return rows[0]["region"] if rows else None
+
+    @property
+    def period(self) -> tuple[datetime, datetime]:
+        """When the first and the last of these were made, by the clock of the server that kept
+        them."""
+        at = [denied.row["logged_at"] for denied in self.denials]
+        at += [gap[end] for gap in self.gaps for end in _GAP_TIMES]
+        return min(at), max(at)
+
+    @property
+    def ahead_as_made(self) -> timedelta | None:
+        """:attr:`ahead` as the denials were made, the least of them: that server's clock may have
+        been put right before it stopped. Without a denial that says, as it stopped."""
+        made = [d.made_at - d.row["logged_at"] for d in self.denials if d.made_at is not None]
+        return min(made, default=self.ahead)
 
     def commits(self, transaction: int) -> None:
         """``transaction`` is about to commit some of these: name it in the file, for whoever takes
@@ -310,7 +331,10 @@ def _read(path: Path) -> Left | None:
         # A file of a version that did not say so names no transaction.
         running = [int(transaction) for transaction in said.get("running", [])]
         gaps = [_gap(gap) for gap in said["gaps"]]
-        return Left(path, gaps, [_denial(denied) for denied in said["denials"]], running)
+        ahead_s = said.get("ahead_s")
+        ahead = None if ahead_s is None else timedelta(seconds=ahead_s)
+        denials = [_denial(denied) for denied in said["denials"]]
+        return Left(path, gaps, denials, running, ahead)
     except FileNotFoundError:
         return None  # its entries are written
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -358,19 +382,29 @@ def taken(path: Path) -> Iterator[Left | None]:
             path.unlink(missing_ok=True)
 
 
-def clear_locks(at: Path) -> list[str]:
+def clear_locks(at: Path, alone: set[str]) -> list[str]:
     """Remove the locks in ``at`` that a process killed before it wrote its file, or after it removed
     it, left alone. Answers why each that cannot be used cannot; raises OSError when the folder
-    cannot be read."""
+    cannot be read.
+
+    ``alone``: the names of those found alone, kept by the caller from one look to the next. One is
+    removed at the second look that finds it: an owner of an earlier version opens its lock and then
+    locks it without a look at whether it is still in place, and must not lose it in between."""
     try:
         names = set(os.listdir(at))
     except FileNotFoundError:
+        alone.clear()
         return []  # nothing was ever kept here
     refused: list[str] = []
+    before = set(alone)
+    alone.clear()
     for name in sorted(names):
         lock_path = at / name
         beside = {lock_path.with_suffix(kept).name for kept in _KEPT}
         if lock_path.suffix != ".lock" or names & beside:
+            continue
+        alone.add(name)
+        if name not in before:
             continue
         path = lock_path.with_suffix(".json")
         try:

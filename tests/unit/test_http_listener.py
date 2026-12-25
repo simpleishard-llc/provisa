@@ -13,13 +13,14 @@
 uvicorn's workers share one accept socket and connections pile onto a few of them. A socket per
 worker lets the kernel spread connections, as it already does for pgwire, gRPC, Bolt and MCP."""
 
-# Requirements: REQ-1900, REQ-2404
+# Requirements: REQ-1900, REQ-2404, REQ-2410
 
 from __future__ import annotations
 
 import asyncio
 import http.client
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -171,3 +172,15 @@ def test_the_module_needs_only_uvicorn():
         "module.WorkerHttpListener(None, '127.0.0.1', 0)._sock.close()\n"
     )
     subprocess.run([sys.executable, "-c", load, http_listener.__file__], check=True)
+
+
+def test_a_request_that_does_not_end_holds_a_stop_up_for_a_set_time_alone(workers, monkeypatch):
+    monkeypatch.setattr(http_listener, "REQUESTS_END_S", 1)
+    port = lease_port()
+    worker = workers("w1", port, delay=60)
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+        client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        time.sleep(0.3)  # the request is being served
+        begun = time.monotonic()
+        worker.stop()
+        assert 0.9 <= time.monotonic() - begun < 5.0

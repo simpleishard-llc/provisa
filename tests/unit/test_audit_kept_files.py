@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from provisa.audit import control_clock, gap_files
 from provisa.audit import writer as writer_mod
@@ -180,6 +180,218 @@ def test_a_removal_reaches_a_file_that_waits_for_its_org(control_plane, monkeypa
     assert _logged(db) == {1: tombstone_id(_GONE), 2: tombstone_id(_GONE)}
 
 
+def _whom(db: Any) -> dict[str, int]:
+    """How many entries of the log name each person."""
+    with db.engine.connect() as conn:
+        rows = conn.execute(
+            select(query_audit_log.c.user_id, func.count()).group_by(query_audit_log.c.user_id)
+        ).all()
+    return {user: n for user, n in rows}
+
+
+async def _away(_db: Any, _rows: list[dict[str, Any]]) -> None:
+    raise _AWAY
+
+
+def _keep(plane: Any, folder: Any, records: list[Any], **given: Any) -> Any:
+    """The file of a server that stopped with its store away, having taken ``records``."""
+    writer = _writer(plane, folder, lambda _schema: None, insert=_away, **given)
+    try:
+        _until(lambda: writer._clock.of(datetime.now(timezone.utc)) is not None)  # noqa: SLF001
+        for record in records:
+            writer.enqueue(record)
+    finally:
+        writer.close(0.5)
+    (path,) = folder.glob("*.json")
+    return path
+
+
+def _enter(plane: Any, folder: Any, db: Any) -> None:
+    writer = _writer(plane, folder, lambda _schema: db)
+    try:
+        _until(lambda: not list(folder.glob("*.json")), 30.0)
+    finally:
+        writer.close(1.0)
+
+
+def _land_late(db: Any, records: list[Any]) -> None:
+    """The first server's own transaction, which the store ends after the removal."""
+    from provisa.audit.query_log import log_queries
+
+    asyncio.run(log_queries(db, [record.row(None, None) for record in records]))
+    assert _GONE in _whom(db)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_ten_thousand_denials_of_one_removed_person_are_entered(control_plane, tmp_path, late):
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    at = datetime.now(timezone.utc)
+    denials = [_of_gone(db, n, at + timedelta(microseconds=n)) for n in range(10_000)]
+    _kept(tmp_path, 0, denials, db=db)
+    time.sleep(0.1)
+    _remove(control_plane, db)
+    if late:
+        _land_late(db, denials)
+    _enter(control_plane, tmp_path, db)
+    named = _whom(db)
+    assert named.pop(tombstone_id(_GONE)) == 10_001  # and the one she was seeded with
+    assert _GONE not in named
+
+
+def test_ten_thousand_removed_people_are_asked_about_and_entered(control_plane, tmp_path):
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    denials = [dataclasses.replace(_of_gone(db, n), user_id=f"person-{n}") for n in range(10_000)]
+    _kept(tmp_path, 0, denials, db=db)
+    _enter(control_plane, tmp_path, db)
+    assert len(_whom(db)) == 10_001
+
+
+@pytest.mark.parametrize("denied", [1, 0])
+def test_what_lands_after_the_removal_names_her_nowhere(control_plane, tmp_path, denied):
+    """A denial and reads of hers, or reads alone: the file has of a read no more than the count.
+    She has registered again since, and what she did then stays hers."""
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    reads = [
+        dataclasses.replace(_record(n, db=db), user_id=_GONE, kind="query") for n in range(1, 50)
+    ]
+    records = [*reads[:20], *[_of_gone(db, 0)] * denied, *reads[20:]]
+    _keep(control_plane, tmp_path, records)
+    time.sleep(0.2)
+    _remove(control_plane, db)
+    time.sleep(0.2)
+    _land_late(db, records)
+    again = dataclasses.replace(_record(99, db=db), user_id=_GONE)
+    _keep(control_plane, tmp_path / "again", [again])
+    _land_late(db, [again])
+    for folder in (tmp_path, tmp_path / "again"):
+        _enter(control_plane, folder, db)
+    assert _whom(db)[_GONE] == 1
+    assert _whom(db)[tombstone_id(_GONE)] == 49 + denied + 1
+
+
+@pytest.mark.parametrize("ahead", [timedelta(hours=1), timedelta(hours=-1)])
+def test_a_clock_put_right_while_a_denial_is_held_changes_nothing(
+    control_plane, monkeypatch, tmp_path, ahead
+):
+    off = [ahead]
+    monkeypatch.setattr(control_clock, "server_now", lambda: datetime.now(timezone.utc) + off[0])
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    clock = control_clock.ControlClock()
+    for n, removed in ((1, True), (2, False)):
+        writer = _writer(control_plane, tmp_path, lambda _schema: None, insert=_away, clock=clock)
+        off[0] = ahead
+        try:
+            _until(lambda: clock.of(datetime.now(timezone.utc)) is not None)
+            writer.enqueue(_of_gone(db, n, control_clock.server_now()))
+            time.sleep(0.2)
+            if removed:
+                _remove(control_plane, db)
+            time.sleep(0.2)
+            off[0] = timedelta(0)
+        finally:
+            writer.close(0.1)
+    _enter(control_plane, tmp_path, db)
+    assert _logged(db) == {1: tombstone_id(_GONE), 2: _GONE}
+
+
+def test_files_that_cannot_be_read_keep_no_removed_person_in_the_others(
+    control_plane, monkeypatch, tmp_path
+):
+    """More of them than are looked at before the first is due again."""
+    monkeypatch.setattr(writer_mod, "_REMOVED_S", 0.2)
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    kept = _kept(tmp_path, 0, [_of_gone(db, 1)], db=db)
+    good = kept.rename(tmp_path / "org_z.0.json")
+    for n in range(20):
+        path = tmp_path / f"org_a.{n:02}.json"
+        path.write_bytes(good.read_bytes())
+    taken_ = gap_files.taken
+
+    def taken_or_not(path: Any) -> Any:
+        if path.name.startswith("org_a"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return taken_(path)
+
+    monkeypatch.setattr(gap_files, "taken", taken_or_not)
+    _remove(control_plane, db)
+    writer = _writer(control_plane, tmp_path, lambda _schema: None)
+    try:
+        _until(lambda: _GONE not in _named(good))
+    finally:
+        writer.close(1.0)
+
+
+# -- an account removed while its records are in memory ----------------------------------------------
+
+
+def test_a_record_held_while_its_account_is_removed_is_not_written_with_its_id(
+    control_plane, tmp_path
+):
+    """A denial and a read; what she does once registered again is written with it."""
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    down, written = threading.Event(), []
+
+    async def insert(record_db: Any, rows: list[dict[str, Any]]) -> None:
+        from provisa.audit.query_log import log_queries
+
+        if down.is_set():
+            raise _AWAY
+        written.extend(row["user_id"] for row in rows)
+        await log_queries(record_db, rows)
+
+    writer = _writer(control_plane, tmp_path, lambda _schema: None, insert=insert)
+    try:
+        _until(lambda: writer._clock.of(datetime.now(timezone.utc)) is not None)  # noqa: SLF001
+        down.set()
+        writer.enqueue(_of_gone(db, 1))
+        writer.enqueue(dataclasses.replace(_record(2, db=db), user_id=_GONE))
+        time.sleep(1.1)
+        _remove(control_plane, db)
+        time.sleep(0.1)
+        writer.enqueue(dataclasses.replace(_record(3, db=db), user_id=_GONE))
+        down.clear()
+        assert writer.flush(10.0)
+    finally:
+        writer.close(1.0)
+    assert written == [tombstone_id(_GONE)] * 2 + [_GONE]
+
+
+def test_a_removal_as_a_batch_is_being_written_reaches_its_rows(
+    control_plane, monkeypatch, tmp_path
+):
+    """It looked for her rows before they were there."""
+    monkeypatch.setattr(writer_mod, "_LANDED_S", 0.1)
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    under_way, removed = threading.Event(), threading.Event()
+
+    async def insert(record_db: Any, rows: list[dict[str, Any]]) -> None:
+        from provisa.audit.query_log import log_queries
+
+        under_way.set()
+        assert removed.wait(10)
+        await log_queries(record_db, rows)
+
+    writer = _writer(control_plane, tmp_path, lambda _schema: None, insert=insert)
+    try:
+        writer.enqueue(dataclasses.replace(_record(2, db=db), user_id=_GONE))
+        assert under_way.wait(5)
+        _remove(control_plane, db)
+        removed.set()
+        assert writer.flush(10.0)
+        _until(lambda: _GONE not in _whom(db))
+    finally:
+        removed.set()
+        writer.close(1.0)
+    assert _whom(db)[tombstone_id(_GONE)] == 2
+
+
 def test_a_control_plane_that_does_not_say_who_was_removed_holds_no_file_up(a, make, tmp_path):  # noqa: F811
     asked = threading.Event()
 
@@ -240,12 +452,29 @@ def test_a_lock_that_cannot_be_removed_is_let_go_and_removed_once_it_can_be(tmp_
     lock.touch()
     tmp_path.chmod(0o500)
     try:
+        alone = {lock.name}
         for _look in range(2):
-            (why,) = gap_files.clear_locks(tmp_path)
+            (why,) = gap_files.clear_locks(tmp_path, alone)
             assert str(lock) in why
     finally:
         tmp_path.chmod(0o700)
-    assert gap_files.clear_locks(tmp_path) == [] and not lock.exists()
+    assert gap_files.clear_locks(tmp_path, alone) == [] and not lock.exists()
+
+
+def test_an_owner_that_does_not_look_at_its_lock_again_keeps_it(tmp_path):
+    """One of the version before: it opens its lock, locks it, and goes by that. Another process
+    looks at the folder between the two."""
+    path = tmp_path / "org_a.0.json"
+    alone: set[str] = set()
+    fd = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        assert gap_files.clear_locks(tmp_path, alone) == []
+        assert host_lock.lock_fd(fd, wait=False)
+        assert gap_files.clear_locks(tmp_path, alone) == []
+        assert not host_lock.FileLock(path.with_suffix(".lock")).try_acquire()
+    finally:
+        os.close(fd)
+    assert gap_files.clear_locks(tmp_path, alone) == [] and not list(tmp_path.iterdir())
 
 
 def test_a_lock_that_cannot_be_looked_at_is_let_go(tmp_path, monkeypatch):
@@ -351,7 +580,8 @@ def test_no_two_hold_one_file_while_others_clear_the_folder(tmp_path):
                 time.sleep(0.001)
                 left.done = True
 
-    works = [owns, owns, takes, takes, lambda: gap_files.clear_locks(tmp_path)]
+    alone: set[str] = set()
+    works = [owns, owns, takes, takes, lambda: gap_files.clear_locks(tmp_path, alone)]
     threads = [threading.Thread(target=guarded, args=(work,)) for work in works]
     for thread in threads:
         thread.start()

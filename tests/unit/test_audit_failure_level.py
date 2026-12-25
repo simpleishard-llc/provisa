@@ -602,9 +602,12 @@ def test_a_stores_thread_ends_when_it_has_nothing_to_do(guaranteed, lane, state,
     commit_start(_begin(state))
 
 
-def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
+def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state, monkeypatch):
     starts.hang = True
     ended: list[bool] = []
+    handed: list[bool] = []
+    hand = lane._hand  # noqa: SLF001
+    monkeypatch.setattr(lane, "_hand", lambda start: (hand(start), handed.append(True))[0])
 
     def ask() -> None:
         with pytest.raises(AuditUnavailable):
@@ -615,6 +618,7 @@ def test_closing_the_lane_refuses_what_waits(guaranteed, lane, starts, state):
     for thread in threads:
         thread.start()
     assert starts.entered.wait(2)
+    _until(lambda: len(handed) == 5)  # one that has not asked yet would find the lane closed
     lane.close(5.0)
     for thread in threads:
         thread.join(5)

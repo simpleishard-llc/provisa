@@ -906,6 +906,7 @@ start_headless_nodes() {
       PROVISA_PGWIRE_PORT=0 PROVISA_MCP_PORT=0 PROVISA_BOLT_PORT=0 PROVISA_AIRPORT_PORT=0 \
       GRPC_PORT="$((50051 + 100 * _i))" FLIGHT_PORT="$((8815 + 100 * _i))" \
       "$SCRIPT_DIR/.venv/bin/uvicorn" main:app --host 127.0.0.1 --port "$((PROVISA_API_PORT + _i))" \
+        --timeout-graceful-shutdown 10 \
         >> "$LOG_DIR/backend-$_r.log" 2>&1 &
     HEADLESS_PIDS+=($!)
   done
@@ -1029,6 +1030,7 @@ start_backend() {
     "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/serve_backend.py" uvicorn main:app \
       "${_serve_args[@]}" \
       "${_bind_args[@]}" \
+      --timeout-graceful-shutdown 10 \
       >> "$LOG_DIR/backend.log" 2>&1 &
   BACKEND_PID=$!
   if [ "$FAULTHANDLER" = true ]; then

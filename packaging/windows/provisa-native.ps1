@@ -232,7 +232,7 @@ function Start-Native {
   # -u: stdout/stderr are redirected to files here, so without it the logs lag the live process and
   # a still-booting API reads as a hung one when you tail them.
   $api = Start-Process -FilePath $RuntimePy -WorkingDirectory $ScriptDir `
-    -ArgumentList @('-u','-m','uvicorn','provisa.api.app:create_app','--factory','--host','0.0.0.0','--port',"$ApiPort") `
+    -ArgumentList @('-u','-m','uvicorn','provisa.api.app:create_app','--factory','--host','0.0.0.0','--port',"$ApiPort",'--timeout-graceful-shutdown','10') `
     -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $LogDir 'native-api.log') `
     -RedirectStandardError  (Join-Path $LogDir 'native-api.err.log')

@@ -38,7 +38,7 @@ uvicorn, whichever of the two it is. It answers a GraphQL read kept for it
 Python server keeps the socket there.
 """
 
-# Requirements: REQ-1900, REQ-2404
+# Requirements: REQ-1900, REQ-2404, REQ-2410
 
 from __future__ import annotations
 
@@ -50,6 +50,11 @@ import weakref
 from typing import Any
 
 import uvicorn
+
+#: How long open requests go on once the worker stops, as the launch commands tell uvicorn
+#: (``--timeout-graceful-shutdown``): the worker's own shutdown, which writes the audit records,
+#: comes after it, and all of it before Kubernetes kills the process at 30 s (REQ-2410).
+REQUESTS_END_S = 10
 
 _uvicorn_startup = uvicorn.Server.startup
 #: The applications whose servers get the compiled listener.
@@ -130,6 +135,7 @@ class WorkerHttpListener:
             lifespan="off",
             proxy_headers=True,
             timeout_keep_alive=int(os.environ.get("PROVISA_HTTP_KEEP_ALIVE", "5")),
+            timeout_graceful_shutdown=REQUESTS_END_S,
             # No log_config / log_level: Config.__init__ would reset the process's uvicorn loggers
             # that the worker's own server configured.
             log_config=None,
@@ -151,7 +157,8 @@ class WorkerHttpListener:
         )
 
     async def stop(self) -> None:
-        """Stop accepting, let in-flight requests finish, and return."""
+        """Stop accepting, let in-flight requests finish for :data:`REQUESTS_END_S`, end those that
+        have not, and return."""
         self._server.should_exit = True
         if self._task is not None:
             await self._task

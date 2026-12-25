@@ -24,6 +24,7 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import datetime, timezone
+from itertools import batched
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, func, insert, select, update
@@ -730,13 +731,15 @@ async def erased_accounts(
     from provisa.core.schema_admin import erased_accounts as erased
 
     by_tombstone = {tombstone_id(user_id): user_id for user_id in user_ids}
+    found: dict[str, datetime] = {}
     async with admin_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(erased.c.tombstone, erased.c.erased_at).where(
-                erased.c.tombstone.in_(by_tombstone)
+        # A statement takes no more than 65,535 values.
+        for some in batched(by_tombstone, 10_000):
+            result = await conn.execute_core(
+                select(erased.c.tombstone, erased.c.erased_at).where(erased.c.tombstone.in_(some))
             )
-        )
-        return {by_tombstone[tombstone]: at for tombstone, at in result.fetchall()}
+            found.update({by_tombstone[tombstone]: at for tombstone, at in result.fetchall()})
+    return found
 
 
 _TOMBSTONE = "deleted-user-"
