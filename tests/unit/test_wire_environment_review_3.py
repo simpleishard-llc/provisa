@@ -79,6 +79,9 @@ def _state(*, multitenancy: bool = True) -> Any:
         roles={},
         contexts={"analyst": object()},
         meta_qualifiers={},
+        held_entitlements={},
+        user_attributes={},
+        settings_overrides={"derived_roles": []},
     )
 
 

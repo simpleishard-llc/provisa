@@ -274,6 +274,31 @@ def names_anyone(state: Any, role_id: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class RoleLists:
+    """What narrows one person acting as one role: per kind, where the list in force comes from and
+    what it names, and the dated entries that have ended. No model is read for it."""
+
+    lists: Mapping[str, tuple[str, frozenset[str]]]
+    ended: tuple[ExpiryRule, ...]
+
+
+def held_of(state: Any, user_id: str) -> HeldEntitlements:
+    """What Provisa holds for the person ``user_id``."""
+    return state.held_entitlements.get(user_id, _NOTHING_HELD)
+
+
+def role_lists(
+    role: Mapping[str, Any], role_id: str, idp: IdpLists, held: HeldEntitlements, now: datetime
+) -> RoleLists:
+    """What narrows, at ``now``, a person holding ``idp`` and ``held`` who acts as ``role``."""
+    listed = effective_lists(role_id, idp, held, role_defaults(role))
+    return RoleLists(
+        {kind: (of.origin, frozenset(of.identifiers)) for kind, of in listed.items()},
+        tuple(r for r in held.expiries if r.role_id == role_id and r.ends_at <= now),
+    )
+
+
 def request_mask(state: Any, role_id: str) -> EntitlementMask | None:
     """The bound person's mask over ``role_id``'s schema; None when no person is bound, or when
     there is no model yet and they carry no lists. Lists with no names table to expand them

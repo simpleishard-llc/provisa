@@ -12,6 +12,7 @@
 // Metrics/Facts/Dimensions groups above it read the unfiltered table and metric lists, so
 // unchecking a domain left its facts, dimensions, and derived metrics visible regardless.
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
 import { Fragment } from "react";
@@ -165,6 +166,7 @@ const salesMetric: Metric = {
   domains: ["sales"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 const reportingMetric: Metric = {
   name: "shipment_count",
@@ -179,6 +181,7 @@ const reportingMetric: Metric = {
   domains: ["reporting"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 // REQ-1319 (amended 2026-12-04): a hand-authored metric's domains are derived from the tables it
 // reads, like any metric's: one reading a sales and a reporting table is in both.
@@ -195,6 +198,7 @@ const acrossMetric: Metric = {
   domains: ["reporting", "sales"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 const reportingHandAuthored: Metric = {
   name: "carrier_count",
@@ -209,12 +213,14 @@ const reportingHandAuthored: Metric = {
   domains: ["reporting"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 // REQ-2319: a public metric is listed in every domain.
 const publicMetric: Metric = {
   ...reportingHandAuthored,
   name: "public_carrier_count",
   public: true,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({

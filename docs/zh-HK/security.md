@@ -651,7 +651,11 @@ roles:
 
 角色本身的定義及其列篩選器屬於模型。對它們的變更會在每個 worker 載入模型時生效，即在[設定重新載入間隔](environments.md#changing-the-model-of-a-running-server)之內。
 
-外部身分識別提供者中的帳戶屬於該提供者。在那裏停用一個帳戶會阻止下一次登入。已經開啟的 pgwire 或 Bolt 連線會繼續，直至其登入所用的權杖到期；如以密碼登入，則直至它中斷連線。工作階段權杖在到期前一直有效。要更早停止它們，請在 Provisa 中移除該使用者的成員資格或授予。
+外部身分識別提供者中的帳戶屬於該提供者。在那裏停用一個帳戶會阻止下一次登入。已經開啟的 pgwire 或 Bolt 連線會怎樣，取決於 Provisa 能否再次查詢該提供者：
+
+- **LDAP 和 Firebase 帳戶，以及來自 `auth.directory` 的群組**，會在距離上次讀取滿 5 秒後由第一條陳述式重新讀取。此後連線持有的就是新登入會得到的內容：其角色、權益清單和屬性。如果帳戶已被移除或停用，連線會關閉。對於 LDAP，Provisa 從帳戶的條目讀取它是否已停用：Active Directory 中為 `userAccountControl`（其 Lightweight Directory Services 中為 `msDS-UserAccountDisabled`），389 Directory Server 和 FreeIPA 中為 `nsAccountLock`，OpenLDAP 中為設為 `000001010000Z` 的 `pwdAccountLockedTime`，eDirectory 中為 `loginDisabled`。服務帳戶必須能夠讀取該屬性；在 Active Directory 中，當它無法讀取 `userAccountControl` 時，連線的陳述式會被拒絕，瀏覽器工作階段的每個請求也會被拒絕（HTTP 503）。已到期的帳戶，或因密碼錯誤而被暫時鎖定的帳戶，會在下一次登入時被拒絕，並保留其現有的連線。
+- **Firebase 權杖攜帶的 claim 若在帳戶上不存在，或值不同**，連線會關閉，錯誤會說明需要重新登入。這適用於自訂 claim，也適用於個人檔案：姓名、電郵地址及其是否已驗證、相片和電話號碼。因此，變更帳戶上的 claim，或變更你的姓名或地址，都需要重新登入。請將角色、清單和屬性放在[帳戶的自訂 claim](sources.md#authentication) 中。
+- **其他 OIDC、OAuth 和 SAML 登入**無法再次查詢。連線或工作階段權杖在其權杖到期前一直有效。要更早停止它們，請在 Provisa 中移除該使用者的成員資格或授予。
 
 ### 各介面與憑證 {: #surfaces-and-credentials }
 

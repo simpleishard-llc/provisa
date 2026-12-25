@@ -788,6 +788,25 @@ query MetricsQuery {
     domains
     owners
     public
+    termId
+    factTableId
+    listedDomains
+    expressionParts {
+      text
+      tableId
+      column
+    }
+    dimensionColumns {
+      name
+      tableId
+      table
+      column
+      path
+    }
+    dependentViews {
+      tableId
+      name
+    }
   }
 }
 
