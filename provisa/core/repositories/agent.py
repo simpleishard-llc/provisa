@@ -1,0 +1,133 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 687dd5de-accc-422d-8d8e-e8d39d897634
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Agent repository: the one writer of the ``agents`` table (REQ-2465).
+
+An agent is a named setup of the MCP server for one subject. It names its domain, the other domains
+it works within, the roles granted its use and the commands it features, and each must exist when it
+is saved; the reference registry (``repositories.integrity``) then keeps them: a rename moves the
+name in the agent, and a removal is refused naming the agents.
+"""
+
+# Requirements: REQ-2465
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import delete as _delete
+from sqlalchemy import select
+
+from provisa.core import builtin_commands, model_change, model_uri
+from provisa.core.models import Agent
+from provisa.core.repositories.consequences import Change, admit_delete, assess
+from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
+from provisa.core.schema_org import agents, domains, roles, tracked_functions, tracked_webhooks
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+
+
+class AgentReferenceUnknown(ValueError):
+    """An agent that names a domain, a role or a command that does not exist."""
+
+    def __init__(self, agent: str, kind: str, unknown: list[str]) -> None:
+        self.agent = agent
+        self.kind = kind
+        self.unknown = unknown
+        super().__init__(
+            f"agent {agent!r} names the {kind} {', '.join(map(repr, unknown))}, "
+            "which does not exist"
+        )
+
+
+class AgentDeleteRefused(ValueError):
+    """An agent that may not be deleted because other objects refer to it; ``dependents`` lists
+    them."""
+
+    def __init__(self, agent: str, dependents: list[Dependent]) -> None:
+        self.dependents = dependents
+        super().__init__(
+            f"agent {agent!r} is still referred to by: "
+            + ", ".join(f"{d.ref.kind} {d.ref.id}" for d in dependents)
+        )
+
+
+async def _names(conn: "Connection", statement: Any) -> set[str]:
+    return {r[0] for r in (await conn.execute_core(statement)).fetchall()}
+
+
+async def _refuse_unknown(conn: "Connection", agent: Agent) -> None:
+    named = {
+        # REQ-2248: a retired domain is out of service and holds nothing new.
+        "domain": (
+            [agent.domain_id, *agent.other_domains],
+            await _names(conn, select(domains.c.id).where(domains.c.retired.is_(False))),
+        ),
+        "role": (agent.roles, await _names(conn, select(roles.c.id))),
+        "command": (
+            agent.commands,
+            await _names(conn, select(tracked_functions.c.name))
+            | await _names(conn, select(tracked_webhooks.c.name))
+            | builtin_commands.shipped_kinds().keys(),  # REQ-1008: the commands Provisa ships
+        ),
+    }
+    for kind, (names, known) in named.items():
+        unknown = [n for n in names if n not in known]
+        if unknown:
+            raise AgentReferenceUnknown(agent.name, kind, unknown)
+
+
+async def upsert(conn: "Connection", agent: Agent) -> None:
+    """Create the agent, or replace its definition. :class:`AgentReferenceUnknown` when it names a
+    domain, a role or a command that does not exist."""
+    await _refuse_unknown(conn, agent)
+    assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"agent {agent.name!r}: the consequences gate did not pass its save "
+            f"({assessment.verdict.value})"
+        )
+    model_change.name(  # REQ-1524
+        "upsert", model_change.uri(model_uri.agent_uri, agent.domain_id, agent.name)
+    )
+    row = agent.model_dump()
+    await conn.upsert(
+        agents,
+        row,
+        index_elements=["name"],
+        update_columns=[c for c in row if c != "name"],
+    )
+
+
+async def get(conn: "Connection", name: str) -> dict | None:
+    row = (await conn.execute_core(select(agents).where(agents.c.name == name))).fetchone()
+    return dict(row._mapping) if row is not None else None
+
+
+async def list_all(conn: "Connection") -> list[dict]:
+    result = await conn.execute_core(select(agents).order_by(agents.c.name))
+    return [dict(r._mapping) for r in result.fetchall()]
+
+
+async def delete(conn: "Connection", name: str) -> bool:
+    """Delete one agent with its tags; False when there is none. It passes the consequences gate
+    (REQ-1969); no kind of object refers to an agent. The caller holds the transaction."""
+    held = await get(conn, name)
+    if held is None:
+        return False
+    model_change.name(  # REQ-1524
+        "delete", model_change.uri(model_uri.agent_uri, held["domain_id"], name)
+    )
+    ref = ObjectRef("agent", name)
+    await admit_delete(conn, ref, lambda blocking: AgentDeleteRefused(name, blocking))
+    await remove_parts(conn, ref)
+    await conn.execute_core(_delete(agents).where(agents.c.name == name))
+    return True

@@ -91,9 +91,10 @@ data_steward:
   # glossary and relationships on top; every edit checked against the domain of what it changes
   # (api/admin/capabilities.right_domain_refusal). REQ-2188: not data_product_rw: an org admin who
   # wants stewards to edit products gives a role of its own RW and a row rule on domain.
+  # REQ-2465: agent_rw, since an agent is owned by the stewards of the domain it sits in.
   parents: [security_admin, analyst]
   domain_access: ["*"]
-  capabilities: [glossary_rw, create_relationship, full_results]
+  capabilities: [glossary_rw, create_relationship, full_results, agent_rw]
 
 dq_steward:
   description: "Manages data quality: checks, expectations and promises."

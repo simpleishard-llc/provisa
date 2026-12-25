@@ -218,6 +218,7 @@ _TAG_EDITOR = frozenset(
         "masking_config",
         "user_management",
         "org_settings",  # REQ-1375 (amended 2026-12-08): a domain's editor tags the domain
+        "agent_rw",  # REQ-2465
     }
 )
 _PRODUCT_READ = frozenset({"data_product_read"})

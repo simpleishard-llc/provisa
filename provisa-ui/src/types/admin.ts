@@ -193,6 +193,7 @@ export type TagObjectType =
   | "rls_rule"
   | "role"
   | "metric"
+  | "agent" // REQ-2465
   | "document"
   | "section";
 
@@ -310,6 +311,7 @@ export interface TagAssignment {
   rlsRuleId?: number | null;
   roleId?: string | null;
   metricName?: string | null;
+  agentName?: string | null; // REQ-2465: the agent an assignment is on
   // REQ-1375 (amended 2026-12-08): the domain an objectType "domain" assignment is on.
   domainId?: string | null;
   // REQ-2145: on a column, put the tag on the column's term instead.
