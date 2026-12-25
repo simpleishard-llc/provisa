@@ -689,6 +689,10 @@ Only the SHA-256 of the secret is stored. You see the secret once, when it's cre
 
 A valid token resolves to its owner's account, with user id, email and display name, so an audit row or usage report written under a token names the person rather than the credential. Which of their tokens acted is recorded separately, in `raw_claims["token_name"]`. A token can carry an expiry, after which it's refused, and removing a user's membership revokes their tokens with it.
 
+With an external identity provider, a token also follows its owner's sign-in. Under LDAP and Firebase, Provisa looks the account up again when the token is used. Under Firebase, if the account's entitlement lists have gained an entry since the last sign-in, the token is refused until its owner signs in again. OIDC, OAuth, Keycloak and SAML can't be asked, so the token uses the roles and entitlement lists of its owner's latest sign-in. Once that sign-in expires, the token is refused until the owner signs in again, which can stop an unattended script. To avoid that, have Provisa hold the roles (`assignments_source: provisa`), leave entitlement lists out of the sign-in, and check that the provider's token carries its issue time (`iat`). The token then works until it expires or is revoked, or its owner loses the role.
+
+**Upgrading from 0.1.0-alpha.521 or earlier.** Those releases didn't record sign-ins. After the upgrade, a token whose owner's account is at an external identity provider is refused until that owner signs in once. Ask token owners to sign in before their scripts next run.
+
 ### SCRAM-SHA-256 on pgwire
 
 Under the `basic` provider, setting `auth.scram: true` makes pgwire advertise SASL (authentication code 10) with the `SCRAM-SHA-256` mechanism, so a password is proved rather than sent. Channel binding (`SCRAM-SHA-256-PLUS`) is not offered.
