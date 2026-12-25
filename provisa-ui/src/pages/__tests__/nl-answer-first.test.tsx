@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2427, points (1) to (4) and (6): the question box, the example chips, the answer first, and
-// one tab per language with its own state.
+// REQ-2427: the question box, the example chips, the answer first with how it was reached beside it,
+// and one tab per language with its own state.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "../../test-utils/render";
@@ -72,6 +72,18 @@ const answered = (target: string, result: unknown = null) => ({
   error: null,
   elapsed_ms: 343,
   route: "engine",
+});
+const how = (over: object = {}) => ({
+  tables: ["users", "inquiries"],
+  joins: [
+    {
+      left: { table: "inquiries", column: "user_id" },
+      right: { table: "users", column: "id" },
+    },
+  ],
+  model_input: { tables_named: 9, tables_described: 2, attempts: 1, run_errors: 0 },
+  row_security: { roles: ["analyst"], applied: false, tables: [] },
+  ...over,
 });
 const refused = (target: string) => ({
   target,
@@ -219,6 +231,69 @@ describe("the answer card", () => {
       "The question could not be answered",
     );
     expect(state("sql")).toBe("unavailable");
+  });
+});
+
+describe("how this was answered", () => {
+  const answeredHow = async (over: object = {}) => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send({ ...answered("sql", BY_USER), how: how(over) });
+  };
+  const fact = (name: string) => screen.getByTestId(`nl-how-${name}`);
+
+  it("stands beside the answer with the tables, the joins, what was sent and the rules", async () => {
+    await answeredHow();
+    expect(
+      within(screen.getByTestId("nl-answer")).getByRole("complementary", {
+        name: "How this was answered",
+      }),
+    ).toBeInTheDocument();
+    expect(fact("tables")).toHaveTextContent("users and inquiries");
+    expect(fact("joins")).toHaveTextContent("inquiries.user_id = users.id");
+    expect(fact("sent")).toHaveTextContent("Your question and the names of 9 tables");
+    expect(fact("sent")).toHaveTextContent("The columns and relationships of 2 tables");
+    expect(fact("sent")).toHaveTextContent("No row data");
+    expect(fact("security")).toHaveTextContent("No row rule for analyst applies here");
+  });
+
+  it("does not say no row data was sent once a failed run's error was", async () => {
+    await answeredHow({
+      model_input: { tables_named: 9, tables_described: 2, attempts: 3, run_errors: 1 },
+    });
+    expect(fact("sent")).toHaveTextContent("The errors of 2 earlier attempts");
+    expect(fact("sent")).toHaveTextContent("can quote a value from your data");
+    expect(fact("sent")).not.toHaveTextContent("No row data");
+  });
+
+  it("names the tables a rule limits, and the rule only when the server gives it", async () => {
+    const limited = (rule: string | null) => ({
+      row_security: { roles: ["analyst"], applied: true, tables: [{ table: "users", rule }] },
+    });
+    await answeredHow(limited(null));
+    expect(fact("security")).toHaveTextContent("Row rules for analyst apply to users");
+    expect(fact("security").querySelector("code, pre")).toBeNull();
+    await send({ ...answered("sql", BY_USER), how: how(limited("region = 'east'")) });
+    expect(fact("security")).toHaveTextContent("users: region = 'east'");
+  });
+
+  it("says rows are limited by a rule on a table it does not name", async () => {
+    await answeredHow({ row_security: { roles: ["analyst"], applied: true, tables: [] } });
+    expect(fact("security")).toHaveTextContent("Row rules for analyst apply here");
+  });
+
+  it("names a join by another condition by its tables", async () => {
+    await answeredHow({
+      joins: [{ left: { table: "a", column: null }, right: { table: "b", column: null } }],
+    });
+    expect(fact("joins")).toHaveTextContent("a and b, by a condition other than equal columns");
+  });
+
+  it("is not shown for an answer with no account of it", async () => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send({ ...answered("sql", BY_USER), how: null });
+    expect(screen.queryByTestId("nl-how")).not.toBeInTheDocument();
   });
 });
 
