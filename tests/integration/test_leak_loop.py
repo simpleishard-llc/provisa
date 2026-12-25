@@ -163,9 +163,9 @@ def _fd_kinds(proc: psutil.Process) -> collections.Counter[str]:
 
 def _staying(proc: psutil.Process) -> tuple[int, int]:
     """The process's descriptors and threads: the fewest of several readings over a second. The
-    jobs that came due while the probe held the process start together as it answers, and are gone
-    in half a second: 111 to 115 threads read then, and 110 or 111 from there on, at every one of
-    30 readings over 140 passes (run 51802909942). What leaked is in every reading."""
+    jobs that came due while the probe held the process start together as it answers, and most are
+    gone in half a second: 111 to 115 threads read then, where the fewest of each of 30 readings
+    over 140 passes was 110 or 111 (run 51802909942). What leaked is in every reading."""
     fds, threads = proc.num_fds(), proc.num_threads()
     for _ in range(5):
         time.sleep(0.2)
