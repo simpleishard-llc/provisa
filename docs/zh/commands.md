@@ -774,6 +774,7 @@ Cypher 工具和智能体框架在编写 Cypher 之前会调用 APOC。例如 La
 | 内省 | `apoc.meta.data`、`apoc.meta.schema`、`apoc.schema.nodes` | `builtin` 命令，由执行角色的标签映射应答 |
 | 函数 | `apoc.text.join`、`capitalize`、`decapitalize`、`lpad`、`rpad`、`indexOf`；`apoc.coll.sum`、`max`、`min`、`contains`、`toSet`、`union`、`flatten`；`apoc.map.fromLists`；`apoc.date.currentTimestamp`；`apoc.convert.toString`、`toInteger`、`toFloat`、`toBoolean`、`toJson` | `sql_expression` 函数，随查询下推 |
 | 遍历 | `apoc.path.expand`、`apoc.path.subgraphNodes` | 编译为它们所遍历的变长模式，也就是同样的递归 SQL |
+| 路径 | `apoc.path.spanningTree`、`apoc.algo.dijkstra`、`apoc.algo.allSimplePaths` | 一个 `builtin` 命令，以当前角色逐步读取关系 |
 
 `builtin` 命令运行随 Provisa 一起提供的代码，在它的绑定中指名：
 
