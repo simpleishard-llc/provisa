@@ -88,6 +88,13 @@ def number_of(identity: str) -> int:
     return virtual_number(kind, json.loads(made_of))
 
 
+def parts_read(data: dict[str, Any]) -> dict[str, Any]:
+    """``data``, a virtual node or relationship as the engine gave it, with each of its parts read:
+    Trino holds a JSON object a WITH carried as text, and so embeds it as that text."""
+    parts = ("labels", "properties", "startNode", "endNode")
+    return {k: json.loads(v) if k in parts and isinstance(v, str) else v for k, v in data.items()}
+
+
 def numbered(value: Any) -> Any:
     """``value`` with each virtual node and relationship it holds by its number: one in a map or
     a list of several types, whose items the answer decodes as they are."""
@@ -95,6 +102,8 @@ def numbered(value: Any) -> Any:
         return [numbered(v) for v in value]
     if not isinstance(value, dict):
         return value
+    if value.get("virtual") is True:
+        value = parts_read(value)
     out = {k: numbered(v) for k, v in value.items()}
     if out.get("virtual") is True:
         for key in ("id", "identity", "start", "end"):
@@ -276,7 +285,7 @@ class Made:
             path = "$.properties." + json.dumps(str(item.value))
             parts += [
                 exp.Literal.string(str(item.value)),
-                _anon("JSON_EXTRACT", value.copy(), exp.Literal.string(path)),
+                _anon("to_json", _anon("JSON_EXTRACT", value.copy(), exp.Literal.string(path))),
             ]
         properties = _anon("JSON_OBJECT", *parts)
         made = _node_object(
@@ -284,7 +293,7 @@ class Made:
             _identity("node", of=identity, properties=properties),
             _anon("JSON_EXTRACT_SCALAR", value.copy(), exp.Literal.string("$.label")),
             # Every label, where the node names more than its one (a session's, a virtual one).
-            _anon("JSON_EXTRACT", value.copy(), exp.Literal.string("$.labels")),
+            _anon("to_json", _anon("JSON_EXTRACT", value.copy(), exp.Literal.string("$.labels"))),
             properties,
         )
         return _absent_with([identity], made)

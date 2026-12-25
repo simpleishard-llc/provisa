@@ -341,7 +341,7 @@ def _parse_node(data: dict) -> Node | None:
     if data.get("id") is None:
         return None
     if data.get("virtual") is True:
-        return _virtual_node(data)
+        return _virtual_node(virtual.parts_read(data))
     raw_props = (
         data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
@@ -383,6 +383,8 @@ def _end_of(data: dict, keys: tuple[str, str], id_key: str | None) -> dict | Non
 
 
 def _parse_edge(data: dict) -> Edge | None:
+    if data.get("virtual") is True:
+        data = virtual.parts_read(data)
     # Support both Neo4j format (identity/start/end) and legacy format (id/startNode/endNode).
     has_neo4j = "identity" in data
     edge_id = str(data.get("identity", "")) if has_neo4j else str(data.get("id", ""))

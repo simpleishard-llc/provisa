@@ -21,6 +21,7 @@ them, and the employees: rex (1) and fido (2) in the care of ada (10), rex of bo
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -43,7 +44,7 @@ from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
-from provisa.gql.translator_types import NODE_NUMBER, CypherTranslateError
+from provisa.gql.translator_types import NODE_NUMBER, CypherTranslateError, GraphVarKind
 from provisa.graph_analytics import node_numbers
 from provisa.transpiler.transpile import transpile_to_duckdb
 
@@ -380,6 +381,32 @@ class TestVirtualNodes:
             for value in row:
                 assert packstream.pack(value)
 
+    def test_an_engine_that_embeds_an_object_as_its_text(self):
+        """Trino holds a JSON object a WITH carried as text, and embeds it as that text."""
+        node = {
+            "id": 'provisa:virtual:node:{"labels": ["A"]}',
+            "virtual": True,
+            "label": "A",
+            "labels": '["A"]',
+            "tableLabel": "",
+            "properties": '{"x": 1}',
+        }
+        edge = {
+            "identity": 'provisa:virtual:rel:{"type": "R"}',
+            "virtual": True,
+            "start": node["id"],
+            "end": node["id"],
+            "type": "R",
+            "properties": "{}",
+            "startNode": json.dumps(node),
+            "endNode": json.dumps(node),
+        }
+        (row,) = assemble_rows([{"r": json.dumps(edge)}], {"r": GraphVarKind.EDGE})
+        made = to_serializable(row["r"])
+        assert made["startNode"]["properties"] == {"x": 1}
+        assert made["startNode"]["labels"] == ["A"]
+        assert made["start"] == made["startNode"]["id"] < 0
+
 
 class TestPathElements:
     def test_nodes_and_relationships_in_turn(self, run):
@@ -468,3 +495,41 @@ class TestRefusals:
     def test_the_arguments_it_takes(self, run):
         with pytest.raises(CypherTranslateError, match=r"takes \(from, relType, props, to\)"):
             run("MATCH (p:Pet) RETURN apoc.create.vRelationship(p, 'R', p) AS r")
+
+
+class TestInAGraphSession:
+    """Beside the caller's own graph session (REQ-2176): its nodes are ends as any other, a
+    statement that writes answers with one, and the session holds nothing of it."""
+
+    def _session(self, monkeypatch):
+        from tests.unit.ephemeral_harness import Session
+
+        s = Session(monkeypatch, {})
+        s.run("CREATE (:Person {name: 'ann'})-[:KNOWS]->(:Person {name: 'bo'})")
+        return s
+
+    def test_its_nodes_are_ends(self, monkeypatch):
+        s = self._session(monkeypatch)
+        tables = sorted(s.session.tables)
+        (row,) = s.run(
+            "MATCH (a:Person)-[:KNOWS]->(b:Person) "
+            "RETURN a, b, apoc.create.vRelationship(a, 'MET', {of: b.name}, b) AS r"
+        )
+        assert (row["r"]["start"], row["r"]["end"]) == (row["a"]["id"], row["b"]["id"])
+        assert (row["r"]["type"], row["r"]["properties"]) == ("MET", {"of": "bo"})
+        assert sorted(s.session.tables) == tables
+        assert s.run("MATCH ()-[r]->() RETURN type(r) AS t") == [{"t": "KNOWS"}]
+
+    def test_a_statement_that_writes_answers_with_one(self, monkeypatch):
+        s = self._session(monkeypatch)
+        answered = s.run(
+            "MATCH (a:Person {name: 'ann'}) CREATE (c:Person {name: 'cy'}) "
+            "RETURN c, apoc.create.vRelationship(a, 'MET', {}, c) AS r, "
+            "apoc.create.vNode(['Tag'], {of: c.name}) AS v"
+        )
+        (row,) = answered.rows
+        assert row["r"]["end"] == row["c"]["id"]
+        assert row["r"]["virtual"] is True
+        assert row["v"]["properties"] == {"of": "cy"}
+        assert s.run("MATCH (n) RETURN count(n) AS n") == [{"n": 3}]
+        assert s.run("MATCH ()-[r]->() RETURN count(r) AS n") == [{"n": 1}]

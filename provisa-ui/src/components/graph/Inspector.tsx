@@ -402,7 +402,7 @@ export function Inspector({
         )}
       </div>
       {selected.data.virtual && (
-        <div className="gf-insp-edge-endpoints" data-testid="inspector-virtual">
+        <div className="gf-inspector-endpoints" data-testid="inspector-virtual">
           {t("graphInspector.virtual")}
         </div>
       )}
