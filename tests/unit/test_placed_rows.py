@@ -23,6 +23,7 @@ from typing import Any
 import duckdb
 import pytest
 import sqlalchemy as sa
+import sqlglot
 from sqlglot import exp
 
 from provisa.federation.clickhouse_quoting import ch_ident
@@ -178,6 +179,72 @@ def test_a_transaction_that_fails_leaves_every_tables_rows(relational):
         commit_in_store(relational.dsn, [_placed("main"), failing])
     assert _rows(relational.engine, "links") == OLD
     assert _rows(relational.engine, "other") == OLD
+
+
+def _trino_backend(dsn: str) -> Any:
+    from provisa.federation.backend import TrinoBackend
+
+    backend = object.__new__(TrinoBackend)
+    backend.engine = SimpleNamespace(materialize_store=lambda: dsn)
+    return backend
+
+
+def test_trino_changes_its_stores_rows_in_the_stores_own_transaction(relational):
+    """REQ-2281: Trino refuses an UPDATE or DELETE it would make a merge of on a table with no
+    primary key, so none is sent to it (the runtime is None), and one that fails undoes those
+    before it."""
+    renamed = sqlglot.parse_one(
+        "UPDATE provisa_admin.main.other SET name = (SELECT s.name FROM provisa_admin.main.stage s "
+        "WHERE s.entity = provisa_admin.main.other.entity) WHERE entity IN (SELECT entity FROM provisa_admin.main.stage)",
+        read="postgres",
+    )
+    written = renamed.sql("postgres")
+    backend = _trino_backend(relational.dsn)
+    failing = _placed("main", stage="no_such_stage")
+    with pytest.raises(sa.exc.OperationalError, match="no_such_stage"):
+        asyncio.run(backend.write_store(None, None, [renamed], [failing], reason="t"))
+    assert _rows(relational.engine, "other") == OLD
+    placed = [_placed("main", catalog="provisa_admin")]
+    asyncio.run(backend.write_store(None, None, [renamed], placed, reason="t"))
+    assert _rows(relational.engine, "links") == NEW
+    assert {name for entity, name in _rows(relational.engine, "other") if entity == "party"} == {
+        "new"
+    }
+    assert renamed.sql("postgres") == written
+
+
+def test_trino_makes_a_table_before_the_transaction_that_fills_it(relational):
+    """REQ-2281: entities of one domain are built side by side and share its tables. One made in a
+    build's transaction is unseen by the other's, whose own then fails as it is committed."""
+    sent: list[str] = []
+
+    class Runtime:
+        def engine_physical(self, tree: exp.Expr) -> exp.Expr:
+            return tree
+
+        def bound(self, physical: exp.Expr, values: Any) -> Any:
+            from provisa.transpiler.bind_style import BoundStatement
+
+            return BoundStatement(transpile(physical, "sqlite", generated=False), (), None)
+
+        async def execute_engine(self, statement: Any, *, authorization: Any) -> Any:
+            sent.append(statement.text)
+            with relational.engine.begin() as conn:
+                conn.exec_driver_sql(statement.text)
+
+    statements = [
+        sqlglot.parse_one(text, read="postgres")
+        for text in (
+            "DELETE FROM main.other WHERE entity = 'party'",
+            "CREATE TABLE IF NOT EXISTS main.shared (entity TEXT, name TEXT)",
+            "INSERT INTO main.shared SELECT entity, name FROM main.stage",
+        )
+    ]
+    backend = _trino_backend(relational.dsn)
+    asyncio.run(backend.write_store(None, Runtime(), statements, [], reason="t"))
+    assert [s.split()[0] for s in sent] == ["CREATE"]
+    assert _rows(relational.engine, "shared") == [("party", "new")]
+    assert _rows(relational.engine, "other") == [("site", "kept")]
 
 
 class _Written:
