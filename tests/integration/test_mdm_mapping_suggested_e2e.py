@@ -183,8 +183,11 @@ def _ok(boot, method: str, path: str, body: dict | None = None) -> dict:
 
 
 def _hub(boot) -> list[str]:
+    """The companies in service after a build. Of two hub rows that become one, the other stays in
+    the hub, retired."""
     assert _ok(boot, "POST", "/admin/entities/company/refresh")["scan"]["state"] == "built"
-    rows = _ok(boot, "POST", "/data/sql", {"sql": "SELECT hub_key FROM entities.company"})
+    in_service = "SELECT hub_key FROM entities.company WHERE NOT retired"
+    rows = _ok(boot, "POST", "/data/sql", {"sql": in_service})
     return [r["hub_key"] for r in rows["data"]["sql"]]
 
 
