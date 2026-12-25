@@ -52,6 +52,7 @@ import asyncio
 import collections
 import contextlib
 import ctypes
+import decimal
 import json
 import os
 import re
@@ -564,7 +565,8 @@ def _cells(table: Any) -> str:
         if pa.types.is_floating(kind):
             return f"{struct.unpack('<Q', struct.pack('<d', value))[0]:016x}"
         if pa.types.is_decimal(kind):
-            return str(int(value.scaleb(kind.scale)))
+            # 38 digits at most, more than a decimal context keeps unless told.
+            return str(int(value.scaleb(kind.scale, decimal.Context(prec=38))))
         return str(value)
 
     out = []
@@ -645,8 +647,15 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
     if rows != answer.num_rows or cells != same:
         raise RuntimeError(f"the two drivers' answers differ: {sql}\n{cells[:900]}\n{same[:900]}")
 
+    #: When the timed calls began, and the process's CPU then.
+    clocks = [0.0, 0.0]
+
+    def begin() -> None:
+        clocks[:] = time.perf_counter(), time.process_time()
+
     def python(call: Callable[[], Any], threads: int, s: float) -> list[float]:
-        start = threading.Barrier(threads)
+        # Each thread's first call warms it up and is not counted: the clocks start after them all.
+        start = threading.Barrier(threads, action=begin)
 
         def one(_: int) -> list[float]:
             call()
@@ -672,9 +681,9 @@ def _ablation(asked: dict[str, Any]) -> dict[str, Any]:
     said = []
     for threads in asked["threads"]:
         for name, run in ways.items():
-            began, cpu = time.perf_counter(), time.process_time()
+            begin()
             took = run(threads, asked["seconds"])
-            cpu, wall = time.process_time() - cpu, time.perf_counter() - began
+            wall, cpu = time.perf_counter() - clocks[0], time.process_time() - clocks[1]
             said.append(
                 {
                     "way": name,
@@ -1156,12 +1165,13 @@ def matrix(boots: dict[str, Any], load: Load, args: Any, results: list[dict[str,
                         results,
                     )
             # A finding about the engines, not a fault of the measurement: said, with the run going on.
-            first = data["duckdb", True]
-            for (server, python), other in data.items():
+            # Compared as JSON text: Python holds true, 1 and 1.0 equal.
+            texts = {way: json.dumps(answered, sort_keys=True) for way, answered in data.items()}
+            first = texts["duckdb", True]
+            for (server, python), other in texts.items():
                 if other != first:
                     cell = {"shape": shape, "protocol": protocol, "rows": rows, "server": server}
-                    texts = json.dumps(first)[:300], json.dumps(other)[:300]
-                    say("differs", {**cell, "duckdb": texts[0], "other": texts[1]}, results)
+                    say("differs", {**cell, "duckdb": first[:300], "other": other[:300]}, results)
 
 
 def py_spy() -> str:
@@ -1282,8 +1292,9 @@ def steps(raw: str) -> dict[str, Any]:
         thread = re.sub(r"thread \(\d+\): |[-_]?\d+$", "", frames[0])
         threads[thread] += int(count)
         inner = [f for f in frames[1:] if not re.search(r"\((threading|queue)\.py", f)]
-        # Waiting for its next request, a request thread is in none.
-        if thread != "provisa-request" or all("_RequestThread._main" in f for f in inner):
+        # Waiting for its next request, a request thread is in none. One with no frame was cut short.
+        waiting = inner and all("_RequestThread._main" in f for f in inner)
+        if thread != "provisa-request" or waiting:
             continue
         step = next((n for n, named in WHOLE if re.search(named, stack)), None)
         for frame in reversed(frames[1:]):
@@ -1304,8 +1315,9 @@ def table(args: Any, results: list[dict[str, Any]]) -> None:
     """What each step costs a request on the DuckDB engine: the request threads' CPU, as the
     matrix measured it with no profiler (the least of a cell's rounds), shared out as the ``cpu``
     samples are; the time a request holds its thread, shared out as the ``time`` samples are; and
-    how many samples hold the GIL to one on a CPU. The two are not sampled equally well: a step
-    that is all Python has about two."""
+    how many samples hold the GIL to one on a CPU (None where none is on one). The two are not
+    sampled equally well: a step that is all Python has about two. ``off`` is the CPU of the other
+    threads."""
     best: dict[tuple, dict[str, Any]] = {}
     given = [json.loads(line) for at in args.given for line in at.read_text().splitlines()]
     for row in [*given, *results]:
@@ -1325,15 +1337,18 @@ def table(args: Any, results: list[dict[str, Any]]) -> None:
         held_ms = row["p50_ms"] if clients == 1 else 4 * 1000 / row["rps"]
         cost = {
             step: {
-                "cpu_ms": round(taken / whole["cpu"] * cpu_ms, 2),
+                "cpu_ms": round(samples["cpu"].get(step, 0) / whole["cpu"] * cpu_ms, 2),
                 "held_ms": round(samples["time"].get(step, 0) / whole["time"] * held_ms, 2),
-                "gil_to_cpu": round(samples["gil"].get(step, 0) / taken, 2),
+                "gil_to_cpu": round(samples["gil"].get(step, 0) / samples["cpu"][step], 2)
+                if step in samples["cpu"]
+                else None,
             }
-            for step, taken in samples["cpu"].items()
+            for step in dict.fromkeys(step for taken in samples.values() for step in taken)
         }
         cell = {"shape": shape, "protocol": protocol, "rows": rows, "connections": clients}
         whole_ms = {"p50_ms": row["p50_ms"], "server_cpu_ms": row["server_cpu_ms"]}
-        off = {k: round(v, 2) for k, v in spent.items() if v >= 0.05 and k != "provisa-request"}
+        theirs = ("provisa-request", "ended")
+        off = {k: round(v, 2) for k, v in spent.items() if v >= 0.05 and k not in theirs}
         say(
             "table",
             {**cell, **whole_ms, "request_cpu_ms": cpu_ms, "steps": cost, "off": off},

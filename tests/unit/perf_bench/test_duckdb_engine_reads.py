@@ -40,7 +40,7 @@ REQUEST = (
     "thread (71): provisa-request;Thread.run (threading.py:1012);"
     "_RequestThread._main (provisa/core/request_thread.py:247)"
 )
-PIPELINE = f"{REQUEST};run_governed (provisa/pgwire/pipeline.py:10)"
+PIPELINE = f"{REQUEST};_run_batch (provisa/pgwire/_pipeline.py:10)"
 BIND = f"{PIPELINE};sql (duckdb/__init__.py:5)"
 RUN = f"{PIPELINE};DuckDBPyRelation.to_arrow_table (duckdb/__init__.py:9)"
 CLOSED = f"{PIPELINE};_close_cursor (provisa/federation/duckdb_runtime.py:7)"
@@ -80,6 +80,8 @@ def test_a_request_thread_waiting_for_its_next_request_is_in_no_step() -> None:
 def test_a_stack_that_names_no_step_is_cut_short_and_shown() -> None:
     got = reads.steps(_raw(("thread (71): provisa-request;a (x.py:1);b (y.py:2)", 7)))
     assert got["samples"] == {"cut short": 7}
+    # py-spy may read no frame at all of a thread at work: a waiting one is seen in its ``_main``.
+    assert reads.steps(_raw(("thread (71): provisa-request", 4)))["samples"] == {"cut short": 4}
     assert got["other"] == [("b (y.py:2) < a (x.py:1) < thread (71): provisa-request", 7)]
 
 
