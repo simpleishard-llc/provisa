@@ -33,13 +33,13 @@ from pydantic import (
 
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
+from provisa.core.source_pool_size import SOURCE_POOL_MAX
 from provisa.core.source_registry import (
     _MYSQL_WIRE_TYPES,
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
 from provisa.core.table_log import TableLog, problem as table_log_problem
-from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
