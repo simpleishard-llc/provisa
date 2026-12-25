@@ -397,3 +397,43 @@ async def test_over_bolt_and_mcp_a_failed_return_leaves_nothing(ada, dbs, monkey
         )
     assert _physical(h)["tables"] == {} and await _script(state) == ""
     assert (await _row(dbs)).tables == []
+
+
+# --- SPARQL Update ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model_rows", [0, 1])
+async def test_a_sparql_update_that_fails_leaves_the_session_as_it_was(
+    dbs, monkeypatch, model_rows
+):
+    from provisa.api.rest import graph_write, sparql_router
+    from tests.unit import test_sparql_update as sparql
+
+    h = sparql._session(monkeypatch)
+    state = _state(dbs, h)
+    vocab = sparql._vocab(h)
+
+    async def vocabulary(*_a):
+        return vocab
+
+    monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary)
+    monkeypatch.setattr(sparql_router, "_build_label_map", lambda *_a: h.model)
+    left = [model_rows] if model_rows else []
+
+    async def run(_asts, *_a):
+        if not left:
+            raise Failed("the source refused")
+        return SimpleNamespace(affected=left.pop())
+
+    monkeypatch.setattr(graph_write, "run_graph_writes", run)
+    row = f"INSERT DATA {{ <{sparql.P}/9> p:name 'Di' }}"
+    text = ";\n".join(
+        ["INSERT DATA { _:b a <urn:x:Thing> ; <urn:x:says> 'hi' }", *([row] * (model_rows + 1))]
+    )
+    answer = await sparql_router.answer_update(
+        sparql.PREFIXES + text, _request(), SimpleNamespace(context=object()), "analyst", state
+    )
+    said = _body(answer)["detail"]
+    assert answer.status_code == 500 and "the source refused" in said
+    assert said.endswith(graph_session.MODEL_PART_KEPT) is bool(model_rows)
+    assert _physical(h) == {"tables": {}, "indexes": []} and (await _row(dbs)).tables == []
