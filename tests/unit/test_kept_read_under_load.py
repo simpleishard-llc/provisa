@@ -90,7 +90,7 @@ def test_a_kept_read_no_connection_can_be_opened_for_raises_what_pythons_does(se
             pythons = _ask(server, _READ, **_PYTHONS)
         finally:
             _connectable(server, True)
-    assert kept.status == pythons.status >= 500
+    assert b"get a connection" in kept.body
     assert kept == pythons
     assert holding.result().status == 200
     assert _ask(server, _READ) == rows
