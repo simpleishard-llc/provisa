@@ -367,6 +367,8 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/sqlalchemy_runtime.py": "an engine's own schemas",
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
+    "entities/hub_keys.py": "a transaction's own table of the keys it asks for (TEMPORARY, dropped "
+    "at commit); entity_hub_keys and entity_row_keys are this metadata's",
     "entities/runner.py": "entity store schema creation in the engine (CREATE SCHEMA, REQ-913)",
     "entities/sql_tree.py": "the CREATE nodes entity builders share (REQ-913)",
     "federation/sql_nodes.py": "the CREATE nodes federation's engine and store modules share",
