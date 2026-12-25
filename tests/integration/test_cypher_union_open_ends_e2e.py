@@ -66,12 +66,12 @@ STATEMENTS = {
 }
 
 
-def _table(source: str, domain: str, schema: str, name: str, **columns: str) -> dict:
+def _table(source: str, domain: str, schema: str, table: str, /, **columns: str) -> dict:
     return {
         "source_id": source,
         "domain_id": domain,
         "schema": schema,
-        "table": name,
+        "table": table,
         "columns": [
             {"name": c, "data_type": t, "visible_to": [_ROLE], "is_primary_key": c == "id"}
             for c, t in columns.items()

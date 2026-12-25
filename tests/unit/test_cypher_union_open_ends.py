@@ -21,8 +21,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+import psycopg
 import pytest
 import sqlglot
+from psycopg.rows import dict_row
 from sqlglot import exp
 
 from provisa.api.rest.cypher_drawing import graph_columns
@@ -238,6 +240,49 @@ def test_postgresql_compares_no_json(name):
     assert len(distinct) == 1, tree.sql("postgres")
     for value in (e.unalias() for e in distinct[0].expressions):
         assert isinstance(value, exp.Cast) and value.to.this == exp.DataType.Type.JSONB, value.sql()
+
+
+@pytest.fixture(scope="module")
+def pg(embedded_postgres):
+    """The graph's tables on a real PostgreSQL, in schemas of this module's own names."""
+    schemas = ("ontology", "meta")
+    held = shapes._world()
+    with psycopg.connect(embedded_postgres.dsn(), autocommit=True, row_factory=dict_row) as conn:
+        for schema in schemas:
+            conn.execute(f"CREATE SCHEMA union_{schema}".encode())
+        for schema, table in held.execute(
+            "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'provisa_admin'"
+        ).fetchall():
+            cur = held.execute(f"SELECT * FROM provisa_admin.{schema}.{table}")
+            columns = ", ".join(
+                f"{d[0]} {'int' if d[1] == 'NUMBER' else 'text'}" for d in cur.description
+            )
+            conn.execute(f"CREATE TABLE union_{schema}.{table} ({columns})".encode())
+            marks = ", ".join("%s" for _ in cur.description)
+            for row in cur.fetchall():
+                conn.execute(f"INSERT INTO union_{schema}.{table} VALUES ({marks})".encode(), row)
+        yield conn
+        for schema in schemas:
+            conn.execute(f"DROP SCHEMA union_{schema} CASCADE".encode())
+
+
+@pytest.mark.parametrize("union", ["UNION ALL", "UNION"])
+@pytest.mark.parametrize("order", [1, -1], ids=["as listed", "reversed"])
+@pytest.mark.parametrize("name", BRANCHES)
+def test_postgresql_answers_the_same_rows(pg, name, order, union):
+    branches = BRANCHES[name][::order]
+    semantic, kinds = _compiled(f" {union} ".join(q for q, _ in branches), shapes._label_map())
+    tree = sqlglot.parse_one(
+        transpile(semantic, "postgres", generated=True, json_build_object=True), read="postgres"
+    )
+    for table in tree.find_all(exp.Table):
+        if table.db:
+            table.set("catalog", None)
+            table.set("db", exp.to_identifier(f"union_{table.db}", quoted=True))
+    rows = pg.execute(tree.sql(dialect="postgres").encode()).fetchall()
+    got = Counter(tuple(said(v) for v in row.values()) for row in assemble_rows(rows, kinds))
+    first, second = branches[0][1], branches[1][1]
+    assert got == (first | second if union == "UNION" else first + second)
 
 
 @pytest.mark.parametrize("union", ["UNION ALL", "UNION"])
