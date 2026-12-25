@@ -410,7 +410,7 @@ def _money(number: str, shown: str) -> dict[str, Any]:
         "pgwire": (790, shown),
         "sparql": ("decimal", number),
         "grpc": ("TYPE_STRING", number),
-        "flight": ("decimal128(21, 4)", Decimal(number)),
+        "flight": ("double", float(number)),
     }
 
 

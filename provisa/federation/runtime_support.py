@@ -149,7 +149,8 @@ def stream_from_dbapi(
 
 
 _DECLARED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric)\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$", re.I)
-_UNSIZED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric)\s*$", re.I)
+#: money too: PostgreSQL's number of no stated size.
+_UNSIZED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric|money)\s*$", re.I)
 _DECIMAL128_MAX_PRECISION = 38
 
 

@@ -204,8 +204,9 @@ def _inlined_type(ir_type: str) -> str:
 
 
 #: PostgreSQL's types a column's rows are inlined as where its registered type, their base, does not
-#: hold what was read: money's text is no numeric, a json's text is not what jsonb writes of it, and a
-#: time with its offset is no text. Written in capitals, which no IR type is.
+#: hold what was read: a money is described as money and has two decimals, a json's text is not what
+#: jsonb writes of it, and a time with its offset is no text. Written in capitals, which no IR type
+#: is.
 _MONEY, _JSON, _TIMETZ = "MONEY", "JSON", "TIMETZ"
 
 
@@ -223,9 +224,9 @@ def _type_read(entry: HotRows, column: str) -> str | None:
     given = entry.engine_types.get(column)
     if given == "json":
         return _JSON
-    values = [v for row in entry.rows if (v := row.get(column)) is not None]
-    if given == "money" and any(isinstance(v, str) for v in values):
+    if given == "money":
         return _MONEY
+    values = [v for row in entry.rows if (v := row.get(column)) is not None]
     if any(isinstance(v, time) and v.tzinfo is not None for v in values):
         return _TIMETZ
     return None

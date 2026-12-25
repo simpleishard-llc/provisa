@@ -44,6 +44,7 @@ from provisa.gql.expr_ast import (
     AxiomObject,
     Case,
     CypherExpr,
+    FunctionCall,
     IriConst,
     Property,
     Term,
@@ -145,17 +146,15 @@ def literal_term(
     )
 
 
-def _literal_value(nm: NodeMapping, prop: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """``value``, a read of ``nm``'s ``prop``, as the literal's value: a json column its text and
-    money its number on every engine (``transpiler.json_member``'s forms), any other as it is."""
+def _literal_kind(nm: NodeMapping, prop: str) -> str | None:
+    """The form (``transpiler.json_member``) ``nm``'s ``prop`` takes as a literal on every engine: a
+    json column its text and money its number; None for any other, which is as the engine has it."""
     if is_session_node(nm) or prop in nm.map_properties:
-        return value
+        return None
     if prop in nm.number_properties:
-        return member_marker(value, "money")
+        return "money"
     data_type = dict(nm.property_types).get(prop)
-    if data_type is not None and is_json_type(data_type):
-        return member_marker(value, JSON_TEXT)
-    return value
+    return JSON_TEXT if data_type is not None and is_json_type(data_type) else None
 
 
 def subject_key(nm: NodeMapping) -> list[str]:
@@ -286,12 +285,28 @@ class TermsMixin:  # REQ-2135
             bound = self._var_table.get(value.name)
             if bound is not None and bound[1] is not None:
                 return node_term(bound[0], bound[1])
-        held = written = self._lower_expr(value)
+        held = self._lower_expr(value)
+        kind = self._term_kind(value)
+        written = held if kind is None else member_marker(held, kind)
+        return literal_term(written, node.datatype, node.lang, held)
+
+    def _term_kind(self, value: CypherExpr) -> str | None:
+        """The form (:func:`_literal_kind`) of a literal's ``value``: a property's own, and the one
+        form of the properties an OPTIONAL's CASE or a coalesce chooses among."""
         if isinstance(value, Property) and isinstance(value.obj, Variable):
             bound = self._var_table.get(value.obj.name)
-            if bound is not None and bound[1] is not None:
-                written = _literal_value(bound[1], value.name, held)
-        return literal_term(written, node.datatype, node.lang, held)
+            if bound is None or bound[1] is None:
+                return None
+            return _literal_kind(bound[1], value.name)
+        if isinstance(value, Case):
+            chosen = [v for _, v in value.whens]
+            chosen += [] if value.default is None else [value.default]
+        elif isinstance(value, FunctionCall) and value.name == "coalesce":
+            chosen = value.args
+        else:
+            return None
+        kinds = {self._term_kind(v) for v in chosen}
+        return kinds.pop() if len(kinds) == 1 else None
 
     # --- variable predicates -----------------------------------------------------------------
 
@@ -371,7 +386,8 @@ class TermsMixin:  # REQ-2135
             if column is None:
                 raise CypherTranslateError(f"{nm.label} has no property {p.property}")
             held = _col(column, "_s", quoted=True)
-            value = _literal_value(nm, p.property, held)
+            kind = _literal_kind(nm, p.property)
+            value = held if kind is None else member_marker(held, kind)
             return [
                 exp.select(
                     *s_id,

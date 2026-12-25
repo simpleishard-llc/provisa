@@ -24,12 +24,13 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.sparql_query.results import rdf_term
 from provisa.transpiler.transpile import transpile
 from tests.sql_text import apply_governance, lower_to_catalog_physical
-from tests.unit.test_sparql_masked_column import TIER, Masked, STARS
+from tests.unit.test_sparql_masked_column import NAME, STARS, TIER, Masked
 from tests.unit.test_sparql_open_pattern_rights import BASE, public_url  # noqa: F401
 
 TEXT = '{"a": 1.50, "b": [1, null]}'
 QUERIES = {
     "named": f"SELECT ?t WHERE {{ ?c {TIER} ?t }}",
+    "optional": f"SELECT ?t WHERE {{ ?c {NAME} ?n OPTIONAL {{ ?c {TIER} ?t }} }}",
     "open": f"SELECT ?t WHERE {{ ?c ?p ?t FILTER(?p = {TIER}) }}",
 }
 
