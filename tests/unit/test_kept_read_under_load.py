@@ -17,11 +17,14 @@ import collections
 import concurrent.futures
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
 
+from provisa.api import http_graphql
+from provisa.core import model_epochs
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -156,3 +159,30 @@ def test_a_source_that_goes_quiet_ends_its_own_kept_reads_and_no_others(postgres
         asked_until(lambda _now: time.monotonic() > until)
         assert _passed(boot, before["passed"]) == {"no read of it is kept": 1}
         assert _state(boot)["served"] == before["served"] + asked
+
+
+def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeypatch):
+    """It may be decided by what was known before, and its source's kept reads have ended by then."""
+    serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
+    monkeypatch.setattr(serving, "_open", True)
+    monkeypatch.setattr(serving, "_answers_at", lambda _state, _path: None)
+    monkeypatch.setattr("provisa.auth.wiring.resolve_default_org_id", lambda _config: "acme")
+    front: list[object] = []
+    monkeypatch.setattr(serving, "_built", lambda *of: front.append(of))  # None: goes no further
+
+    def keep(observed: http_graphql.Begun) -> int:
+        """How far it got: 1 where a front was to be built for the read."""
+        front.clear()
+        assert not serving.keep(observed, SimpleNamespace(config=None), "acme", None, ())
+        return len(front)
+
+    def begun() -> http_graphql.Begun:
+        asked = http_graphql._Asked("/data/sql", [], b"{}")
+        now = model_epochs.current(), model_epochs.sources_current()
+        return http_graphql.Begun(*now, asked, secured=False, records=[])
+
+    assert keep(begun()) == 1
+    observed = begun()
+    model_epochs.sources_moved("acme", {"sales-pg"})
+    assert keep(observed) == 0
+    assert keep(begun()) == 1
