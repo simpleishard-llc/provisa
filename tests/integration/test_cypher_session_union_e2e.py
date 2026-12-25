@@ -23,11 +23,14 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.integration.worker_boot_harness import WorkerBoot
+from tests.embedded_pg import start_local_postgres
+from tests.integration.worker_boot_harness import WorkerBoot, _config
 
 pytestmark = [pytest.mark.integration]
 
-_ROLE = "org_admin"
+#: Reads the one model table and none of the server's own, whose relationships a walk from no
+#: label is refused over; and may read a model table beside itself, as such a walk does (REQ-264).
+_ROLE = "graph_reader"
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 
@@ -59,13 +62,35 @@ STATEMENTS = {
 
 @pytest.fixture(scope="module", params=["duckdb", "pg"])
 def server(request) -> Iterator[WorkerBoot]:
-    boot = WorkerBoot(
-        1,
-        pg_host=_PG_HOST,
-        pg_port=_PG_PORT,
-        engine=request.param,
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
-    )
+    env = {"PROVISA_REDIRECT_ENABLED": "false"}
+    if request.param == "duckdb":
+        yield from _launched("duckdb", env)
+        return
+    # The engine's own PostgreSQL, its replicas' store too.
+    store = start_local_postgres(fdws=True)
+    try:
+        dsn = store.dsn()
+        yield from _launched(
+            "pg", env | {"PROVISA_ENGINE_URL": dsn, "PROVISA_MATERIALIZE_URL": dsn}
+        )
+    finally:
+        store.stop()
+
+
+def _launched(engine: str, env: dict[str, str]) -> Iterator[WorkerBoot]:
+    boot = WorkerBoot(1, pg_host=_PG_HOST, pg_port=_PG_PORT, engine=engine, env=env)
+    config = _config(_PG_HOST, _PG_PORT, boot.database)
+    for column in config["tables"][0]["columns"]:
+        column["visible_to"] = [_ROLE]
+    config["roles"] = [
+        {
+            "id": _ROLE,
+            "description": "Test role.",
+            "capabilities": ["query_development", "full_results", "ignore_relationships"],
+            "domain_access": ["sales"],
+        }
+    ]
+    boot._extra_config = config
     boot.create_database()
     try:
         boot.start()
