@@ -1360,13 +1360,20 @@ class TrinoBackend(EngineBackend):
     ) -> None:
         """Written in the store, in one transaction on a connection to it: Trino's connector makes
         a merge of an UPDATE or DELETE it cannot send whole to the store, refuses one on a table
-        with no primary key, and commits each statement alone."""
-        del state, runtime, reason
+        with no primary key, and commits each statement alone. A table is made before it, by Trino:
+        two transactions that each make one they share (two entities' of one domain) see no table
+        of the other's, and the second to commit fails."""
+        import sqlglot.expressions as exp
+
         from provisa.federation.placed_rows import commit_in_store
 
-        await asyncio.to_thread(
-            commit_in_store, self.engine.materialize_store(), placed, statements
-        )
+        made: list[exp.Expr] = []
+        rest: list[exp.Expr] = []
+        for statement in statements:
+            plain = isinstance(statement, exp.Create) and statement.expression is None
+            (made if plain else rest).append(statement)
+        await super().write_store(state, runtime, made, (), reason=reason)
+        await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed, rest)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written

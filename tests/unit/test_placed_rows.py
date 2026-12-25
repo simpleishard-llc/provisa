@@ -213,6 +213,40 @@ def test_trino_changes_its_stores_rows_in_the_stores_own_transaction(relational)
     assert renamed.sql("postgres") == written
 
 
+def test_trino_makes_a_table_before_the_transaction_that_fills_it(relational):
+    """REQ-2281: entities of one domain are built side by side and share its tables. One made in a
+    build's transaction is unseen by the other's, whose own then fails as it is committed."""
+    sent: list[str] = []
+
+    class Runtime:
+        def engine_physical(self, tree: exp.Expr) -> exp.Expr:
+            return tree
+
+        def bound(self, physical: exp.Expr, values: Any) -> Any:
+            from provisa.transpiler.bind_style import BoundStatement
+
+            return BoundStatement(transpile(physical, "sqlite", generated=False), (), None)
+
+        async def execute_engine(self, statement: Any, *, authorization: Any) -> Any:
+            sent.append(statement.text)
+            with relational.engine.begin() as conn:
+                conn.exec_driver_sql(statement.text)
+
+    statements = [
+        sqlglot.parse_one(text, read="postgres")
+        for text in (
+            "DELETE FROM main.other WHERE entity = 'party'",
+            "CREATE TABLE IF NOT EXISTS main.shared (entity TEXT, name TEXT)",
+            "INSERT INTO main.shared SELECT entity, name FROM main.stage",
+        )
+    ]
+    backend = _trino_backend(relational.dsn)
+    asyncio.run(backend.write_store(None, Runtime(), statements, [], reason="t"))
+    assert [s.split()[0] for s in sent] == ["CREATE"]
+    assert _rows(relational.engine, "shared") == [("party", "new")]
+    assert _rows(relational.engine, "other") == [("site", "kept")]
+
+
 class _Written:
     """The runtime a store engine's statements are written by."""
 
