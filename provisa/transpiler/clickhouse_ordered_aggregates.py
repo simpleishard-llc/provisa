@@ -113,7 +113,10 @@ def _listed(order: exp.Order, only: exp.Expr | None) -> exp.Expr:
 
 
 def _unqualified(node: exp.Expr) -> exp.Expr:
-    """What pg_catalog qualifies (a call, or its FILTER, which sqlglot reads inside the name)."""
+    """What pg_catalog qualifies: a call, or its FILTER, which sqlglot reads as a column that
+    pg_catalog is the table of (its ``this`` a call, not a name)."""
+    if isinstance(node, exp.Column) and isinstance(node.this, exp.Filter):
+        return node.this if node.table.lower() == "pg_catalog" else node
     if isinstance(node, exp.Dot) and node.this.name.lower() == "pg_catalog":
         return node.expression
     return node
