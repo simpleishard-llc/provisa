@@ -213,6 +213,7 @@ describe("a saved table's column editor", () => {
 
   it("opens the page of the column Save was refused over", () => {
     render(<Editor />);
+    expect(screen.queryByTestId("column-row-c0760")).toBeNull();
     fireEvent.click(screen.getByText("refuse"));
     expect(screen.getByTestId("column-row-c0760")).toBeInTheDocument();
   });

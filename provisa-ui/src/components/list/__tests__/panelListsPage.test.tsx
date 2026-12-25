@@ -18,9 +18,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["user_management", "glossary_read"] }),
 }));
+// One Set for every render, as the provider hands out.
+const domains = vi.hoisted(() => ({ checkedDomains: new Set<string>() }));
 vi.mock("../../../context/DomainFilterContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../context/DomainFilterContext")>()),
-  useDomainFilter: () => ({ checkedDomains: new Set<string>() }),
+  useDomainFilter: () => domains,
 }));
 vi.mock("../../TagControl", () => ({ TagControl: () => null }));
 vi.mock("../../../pages/tables/TableAccessPanel", () => ({ TableAccessPanel: () => null }));
