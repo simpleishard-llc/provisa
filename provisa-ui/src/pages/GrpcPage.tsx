@@ -795,6 +795,7 @@ export function GrpcPage() {
               <ShortcutButton
                 shortcut="run"
                 size="xs"
+                data-changes="true"
                 data-testid="grpc-send-btn"
                 onClick={handleRun}
                 disabled={!selectedMethod || !roleId || !!protoError || funcsRequired}

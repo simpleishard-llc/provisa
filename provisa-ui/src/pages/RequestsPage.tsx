@@ -478,6 +478,7 @@ export function RequestsPage() {
                 <Button
                   onClick={() => doExecute(row.id)}
                   disabled={busy}
+                  data-changes="true"
                   data-testid={`requests-execute-${row.id}`}
                 >
                   {t("requestsPage.execute")}

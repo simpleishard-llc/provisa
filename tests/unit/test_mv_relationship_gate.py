@@ -593,7 +593,7 @@ def _gate_env(monkeypatch):
 
     rec: dict = {"created": [], "queued": []}
 
-    monkeypatch.setattr(ops, "_get_pool", lambda: _async(_FakePool(object())))
+    monkeypatch.setattr("provisa.api.app.state.model_db", _FakePool(object()))
     monkeypatch.setattr(rel_repo, "list_all", lambda conn: _async([]))
     monkeypatch.setattr(
         table_repo, "find_by_table_name", lambda conn, name: _async({"id": table_id(name)})

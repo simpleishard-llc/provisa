@@ -3178,6 +3178,16 @@ _NOT_RUN = (
     "own button (Run, Send or Execute). Tell the user that, and do not say what it returned."
 )
 
+#: The MCP explorer: its agent acts on a question at once, with tools that change things, and the
+#: page can ask the person nothing. A question she hands it is put in its input, theirs to send.
+_ASKED_BY_USER = "/explore"
+_ASKED, _DRAFT = "mcpQuestion", "mcpDraft"
+
+_NOT_SENT = (
+    "Nothing was sent: the question is in the MCP explorer's input and waits for the user to "
+    "press Send. Tell the user that, and do not say what its agent answered."
+)
+
 
 def _page_of(route: Any) -> str:
     """The page a navigate's route opens, however it is written: the browser's router ignores
@@ -3193,7 +3203,8 @@ def _is_press(step: Any) -> bool:
 def _left_to_run(call: dict) -> dict:
     """REQ-2114: a navigate to a page outside _STATEMENT_PAGES as it is handed on: without the
     autoRun that would run what it carries, with a result that says nothing was run, and, on a
-    page the user runs, with each press waiting for the user's yes. Any other call as it is."""
+    page the user runs, with each press waiting for the user's yes. A question for the MCP
+    explorer is handed on unsent. Any other call as it is."""
     given = call["input"]
     if call["name"] != "navigate":
         return call
@@ -3201,12 +3212,22 @@ def _left_to_run(call: dict) -> dict:
     if page in _STATEMENT_PAGES:
         return call
     handed, steps = given.get("state"), given.get("actions")
+    by_user = page in _RUN_BY_USER or page == _ASKED_BY_USER
     pressed = False
-    if page in _RUN_BY_USER and isinstance(steps, list):
+    if by_user and isinstance(steps, list):
         pressed = any(_is_press(step) for step in steps)
         asked = [{**step, "changes": True} if _is_press(step) else step for step in steps]
         given = {**given, "actions": asked}
-    if isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
+    if (
+        page == _ASKED_BY_USER
+        and isinstance(handed, dict)
+        and (_ASKED in handed or _DRAFT in handed)
+    ):
+        unsent = {_DRAFT if key == _ASKED else key: value for key, value in handed.items()}
+        given = {**given, "state": unsent}
+        if not pressed:
+            call = {**call, "confirmation": _NOT_SENT}
+    elif isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
         unrun = {key: value for key, value in handed.items() if key != "autoRun"}
         given = {**given, "state": unrun}
         # A press may have run it, with the user's yes: the steps' own results say what was pressed.

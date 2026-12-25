@@ -226,14 +226,6 @@ async def _graphql(role_id: str):
     return await schema_mutation.Mutation().delete_role(info, role_id)  # type: ignore[arg-type]
 
 
-@pytest.fixture
-def graphql_pool(plane, monkeypatch):
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-
-
 @pytest.mark.parametrize("role_id", ["analyst"])
 async def test_rest_refuses_a_role_the_deployment_seeds(plane, rebuilds, role_id):
     with pytest.raises(ApiError) as err:
@@ -243,7 +235,7 @@ async def test_rest_refuses_a_role_the_deployment_seeds(plane, rebuilds, role_id
 
 
 @pytest.mark.parametrize("role_id", ["analyst"])
-async def test_graphql_refuses_a_role_the_deployment_seeds(plane, graphql_pool, rebuilds, role_id):
+async def test_graphql_refuses_a_role_the_deployment_seeds(plane, rebuilds, role_id):
     result = await _graphql(role_id)
     assert (result.success, result.code) == (False, "schema.role_standard_locked")
     assert role_id in await _ids(plane) and rebuilds == []
@@ -269,7 +261,7 @@ async def test_rest_refuses_a_parent_naming_its_heirs(plane, rebuilds):
     assert "base" in await _ids(plane) and rebuilds == []
 
 
-async def test_graphql_refuses_a_parent_naming_its_heirs(plane, graphql_pool, rebuilds):
+async def test_graphql_refuses_a_parent_naming_its_heirs(plane, rebuilds):
     result = await _graphql("base")
     assert (result.success, result.code) == (False, "schema.role_has_dependents")
     assert result.params == {
@@ -292,7 +284,7 @@ async def test_rest_deletes_a_created_role_and_rebuilds(plane, rebuilds):
     assert "loose" not in await _ids(plane) and rebuilds == [1]
 
 
-async def test_graphql_deletes_a_created_role_and_rebuilds(plane, graphql_pool, rebuilds):
+async def test_graphql_deletes_a_created_role_and_rebuilds(plane, rebuilds):
     result = await _graphql("loose")
     assert (result.success, result.code) == (True, "schema.role_deleted")
     assert "loose" not in await _ids(plane) and rebuilds == [1]
@@ -305,9 +297,7 @@ async def test_rest_answers_not_found_for_a_role_that_is_not_there(plane, rebuil
     assert rebuilds == []
 
 
-async def test_graphql_answers_not_found_for_a_role_that_is_not_there(
-    plane, graphql_pool, rebuilds
-):
+async def test_graphql_answers_not_found_for_a_role_that_is_not_there(plane, rebuilds):
     result = await _graphql("nobody")
     assert (result.success, result.code) == (False, "schema.role_not_found")
     assert rebuilds == []
@@ -321,16 +311,14 @@ async def test_rest_deletes_a_seeded_role_like_any_other(plane, rebuilds):
     assert "from_config" not in await _ids(plane)
 
 
-async def test_graphql_deletes_a_seeded_role_like_any_other(plane, graphql_pool, rebuilds):
+async def test_graphql_deletes_a_seeded_role_like_any_other(plane, rebuilds):
     result = await _graphql("from_config")
     assert (result.success, result.code) == (True, "schema.role_deleted")
     assert not hasattr(result, "warnings")
     assert "from_config" not in await _ids(plane)
 
 
-async def test_deleting_a_role_made_through_the_admin_answers_the_same(
-    plane, graphql_pool, rebuilds
-):
+async def test_deleting_a_role_made_through_the_admin_answers_the_same(plane, rebuilds):
     assert await _rest("loose") == {"deleted": "loose"}
     result = await _graphql("derived")
     assert result.success is True

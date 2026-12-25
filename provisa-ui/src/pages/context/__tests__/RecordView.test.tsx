@@ -49,6 +49,7 @@ interface Drawn {
   graph: GraphSpec;
   testId: string;
   hint?: string;
+  opensOn?: string | null;
   onNodeClick: (id: string, data: (key: string) => unknown) => void;
 }
 const canvas = vi.hoisted(() => ({ drawn: {} as Record<string, unknown> }));
@@ -523,6 +524,8 @@ describe("the related records", () => {
       expect(related().graph.nodes.map((n) => n.name)).toEqual(["Bob Martinez", "Acme"]),
     );
     expect(related().hint).toBe("Double-click a record to expand or collapse it");
+    // A graph larger than its canvas opens with the record it is about in view.
+    expect(related().opensOn).toBe(related().graph.nodes[0].id);
     act(() => related().onNodeClick("company|c1", () => undefined));
     expect(await screen.findByTestId("entity-instance-open")).toHaveAttribute(
       "href",

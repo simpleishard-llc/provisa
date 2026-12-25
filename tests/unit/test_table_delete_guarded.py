@@ -240,9 +240,6 @@ async def test_the_write_path_refuses_the_loop_and_writes_nothing(plane):
 def served(plane, monkeypatch) -> list[int]:
     rebuilds: list[int] = []
 
-    async def _pool():
-        return plane
-
     async def _rebuild() -> None:
         rebuilds.append(1)
 
@@ -250,7 +247,7 @@ def served(plane, monkeypatch) -> list[int]:
         rebuilds.append(-len(list(table_ids)))
         return 0
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr("provisa.cache.tenancy.invalidate_tables", _invalidate)
     monkeypatch.setattr(appmod.state, "hot_manager", None, raising=False)

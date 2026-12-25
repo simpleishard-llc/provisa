@@ -3604,8 +3604,6 @@
   "he/glossaryTab.json::glossaryTab.draftHelp": "Draft: a steward has not approved it. Agents see it only on the path of an approved term, and catalogs never.",
   "he/glossaryTab.json::glossaryTab.draftUndefined": "Draft: derived from the column and table names. Give it a definition, which agents and catalogs read, then approve it. The name comes from the columns below, and columns that normalize alike land on one term. Alias a column on the Tables page to change which term it feeds. Rename here to change only this term's wording.",
   "he/glossaryTab.json::glossaryTab.draftUngrounded": "This term reaches no physical column. Relate it to a term that has one so it names real data.",
-  "he/glossaryTab.json::glossaryTab.edgeAliasFormat": "Use upper snake case, such as WORKS_FOR.",
-  "he/glossaryTab.json::glossaryTab.edgeAliasLabel": "Entity edge name",
   "he/glossaryTab.json::glossaryTab.edgeProposed": "Proposed",
   "he/glossaryTab.json::glossaryTab.edgeRelLabel": "Relationship",
   "he/glossaryTab.json::glossaryTab.edgeTermLabel": "Term",

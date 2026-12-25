@@ -2801,11 +2801,22 @@ _TCP_INTERVAL_S = 10
 _TCP_PROBES = 3
 _TCP_UNACKED_MS = 60_000
 
+#: The longest opening one control-plane PostgreSQL connection may take, sign-in included, for each
+#: address its host names. Keepalives do not cover it: a server whose kernel takes the TCP connection
+#: while its process answers nothing keeps acknowledging them. The connect runs in a section the
+#: request's deadline does not interrupt (:func:`bounded_connection`, REQ-1905), so this is what ends
+#: it, as a connection timeout the caller backs off from; psycopg's own bound is 130 s, past the
+#: default request timeout (``limits.request_timeout``, 60 s). A sixth of that timeout and a third of
+#: the wait for a pooled connection (:data:`_POOL_WAIT_S`): the request has most of its budget left
+#: to answer in, and a borrower waiting on the slot outlasts the connect that holds it.
+CONNECT_TIMEOUT_S = 10
+
 
 def _tcp_liveness(url: sa.engine.URL) -> dict[str, int]:
-    """The libpq parameters of a connection to ``url`` that notices a dead server; a parameter the
-    operator's URL names itself is left to it."""
+    """The libpq parameters of a connection to ``url`` that notices a dead server, while it is
+    opened and after; a parameter the operator's URL names itself is left to it."""
     ours = {
+        "connect_timeout": CONNECT_TIMEOUT_S,
         "keepalives": 1,
         "keepalives_idle": _TCP_IDLE_S,
         "keepalives_interval": _TCP_INTERVAL_S,

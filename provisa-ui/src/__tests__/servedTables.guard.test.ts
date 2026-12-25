@@ -290,7 +290,6 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "generateGlossaryRelationships",
     "generateGlossaryDefinition",
     "addGlossaryEdge",
-    "setGlossaryEdgeAlias",
     "confirmGlossaryEdge",
     "rejectGlossaryEdge",
     "restoreGlossaryEdge",

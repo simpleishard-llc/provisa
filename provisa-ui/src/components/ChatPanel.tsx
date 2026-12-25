@@ -770,6 +770,7 @@ export function ChatPanel() {
                       <ActionIcon
                         size="xs"
                         variant="subtle"
+                        data-changes="true"
                         data-testid="chat-panel-queued-send"
                         aria-label={t("chatPanel.queuedSend")}
                         onClick={() => sendQueued(item.id)}
@@ -913,6 +914,7 @@ export function ChatPanel() {
           leftSection={<Play size={14} fill="currentColor" />}
           onClick={onSend}
           disabled={!draft.trim()}
+          data-changes="true"
           data-testid="chat-panel-send"
         >
           {t("chatPanel.send")}
@@ -1121,6 +1123,7 @@ export function ChatPanel() {
             onCancel={() => resolveFile(null)}
             action={
               <Button
+                data-changes="true"
                 data-testid="chat-choose-file-send"
                 disabled={chosenFile === null}
                 onClick={() => resolveFile(chosenFile)}

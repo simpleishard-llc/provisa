@@ -841,7 +841,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     the attach seam and fetches no column per table."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import introspect, schema, schema_query, table_search_router
+    from provisa.api.admin import introspect, schema_query, table_search_router
     from provisa.discovery import catalog_cache
 
     class _Pool:
@@ -854,9 +854,6 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
         async def __aexit__(self, *exc):
             return False
 
-    async def _pool():
-        return _Pool()
-
     async def _no_native(*args):
         return None
 
@@ -866,7 +863,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     async def _source(source_id):
         return SimpleNamespace(id=source_id)
 
-    monkeypatch.setattr(schema, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(introspect, "native_tables", _no_native)
     monkeypatch.setattr(introspect, "native_columns", _boom)
     monkeypatch.setattr(introspect, "require_live_attach", _boom)
@@ -1021,9 +1018,6 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
         def acquire(self):
             return _Unbound()
 
-    async def _pool():
-        return _Pool()
-
     async def _no_native(*args):
         return None
 
@@ -1035,6 +1029,7 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
 
     state = SimpleNamespace(
         tenant_db=tenant_db,
+        model_db=_Pool(),
         source_types={"test": "govdata"},
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(
@@ -1046,7 +1041,6 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
     monkeypatch.setattr(schema_query, "_engine_reaches_live", lambda state, source_type: True)
     monkeypatch.setattr(schema_query, "_unattached_source", _none)
     monkeypatch.setattr(schema_query, "_ensure_openapi_spec", _none)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
     monkeypatch.setattr(schema_query, "_require_live_attach", _none)
     monkeypatch.setattr(schema_query, "_source_for_introspection", _source)
     monkeypatch.setattr(schema_query, "_bound_to_request_org", _Unbound)
@@ -1207,19 +1201,16 @@ def _fetch_state(monkeypatch, *, pool, engine=None, native_store=None, attached=
     """What fetch_schema_columns reads of the running product."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import introspect, schema
+    from provisa.api.admin import introspect
 
     class _Model:
         def acquire(self):
             return _no_binding()
 
-    async def _get_pool():
-        return _Model()
-
     async def _unattached(state, source_id):
         return None if attached else object()
 
-    monkeypatch.setattr(schema, "_get_pool", _get_pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Model())
     monkeypatch.setattr(introspect, "unattached_source", _unattached)
     engine = engine if engine is not None else SimpleNamespace()
     engine.engine = SimpleNamespace(native_store=native_store)
@@ -1592,16 +1583,13 @@ async def test_the_index_of_an_openapi_source_carries_its_operations_fields(stor
 async def test_a_search_before_the_index_reads_an_openapi_sources_fields_from_its_document(
     monkeypatch,
 ):
-    from provisa.api.admin import schema, table_search_router
+    from provisa.api.admin import table_search_router
 
     class _Model:
         def acquire(self):
             return _no_binding()
 
-    async def _get_pool():
-        return _Model()
-
-    monkeypatch.setattr(schema, "_get_pool", _get_pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Model())
     state = _openapi_state()
     state.source_types = {"petstore": "openapi"}
     state.source_pools = handed(types.SimpleNamespace(has=lambda _source_id: False))

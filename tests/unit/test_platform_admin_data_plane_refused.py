@@ -550,15 +550,12 @@ async def test_the_graphql_surface_refuses_the_same_definitions(
 
     db = _Db(_role_rows())
 
-    async def _get_pool():
-        return db
-
     written: list[object] = []
 
     async def _upsert(_conn, model):
         written.append(model)
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _get_pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(role_repo, "upsert", _upsert)
     info = types.SimpleNamespace(context={"request": _request(*ORG_ADMIN, org="acme")})
     result = await schema_mutation.Mutation().create_role(
@@ -731,15 +728,12 @@ async def test_graphql_create_refuses_a_role_with_no_domains(monkeypatch):
 
     db = _Db(_role_rows())
 
-    async def _get_pool():
-        return db
-
     written: list[object] = []
 
     async def _upsert(_conn, model):
         written.append(model)
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _get_pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(role_repo, "upsert", _upsert)
     info: Any = types.SimpleNamespace(context={"request": _request(*BOOTSTRAP)})
     result = await schema_mutation.Mutation().create_role(

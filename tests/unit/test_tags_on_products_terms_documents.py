@@ -92,10 +92,7 @@ async def library(plane, monkeypatch):  # noqa: F811
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
     monkeypatch.setattr(appmod.state, "roles", {**ROLES, **CURATORS}, raising=False)
 
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", plane)
     ids: dict[str, int] = {}
     async with plane.acquire() as conn:
         await conn.execute_core(

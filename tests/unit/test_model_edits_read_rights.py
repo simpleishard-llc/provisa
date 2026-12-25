@@ -86,9 +86,6 @@ async def model(control_plane, monkeypatch):
         assert pet_by_id is not None
         ids["pet_by_id"] = pet_by_id
 
-    async def _pool():
-        return db
-
     scope = CatalogScope(
         whole=False,
         reach=None,
@@ -97,7 +94,7 @@ async def model(control_plane, monkeypatch):
         role="seller",
         compiled=frozenset(ids.values()),
     )
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda info: scope)
     return ids
 
