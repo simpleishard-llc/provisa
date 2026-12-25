@@ -3,12 +3,13 @@
     "add": "Adicionar aos favoritos",
     "added": "{{label}} adicionado aos favoritos",
     "title": "Favoritos",
-    "empty": "Nenhum favorito ainda. Adicione uma consulta, visão, métrica ou relatório com o botão de estrela.",
+    "empty": "Nenhum favorito ainda. Adicione uma consulta, visão, métrica, relatório ou diagrama com o botão de estrela.",
     "kind": {
       "query": "Consultas",
       "view": "Visões",
       "metric": "Métricas",
-      "report": "Relatórios"
+      "report": "Relatórios",
+      "diagram": "Diagramas"
     },
     "unavailable": "Indisponível",
     "unavailableHint": "Você não pode mais abrir isto: foi removido ou está fora do seu acesso.",

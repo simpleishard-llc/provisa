@@ -18,7 +18,7 @@ Names must be valid GraphQL identifiers: [_A-Za-z][_0-9A-Za-z]*.
 import functools
 from dataclasses import dataclass
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -752,6 +752,45 @@ def _gql_name(name: str, convention: str) -> str:
 
 def apply_sql_name(name: str, override: str | None = None) -> str:  # REQ-194
     return apply_convention(name, override or active_sql_convention())
+
+
+def unique_names(  # REQ-040
+    wanted: Mapping[str, str], taken: Collection[str] = ()
+) -> dict[str, str]:
+    """The name each column of one table is published under, no two alike in any letter case:
+    ``wanted`` (stored name -> the alias or convention name it asks for), less the names ``taken``
+    already. Of two columns asking for one name it is the one's stored under it, else the first's;
+    the other is published under its stored name, numbered where that is another's too."""
+    held = {name.lower() for name in taken}
+    names = dict(wanted)
+    moved = True
+    while moved:
+        moved = False
+        asking: dict[str, list[str]] = {}
+        for stored, name in names.items():
+            asking.setdefault(name.lower(), []).append(stored)
+        for name, columns in asking.items():
+            keeps = (
+                None
+                if name in held
+                else next((c for c in columns if c.lower() == name), columns[0])
+            )
+            for stored in columns:
+                if stored != keeps and names[stored] != stored:
+                    names[stored] = stored
+                    moved = True
+    clashing = []
+    for stored, name in names.items():
+        if name.lower() in held:
+            clashing.append(stored)
+        held.add(name.lower())
+    for stored in clashing:
+        n = 1
+        while f"{stored}_{n}".lower() in held:
+            n += 1
+        names[stored] = f"{stored}_{n}"
+        held.add(names[stored].lower())
+    return names
 
 
 def apply_cql_label(name: str) -> str:  # REQ-471

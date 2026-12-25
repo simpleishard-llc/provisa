@@ -41,6 +41,7 @@ from provisa.api import kept_reads
 from provisa.api.http_graphql import begun
 from provisa.api.http_sql import ObservedStatement, Read, bound_as, cut_at, template_of
 from provisa.api.json_response import dumps
+from provisa.gql import virtual
 from provisa.gql.assembler import registered_ids
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
 
@@ -112,6 +113,8 @@ class ObservedCypher(ObservedStatement):
             translation, role_id = planned.shared, planned.plan.role_id
             if translation is None or role_id is None:
                 raise kept_reads.Pythons("its translation is made for each request")
+            if virtual.MARK in translation.text:
+                raise kept_reads.Pythons("it makes a virtual node or relationship")  # REQ-2168
             tail = b',"type":"cypher","graph_columns":' + dumps(planned.drawn)
             around = [b'{"columns":', b',"rows":', tail + b"}"]
 

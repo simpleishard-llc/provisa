@@ -41,17 +41,24 @@ _SQL = "SELECT id, region FROM sales.orders"
 
 
 class _Reads:
-    """What the caller reads: the table ids and metric names in it."""
+    """What the caller reads: the table ids, metric names, domains and relationships in it."""
 
     def __init__(self) -> None:
         self.tables: set[int] = set()
         self.metrics: set[str] = set()
+        self.domains: set[str] = set()
+        self.relationships: set[str] = set()
 
     def reader(self) -> favorite_repo.FavoriteReader:
         return favorite_repo.FavoriteReader(
             table=lambda table_id: table_id in self.tables,
             metric=lambda row: row["name"] in self.metrics,
+            domain=lambda domain_id: domain_id in self.domains,
+            relationship=self._relationship,
         )
+
+    async def _relationship(self, _conn, relationship_id: str) -> bool:
+        return relationship_id in self.relationships
 
 
 async def _model(db) -> dict[str, Any]:
@@ -508,3 +515,168 @@ async def test_a_public_visitor_keeps_no_favorites(deployment):
             "favorite.sign_in_required",
         ), method
     assert await deployment.kept("birch") == []
+
+
+# --- a diagram: the ERD as it was left (REQ-2425 amended 2026-12-25) ------------------------
+
+
+@pytest.fixture
+async def erd(api):
+    """The caller reads orders' view in sales and payroll in hr: two tables in two domains."""
+    async with api.model.db.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute_core(insert(domains).values(id="hr"))
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == api.model.secret)
+                .values(domain_id="hr")
+            )
+    reads = api.model.reads
+    reads.tables = {api.model.view, api.model.secret}
+    reads.domains = {"sales", "hr"}
+    reads.relationships = {"rel-hr"}
+    return api
+
+
+def _state(api, **changed: Any) -> dict[str, Any]:
+    place = {"selected": True, "x": 10.0, "y": 20.0}
+    box = {"selected": True, "collapsed": False, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0}
+    return {
+        "options": {
+            "columnDetail": "all",
+            "edgeRouting": "taxi",
+            "gridSnap": 10,
+            "showOrphans": False,
+        },
+        "domains": [{"domainId": "sales", **box}, {"domainId": "hr", **box}],
+        "tables": [
+            {"tableId": api.model.view, **place},
+            {"tableId": api.model.secret, **place},
+        ],
+        "notDrawn": [],
+        "filter": "ctr",
+        "panel": {"kind": "table", "id": str(api.model.secret)},
+        "showWithdrawn": True,
+        "includeParameterized": True,
+        "tickedDomains": ["sales", "hr"],
+        **changed,
+    }
+
+
+async def _keep(api, state: dict[str, Any], page: str = "tables") -> httpx.Response:
+    return await api.client.post(
+        "/admin/favorites",
+        json={"kind": "diagram", "label": "CTR filing", "objectId": page, "state": state},
+    )
+
+
+async def _opened(api, favorite_id: int) -> dict[str, Any]:
+    response = await api.client.get(f"/admin/favorites/{favorite_id}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("page", ["tables", "relationships", "views", "schema"])
+async def test_a_diagram_favorite_opens_with_the_state_it_was_kept_with(erd, page):
+    made = await _keep(erd, _state(erd), page)
+    assert made.status_code == 200, made.text
+    opened = await _opened(erd, made.json()["id"])
+    assert (opened["kind"], opened["objectId"], opened["available"]) == ("diagram", page, True)
+    assert opened["state"] == _state(erd)
+    # The list says which diagrams there are; a state is read as its favorite is opened.
+    (listed,) = (await erd.client.get("/admin/favorites")).json()["favorites"]
+    assert "state" not in listed and listed["available"] is True
+
+
+async def test_what_a_role_lost_since_the_save_never_comes_back_from_the_state(erd):
+    made = (
+        await _keep(erd, _state(erd, notDrawn=[{"tableId": erd.model.secret, "selected": True}]))
+    ).json()
+    reads = erd.model.reads
+    reads.tables, reads.domains = {erd.model.view}, {"sales"}
+    response = await erd.client.get(f"/admin/favorites/{made['id']}")
+    state = response.json()["state"]
+    assert [t["tableId"] for t in state["tables"]] == [erd.model.view]
+    assert [d["domainId"] for d in state["domains"]] == ["sales"]
+    assert state["tickedDomains"] == ["sales"]
+    assert state["notDrawn"] == []
+    assert state["panel"] is None
+    renamed = await erd.client.patch(f"/admin/favorites/{made['id']}", json={"label": "Mine"})
+    listed = await erd.client.get("/admin/favorites")
+    for answer in (response, renamed, listed):
+        assert '"hr"' not in answer.text and "payroll" not in answer.text
+
+
+async def test_a_ticked_domain_is_kept_by_a_table_read_in_it(erd):
+    """A domain outside the caller's reach is listed to it by a table it is served there."""
+    erd.model.reads.domains = {"sales"}
+    made = (await _keep(erd, _state(erd))).json()
+    assert (await _opened(erd, made["id"]))["state"]["tickedDomains"] == ["sales", "hr"]
+
+
+async def test_a_relationships_panel_the_role_lost_is_left_out(erd):
+    panel = {"kind": "relationship", "id": "rel-hr"}
+    made = (await _keep(erd, _state(erd, panel=panel), "relationships")).json()
+    assert (await _opened(erd, made["id"]))["state"]["panel"] == panel
+    erd.model.reads.relationships.clear()
+    assert (await _opened(erd, made["id"]))["state"]["panel"] is None
+
+
+async def test_a_diagram_with_no_table_left_is_unavailable_and_holds_nothing(erd):
+    """A table known at the save but not drawn does not keep the diagram open."""
+    drawn = [t for t in _state(erd)["tables"] if t["tableId"] == erd.model.secret]
+    made = (
+        await _keep(
+            erd,
+            _state(erd, tables=drawn, notDrawn=[{"tableId": erd.model.view, "selected": False}]),
+        )
+    ).json()
+    erd.model.reads.tables = {erd.model.view}
+    opened = await _opened(erd, made["id"])
+    assert (opened["available"], opened["state"], opened["target"]) == (False, None, None)
+    (listed,) = (await erd.client.get("/admin/favorites")).json()["favorites"]
+    assert listed["available"] is False
+
+
+async def test_a_retired_table_is_left_out_of_a_diagram(erd):
+    made = (await _keep(erd, _state(erd))).json()
+    async with erd.model.db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == erd.model.secret)
+            .values(retired=True)
+        )
+    state = (await _opened(erd, made["id"]))["state"]
+    assert [t["tableId"] for t in state["tables"]] == [erd.model.view]
+
+
+async def test_a_diagram_keeps_a_known_page_and_a_whole_state(erd):
+    state = _state(erd)
+    unknown = await _keep(erd, state, "dashboard")
+    assert (unknown.status_code, unknown.json()["code"]) == (422, "favorite.target_invalid")
+    without = await erd.client.post(
+        "/admin/favorites", json={"kind": "diagram", "label": "x", "objectId": "tables"}
+    )
+    assert (without.status_code, without.json()["code"]) == (422, "favorite.target_invalid")
+    on_a_view = await erd.client.post(
+        "/admin/favorites",
+        json={"kind": "view", "label": "x", "objectId": str(erd.model.view), "state": state},
+    )
+    assert (on_a_view.status_code, on_a_view.json()["code"]) == (422, "favorite.target_invalid")
+    # The state is checked as one document: nothing missing, nothing it does not name (zoom).
+    assert (await _keep(erd, {k: v for k, v in state.items() if k != "filter"})).status_code == 422
+    assert (await _keep(erd, {**state, "zoom": 2})).status_code == 422
+    assert (await erd.client.get("/admin/favorites")).json() == {"favorites": []}
+
+
+async def test_a_diagram_of_tables_the_caller_does_not_read_is_not_kept(erd):
+    erd.model.reads.tables.clear()
+    refused = await _keep(erd, _state(erd))
+    assert (refused.status_code, refused.json()["code"]) == (404, "favorite.target_not_found")
+
+
+async def test_another_persons_diagram_is_not_found(erd):
+    made = (await _keep(erd, _state(erd))).json()
+    erd.caller["user"] = "bob"
+    response = await erd.client.get(f"/admin/favorites/{made['id']}")
+    assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")

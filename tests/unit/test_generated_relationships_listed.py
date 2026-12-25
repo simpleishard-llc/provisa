@@ -217,6 +217,22 @@ async def test_one_with_an_end_the_reader_is_not_served_is_not_listed(
     assert set(await _generated(field)) == left
 
 
+async def test_a_favorite_diagrams_open_panel_is_read_by_what_the_erd_lists(model, monkeypatch):
+    """REQ-2425: a generated relationship has no stored row, and its panel opens all the same; one
+    the reader lost since the save does not."""
+    from provisa.api.admin import favorites_router
+
+    async def opens(relationship_id: str) -> bool:
+        reader = favorites_router._reader(_INFO.context["request"])
+        async with model.db.acquire() as conn:
+            return await reader.relationship(conn, relationship_id)
+
+    _reads(monkeypatch, model)
+    assert [await opens(r) for r in (ACCOUNTS, "customer-parent", "gone")] == [True, True, False]
+    _reads(monkeypatch, model, without={model.accounts: None})
+    assert [await opens(r) for r in (ACCOUNTS, "customer-parent")] == [False, True]
+
+
 async def test_a_source_table_outside_the_build_is_joined_by_nothing(model, monkeypatch):
     monkeypatch.setattr(
         appmod.state, "tables", [t for t in model.tables if t["id"] != model.accounts]

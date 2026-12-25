@@ -93,6 +93,7 @@ def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
     parameter (an argument of the read, REQ-2099) has no place among them; its own rule judges
     it. None for a name of no registered table."""
     from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE  # sql_where reads this module
+    from provisa.compiler.stage2 import exposed_names  # stage2 reads this module
 
     held: dict[int, Columns] = {}
 
@@ -105,8 +106,8 @@ def model_columns(gov_ctx: GovernanceContext) -> RegisteredColumns:  # REQ-2204
         if table_id not in held:
             visible = gov_ctx.visible_columns.get(table_id)
             names = {column: {column} for column, _ in gov_ctx.all_columns[table_id]}
-            for published, physical in gov_ctx.published.get(table_id, {}).items():
-                names.setdefault(physical, {physical}).add(published)
+            for physical, exposed in exposed_names(gov_ctx, table_id).items():
+                names.setdefault(physical, {physical}).update((exposed, folded(exposed)))
             hidden = {c for c in names if visible is not None and c not in visible}
             held[table_id] = Columns(
                 tuple(frozenset(n) for c, n in names.items() if c not in hidden),

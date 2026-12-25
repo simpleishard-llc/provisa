@@ -394,20 +394,21 @@ class EngineStore(_Addressed):
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
-        event loop: one may hold a batch of rows (REQ-2404)."""
+        event loop: one may hold a batch of rows (REQ-2404). One that changes or removes rows reads
+        the store alone, and is written as the engine's store takes it (:meth:`publish`)."""
+        if isinstance(statement, (exp.Update, exp.Delete)):
+            await self.publish([statement])
+            return
         physical = await asyncio.to_thread(self._runtime.engine_physical, statement)
         await run_as_system(self._runtime, physical, self._reason)
 
     async def publish(
         self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows] = ()
     ) -> None:
-        """Run ``statements``, each as :meth:`run` does, then put ``placed`` in place in one step,
-        as the engine's store takes one (``EngineBackend.place_rows``): a statement that fails
-        leaves the rows ``placed`` would have replaced."""
-        for statement in statements:
-            await self.run(statement)
-        if placed:
-            await self._runtime.place_rows(placed, reason=self._reason)
+        """Run ``statements``, which read and write the store alone, then put ``placed`` in place
+        in one step, as the engine's store takes them (``EngineBackend.write_store``): a statement
+        that fails leaves the rows ``placed`` would have replaced."""
+        await self._runtime.write_store(statements, placed, reason=self._reason)
 
     async def lays_out_links(self, table: Table) -> bool:
         """Whether link table ``table``, which stands, is laid out as :meth:`publish` puts rows in

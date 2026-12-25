@@ -168,6 +168,12 @@ export function pageLink(capabilities: string[], href: string): string | undefin
   return meetsRequirement(capabilities, pageRequirement(href)) ? href : undefined;
 }
 
+/** REQ-2425: a link that opens a diagram favorite on the ERD of the page it was kept on. */
+export function diagramHref(page: "tables" | "relationships" | "views" | "schema", id: number) {
+  // Schema's ERD is its own tab, not the page's `view`.
+  return page === "schema" ? `/schema?favorite=${id}` : `/${page}?view=erd&favorite=${id}`;
+}
+
 /** A link to the ERD view of a page (REQ-2187): the focus, and the panel to open. */
 export function erdViewHref(
   page: "tables" | "relationships",

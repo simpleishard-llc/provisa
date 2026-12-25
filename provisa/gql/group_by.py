@@ -19,6 +19,7 @@ import sqlglot.expressions as exp
 
 from provisa.gql.ir import ReturnClause, ReturnItem
 from provisa.gql.expr_ast import CypherExpr, FunctionCall, MapLiteral, Variable, walk
+from provisa.gql.label_map import NodeMapping
 
 # Requirements: REQ-347
 
@@ -52,6 +53,9 @@ class GroupByMixin:  # REQ-653
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         raise NotImplementedError
 
+    def _edge_properties(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
+
     def _group_by_expr_for_item(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Match `_build_with_select_items`'s shape for a bare node/rel variable: the SELECT list
         expands it to `alias.*`, so GROUP BY must group by the same `alias.*`, not a bare column
@@ -80,8 +84,6 @@ class GroupByMixin:  # REQ-653
         its value column, an edge's own properties beside it, as the WITH carries them."""
         is_union_value = getattr(self, "_is_union_value", None)
         if isinstance(expr, Variable) and is_union_value is not None and is_union_value(expr.name):
-            from provisa.gql.translator_helpers import edge_properties_column
-
             var_table = getattr(self, "_var_table", {})
             held_in = (
                 var_table[expr.name][0]
@@ -90,8 +92,14 @@ class GroupByMixin:  # REQ-653
             )
             keys: list[exp.Expression] = [exp.column(expr.name, table=held_in)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if expr.name in getattr(self, "_all_rels_rel_vars", set()):
-                keys.append(exp.column(edge_properties_column(expr.name), table=held_in))
+                keys.append(self._edge_properties(expr.name, held_in))
             return keys
+        held = (
+            getattr(self, "_var_table", {}).get(expr.name) if isinstance(expr, Variable) else None
+        )
+        if held is not None and isinstance(held[1], NodeMapping) and not self._is_term(expr):
+            # A node's row: the columns the statement reads of it, each one the role may read.
+            return [*self._row_columns(*held)]
         return [self._group_by_expr_for_item(expr)]
 
     def _build_group_by(self, return_clause: ReturnClause) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__  # REQ-347
@@ -131,6 +139,12 @@ class GroupByMixin:  # REQ-653
             for key in _group_keys(expr):
                 keys.extend(self._group_by_exprs_for_item(key))
         return keys
+
+    def _is_term(self, expr: CypherExpr) -> bool:
+        raise NotImplementedError
+
+    def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise NotImplementedError
 
     def _carried_columns(self, items: list[ReturnItem]) -> dict[str, list[str]]:
         raise NotImplementedError

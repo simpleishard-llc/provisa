@@ -10,7 +10,7 @@
 
 import type { MutableRefObject, ReactNode } from "react";
 import type { ListedTable, Relationship, Domain } from "../../../types/admin";
-import type { SavedLayout } from "../../../api/erdLayouts";
+import type { LayoutArrangement } from "../../../api/erdLayouts";
 import type { ErdOpens } from "../useErdOpens";
 import type { ErdPlaces } from "../erd-saved-layout";
 import type { ShowWithdrawn } from "../../provisa-graph/GraphOptionsBar";
@@ -37,8 +37,9 @@ export interface ErdPanelProps {
   onTableClick: (tableId: number, tableName: string) => void;
   // A line in the diagram clicked: a host with no use for it leaves it out.
   onRelationshipClick?: (relationshipId: string) => void;
-  // REQ-2189: the saved layout shown, null for Automatic; a new one (by identity) is applied.
-  savedLayout?: SavedLayout | null;
+  // REQ-2189: the saved layout shown, or the diagram favorite opened (REQ-2425); null for
+  // Automatic; a new one (by identity) is applied.
+  savedLayout?: LayoutArrangement | null;
   // REQ-2189: the reader edited the arrangement -- moved, resized, collapsed, or set an option.
   onArrange?: () => void;
   // REQ-2189: set to a reader of the diagram's places, for a save; null before the canvas is.
