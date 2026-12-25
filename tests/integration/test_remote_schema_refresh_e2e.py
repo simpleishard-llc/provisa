@@ -36,6 +36,7 @@ import httpx
 import pytest
 
 from provisa.core.port_lease import lease_ports
+from tests.launched_server import launch_server
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import ADMIN, REPO, RESTRICTED, Instance
 
@@ -57,13 +58,12 @@ def grpc_remote(tmp_path_factory) -> Iterator[str]:
     (port,) = lease_ports(1)
     log = tmp_path_factory.mktemp("grpc-remote") / "server.log"
     with log.open("w") as out:
-        proc = subprocess.Popen(
+        proc = launch_server(
             [sys.executable, "-m", "demo.grpc_remote_server.server"],
             cwd=REPO,
             env={**os.environ, "DEMO_GRPC_REMOTE_PORT": str(port)},
             stdout=out,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
         )
     try:
         import socket
