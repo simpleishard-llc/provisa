@@ -3776,7 +3776,7 @@ Auto-materialized aggregate views must have a size guard, `materialized_views.ma
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`). (Amended 2026-12-24, lead:) A READ PROMOTES A TABLE ONLY WHEN THE ENGINE READS IT, for example joined to another source. A small table read by a statement that goes straight to its own source is not held for it, so that read keeps its compiled route ([REQ-2404](#REQ-2404)) and the current rows. hot: true holds a table for every read, and hot: false never holds it.
+A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`). (Amended 2026-12-24, lead:) A READ PROMOTES A TABLE ONLY WHEN THE ENGINE READS IT, for example joined to another source. A small table read by a statement that goes straight to its own source is not held for it, so that read keeps its compiled route ([REQ-2404](#REQ-2404)) and the current rows. hot: true holds a table for every read, and hot: false never holds it. (Amended 2026-12-25, lead: A GRAPHQL READ ON THE ENGINE SHOWS THE SOURCE. A GraphQL-over-HTTP read that DuckDB or PostgreSQL runs as the engine is given only rows held for every read, a table declared hot or an API's rows, and makes no other table hot, so it stays compiled ([REQ-2404](#REQ-2404)) and shows the source's current rows. Every other surface loads and uses hot rows as before.)
 
 **Use case:** Auto-detection of small lookups and relationship targets caches them in Redis without explicit config.
 
