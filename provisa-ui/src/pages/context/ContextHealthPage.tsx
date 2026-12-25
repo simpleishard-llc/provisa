@@ -9,10 +9,7 @@
 // permission from the copyright holder.
 
 import { useState } from "react";
-import { HeartPulse } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { SimpleGrid, Stack } from "@mantine/core";
-import { PageTitle } from "../../components/PageTitle";
 import { StewardshipSummary } from "../../components/admin/StewardshipSummary";
 import { useCapability } from "../../hooks/useCapability";
 import {
@@ -41,7 +38,6 @@ import { CrosswalkRefusalsCard } from "./CrosswalkRefusalsCard";
  * description action only for a holder of glossary_rw. Metrics has no card until a
  * health signal is defined. */
 export function ContextHealthPage() {
-  const { t } = useTranslation();
   const canApprove = useCapability("glossary_rw");
   const readsSync = useCapability("org_settings");
   // REQ-2373: the identifier conflicts are read by an entity steward (entities_router).
@@ -51,9 +47,6 @@ export function ContextHealthPage() {
   const [termChanges, setTermChanges] = useState(0);
   return (
     <div className="page" data-testid="context-health">
-      <div className="page-header">
-        <PageTitle icon={HeartPulse}>{t("navBar.itemContextHealth")}</PageTitle>
-      </div>
       <Stack gap="lg">
         <StewardshipSummary canEdit={canApprove} onApproved={() => setTermChanges((n) => n + 1)} />
         <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="md">
