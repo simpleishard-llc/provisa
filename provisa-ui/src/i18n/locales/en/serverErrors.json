@@ -96,6 +96,7 @@
       "column_not_writable": "Role '{{role}}' does not have write access to column '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} is not available here: definitions are made in the model or in the data source, and rows are removed with DELETE.",
+      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are.",
       "engine_not_connected": "the engine not connected",
       "grpc_source_not_registered": "gRPC remote source '{{source_id}}' not registered",
       "invalid_as_of": "invalid X-Provisa-As-Of: {{error}}",

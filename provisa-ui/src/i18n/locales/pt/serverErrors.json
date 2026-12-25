@@ -96,6 +96,7 @@
       "column_not_writable": "A função '{{role}}' não tem acesso de gravação à coluna '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} não está disponível aqui: as definições são criadas no modelo ou na fonte de dados, e as linhas são removidas com DELETE.",
+      "statement_not_served": "Esta instrução não é suportada: só são suportadas uma consulta, uma escrita de dados (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e as tabelas temporárias da própria sessão.",
       "engine_not_connected": "o mecanismo não está conectado",
       "grpc_source_not_registered": "Fonte remota gRPC '{{source_id}}' não registrada",
       "invalid_as_of": "X-Provisa-As-Of inválido: {{error}}",

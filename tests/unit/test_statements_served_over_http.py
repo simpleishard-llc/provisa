@@ -1,0 +1,501 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5d0c7a52-9e1b-4f6a-8c34-2b7f91e6d8a0
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Which statements are served, on every surface a client sends SQL on (REQ-264, REQ-266).
+
+A statement is a query, a data write or a session's own temporary table, each governed, or a
+session statement pgwire answers itself. Anything else is refused with one message, before it is
+routed: over HTTP, pgwire, a Flight ticket and Flight SQL, for every role."""
+
+# Requirements: REQ-264, REQ-266, REQ-615, REQ-1519
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any
+from unittest.mock import AsyncMock
+
+import adbc_driver_flightsql.dbapi as flightsql
+import duckdb
+import psycopg
+import pyarrow.flight as flight
+import pytest
+import sqlglot
+from sqlglot import expressions as exp
+
+from provisa.executor.pool import SourcePool
+from tests.unit import test_mutation_answers_by_role as shop
+from tests.unit.test_sql_endpoint_governance import sql_client  # noqa: F401  # a fixture
+
+_ROLES = ("whole", "hidden")
+
+#: Statements that are none of those served, each one a parser reads.
+_REFUSED = [
+    "SET memory_limit = '1GB'",
+    "SET VARIABLE v = (SELECT count(*) FROM read_text('/etc/hosts'))",
+    "RESET memory_limit",
+    "PRAGMA database_list",
+    "CALL duckdb_settings()",
+    "LOAD json",
+    "INSTALL json",
+    "DETACH shop",
+    "USE shop",
+    "CHECKPOINT",
+    "VACUUM",
+    "ANALYZE public.people",
+    "SHOW TABLES",
+    "DESCRIBE public.people",
+    "DESCRIBE SELECT 1",
+    "SUMMARIZE people",
+    "EXPLAIN SELECT id FROM public.people",
+    "EXPLAIN ANALYZE SELECT id FROM public.people",
+    "PREPARE p AS SELECT 1",
+    "EXECUTE p",
+    "GRANT SELECT ON public.people TO x",
+    "COMMENT ON TABLE public.people IS 'x'",
+    "KILL 1",
+    "BEGIN",
+    "COPY (SELECT id FROM public.people) TO '{path}'",
+    "COPY public.people TO '{path}'",
+    "COPY public.people FROM '{path}'",
+    "/* c */ SET threads = 1",
+    "-- c\nSET threads = 1",
+    # one standing where a query stands
+    "SELECT * FROM (DESCRIBE public.people) t",
+    "SELECT * FROM ((DESCRIBE public.people)) t",
+    "SELECT id FROM public.people UNION ALL (DESCRIBE public.people)",
+    "WITH t AS (DESCRIBE public.people) SELECT * FROM t",
+    "WITH t AS (PRAGMA version) SELECT * FROM t",
+    "SELECT * FROM (WITH a AS (SELECT 1) CREATE TABLE made AS SELECT 1) t",
+    "FROM public.people INSERT INTO public.people SELECT *",
+    # a query that makes a table
+    "SELECT id INTO made FROM public.people",
+    "SELECT id INTO TEMP made FROM public.people",
+]
+#: Statements the parser does not read: refused as unreadable, with the parser's words.
+_UNREAD = [
+    "ATTACH '{path}' AS y",
+    "FORCE INSTALL json",
+    "EXPORT DATABASE '{path}'",
+    "SUMMARIZE public.people",
+]
+
+#: What pgwire answers itself: its session's statements.
+_PGWIRE_OWN = ("SET ", "RESET ", "SHOW ", "BEGIN")
+#: What Flight reads as Cypher, whose procedures it names.
+_FLIGHT_CYPHER = ("CALL ",)
+
+_SERVED = [
+    "SELECT id FROM public.people",
+    "SELECT id FROM public.people -- c",
+    "SELECT id FROM public.people; -- c",
+    "(SELECT id FROM public.people)",
+    "((SELECT id FROM public.people))",
+    "SELECT id FROM public.people UNION (SELECT 9)",
+    "WITH t AS (SELECT id FROM public.people) SELECT id FROM t",
+    "SELECT t.id FROM (public.people t JOIN (VALUES (1)) v(n) ON v.n = t.id)",
+    "SELECT * FROM (VALUES (1), (2)) v(n)",
+    "FROM public.people SELECT id",
+]
+
+
+#: The one message, on every surface.
+_WORDS = (
+    "this statement is not served: Provisa runs a query, a data write (INSERT, UPDATE, DELETE, "
+    "MERGE or TRUNCATE) and a session's own temporary tables, and sends no other statement to an "
+    "engine or a source"
+)
+
+
+class _Fronts:
+    """The one served table, reached over each surface as a role."""
+
+    def __init__(self, client: Any, state: Any, routed: list[str], path: str) -> None:
+        self.client, self.state, self.routed, self.path = client, state, routed, path
+
+    async def http(self, role: str, sql: str, **body: Any) -> tuple[int, Any]:
+        answer = await self.client.post(
+            "/data/sql", json={"sql": sql, "role": role, **body}, headers={"x-provisa-role": role}
+        )
+        return answer.status_code, answer.json()
+
+    async def pgwire(self, role: str, sqls: list[str], *, prepare: bool = False) -> list[Any]:
+        """Each statement's rows, or the error it was answered."""
+        from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
+
+        port = _free_port()
+        server = _make_server(port)
+
+        def ask() -> list[Any]:
+            said: list[Any] = []
+            with psycopg.connect(
+                host="127.0.0.1",
+                port=port,
+                user=role,
+                password="x",
+                dbname="provisa",
+                autocommit=True,
+            ) as conn:
+                for sql in sqls:
+                    try:
+                        cursor = conn.execute(sql, prepare=prepare)
+                        said.append(cursor.fetchall() if cursor.description else [])
+                    except psycopg.Error as exc:
+                        said.append(exc)
+            return said
+
+        try:
+            return await asyncio.to_thread(ask)
+        finally:
+            server.shutdown()
+
+    async def flight(self, how: str, role: str, sqls: list[str]) -> list[Any]:
+        from provisa.api.flight.server import ProvisaFlightServer
+
+        server = ProvisaFlightServer(self.state, location="grpc://127.0.0.1:0")
+        uri = f"grpc://127.0.0.1:{server.port}"
+
+        def ticket(sql: str) -> Any:
+            with flight.connect(uri) as conn:
+                asked = json.dumps({"query": sql, "role": role}).encode()
+                return conn.do_get(flight.Ticket(asked)).read_all().to_pylist()
+
+        def statement(sql: str) -> Any:
+            headers = {"adbc.flight.sql.rpc.call_header.x-provisa-role": role}
+            with flightsql.connect(uri, db_kwargs=headers) as conn, conn.cursor() as cursor:
+                cursor.execute(sql)
+                return cursor.fetchall()
+
+        def ask() -> list[Any]:
+            said: list[Any] = []
+            for sql in sqls:
+                try:
+                    said.append((ticket if how == "ticket" else statement)(sql))
+                except Exception as exc:  # each client raises its own classes
+                    said.append(exc)
+            return said
+
+        try:
+            return await asyncio.to_thread(ask)
+        finally:
+            await asyncio.to_thread(server.shutdown)
+
+
+@pytest.fixture
+def org(sql_client, bind_org):  # noqa: F811
+    """The org of the served state, bound where the test's own task copies it from, once the client's
+    own fixture is done with the state it replaces."""
+    bind_org("org-a")
+
+
+@pytest.fixture
+async def fronts(sql_client, org, tmp_path, monkeypatch):  # noqa: F811
+    import provisa.api.app as app_mod
+    from provisa.api import engine_error_names
+    from provisa.api.data import table_written
+    from provisa.federation import native_backend
+    from provisa.pgwire import _pipeline, governed_plan
+
+    # The engine runs alone: the state's control plane is a stand-in with no database to attach.
+    for backend in vars(native_backend).values():
+        if isinstance(backend, type) and "_attach_control_plane" in vars(backend):
+            monkeypatch.setattr(backend, "_attach_control_plane", lambda self, tenant_db: None)
+    monkeypatch.setattr(engine_error_names, "no_internal_schema", lambda text, org_id: text)
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
+    path = str(tmp_path / "shop.duckdb")
+    with duckdb.connect(path) as conn:
+        conn.execute("CREATE SCHEMA public")
+        conn.execute(shop._CREATE)
+        conn.execute(shop._INSERT)
+    pool = SourcePool()
+    await pool.add("shop", "duckdb", "", 0, path, "", "", made_at=0)
+    served = shop._Served("duckdb", pool, "public", None, None)
+    state = served.state
+    state.schemas = served.schemas
+    state.auth_config, state.auth_middleware_active, state.multitenancy = None, False, False
+    state.org_id, state.settings_overrides = "org-a", {"derived_roles": []}
+    state.flight_global_cap = 0
+    monkeypatch.setattr(app_mod, "ensure_serving_runtime", AsyncMock())
+    monkeypatch.setattr(app_mod, "state", state)
+    state.config.default_org_id = "org-a"
+    monkeypatch.setattr(table_written, "after_table_written", AsyncMock())
+    logging.getLogger("opentelemetry.attributes").disabled = True
+
+    routed: list[str] = []
+    route = _pipeline.route_governed
+
+    async def recorded(governed: Any, *args: Any, **kwargs: Any) -> Any:
+        routed.append(governed.sql)
+        return await route(governed, *args, **kwargs)
+
+    monkeypatch.setattr(_pipeline, "route_governed", recorded)
+    try:
+        yield _Fronts(sql_client, state, routed, str(tmp_path / "out"))
+    finally:
+        await pool.close_all()
+
+
+def _at(statements: list[str], fronts: _Fronts) -> list[str]:
+    return [sql.replace("{path}", fronts.path) for sql in statements]
+
+
+# --- refused, with one message, on each surface -------------------------------------------------
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_http_refuses_what_is_not_served(fronts, role):
+    wrong = []
+    for sql in _at(_REFUSED, fronts):
+        status, body = await fronts.http(role, sql)
+        if (status, body.get("detail"), body.get("code")) != (
+            400,
+            _WORDS,
+            "data.statement_not_served",
+        ):
+            wrong.append((sql, status, body))
+    assert wrong == []
+    assert fronts.routed == []
+
+
+async def test_http_answers_the_refusal_for_its_statement_alone(fronts):
+    status, body = await fronts.http(
+        "whole", "SET threads = 1; SELECT id FROM public.people", results="each"
+    )
+    assert status == 200
+    refused, read = body["results"]
+    assert (refused["error"]["status"], refused["error"]["body"]["detail"]) == (400, _WORDS)
+    assert read["data"] == [[1], [2], [3]]
+
+
+async def test_a_batch_stops_at_what_is_not_served(fronts):
+    status, body = await fronts.http("whole", "SELECT id FROM public.people; SET threads = 1")
+    assert (status, body["detail"]) == (400, _WORDS)
+
+
+@pytest.mark.parametrize("prepare", [False, True], ids=["simple", "extended"])
+async def test_pgwire_refuses_what_is_not_served(fronts, prepare):
+    asked = [
+        sql
+        for sql in _at(_REFUSED, fronts)
+        if not sql.split("\n")[-1].removeprefix("/* c */ ").startswith(_PGWIRE_OWN)
+    ]
+    if prepare:
+        # psycopg's extended protocol: COPY is the simple one's.
+        asked = [sql for sql in asked if not sql.startswith("COPY ")]
+    said = await fronts.pgwire("hidden", asked, prepare=prepare)
+    wrong = [
+        (sql, answer)
+        for sql, answer in zip(asked, said, strict=True)
+        if getattr(answer, "sqlstate", None) != "0A000" or _WORDS not in str(answer)
+    ]
+    assert wrong == []
+    assert fronts.routed == []
+
+
+async def test_pgwire_answers_its_session_statements_itself(fronts):
+    said = await fronts.pgwire(
+        "hidden",
+        [
+            "SET memory_limit = '1GB'",
+            "SET search_path TO public",
+            "SHOW server_version",
+            "BEGIN",
+            "COMMIT",
+            "RESET ALL",
+            "SELECT id FROM public.people",
+        ],
+    )
+    assert not [answer for answer in said if isinstance(answer, Exception)], said
+    assert said[-1] == [(1,), (2,), (3,)]
+    assert fronts.routed == ["SELECT id FROM public.people"]
+
+
+@pytest.mark.parametrize("how", ["ticket", "statement"])
+async def test_flight_refuses_what_is_not_served(fronts, how):
+    asked = [sql for sql in _at(_REFUSED, fronts) if not sql.startswith(_FLIGHT_CYPHER)]
+    said = await fronts.flight(how, "hidden", asked)
+    wrong = [
+        (sql, answer)
+        for sql, answer in zip(asked, said, strict=True)
+        if not isinstance(answer, Exception) or _WORDS not in str(answer)
+    ]
+    assert wrong == []
+    assert fronts.routed == []
+
+
+async def test_an_unreadable_statement_is_refused_with_the_same_words(fronts):
+    asked = _at(_UNREAD, fronts)
+    over_flight = [await fronts.flight(how, "hidden", asked) for how in ("ticket", "statement")]
+    over_pgwire = await fronts.pgwire("hidden", asked)
+    for i, sql in enumerate(asked):
+        status, body = await fronts.http("hidden", sql)
+        first = body["detail"].splitlines()[0]
+        assert status == 400 and first.startswith("SQL parse error: "), (sql, body)
+        for said in (*(answers[i] for answers in over_flight), over_pgwire[i]):
+            assert isinstance(said, Exception) and first in str(said), (sql, said)
+    assert fronts.routed == []
+
+
+async def test_nothing_is_written_to_a_file(fronts, tmp_path):
+    before = sorted(p.name for p in tmp_path.iterdir())
+    for sql in (
+        f"COPY (SELECT id FROM public.people) TO '{fronts.path}'",
+        f"INSERT OVERWRITE DIRECTORY '{fronts.path}' SELECT 1",
+        f"INSERT INTO FUNCTION file('{fronts.path}') SELECT 1",
+    ):
+        status, body = await fronts.http("whole", sql)
+        assert status in (400, 403), (sql, body)
+    assert fronts.routed == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+# --- still served -------------------------------------------------------------------------------
+
+
+async def test_a_query_is_served_in_each_form(fronts):
+    for sql in _SERVED:
+        status, body = await fronts.http("hidden", sql)
+        assert status == 200, (sql, body)
+        assert body["data"]["sql"], sql
+
+
+async def test_a_bare_values_list_is_served_and_what_it_reads_is_governed(fronts):
+    status, body = await fronts.http("hidden", "VALUES (1), (2)")
+    assert status == 200, body
+    assert [list(row.values()) for row in body["data"]["sql"]] == [[1], [2]]
+    status, body = await fronts.http("hidden", "VALUES ((SELECT max(name) FROM public.people))")
+    assert status == 403, body
+
+
+async def test_a_write_is_served(fronts):
+    status, body = await fronts.http(
+        "whole", "INSERT INTO public.people (id, name, region) VALUES (4, 'dee', 'west')"
+    )
+    assert status == 200, body
+    status, body = await fronts.http("whole", "DELETE FROM public.people WHERE id = 1")
+    assert status == 200, body
+    status, body = await fronts.http("whole", "SELECT id FROM public.people ORDER BY id")
+    assert [row["id"] for row in body["data"]["sql"]] == [2, 3, 4]
+
+
+async def test_a_temporary_tables_rows_may_not_come_from_what_is_not_served(fronts):
+    for source in ("DESCRIBE public.people", "(DESCRIBE public.people)"):
+        status, body = await fronts.http("hidden", f"CREATE TEMP TABLE t AS {source}")
+        assert status == 400, (source, body)
+    assert fronts.routed == []
+
+
+# --- the rule itself ----------------------------------------------------------------------------
+
+
+def _read(sql: str) -> Any:
+    from provisa.compiler.sql_validator import READ
+
+    return sqlglot.parse_one(sql, read=READ)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        *_SERVED,
+        "VALUES (1)",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO t SELECT * FROM u",
+        "UPDATE t SET a = 1",
+        "DELETE FROM t",
+        "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1",
+        "TRUNCATE t",
+        "WITH w AS (INSERT INTO t VALUES (1) RETURNING id) SELECT id FROM w",
+        "WITH w AS (VALUES (1)) SELECT * FROM w",
+        "SELECT ARRAY(SELECT 1), EXISTS (SELECT 1), 1 IN (SELECT 1)",
+        "SELECT * FROM a, LATERAL (SELECT 1) t",
+    ],
+)
+def test_the_rule_takes_a_query_or_a_write(sql):
+    from provisa.compiler.served_statements import refuse_unserved
+
+    refuse_unserved(_read(sql))
+
+
+@pytest.mark.parametrize("sql", _REFUSED)
+def test_the_rule_refuses_the_rest(sql):
+    from provisa.compiler.served_statements import StatementNotServed, refuse_unserved
+
+    with pytest.raises(StatementNotServed) as raised:
+        refuse_unserved(_read(sql))
+    assert str(raised.value) == _WORDS
+
+
+#: One statement of each kind the parser has a reader of its own for, and each it keeps as a command.
+_KINDS = [
+    *_REFUSED,
+    "ALTER TABLE t ADD COLUMN a INT",
+    "CREATE TABLE t AS SELECT 1",
+    "DROP TABLE t",
+    "CACHE TABLE t",
+    "REFRESH TABLE t",
+    "COMMIT",
+    "ROLLBACK",
+    "REVOKE SELECT ON t FROM x",
+]
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "SELECT * FROM ({}) t",
+        "SELECT ({})",
+        "SELECT f(({}))",
+        "SELECT 1 WHERE EXISTS (({}))",
+        "SELECT 1 WHERE 1 IN ({})",
+        "SELECT ARRAY(({}))",
+        "SELECT 1 UNION {}",
+        "SELECT 1 UNION ({})",
+        "WITH t AS ({}) SELECT * FROM t",
+        "WITH t AS (SELECT 1) {}",
+        "SELECT * FROM (WITH t AS (SELECT 1) {}) u",
+        "INSERT INTO t {}",
+        "INSERT INTO t ({})",
+        "SELECT * FROM a, LATERAL ({}) t",
+    ],
+)
+def test_no_other_statement_is_read_inside_a_query(place):
+    """Each kind of statement, put in each place a query stands: the parser does not read it, or
+    reads its words as names, or the rule refuses it. None is left in the tree as a statement."""
+    from sqlglot.errors import ParseError
+
+    from provisa.compiler.served_statements import StatementNotServed, refuse_unserved
+    from provisa.compiler.write_admission import WRITES
+
+    statements = {type(_read(sql)) for sql in _KINDS}
+    statements -= {exp.Select, exp.Union, exp.Subquery, exp.Alias, exp.Column, *WRITES}
+    left = []
+    for sql in _KINDS:
+        written = place.format(sql)
+        try:
+            tree = _read(written)
+        except ParseError:
+            continue
+        try:
+            refuse_unserved(tree)
+        except StatementNotServed:
+            continue
+        if any(type(node) in statements for node in tree.walk()):
+            left.append(written)
+    assert left == []
+
+
+def test_a_batch_read_as_one_text_is_refused():
+    from provisa.compiler.served_statements import StatementNotServed, refuse_unserved
+
+    with pytest.raises(StatementNotServed):
+        refuse_unserved(_read("SELECT 1; SET threads = 1"))

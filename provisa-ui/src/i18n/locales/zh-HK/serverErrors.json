@@ -96,6 +96,7 @@
       "column_not_writable": "角色「{{role}}」沒有欄位「{{column}}」的寫入權限",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} 在此不可用：定義在模型或數據源中建立，刪除行請使用 DELETE。",
+      "statement_not_served": "不支援此陳述式：只支援查詢、數據寫入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及工作階段自身的臨時表。",
       "engine_not_connected": "引擎未連線",
       "grpc_source_not_registered": "gRPC 遠端數據來源「{{source_id}}」未註冊",
       "invalid_as_of": "無效的 X-Provisa-As-Of：{{error}}",

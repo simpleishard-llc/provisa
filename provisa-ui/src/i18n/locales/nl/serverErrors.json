@@ -96,6 +96,7 @@
       "column_not_writable": "Rol '{{role}}' heeft geen schrijftoegang tot kolom '{{column}}'",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} is hier niet beschikbaar: definities worden gemaakt in het model of in de gegevensbron, en rijen worden verwijderd met DELETE.",
+      "statement_not_served": "Deze instructie wordt niet ondersteund: alleen een query, een gegevensschrijfbewerking (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) en de eigen tijdelijke tabellen van een sessie worden ondersteund.",
       "engine_not_connected": "de engine is niet verbonden",
       "grpc_source_not_registered": "Externe gRPC-bron '{{source_id}}' niet geregistreerd",
       "invalid_as_of": "ongeldige X-Provisa-As-Of: {{error}}",

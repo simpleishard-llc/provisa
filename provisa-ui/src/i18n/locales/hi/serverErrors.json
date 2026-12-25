@@ -96,6 +96,7 @@
       "column_not_writable": "भूमिका '{{role}}' के पास कॉलम '{{column}}' पर लेखन (write) पहुँच नहीं है",
       "command_filter_refused": "{{field}}: {{reason}}",
       "definition_not_available": "{{statement}} यहाँ उपलब्ध नहीं है: परिभाषाएँ मॉडल में या डेटा स्रोत में बनाई जाती हैं, और पंक्तियाँ DELETE से हटाई जाती हैं।",
+      "statement_not_served": "यह स्टेटमेंट समर्थित नहीं है: केवल क्वेरी, डेटा लेखन (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) और सत्र की अपनी अस्थायी टेबल समर्थित हैं।",
       "engine_not_connected": "इंजन कनेक्ट नहीं है",
       "grpc_source_not_registered": "gRPC रिमोट स्रोत '{{source_id}}' पंजीकृत नहीं है",
       "invalid_as_of": "अमान्य X-Provisa-As-Of: {{error}}",
