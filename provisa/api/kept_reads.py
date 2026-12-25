@@ -267,7 +267,7 @@ def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = Fals
         # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
         # are encoded from libpq: libpq_columns.
         if libpq_columns is None and not state.federation_engine.keeps(plan.physical_tree):
-            raise Pythons("the engine lends it no connection, and does not run it for the adapter")
+            raise Pythons("the encoder reads it from no libpq, and no driver of the engine runs it")
     elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise Pythons(f"its route is {plan.route}")
     else:
