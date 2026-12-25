@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+import traceback
 
 import psycopg
 import pytest
@@ -107,6 +108,7 @@ async def test_postgres_names_rows_that_repeat_the_key_and_leaves_no_index(pg):
         await indexer.build(pk)
     assert raised.value.columns == ("id",)
     assert "(id)" in str(raised.value) and "duplicates" in str(raised.value)
+    assert "(7)" not in "".join(traceback.format_exception(raised.value))
     assert _pg_indexes(pg) == {}  # the invalid unique index it left is gone
     await indexer.build(join)  # the join index is built all the same
     assert set(_pg_indexes(pg)) == {join.name}
@@ -244,6 +246,7 @@ async def test_the_duckdb_store_names_rows_that_repeat_the_key(duck_store):
     with pytest.raises(ri.DuplicateKey) as raised:
         await DuckDBStoreIndexer(duck_store, schema=SCHEMA, table=TABLE).build(pk)
     assert raised.value.columns == ("id",)
+    assert "7" not in f"{raised.value} {raised.value.__cause__}"
     assert _duck_state(duck_store) == ([], [])
 
 

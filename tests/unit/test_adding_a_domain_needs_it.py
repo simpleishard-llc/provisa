@@ -142,13 +142,9 @@ async def plane(monkeypatch, control_plane) -> Database:
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     # The REST role routes rebuild too; a real rebuild would replace the callers' test roles.
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)

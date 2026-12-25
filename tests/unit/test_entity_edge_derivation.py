@@ -149,15 +149,15 @@ def test_without_an_alias_the_edges_are_served_under_the_derived_name():
 def test_a_term_edge_never_names_directs_or_gates_an_edge():
     plain = [d.edge_type for d in _derive([EMPLOYER])]
     for edge in (
-        TermEdge(PERSON, COMPANY, "RELATED_TO", "EMPLOYED_AT"),
-        TermEdge(COMPANY, PERSON, "RELATED_TO", "EMPLOYS"),
+        TermEdge(PERSON, COMPANY, "RELATED_TO"),
+        TermEdge(COMPANY, PERSON, "RELATED_TO"),
         TermEdge(PERSON, REGION, "RELATED_TO"),
     ):
         assert [d.edge_type for d in _derive([EMPLOYER], [edge])] == plain
 
 
 def test_a_term_edge_with_no_table_relationship_draws_no_edge():
-    assert _derive([], [TermEdge(PERSON, COMPANY, "RELATED_TO", "WORKS_FOR")]) == []
+    assert _derive([], [TermEdge(PERSON, COMPANY, "RELATED_TO")]) == []
 
 
 def test_a_part_of_term_edge_makes_a_related_relationships_edges_hierarchical():

@@ -43,7 +43,9 @@ class _Refused(Exception):
 
 def _may_remain() -> RowsMayRemain:
     refused = _Refused("duplicate key")
-    failure = RowsMayRemain(cast("RowLoad", SimpleNamespace(table="orders")), refused)
+    failure = RowsMayRemain(
+        cast("RowLoad", SimpleNamespace(table="orders", standing_for=None)), refused
+    )
     failure.__cause__ = refused
     return failure
 
@@ -67,11 +69,13 @@ def copy(monkeypatch) -> Any:
         if run.after is not None:
             raise run.after
 
-    async def _insert(*_args: Any) -> int:
+    async def _insert(*_args: Any, **_kwargs: Any) -> int:
         assert run.insert is not None
         raise run.insert
 
-    monkeypatch.setattr(copy_handler, "state", SimpleNamespace(roles={}, surfaces={"r": None}))
+    monkeypatch.setattr(
+        copy_handler, "state", SimpleNamespace(roles={}, surfaces={"r": None}, contexts={"r": None})
+    )
     monkeypatch.setattr(org_runtime, "sources_of", lambda _state: None)
     monkeypatch.setattr(copy_handler, "_find_table_meta", lambda *_a: (_TABLE, ["id"]))
     monkeypatch.setattr(write_admission, "admit_rows", lambda *_a: None)

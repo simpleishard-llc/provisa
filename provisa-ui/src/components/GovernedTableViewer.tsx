@@ -288,6 +288,7 @@ export function GovernedTableViewer({
               grid.setPage(0);
               setActiveParams({ ...paramValues });
             }}
+            data-changes="true"
             data-testid="preview-run-btn"
           >
             {t("tablePreview.run")}

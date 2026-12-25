@@ -130,6 +130,7 @@ def _state(monkeypatch, source: Source, pool: _Pool, engine: _Engine) -> SimpleN
         federation_engine=engine,
         config=SimpleNamespace(sources=[source]),
         catalog_for=lambda sid: sid.replace("-", "_"),
+        model_db=SimpleNamespace(acquire=lambda: _Acquire()),
     )
 
     async def _registered(_state, _conn=None):
@@ -137,11 +138,6 @@ def _state(monkeypatch, source: Source, pool: _Pool, engine: _Engine) -> SimpleN
 
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _registered)
     monkeypatch.setattr("provisa.api.app.state", state)
-
-    async def _pool() -> Any:
-        return SimpleNamespace(acquire=lambda: _Acquire())
-
-    monkeypatch.setattr("provisa.api.admin.schema_query._get_pool", _pool)
     return state
 
 
@@ -369,10 +365,6 @@ async def test_table_search_of_a_floored_source_never_asks_the_engine(monkeypatc
     engine = _Engine()
     state = _state(monkeypatch, _source(replicate=0, cache_ttl=60), pool, engine)
 
-    async def _pool() -> Any:
-        return SimpleNamespace(acquire=lambda: _Acquire())
-
-    monkeypatch.setattr("provisa.api.admin.schema._get_pool", _pool)
     candidates = await table_search_router._candidates_live("orders-pg", "public", state)
 
     # REQ-464: the tables are listed by the driver; their columns are not fetched on the

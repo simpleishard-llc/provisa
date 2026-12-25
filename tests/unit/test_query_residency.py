@@ -1251,7 +1251,7 @@ def node_in_us():
 
 @pytest.mark.asyncio
 async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built_here(
-    wiring, plane, node_in_us
+    wiring, plane, node_in_us, monkeypatch
 ):
     """REQ-1922, REQ-1921: a table naming eu, whose engine (Snowflake) cannot read the source in
     place and so keeps a replica of it, read on a us node: read only from us's own replica in
@@ -1263,6 +1263,10 @@ async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built
     pets = _table("pets-db", "pets")
     pets.region = "eu"
     pets.read_wait = 0
+    monkeypatch.setattr(  # the administrator is served every column
+        "provisa.federation.calling_region_build.admin_governance",
+        lambda _state: SimpleNamespace(visible_columns={}),
+    )
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     state.foreign_regions = {
         "eu": ForeignRegion(

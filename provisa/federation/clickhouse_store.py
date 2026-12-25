@@ -28,8 +28,10 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
+from sqlglot.optimizer.scope import build_scope
 
 from provisa.core.ir_types import to_ir
+from provisa.federation.clickhouse_quoting import ch_ident
 from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.federation.sql_nodes import columns as column_nodes
 from provisa.federation.sql_nodes import decimal_type, drop_table
@@ -278,6 +280,57 @@ def replace_partition_ddl(parts: Parts, value: str, source: Parts) -> str:
         source=table_node(*source),
     )
     return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[replaced]))
+
+
+def exchange_tables_ddl(parts: Parts, other: Parts) -> str:
+    """``EXCHANGE TABLES "a"."b" AND "a"."c"``: each table under the other's name, in one step."""
+    # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
+    return "EXCHANGE TABLES " + ch_ident(*parts) + " AND " + ch_ident(*other)
+
+
+def updated_rows(update: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
+    """``INSERT INTO into (columns) SELECT ... FROM table``: every row of the table ``update``
+    (an ``UPDATE table SET name = value, ... [WHERE held]``) names, as it leaves it -- each column
+    it sets its new value where ``held`` is true, every other value as it is."""
+    values = {item.this.name: item.expression for item in update.expressions}
+    unknown = sorted(set(values) - set(columns))
+    if unknown:
+        raise ValueError(f"table {update.this.name!r} has no column {unknown[0]!r} to set")
+    where = update.args.get("where")
+
+    def left(name: str) -> exp.Expr:
+        kept = exp.column(name, quoted=True)
+        if name not in values:
+            return kept
+        value = values[name].copy()
+        return value if where is None else exp.Case().when(where.this.copy(), value).else_(kept)
+
+    rows = exp.select(*(left(name) for name in columns)).from_(update.this.copy())
+    return exp.Insert(this=schema_node(table_node(*into), columns), expression=rows)
+
+
+def deletes_by_its_own_row(delete: exp.Delete) -> bool:
+    """Whether a subquery of ``delete``'s condition names a column of the table deleted from: a
+    condition ClickHouse reads for no DELETE (UNKNOWN_IDENTIFIER)."""
+    where, table = delete.args.get("where"), delete.this
+    if where is None:
+        return False
+    for query in where.find_all(exp.Query):
+        scope = build_scope(query)
+        if scope is not None and any(
+            c.table == table.name and c.db in ("", table.db) for c in scope.external_columns
+        ):
+            return True
+    return False
+
+
+def kept_rows(delete: exp.Expr, columns: list[str], into: Parts) -> exp.Expr:
+    """``INSERT INTO into (columns) SELECT ... FROM table WHERE ...``: the rows of the table
+    ``delete`` (a ``DELETE FROM table WHERE held``) names that it leaves: those where ``held`` is
+    false or NULL."""
+    held = exp.Coalesce(this=delete.args["where"].this.copy(), expressions=[exp.false()])
+    kept = exp.select(*column_nodes(columns)).from_(delete.this.copy()).where(exp.not_(held))
+    return exp.Insert(this=schema_node(table_node(*into), columns), expression=kept)
 
 
 def drop_table_ddl(parts: Parts) -> str:

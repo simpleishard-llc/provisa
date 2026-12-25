@@ -33,7 +33,7 @@ import {
   useDirection,
   type FloatingPosition,
 } from "@mantine/core";
-import type { CyInstance } from "../graph/cytoscape-types";
+import type { CyElement, CyInstance } from "../graph/cytoscape-types";
 import { TIP_MAX_WIDTH, TipSurface } from "../Tip";
 import { arrangeLayered, nodesWithEdges, placeIsolatedGrid } from "./arrange";
 import {
@@ -63,6 +63,7 @@ import { graphElements, standingsDrawn, typesDrawn, type Detail, type GraphSpec 
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
 import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
+import { drawNames, lineLength } from "./names";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
 import { linePath } from "./linePath";
@@ -637,15 +638,18 @@ function GraphCanvas({
           placed,
         );
       } else if (preset === "force") {
-        // A move turns the line between a pair of nodes, which decides which way its lines bend.
-        cy.on("dragfree", 'node[kind = "node"]', () => bendPairs(c));
+        // A move turns the lines of the node moved, and their names go with them.
+        cy.on("dragfree", 'node[kind = "node"], node[kind = "more"]', () => drawNames(c, false));
         laying.run(
-          cy.layout({ name: "fcose", animate: false, padding: 24 } as Parameters<
-            typeof cy.layout
-          >[0]),
+          cy.layout({
+            name: "fcose",
+            animate: false,
+            padding: 24,
+            idealEdgeLength: (e: CyElement) => lineLength(String(e.data("label") ?? "")),
+          } as unknown as Parameters<typeof cy.layout>[0]),
           () => {
-            // The lines between one pair of nodes bend apart, their labels clear of each other.
-            bendPairs(c);
+            // Every name on its own line, where it can be read.
+            drawNames(c, true);
             fitClear(cy as unknown as CyInstance);
             finish();
           },

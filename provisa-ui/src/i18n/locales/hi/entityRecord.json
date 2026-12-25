@@ -17,9 +17,6 @@
     "nameWithheld": "इस रिकॉर्ड का नाम ऐसे स्रोत से आता है जिसे आप पढ़ नहीं सकते।",
     "noName": "कोई स्रोत इस रिकॉर्ड को नाम नहीं देता।",
     "adoptedIn": "इनमें अपनाया गया",
-    "keptValue": "मान",
-    "source": "स्रोत",
-    "whyKept": "रखने का कारण",
     "sources": "स्रोत रिकॉर्ड",
     "noSources": "आप इस रिकॉर्ड से मिलान की गई कोई भी स्रोत पंक्ति नहीं पढ़ सकते।",
     "system": "सिस्टम",
@@ -27,7 +24,6 @@
     "key": "कुंजी",
     "keyUnavailable": "कुंजी आपके लिए उपलब्ध नहीं है",
     "matchedBy": "मिलान का आधार",
-    "valuesOf": "{{table}}, {{key}} के मान",
     "rung": {
       "locator": "पंक्ति लोकेटर",
       "identifier": "पहचानकर्ता",
@@ -39,7 +35,7 @@
     "match": "{{rule}}, स्कोर {{score}}",
     "stewardsAlias": "“{{alias}}” स्टीवर्ड द्वारा तय किया गया “{{canonical}}” का उपनाम है",
     "alias": "“{{alias}}” “{{canonical}}” का उपनाम है",
-    "reference": "गोल्डन आईडी {{golden}}, सिस्टम {{system}}, कुंजी {{key}}, तालिका",
+    "reference": "मास्टर आईडी {{master}}, कुंजियाँ {{keys}}, तालिका",
     "lineage": "लिनिएज",
     "columnLineage": "{{view}} का कॉलम लिनिएज:",
     "related": "संबंधित रिकॉर्ड",
@@ -54,6 +50,10 @@
     "no": "नहीं",
     "records": "रिकॉर्ड",
     "sourceRows": "स्रोत पंक्तियाँ",
-    "needReview": "समीक्षा के लिए उपनाम"
+    "needReview": "समीक्षा के लिए उपनाम",
+    "keptValue": "मान",
+    "source": "स्रोत",
+    "whyKept": "रखने का कारण",
+    "valuesOf": "{{table}}, {{key}} के मान"
   }
 }

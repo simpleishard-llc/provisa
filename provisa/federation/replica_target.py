@@ -203,6 +203,7 @@ class SqlAlchemyIndexer:
         from sqlalchemy.sql.elements import quoted_name
 
         from provisa.federation.replica_indexes import DuplicateKey
+        from provisa.security.source_errors import told
 
         schema = quoted_name(self._schema, quote=True)
         name = quoted_name(self._table, quote=True)
@@ -222,7 +223,8 @@ class SqlAlchemyIndexer:
                 try:
                     conn.execute(AddConstraint(key))
                 except IntegrityError as exc:
-                    raise DuplicateKey(spec.columns, str(exc.orig).splitlines()[0]) from exc
+                    said = told(exc)  # REQ-2087: without the key's values
+                    raise DuplicateKey(spec.columns, str(said).splitlines()[0]) from said
             else:
                 if any(ix["name"] == spec.name for ix in seen.get_indexes(name, schema=schema)):
                     return
@@ -310,7 +312,7 @@ class ClickHouseStoreTarget:
 
     def _swap(self) -> None:
         from provisa.federation.clickhouse_quoting import ch_ident
-        from provisa.federation.clickhouse_store import drop_table_ddl
+        from provisa.federation.clickhouse_store import drop_table_ddl, exchange_tables_ddl
 
         build = ch_ident(self._database, self._build)
         replica = ch_ident(self._database, self._table)
@@ -318,9 +320,10 @@ class ClickHouseStoreTarget:
             # REQ-913: writer, SQLGlot reads RENAME TABLE only as a command; names are ch_ident.
             self._backend.command("RENAME TABLE " + build + " TO " + replica)
             return
-        # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
-        exchange = "EXCHANGE TABLES " + build + " AND " + replica
-        self._backend.command(exchange)
+        exchanged = exchange_tables_ddl(
+            (self._database, self._build), (self._database, self._table)
+        )
+        self._backend.command(exchanged)
         self._backend.command(drop_table_ddl((self._database, self._build)))  # the previous rows
 
     async def swap(self) -> None:
@@ -977,6 +980,7 @@ class PostgresIndexer:
         import psycopg
 
         from provisa.federation.replica_indexes import DuplicateKey, IndexBuildAbandoned
+        from provisa.security.source_errors import told
 
         replica = pg_table(self._schema, self._table)
         drop_index = exp.Drop(
@@ -1018,7 +1022,8 @@ class PostgresIndexer:
                 cur.execute(build.sql("postgres"))
             except psycopg.errors.UniqueViolation as exc:
                 cur.execute(drop_index)
-                raise DuplicateKey(spec.columns, str(exc).splitlines()[0]) from exc
+                said = told(exc)  # REQ-2087: without the key's values
+                raise DuplicateKey(spec.columns, str(said).splitlines()[0]) from said
             except psycopg.errors.QueryCanceled as exc:
                 # A landing's swap of this replica cancelled it (_pg_swap); what it left is on a
                 # table that is gone.

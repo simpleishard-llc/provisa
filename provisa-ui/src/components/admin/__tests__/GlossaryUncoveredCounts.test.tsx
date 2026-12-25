@@ -28,7 +28,6 @@ const t = i18n.getFixedT("en");
 const edge: GlossaryEdge = {
   term_id: 2,
   rel_type: "RELATED_TO",
-  alias: null,
   status: "proposed",
   name: "customer",
   domains: ["sales"],

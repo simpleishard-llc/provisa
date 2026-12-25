@@ -56,6 +56,7 @@ from provisa.observability.system_statement import without_values
 from provisa.otel_compat import stage as _stage
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.security import redaction
+from provisa.security.source_errors import SourceBatches, source_errors, told_stream
 
 _tracer = _get_tracer(__name__)
 
@@ -1066,14 +1067,15 @@ class NativeEngineBackend(EngineBackend):
         """Reconcile the store's replica of every REGISTERED table that is served from one
         (REQ-846/932) — the schema-currency controller. DDL only: no data is copied (that is the
         refresh's job); an existing matching table is KEPT (survives restart), a drifted one
-        RECREATED. Convergent + idempotent.
+        RECREATED, unless it never expires (``kept_replicas``, REQ-2031). Convergent + idempotent.
 
         The work list (which registered tables own a replica, with what shape) is the shared
         ``landing_worklist``; what this adds is the native terminal — converge the table at its
         replica address (REQ-1912). Nothing is created at the table's registered name: a read
         reaches the replica by its address. Returns the (source_id, table_name) reconciled."""
         from provisa.federation.landed_keys import LandedTable, key_plan_for
-        from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.replica_converge import still_answers
+        from provisa.federation.replica_routing import kept_replicas, landing_worklist
         from provisa.federation.store_connection import holds_columns
 
         runtime = self._runtime_for(state)
@@ -1090,9 +1092,10 @@ class NativeEngineBackend(EngineBackend):
         # the next table reads again.
         held: dict[tuple[str, str], list[tuple[str, str]]] = {}
         held_read = False
-        for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
-            self.engine, state
-        ):
+        worklist = await landing_worklist(self.engine, state)
+        kept = await kept_replicas(state) if worklist else {}
+        for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
+            key = (src.id, schema_name, table_name)
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
@@ -1101,7 +1104,16 @@ class NativeEngineBackend(EngineBackend):
                     if hasattr(runtime, "replica_column_lists"):
                         held = runtime.replica_column_lists()
                     held_read = True
-                if holds_columns(held.get((address.schema, address.table)), columns):
+                in_store = held.get((address.schema, address.table))
+                if holds_columns(in_store, columns) or (
+                    key in kept
+                    and (
+                        in_store is not None
+                        or await self.landed_table_exists(
+                            state, schema=address.schema, table=address.table
+                        )
+                    )
+                ):
                     outcome = "kept"
                 else:
                     outcome = await runtime.reconcile_replica(
@@ -1143,12 +1155,16 @@ class NativeEngineBackend(EngineBackend):
                     exc_info=exc,
                 )
                 continue
-            if outcome == "recreated":
-                # The table's rows were dropped with it: its build record no longer describes it,
-                # and a build is asked for (a TTL -1 replica is never refreshed otherwise).
-                await rebuild_emptied(state, (src.id, schema_name, table_name))
+            if outcome == "recreated" or (outcome == "created" and key in kept):
+                # The table's rows were dropped with it, or a kept one was gone from the store: its
+                # build record no longer describes it, and a build is asked for.
+                await rebuild_emptied(state, key)
             self._unreconciled.pop((src.id, table_name), None)
             reconciled.append((src.id, table_name))
+            if outcome == "kept" and key in kept and not still_answers(kept[key], columns):
+                # It stands with the columns of before until its rebuild lands: the keys and
+                # descriptions declared now name columns it does not have.
+                continue
             entry = LandedTable(src.id, schema_name, table_name, tuple(pk_columns))
             landed.append(entry)
             addresses[entry.identity] = (address.schema, address.table)
@@ -1180,6 +1196,25 @@ class NativeEngineBackend(EngineBackend):
                     applied,
                 )
         return reconciled
+
+    async def republish_replica(
+        self, state: Any, *, source_id: str, schema_name: str, table_name: str
+    ) -> None:
+        """A store that shares a view of each replica fixes the view's columns when it is made
+        (Snowflake): over a replica of other columns it answers nothing until it is made again."""
+        runtime = self._runtime_for(state)
+        if not hasattr(runtime, "publish_replica_view"):
+            return
+        names = {"source_id": source_id, "schema_name": schema_name, "table_name": table_name}
+        address = self.replica_address(state, **names)
+        view = self.export_view_address(state, **names)
+        await runtime.publish_replica_view(
+            view_schema=view.schema,
+            view_table=view.table,
+            schema=address.schema,
+            table=address.table,
+            replace=True,
+        )
 
     # -- store write face --------------------------------------------------
 
@@ -1483,12 +1518,17 @@ class NativeEngineBackend(EngineBackend):
             runtime = await self._attached_runtime(state, statement)
             # REQ-1914: a write waited for the walk of its sources, which may have moved one.
             before_kept()()
-            return await runtime.run(*self._runtime_call(statement))
+            # REQ-2087: inside the stage, whose span keeps the error.
+            with source_errors(statement):
+                return await runtime.run(*self._runtime_call(statement))
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         runtime = self._reading(state, statement)
         describe = getattr(runtime, "describe_sync", None)
-        return None if describe is None else describe(*self._runtime_call(statement))
+        if describe is None:
+            return None
+        with source_errors(statement):
+            return describe(*self._runtime_call(statement))
 
     def execute_sync(
         self,
@@ -1507,7 +1547,9 @@ class NativeEngineBackend(EngineBackend):
             span.set_attribute("db.statement", statement.text[:1000])
             runtime = self._reading(state, statement)
             before_kept()()  # REQ-1914: a write waited for the walk of its sources
-            return runtime.run_sync(*self._runtime_call(statement))
+            with source_errors(statement):
+                result = runtime.run_sync(*self._runtime_call(statement))
+            return told_stream(result, statement)
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,
@@ -1551,32 +1593,37 @@ class NativeEngineBackend(EngineBackend):
     def execute_arrow(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if hasattr(rt, "run_arrow"):
-            return rt.run_arrow(*call)
         import pyarrow as pa
 
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
-        return pa.Table.from_batches(list(batches), schema=schema)
+        with source_errors(statement):
+            if hasattr(rt, "run_arrow"):
+                return rt.run_arrow(*call)
+            schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
+            return pa.Table.from_batches(list(batches), schema=schema)
 
     def execute_stream(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if hasattr(rt, "run_arrow_stream"):
-            return rt.run_arrow_stream(*call)
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        return arrow_batches_from_rows(rt.run_sync(*call))
+        with source_errors(statement):
+            if hasattr(rt, "run_arrow_stream"):
+                schema, batches = rt.run_arrow_stream(*call)
+            else:
+                schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
+        return schema, SourceBatches(batches, statement)
 
     def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
         # REQ-1867: kept or not, one read; what the cache keeps of it carries its rows' reader.
         del kept
-        if hasattr(rt, "run_arrow_read"):
-            return rt.run_arrow_read(*call)
-        return rt.run_sync(*call)
+        with source_errors(statement):
+            read = rt.run_arrow_read if hasattr(rt, "run_arrow_read") else rt.run_sync
+            result = read(*call)
+        return told_stream(result, statement)
 
     # -- cache terminal (materialization store) --------------------------------
 

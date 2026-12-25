@@ -40,13 +40,19 @@ from provisa.federation.data_replicator import (
 from provisa.federation.replica_runner import ReplicaRunner, engine_job_key
 from provisa.federation.data_replicator import Method, SourceCaps, SourceRead, TargetLoad
 from provisa.federation.replica_errors import BuildFailure
-from provisa.federation.replica_converge import drop_retired, replica_definition, whole_copy
+from provisa.federation.replica_converge import (
+    converge_logged,
+    drop_retired,
+    replica_definition,
+    whole_copy,
+)
 from provisa.federation.replica_source import BATCH_ROWS
 from provisa.federation.replica_state import ReplicaKey
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.events.probe_baseline import Baseline
+    from provisa.federation.residency import LandingArgs
 
 log = logging.getLogger(__name__)
 
@@ -230,6 +236,29 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         raise
 
 
+async def _republished(
+    state: Any, backend: Any, key: ReplicaKey, before: Any, args: "LandingArgs"
+) -> None:
+    """The replica ``key`` was swapped for one of ``args``: what its store publishes over it follows
+    when the copy ``before`` it had other columns."""
+    if before is None or before.built_columns is None:
+        return
+    if [tuple(c) for c in before.built_columns] != list(args.columns):
+        await backend.republish_replica(
+            state, source_id=key[0], schema_name=key[1], table_name=key[2]
+        )
+
+
+async def _connected(state: Any, read: "SourcesRead | None", source_id: str) -> None:
+    """Connect ``source_id`` when this process kept it unconnected because its tables never expire
+    and have all landed (REQ-2031): a build of one of them is asked for again when its copy cannot
+    answer the model any more. A state under no model (``read`` None) keeps none so."""
+    from provisa.api.model_reload import connect_kept_source
+
+    if read is not None and source_id in read.runtime.kept_unconnected:
+        await connect_kept_source(state, source_id)
+
+
 async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """:func:`build_replica` for a table's own replica."""
     from provisa.api.org_runtime import sources_of
@@ -238,6 +267,7 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
     read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
     source, table, sources = await _model_row(state, key)
     await refuse_moved_source(read, source.id)
+    await _connected(state, read, source.id)
     if not gated_by_probe(source):
         return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
@@ -440,6 +470,7 @@ async def _build_whole_copy(
             from provisa.federation.store_writer import forget_ensured
 
             forget_ensured(address.schema, address.table)
+            await _republished(state, backend, key, record, args)
         await confirm_source_stayed(read, source.id)
         if captured and stopped is not None:
             await landed_offsets.record(
@@ -844,6 +875,7 @@ async def build_group(
         # bound here, where the build runs.
         async with org_vault(state, sources):
             await refuse_moved_source(read, source.id)
+            await _connected(state, read, source.id)
             by_table = {table.table_name: key for key, (_s, table, _a, _d) in prepared.items()}
             if await _kept_in_place(state, loader, prepared):
                 async with AsyncExitStack() as held:
@@ -861,13 +893,14 @@ async def build_group(
                 built = await _if_source_stayed(state, read, source.id, distrusted, built)
                 return await _group_results(state, prepared, nodes, built, results, baseline)
             parts: dict[str, GroupPart] = {}
+            before: dict[ReplicaKey, Any] = {}
             for key, (src, table, args, address) in prepared.items():
                 engine_party = backend.replica_engine(state, src, table, address=address, args=args)
                 target = backend.replica_target(
                     state, address=address, args=args, engine=engine_party
                 )
                 async with state.tenant_db.acquire() as conn:
-                    record = await replica_state.read(conn, key)
+                    record = before[key] = await replica_state.read(conn, key)
                 prior_hash = _prior_hash(
                     state,
                     record,
@@ -912,11 +945,12 @@ async def build_group(
                 built = await job.run(table_progress)
             from provisa.federation.store_writer import forget_ensured
 
-            for _s, built_table, _a, built_at in prepared.values():
+            for built_key, (_s, built_table, built_args, built_at) in prepared.items():
                 swapped = built.get(built_table.table_name)
                 if isinstance(swapped, BuildOutcome) and swapped.changed:
                     # A new table was swapped in at the address: the row cache ensures it again.
                     forget_ensured(built_at.schema, built_at.table)
+                    await _republished(state, backend, built_key, before[built_key], built_args)
             built = await _if_source_stayed(state, read, source.id, distrusted, built)
     except BaseException as failed:
         if isinstance(failed, SourceBeingRebuilt):
@@ -1293,6 +1327,8 @@ def make_runner(state: Any, org_id: str, platform_url: str) -> ReplicaRunner:
         deferred_until=_deferred_until(state),
         build_indexes=lambda item: build_indexes(state, item),
         changed=lambda key: table_changed(state, key),  # REQ-2054
+        model_stamp=lambda: state.model_stamp,
+        converge=lambda: converge_logged(state),
     )
 
 
