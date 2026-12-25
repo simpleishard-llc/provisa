@@ -92,13 +92,10 @@ async def plane(monkeypatch, control_plane) -> Database:
             ),
         )
 
-    async def _pool():
-        return db
-
     async def _no_rebuild():
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _no_rebuild)
     return db
 

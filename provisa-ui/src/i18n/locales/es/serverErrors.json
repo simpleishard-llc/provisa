@@ -1078,7 +1078,8 @@
       "not_found": "No hay ningún agente llamado {{name}}",
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
-      "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}"
+      "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
+      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}"
     },
     "column_rules": {
       "database_unavailable": "No se puede acceder al plano de control",
@@ -1142,23 +1143,9 @@
       "record_not_found": "No hay ningún registro {{key}} de {{name}}, o usted no puede leerlo.",
       "library_table_source": "La tabla {{table}} es una tabla de biblioteca, por lo que la columna {{column}} no puede ser fuente de una entidad: no contiene registros del término.",
       "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros.",
-      "bad_crosswalks": "Un adaptador de referencias cruzadas indica su tabla, sus columnas de ID dorado, sistema de origen y clave de origen, y al menos una asignación.",
-      "crosswalk_table_not_found": "No hay ninguna tabla {{address}} que pueda leer: un adaptador de referencias cruzadas nombra las tablas como domain.table.",
-      "crosswalk_requires_parameters": "La tabla {{table}} está parametrizada (por {{parameters}}), por lo que un adaptador de referencias cruzadas no puede leerla completa.",
-      "crosswalk_column_not_found": "La tabla {{table}} no tiene la columna {{column}}.",
-      "crosswalk_source_table_value": "Una asignación indica un valor de tabla de origen exactamente cuando el adaptador tiene una columna de tabla de origen (sistema {{system}}).",
-      "crosswalk_table_without_key": "La tabla {{table}} no tiene clave, ni declarada ni inferida, por lo que ningún texto de clave puede localizar sus filas.",
-      "crosswalk_key_columns": "La clave de la tabla {{table}} es {{key}}: una asignación enumera cada una de sus columnas una vez, en el orden en que sus partes aparecen en el texto de clave.",
-      "crosswalk_bad_separator": "Un separador es un texto que no está vacío.",
-      "crosswalk_separator_needed": "La clave de la tabla {{table}} tiene más de una columna: su texto de clave necesita un separador.",
-      "crosswalk_key_type_unsupported": "La columna de clave {{column}} de {{table}} es {{dataType}}: un texto de clave solo se decodifica en una columna de entero o de texto.",
-      "crosswalk_columns_repeat": "Las columnas de ID dorado, sistema de origen, tabla de origen y clave de origen de {{table}} deben ser columnas distintas.",
-      "crosswalk_mapping_repeated": "El sistema de origen {{system}} está asignado dos veces.",
-      "crosswalk_not_held": "La entidad {{entity}} no tiene ese adaptador de referencias cruzadas; indique uno nuevo por su tabla.",
-      "crosswalk_repeated": "La entidad {{entity}} recibe una tabla de referencias cruzadas dos veces.",
-      "crosswalk_unreadable": "La entidad {{entity}} tiene un adaptador de referencias cruzadas que lee la tabla {{tableId}}, que una compilación no puede leer (ya no registrada, retirada o parametrizada); elimínelo.",
-      "crosswalk_table_not_a_source": "La entidad {{entity}} asigna un sistema de origen a la tabla {{table}}, que no es una de sus fuentes: primero vincule un nombre o identificador de sus filas.",
-      "crosswalk_key_changed": "La clave de la tabla {{table}} cambió desde que la entidad {{entity}} le asignó un sistema de origen; vuelva a asignarlo."
+      "mdm_mapping_missing_column": "{{table}} no puede ser una asignación de MDM: no tiene la columna {{missing}}. La tabla canónica de crosswalk de MDM tiene las columnas {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} no puede ser una asignación de MDM: para leerla hay que indicar {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} está marcada como asignación de MDM y está retirada. Restáurela o quite la marca."
     },
     "channel": {
       "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",

@@ -727,6 +727,7 @@ function PythonTab({
                 onClick={() => void run()}
                 disabled={status !== "ready"}
                 loading={status === "running"}
+                data-changes="true"
                 data-testid="data-science-run"
               >
                 {t("dataScience.run")}

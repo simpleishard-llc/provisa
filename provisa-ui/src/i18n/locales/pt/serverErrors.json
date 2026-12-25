@@ -1078,7 +1078,8 @@
       "not_found": "Não existe agente com o nome {{name}}",
       "invalid": "O agente não é válido: {{reason}}",
       "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
-      "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}"
+      "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
+      "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}"
     },
     "column_rules": {
       "database_unavailable": "O plano de controle não está acessível",
@@ -1142,23 +1143,9 @@
       "record_not_found": "Não há registro {{key}} de {{name}}, ou você não pode lê-lo.",
       "library_table_source": "A tabela {{table}} é uma tabela de biblioteca, portanto a coluna {{column}} não pode ser fonte de uma entidade: ela não contém registros do termo.",
       "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros.",
-      "bad_crosswalks": "Um adaptador de referências cruzadas indica sua tabela, suas colunas de ID dourado, sistema de origem e chave de origem, e pelo menos um mapeamento.",
-      "crosswalk_table_not_found": "Nenhuma tabela {{address}} que você possa ler: um adaptador de referências cruzadas nomeia tabelas como domain.table.",
-      "crosswalk_requires_parameters": "A tabela {{table}} é parametrizada (por {{parameters}}), então um adaptador de referências cruzadas não pode lê-la por inteiro.",
-      "crosswalk_column_not_found": "A tabela {{table}} não tem a coluna {{column}}.",
-      "crosswalk_source_table_value": "Um mapeamento indica um valor de tabela de origem exatamente quando o adaptador tem uma coluna de tabela de origem (sistema {{system}}).",
-      "crosswalk_table_without_key": "A tabela {{table}} não tem chave, declarada ou inferida, então nenhum texto de chave pode localizar suas linhas.",
-      "crosswalk_key_columns": "A chave da tabela {{table}} é {{key}}: um mapeamento lista cada uma de suas colunas uma vez, na ordem em que suas partes aparecem no texto da chave.",
-      "crosswalk_bad_separator": "Um separador é um texto que não está vazio.",
-      "crosswalk_separator_needed": "A chave da tabela {{table}} tem mais de uma coluna: seu texto de chave precisa de um separador.",
-      "crosswalk_key_type_unsupported": "A coluna de chave {{column}} de {{table}} é {{dataType}}: um texto de chave só é decodificado em uma coluna inteira ou de texto.",
-      "crosswalk_columns_repeat": "As colunas de ID dourado, sistema de origem, tabela de origem e chave de origem de {{table}} devem ser colunas diferentes.",
-      "crosswalk_mapping_repeated": "O sistema de origem {{system}} está mapeado duas vezes.",
-      "crosswalk_not_held": "A entidade {{entity}} não tem esse adaptador de referências cruzadas; indique um novo pela sua tabela.",
-      "crosswalk_repeated": "A entidade {{entity}} recebe uma tabela de referências cruzadas duas vezes.",
-      "crosswalk_unreadable": "A entidade {{entity}} tem um adaptador de referências cruzadas que lê a tabela {{tableId}}, que uma construção não consegue ler (não mais registrada, retirada ou parametrizada); remova-o.",
-      "crosswalk_table_not_a_source": "A entidade {{entity}} mapeia um sistema de origem para a tabela {{table}}, que não é uma de suas fontes: primeiro vincule um nome ou identificador de suas linhas.",
-      "crosswalk_key_changed": "A chave da tabela {{table}} mudou desde que a entidade {{entity}} mapeou um sistema de origem para ela; mapeie-o novamente."
+      "mdm_mapping_missing_column": "{{table}} não pode ser um mapeamento de MDM: não tem a coluna {{missing}}. A tabela canônica de crosswalk de MDM tem as colunas {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} não pode ser um mapeamento de MDM: para lê-la é preciso informar {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca."
     },
     "channel": {
       "already_invited": "{{invitee}} já tem um convite para #{{channel}}",

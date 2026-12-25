@@ -1078,7 +1078,8 @@
       "not_found": "没有名为 {{name}} 的代理",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
-      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}"
+      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
+      "setting_refused": "设置 {{setting}} 未保存：{{reason}}"
     },
     "column_rules": {
       "database_unavailable": "无法连接控制平面",
@@ -1142,23 +1143,9 @@
       "record_not_found": "没有 {{name}} 记录 {{key}}，或者您无权读取它。",
       "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
       "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。",
-      "bad_crosswalks": "交叉引用适配器需指定其表、黄金 ID 列、源系统列和源键列，以及至少一个映射。",
-      "crosswalk_table_not_found": "没有您可读取的表 {{address}}：交叉引用适配器以 domain.table 形式指定表。",
-      "crosswalk_requires_parameters": "表 {{table}} 带有参数（{{parameters}}），因此交叉引用适配器无法完整读取它。",
-      "crosswalk_column_not_found": "表 {{table}} 没有列 {{column}}。",
-      "crosswalk_source_table_value": "仅当适配器有源表列时，映射才指定源表值（系统 {{system}}）。",
-      "crosswalk_table_without_key": "表 {{table}} 没有声明或推断的键，因此任何键文本都无法定位其行。",
-      "crosswalk_key_columns": "表 {{table}} 的键是 {{key}}：映射按各部分在键文本中出现的顺序，将其每一列列出一次。",
-      "crosswalk_bad_separator": "分隔符是非空文本。",
-      "crosswalk_separator_needed": "表 {{table}} 的键有多个列：其键文本需要分隔符。",
-      "crosswalk_key_type_unsupported": "{{table}} 的键列 {{column}} 为 {{dataType}}：键文本只能解码为整数列或文本列。",
-      "crosswalk_columns_repeat": "{{table}} 的黄金 ID 列、源系统列、源表列和源键列必须是不同的列。",
-      "crosswalk_mapping_repeated": "源系统 {{system}} 被映射了两次。",
-      "crosswalk_not_held": "实体 {{entity}} 没有这样的交叉引用适配器；请按其表指定新的适配器。",
-      "crosswalk_repeated": "实体 {{entity}} 被两次指定同一交叉引用表。",
-      "crosswalk_unreadable": "实体 {{entity}} 的交叉引用适配器读取的表 {{tableId}} 无法被构建读取（已不再注册、已撤回或带有参数）；请将其删除。",
-      "crosswalk_table_not_a_source": "实体 {{entity}} 将源系统映射到表 {{table}}，但该表不是它的来源：请先为其行关联名称或标识符。",
-      "crosswalk_key_changed": "自实体 {{entity}} 将源系统映射到表 {{table}} 以来，该表的键已更改；请重新映射。"
+      "mdm_mapping_missing_column": "{{table}} 不能作为 MDM 映射：缺少列 {{missing}}。规范 MDM 对照表的列为 {{columns}}。",
+      "mdm_mapping_parameterized": "{{table}} 不能作为 MDM 映射：读取它需要提供 {{parameters}}。",
+      "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",

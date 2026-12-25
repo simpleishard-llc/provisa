@@ -59,9 +59,6 @@ async def org(request, monkeypatch, control_plane):
             insert(roles).values(id="agent", capabilities=[], domain_access=["sales"])
         )
 
-    async def _pool():
-        return db
-
     for name, value in {
         "tenant_db": db,
         "model_db": db,
@@ -75,7 +72,6 @@ async def org(request, monkeypatch, control_plane):
     }.items():
         monkeypatch.setattr(appmod.state, name, value, raising=False)
     for module in (schema_mutation, schema_mutation_ops):
-        monkeypatch.setattr(module, "_get_pool", _pool)
         monkeypatch.setattr(module, "_rebuild_schemas", _nothing)
     monkeypatch.setattr(schema_mutation_ops, "reprovision_source_after_registration", _nothing)
     monkeypatch.setattr(schema_mutation_ops, "_apply_mv_relationship_gate", _nothing)

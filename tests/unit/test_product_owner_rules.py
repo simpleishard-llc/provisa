@@ -185,9 +185,6 @@ async def plane(monkeypatch, control_plane):
             await set_product_owners(conn, product, "pets", [owner], set_by=None)
     runtime = _Runtime(db)
 
-    async def _pool():
-        return db
-
     async def _refresh() -> None:
         return None
 
@@ -199,8 +196,6 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "role_owner_rows", {}, raising=False)
     monkeypatch.setattr(appmod.state, "idp_entitlements", {}, raising=False)
     monkeypatch.setattr(appmod.state, "data_product_refs", (), raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", runtime.rebuild)
     monkeypatch.setattr(schema_helpers, "_rebuild_schemas", runtime.rebuild)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)

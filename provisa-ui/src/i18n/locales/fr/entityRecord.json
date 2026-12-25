@@ -17,9 +17,6 @@
     "nameWithheld": "Le nom de cet enregistrement provient d'une source que vous ne pouvez pas lire.",
     "noName": "Aucune source ne donne de nom à cet enregistrement.",
     "adoptedIn": "Adopté dans",
-    "keptValue": "Valeur",
-    "source": "Source",
-    "whyKept": "Raison de la conservation",
     "sources": "Enregistrements sources",
     "noSources": "Vous ne pouvez lire aucune des lignes sources rattachées à cet enregistrement.",
     "system": "Système",
@@ -27,7 +24,6 @@
     "key": "Clé",
     "keyUnavailable": "Clé non disponible pour vous",
     "matchedBy": "Rattaché par",
-    "valuesOf": "Valeurs de {{table}}, {{key}}",
     "rung": {
       "locator": "Localisateur de ligne",
       "identifier": "Identifiant",
@@ -39,7 +35,7 @@
     "match": "{{rule}}, score {{score}}",
     "stewardsAlias": "« {{alias}} » est un alias de « {{canonical}} » défini par un intendant",
     "alias": "« {{alias}} » est un alias de « {{canonical}} »",
-    "reference": "Golden id {{golden}}, système {{system}}, clé {{key}} dans",
+    "reference": "Identifiant maître {{master}}, clés {{keys}} dans",
     "lineage": "Traçabilité",
     "columnLineage": "Traçabilité des colonnes de {{view}} :",
     "related": "Enregistrements liés",
@@ -54,6 +50,10 @@
     "no": "Non",
     "records": "Enregistrements",
     "sourceRows": "Lignes sources",
-    "needReview": "Alias à examiner"
+    "needReview": "Alias à examiner",
+    "keptValue": "Valeur",
+    "source": "Source",
+    "whyKept": "Raison de la conservation",
+    "valuesOf": "Valeurs de {{table}}, {{key}}"
   }
 }

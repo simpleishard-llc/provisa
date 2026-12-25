@@ -31,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from provisa.agents.contract import AgentContract
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
 from provisa.core.source_registry import (
@@ -1036,9 +1037,6 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
 
     to: str
     rel_type: str = "KIND_OF"
-    #: REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
-    #: name, upper snake case.
-    alias: str | None = None
 
     @field_validator("rel_type")
     @classmethod
@@ -1048,15 +1046,6 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
         if v not in TERM_EDGE_TYPES:
             raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
         return v
-
-    @model_validator(mode="after")
-    def _alias_fits(self) -> "GlossaryTermEdgeConfig":
-        from provisa.core.glossary import edge_alias_refusal
-
-        refused = edge_alias_refusal(self.rel_type, self.alias)
-        if refused is not None:
-            raise ValueError(refused)
-        return self
 
 
 class GlossaryTermDeprecation(BaseModel):  # REQ-2144
@@ -1127,37 +1116,6 @@ class EntityAliasListConfig(BaseModel):  # REQ-2281 (amended 2026-12-08, ALIAS L
     cutoff: float | None = None
 
 
-class EntityCrosswalkMappingConfig(BaseModel):  # REQ-2281 (amended 2026-12-20)
-    """One source-system (and source-table) value of a cross-reference table mapped to a
-    registered table (``domain.table``), with the key columns its key text decodes into, in the
-    order their pieces appear (left out: the table's one key column), and the separator a
-    composite key's text is split on."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    system: str
-    source_table: str | None = None
-    table: str
-    separator: str | None = None
-    columns: list[str] | None = None
-
-
-class EntityCrosswalkConfig(BaseModel):  # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER)
-    """A cross-reference adapter: an MDM hub's cross-reference table (``domain.table``), its
-    golden-id, source-system, optional source-table and source-key columns, and its mappings.
-    Checked by :func:`provisa.entities.crosswalk_store.check_crosswalks`, as the admin API's
-    are."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    table: str
-    golden_column: str
-    system_column: str
-    source_table_column: str | None = None
-    key_column: str
-    mappings: list[EntityCrosswalkMappingConfig]
-
-
 class EntityBlockConfig(
     BaseModel
 ):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
@@ -1193,9 +1151,6 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
     # SCORE): the entity's alias lists, in order.
     alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
-    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
-    # cross-reference adapters, in order.
-    crosswalks: list[EntityCrosswalkConfig] = Field(default_factory=list)
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
@@ -2376,6 +2331,8 @@ class Agent(BaseModel):  # REQ-2465
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
+    # Its settings, what it asks, what it answers and its page; none is a question answered in text.
+    contract: AgentContract | None = None
 
     @field_validator("name")
     @classmethod
@@ -2755,6 +2712,10 @@ class Table(
     enable_aggregates: bool = True  # REQ-2400: _aggregate root field on by default; off per table
     enable_group_by: bool = False  # REQ-653: opt-in for _group_by root field
     approval_hook: bool = False  # REQ-204/247: scope the ABAC approval hook to this table
+    # REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the table or view is in the canonical
+    # MDM crosswalk table's shape (checked when it is saved, entities.crosswalk_store), and every
+    # entity build reads who is the same as whom from it.
+    mdm_mapping: bool = False
 
     @model_validator(mode="before")
     @classmethod

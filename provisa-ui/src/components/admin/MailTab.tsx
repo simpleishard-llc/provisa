@@ -248,6 +248,7 @@ export function MailTab() {
               onClick={test}
               loading={testing}
               disabled={!testTo.trim()}
+              data-changes="true"
               data-testid="mail-test-send"
             >
               {t("mailTab.testSend")}

@@ -233,12 +233,11 @@ above for the title), and at least its title's width (`groupMinWidth`, under Gro
   block moves round the terms already level. Every term has its own row, `NODE_GAP` apart. The
   lines between two terms (rank lines and the arcs laid over them) run beside the lane, on its
   right, as right-angled segments, never through a term's row (`besideRoutes`). Each such line's
-  name (J1227) is drawn right of its run down its track, growing away from the lane, centred on
-  the middle of that run (`besideNames`); a name never lies on a node, another name or any line's
-  route: it moves along its own run a name's height at a time (nearest the middle first, above
-  before below) to the first clear place, and where its run has none it moves right past what it
-  meets. Names are placed from the track nearest the lane outward, each track top to bottom. Other
-  lines keep the generic edge label. Crossings that no placement removes are accepted. The same
+  name is on its own run across from its node to its track, before the first track (`besideNames`).
+  A node's runs leave its side one under another (`sidePorts`), those going up above those going
+  down, so no line runs behind another's name; a node with more of them than its height takes is
+  drawn taller. Other lines keep the generic edge label. Crossings that no placement removes are
+  accepted. The same
   graph is always drawn the same way. Each lane's box bounds its own nodes (and the term lane's
   lines beside it and their names), its title above them, the boxes `LANE_GAP` apart. A lane may be
   in sections (`LanesOptions.sections`, REQ-2459): its nodes are sorted within their section, the
@@ -254,7 +253,10 @@ above for the title), and at least its title's width (`groupMinWidth`, under Gro
   reported by OpenLineage). A click on a group or a collapsed relation's node toggles it, a double
   click opens where the relation is defined (`onDoubleClick`); hovering a field lights everything
   upstream and downstream of it.
-- `force`: fCoSE.
+- `force`: fCoSE, each line asked to be as long as its name. Each name is then drawn on its own
+  line, the place nearest its middle that is clear of every node, every other name and every other
+  line (`names.ts`). Where one has no clear place, the nodes stand apart about their middle by the
+  least that gives it one. After a drag the names are placed again and no node moves.
 
 ## Owned by the component
 

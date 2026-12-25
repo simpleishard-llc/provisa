@@ -404,6 +404,7 @@ export function NlPage() {
                         onClick={() =>
                           navigate("/explore", { state: { mcpQuestion: question.trim() } })
                         }
+                        data-changes="true" // its agent acts on the question at once
                         data-testid="nl-mcp-chat-button"
                       >
                         {t("nlPage.mcpChat")}
@@ -423,6 +424,7 @@ export function NlPage() {
                   disabled={!question.trim() || submitting}
                   loading={submitting}
                   onClick={() => void ask(question)}
+                  data-changes="true"
                   data-testid="nl-submit-button"
                 >
                   <ArrowUp size={20} aria-hidden />

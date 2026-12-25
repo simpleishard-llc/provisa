@@ -82,6 +82,7 @@ export function QualityTab({
         variant="subtle"
         size="sm"
         aria-label={t("dataProductsTab.sqlQueryAria", { table: tb.tableName })}
+        data-changes="false" // a generated read
         data-testid={testId}
         onClick={() => {
           const example = sqlExample(tb);

@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "Accepter les arêtes de terme suggérées",
     "bulkAcceptEdge": "Arête de terme",
     "bulkAcceptCovers": "Relations",
-    "crosswalkTitle": "Lignes de références croisées refusées",
-    "crosswalkCount": "Lignes non reliées",
-    "crosswalkRow": "{{entity}} dans {{domain}} : {{table}}, système {{system}}, clé {{key}}",
+    "crosswalkTitle": "Lignes du crosswalk MDM non appliquées",
+    "crosswalkCount": "Lignes non appliquées",
+    "crosswalkRow": "{{entity}} dans {{domain}} : {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Aucun identifiant doré",
-      "unmapped_system": "Aucune association n'indique son système source (identifiant doré {{golden}})",
-      "undecodable_key": "Son texte de clé ne se décode pas en clé de la table (identifiant doré {{golden}})",
-      "no_source_row": "Aucune ligne de la table associée n'a cette clé (identifiant doré {{golden}})"
+      "no_master_id": "Aucun identifiant maître",
+      "unknown_table": "Aucune table de ce nom n'alimente l'entité (identifiant maître {{master}})",
+      "unknown_columns": "La table n'a pas ces colonnes (identifiant maître {{master}})",
+      "bad_keys": "Ses clés sont illisibles (identifiant maître {{master}})",
+      "unknown_key": "Aucune ligne n'a ces clés (identifiant maître {{master}})",
+      "several_rows": "Plusieurs lignes ont ces clés (identifiant maître {{master}})",
+      "mdms_disagree": "Les MDM se contredisent sur cet enregistrement (identifiant maître {{master}})"
     }
   }
 }

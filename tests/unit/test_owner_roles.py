@@ -133,16 +133,12 @@ async def db(monkeypatch, control_plane):
                 insert(user_role_assignments).values(user_id=user, role_id=role_id, domain_id="*")
             )
 
-    async def _pool():
-        return org
-
     monkeypatch.setattr(appmod.state, "tenant_db", org, raising=False)
     monkeypatch.setattr(appmod.state, "names_table", None, raising=False)
     monkeypatch.setattr(appmod.state, "held_entitlements", {}, raising=False)
     monkeypatch.setattr(appmod.state, "role_owner_rows", {}, raising=False)
     monkeypatch.setattr(appmod.state, "data_product_refs", (), raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", org, raising=False)
     return org
 
 
