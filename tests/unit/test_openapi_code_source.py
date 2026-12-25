@@ -10,18 +10,17 @@
 
 """The built-in OpenAPI code source (REQ-2267 part 2, v0): its @discover wraps parse_spec and the
 REQ-1986 row-type grouping; a list-of-ids GET is its row type's table's loader (REQ-2100); its
-handlers read through call_api and call commands as source_operation does.
+tables, queries and commands are served by the Rust worker, given its operations as data.
 
 Parity with the existing OpenAPI source, for the fixture spec: the same tables, columns and
 parameters as Register Table offers, the same functions and commands, and the same rows. The code
-runs in a real Python host process under Provisa's own Python; the API is a real HTTP server on
-an ephemeral loopback port, which records each call."""
+runs in a real worker process; the API is a real HTTP server on an ephemeral loopback port, which
+records each call."""
 
 # Requirements: REQ-2267, REQ-1986, REQ-2100
 from __future__ import annotations
 
 import json
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from provisa.codesource import builtin
 from provisa.codesource import source as code_source
 from provisa.codesource import table as code_table
 from provisa.codesource import worker as w
@@ -42,19 +42,6 @@ from tests.helpers import engine_state
 from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
-
-
-@pytest.fixture
-def ps(monkeypatch):
-    """Provisa's services module, on the path as the host puts it (provisa/python/host.py)."""
-    import importlib
-
-    from provisa.python.source import HOST
-
-    monkeypatch.syspath_prepend(str(HOST.parent / "services"))
-    module = importlib.import_module("provisa_services")
-    yield module
-    sys.modules.pop("provisa_services", None)
 
 
 SPEC = json.loads(
@@ -148,8 +135,7 @@ def code(tmp_path, api):
 
 @pytest.fixture
 def prepared(code, monkeypatch):
-    manifest = oc.read_code(code.directory)
-    command = oc.host_command(code.directory, manifest)
+    manifest, command = builtin.served(code.directory, "openapi")
     ready = code_source.Prepared("pets-src", code.hash, manifest, command, "acme")
     source = SimpleNamespace(id="pets-src", type=SimpleNamespace(value="python"), mapping={})
 
@@ -344,7 +330,7 @@ def test_discovery_records_the_generated_tables_queries_and_commands(prepared):
 
 
 def test_the_hosts_hello_offers_every_generated_item(prepared):
-    assert sorted(prepared.worker().exports) == sorted(e.name for e in prepared.manifest.exports)
+    assert sorted(prepared.worker().exports) == sorted(discovered_handlers(prepared.manifest))
 
 
 # -- parity: tables, columns, parameters -----------------------------------------------------------

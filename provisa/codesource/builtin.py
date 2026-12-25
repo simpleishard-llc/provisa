@@ -183,6 +183,18 @@ def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand
     )
 
 
+def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
+    """What the code of the built-in ``source_type`` in ``directory`` declares, and how it is
+    served: an OpenAPI source's by the Rust worker, another's by Provisa's Python host."""
+    module = module_of(source_type)
+    if source_type == "openapi":
+        code = module.OpenAPICode.load(directory)
+        manifest = code.manifest()
+        return manifest, code.host_command(directory, manifest)
+    manifest = read_code(directory, module.ENTRY)
+    return manifest, host_command(directory, module.ENTRY, manifest)
+
+
 def prepare(source_id: str, config: CodeConfig, ctx: Context) -> Prepared:
     """The source made ready from the code its save wrote: read, and how its worker starts. Code
     whose content is not the hash its save recorded is refused by both hashes."""
@@ -200,9 +212,8 @@ def prepare(source_id: str, config: CodeConfig, ctx: Context) -> Prepared:
             expected=config.content_hash,
             found=found,
         )
-    entry = module_of(config.language).ENTRY
-    manifest = read_code(directory, entry)
-    command = granted(host_command(directory, entry, manifest), source_id, config, ctx)
+    manifest, command = served(directory, config.language)
+    command = granted(command, source_id, config, ctx)
     return Prepared(source_id, found, manifest, command, ctx.org_id, workers=config.workers)
 
 

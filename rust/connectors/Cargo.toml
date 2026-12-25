@@ -1,0 +1,31 @@
+# REQ-2267: the built-in connectors' code, in Rust: one program Provisa starts as such a source's
+# worker (provisa/codesource/worker.py's protocol), given the source's saved operations as data.
+# OpenAPI is the first type it serves.
+# Its own program, built from rust/encoders' workspace (one lock, one profile) and shipped in
+# provisa's wheel beside the extension module, as provisa/provisa-connectors.
+[package]
+name = "provisa_connectors"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../encoders"
+
+[[bin]]
+name = "provisa-connectors"
+path = "src/main.rs"
+
+[dependencies]
+arrow = { version = "56", default-features = false, features = ["ipc"] }
+base64 = "0.22"
+# What an API answers in: its charset, and gzip, deflate and zstd bodies.
+encoding_rs = "0.8"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+# The client connections alone, on tokio, with the TLS the compiled operations have (rustls, aws-lc).
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+http-body-util = { version = "0.1", default-features = false }
+idna = "1"
+libc = "0.2"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
