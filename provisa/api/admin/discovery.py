@@ -10,19 +10,20 @@
 
 """Admin API router for LLM relationship discovery."""
 
-# Requirements: REQ-018, REQ-167, REQ-413, REQ-612, REQ-2253, REQ-2192
+# Requirements: REQ-018, REQ-167, REQ-413, REQ-612, REQ-2253, REQ-2192, REQ-2371
 
 from __future__ import annotations
 
 import asyncio
 import logging as _logging
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from provisa.api.admin import discovery_dimension, join_through
+from provisa.api.admin import discovery_dimension, join_through, mdm_mapping
 from provisa.api.app import state
 from provisa.api.errors import ApiError
 from provisa.core.relationship_naming import RelationshipNameTaken
@@ -738,6 +739,89 @@ async def list_proposals(request: Request, run_id: int):  # REQ-413
             # whatever the person's threshold is now.
             "kept_at": held.scope["threshold"],
         }
+
+
+@router.get("/runs/{run_id}/mdm-mappings")
+async def suggest_mdm_mappings(
+    request: Request, run_id: int, domains: SelectedDomains = None
+):  # REQ-2371, REQ-2281, REQ-2253
+    """The tables of an ended run's sets that look like an external MDM's crosswalk, each with the
+    view that would translate it into the canonical MDM crosswalk table, what that view gives and
+    the evidence. Read now, as the caller: a run is seen by everyone who may run discovery, so no
+    row is kept with it. ``domains`` is the navbar filter's selection."""
+    require_capability_request(request, "create_relationship")
+    within = selected_domains_request(request, domains)
+    pool = state.model_db
+    assert pool is not None
+    async with pool.acquire() as _conn:
+        conn = cast("Connection", _conn)
+        found = await _held(conn, run_id)
+        if found.status == runs_repo.RUNNING:
+            raise ApiError(
+                409,
+                "discovery.run_still_going",
+                f"Discovery run {run_id} is still going; decide its proposals once it has ended",
+                run_id=run_id,
+            )
+        role = _acting(request)
+        spec = RunScope.model_validate(found.scope).spec(role, within)
+        source, target = await table_sets(conn, spec)
+        ids = sorted(set(source) | set(target or []))
+        reader = mdm_mapping.governed_reader(state, role)
+        return {"suggestions": await mdm_mapping.suggest(state, conn, ids, reader)}
+
+
+class MdmSql(BaseModel):  # REQ-2371
+    """The SQL of a view into the canonical MDM crosswalk table, as a person edited it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity: str
+    sql: str
+
+
+class MdmAccept(BaseModel):  # REQ-2371
+    """The view a person accepts: its name, the domain it is created in and its SQL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    domain_id: str = Field(min_length=1)
+    sql: str
+
+
+@router.post("/mdm-mappings/sql")
+async def choose_mdm_readings(request: Request, body: mdm_mapping.Mapping_):  # REQ-2371
+    """The view for the readings a person chose, where a location reads more than one way, and
+    what it gives."""
+    require_capability_request(request, "create_relationship")
+    pool = state.model_db
+    assert pool is not None
+    async with pool.acquire() as _conn:
+        reader = mdm_mapping.governed_reader(state, _acting(request))
+        return await mdm_mapping.chosen(cast("Connection", _conn), reader, body)
+
+
+@router.post("/mdm-mappings/preview")
+async def preview_mdm_mapping(request: Request, body: MdmSql):  # REQ-2371
+    """What the SQL a person edited gives: its rows by table, how many find their record, those
+    that do not, and the locations it leaves out."""
+    require_capability_request(request, "create_relationship")
+    pool = state.model_db
+    assert pool is not None
+    async with pool.acquire() as _conn:
+        reader = mdm_mapping.governed_reader(state, _acting(request))
+        found = await mdm_mapping.edited(cast("Connection", _conn), reader, body.entity, body.sql)
+    return {"preview": found}
+
+
+@router.post("/mdm-mappings")
+async def accept_mdm_mapping(request: Request, body: MdmAccept):  # REQ-2371
+    """Create the view, marked as an MDM mapping, with the right creating any view needs."""
+    require_capability_request(request, "create_relationship")
+    require_capability_request(request, "create_view")
+    info = SimpleNamespace(context={"request": request})
+    return await mdm_mapping.accept(info, body.name, body.domain_id, body.sql)
 
 
 def _person(request: Request) -> str:

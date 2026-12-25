@@ -94,27 +94,50 @@ def _columns(text: Any) -> list[Any]:
     return [] if text is None else table_commands._columns(text)  # pyright: ignore[reportPrivateUsage]
 
 
-async def create_view(args: dict, state: Any, role: str) -> list[dict]:
-    """The built-in ``provisa.create_view(name, domain, sql, description, columns)``: the admin
-    ``registerTable`` the Views page's save sends, as the caller."""
+async def register_view(
+    info: Any,
+    name: str,
+    domain: str,
+    sql: str,
+    *,
+    description: str | None = None,
+    columns: list[Any] | None = None,
+    settings: dict[str, Any] | None = None,
+) -> list[dict]:
+    """The one save that creates a view: the admin ``registerTable`` the Views page's save sends,
+    as the caller ``info`` carries. ``settings``: other settings the same save gives it, by their
+    ``TableInput`` names (REQ-2371: the MDM mapping mark)."""
     from provisa.api.admin.schema_mutation import Mutation
 
-    _request, info = await _caller(state, role)
-    name, domain = str(args["name"]), str(args["domain"])
     value: dict[str, Any] = {
         "sourceId": DERIVED_SOURCE_ID,
         "schemaName": VIEWS_SCHEMA,
         "tableName": name,
         "alias": name,
         "domainId": domain,
-        "viewSql": str(args["sql"]),
-        "columns": _columns(args["columns"]),
+        "viewSql": sql,
+        "columns": columns or [],
+        **(settings or {}),
     }
-    if args["description"] is not None:
-        value["description"] = str(args["description"])
+    if description is not None:
+        value["description"] = description
     table_input = table_commands._admin_input("TableInput", value, "columns")  # pyright: ignore[reportPrivateUsage]
     result = await Mutation().register_table(info, table_input)  # pyright: ignore[reportCallIssue]
     return _answered(result, name, domain, "created")
+
+
+async def create_view(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.create_view(name, domain, sql, description, columns)``: the admin
+    ``registerTable`` the Views page's save sends, as the caller."""
+    _request, info = await _caller(state, role)
+    return await register_view(
+        info,
+        str(args["name"]),
+        str(args["domain"]),
+        str(args["sql"]),
+        description=None if args["description"] is None else str(args["description"]),
+        columns=_columns(args["columns"]),
+    )
 
 
 async def _stored_view(request: Any, name: str) -> tuple[int, Any]:

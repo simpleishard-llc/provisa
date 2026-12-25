@@ -87,11 +87,13 @@ __all__ = [
     "MappedTable",
     "NamedSet",
     "ResolvedCrosswalk",
+    "compared_text",
     "crosswalk_observations",
     "input_select",
     "names_row",
     "named_columns",
     "named_sets",
+    "outcome_counts",
     "refused_observations",
     "resolved",
 ]
@@ -351,14 +353,18 @@ def _numeric_text(text: str) -> str:
     return text
 
 
-def _same(kind: str, said: str, held: str) -> bool:
+def compared_text(kind: str, text: str) -> str:
+    """A key value's text as it is compared with a column of ``kind``: what :func:`_compared`
+    gives in SQL, of a value already read."""
     if kind in ("integer", "number"):
-        return _numeric_text(said) == _numeric_text(held)
+        return _numeric_text(text)
     if kind in ("boolean", "uuid"):
-        return said.lower() == held.lower()
-    if kind == "timestamp":
-        return said.replace("T", " ") == held.replace("T", " ")
-    return said == held
+        return text.lower()
+    return text.replace("T", " ") if kind == "timestamp" else text
+
+
+def _same(kind: str, said: str, held: str) -> bool:
+    return compared_text(kind, said) == compared_text(kind, held)
 
 
 def names_row(keys: str | None, held: Sequence[tuple[str, str | None]]) -> bool:
@@ -553,6 +559,28 @@ def _outcomes(entity: Entity, crosswalk: Crosswalk, named: NamedSet) -> exp.Sele
             )
         ],
     )
+
+
+def outcome_counts(entity: Entity, walk: ResolvedCrosswalk) -> exp.Query:
+    """REQ-2371: what a build would do with each row of ``walk`` naming ``entity``, counted: for
+    each set its rows name (its position in ``walk.sets``), each reason a row of it is not applied
+    (NULL: it finds its row), how many rows, and the first and last thing such rows name."""
+    counted: list[exp.Query] = []
+    for position, named in enumerate(walk.sets):
+        counted.append(
+            query(
+                [
+                    aliased(num(position), "named_set"),
+                    aliased(col("reason", "o"), "reason"),
+                    aliased(count(), "n"),
+                    aliased(func("min", col("record", "o")), "first_record"),
+                    aliased(func("max", col("record", "o")), "last_record"),
+                ],
+                derived(_outcomes(entity, walk.crosswalk, named), "o"),
+                group=[col("reason", "o")],
+            )
+        )
+    return union_all(counted)
 
 
 def _observation(
