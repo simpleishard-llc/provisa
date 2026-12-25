@@ -163,9 +163,12 @@ def commit_together(sa_engine: Any, statements: Sequence[str]) -> None:
             _exec_driver_sql(conn, statement, None)
 
 
-def commit_in_store(dsn: str, placed: Sequence[PlacedRows]) -> None:
-    """``placed`` put in place in one transaction of the relational store ``dsn``, whichever
-    engine reads it. Blocking: called off the event loop."""
+def commit_in_store(
+    dsn: str, placed: Sequence[PlacedRows], statements: Sequence[exp.Expr] = ()
+) -> None:
+    """``statements``, which name the store's tables alone, run and ``placed`` put in place in one
+    transaction of the relational store ``dsn``, whichever engine reads it. Blocking: called off
+    the event loop."""
     from provisa.core.database import create_engine_from_url
     from provisa.core.source_registry import engine_dialect
     from provisa.transpiler.transpile import transpile
@@ -179,8 +182,10 @@ def commit_in_store(dsn: str, placed: Sequence[PlacedRows]) -> None:
             sa_engine,
             [
                 transpile(in_store(s), dialect, generated=False)
-                for p in placed
-                for s in p.statements()
+                for s in (
+                    *(statement.copy() for statement in statements),
+                    *(s for p in placed for s in p.statements()),
+                )
             ],
         )
     finally:

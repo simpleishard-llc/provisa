@@ -23,6 +23,7 @@ from typing import Any
 import duckdb
 import pytest
 import sqlalchemy as sa
+import sqlglot
 from sqlglot import exp
 
 from provisa.federation.clickhouse_quoting import ch_ident
@@ -178,6 +179,38 @@ def test_a_transaction_that_fails_leaves_every_tables_rows(relational):
         commit_in_store(relational.dsn, [_placed("main"), failing])
     assert _rows(relational.engine, "links") == OLD
     assert _rows(relational.engine, "other") == OLD
+
+
+def _trino_backend(dsn: str) -> Any:
+    from provisa.federation.backend import TrinoBackend
+
+    backend = object.__new__(TrinoBackend)
+    backend.engine = SimpleNamespace(materialize_store=lambda: dsn)
+    return backend
+
+
+def test_trino_changes_its_stores_rows_in_the_stores_own_transaction(relational):
+    """REQ-2281: Trino refuses an UPDATE or DELETE it would make a merge of on a table with no
+    primary key, so none is sent to it (the runtime is None), and one that fails undoes those
+    before it."""
+    renamed = sqlglot.parse_one(
+        "UPDATE provisa_admin.main.other SET name = (SELECT s.name FROM provisa_admin.main.stage s "
+        "WHERE s.entity = other.entity) WHERE entity IN (SELECT entity FROM provisa_admin.main.stage)",
+        read="postgres",
+    )
+    written = renamed.sql("postgres")
+    backend = _trino_backend(relational.dsn)
+    failing = _placed("main", stage="no_such_stage")
+    with pytest.raises(sa.exc.OperationalError, match="no_such_stage"):
+        asyncio.run(backend.write_store(None, None, [renamed], [failing], reason="t"))
+    assert _rows(relational.engine, "other") == OLD
+    placed = [_placed("main", catalog="provisa_admin")]
+    asyncio.run(backend.write_store(None, None, [renamed], placed, reason="t"))
+    assert _rows(relational.engine, "links") == NEW
+    assert {name for entity, name in _rows(relational.engine, "other") if entity == "party"} == {
+        "new"
+    }
+    assert renamed.sql("postgres") == written
 
 
 class _Written:
