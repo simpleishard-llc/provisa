@@ -20,12 +20,14 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
-from provisa.core import request_deadline
+from provisa.api import http_graphql
+from provisa.core import handed_failure, request_deadline
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_duckdb_engine_reads_kept import _JOINED, _ROWS, _until_kept
 from tests.unit.test_duckdb_engine_reads_kept import _launched as _duckdb_launched
@@ -152,6 +154,18 @@ def test_the_engine_does_not_run_the_read_again_for_a_client_that_left(duckdb_se
     pythons = _leaves(duckdb_server, records, asked, begun, _PYTHONS)
     assert kept == pythons
     assert kept[0] == 1
+
+
+def test_no_read_before_the_one_its_client_left_during_is_begun_again(monkeypatch):
+    """Its client left during the request's second read: Python begins neither."""
+    failure = (1, "left", "", "", [], None)
+    adapter = SimpleNamespace(take_failure=lambda named: failure)
+    monkeypatch.setattr(http_graphql, "_serving", SimpleNamespace(adapter=adapter))
+    with request_deadline.request("graphql") as request:
+        http_graphql._bind_failure("named")
+        with pytest.raises(TimeoutError, match=request_deadline.CLIENT_DISCONNECTED):
+            handed_failure.raise_for_read()
+        assert request.client_left
 
 
 def test_a_client_that_left_ends_the_whole_request():

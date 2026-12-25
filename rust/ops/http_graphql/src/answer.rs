@@ -44,7 +44,8 @@ pub enum Outcome {
     /// Python answers the request, as it was sent.
     Python,
     /// Python raises the failure named by this header line, which the request is given first.
-    Failed(String),
+    /// `left`: the failure is that its client left.
+    Failed { header: String, left: bool },
 }
 
 /// Adds to `held` each of `said` it does not hold yet.
@@ -109,10 +110,11 @@ impl Adapter {
             }),
             Err(Short::Python(why)) => self.pass(why),
             Err(Short::Failed(field, failure)) => {
-                if matches!(failure, Fault::Statement(Failure::ClientGone)) {
+                let left = matches!(failure, Fault::Statement(Failure::ClientGone));
+                if left {
                     self.passes.count(Why::Left);
                 }
-                Outcome::Failed(self.fail(field, failure))
+                Outcome::Failed { header: self.fail(field, failure), left }
             }
         }
     }

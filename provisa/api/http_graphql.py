@@ -929,7 +929,8 @@ def _bind_failure(named: str) -> None:
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    handed_failure.bind(number, error)
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, error)
 
 
 # -- what may be kept -----------------------------------------------------------------------------
