@@ -2534,7 +2534,7 @@ async def _register(conn, name: str, domain_id: str = "crm", **attrs) -> int:
 def _reads(monkeypatch, *table_ids: int) -> None:
     """The caller reads exactly ``table_ids``."""
     monkeypatch.setattr(
-        "provisa.api.admin.catalog_scope.catalog_scope",
+        "provisa.api.admin.entities_router.catalog_scope",
         lambda _info: types.SimpleNamespace(lists_table=lambda t: t in table_ids),
     )
 
