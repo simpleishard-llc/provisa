@@ -37,6 +37,7 @@ export function sourceFormProps(seedOf: Source): SourceFormFieldsProps {
     editingSourceId: seedOf.id,
     takenSourceIds: new Set(),
     onOpenHolder: noop,
+    onNewSource: noop,
     cdc: seed.cdc,
     setCdc: noop,
     domainsEnabled: true,
