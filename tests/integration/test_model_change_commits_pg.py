@@ -31,7 +31,6 @@ import pytest
 
 from tests.helpers import ready_org_folder
 from sqlalchemy import MetaData, select
-from starlette.requests import Request
 
 from provisa.api.admin import environments_router as er
 from provisa.core import env_repo, model_change
@@ -170,12 +169,9 @@ def move(planes, monkeypatch):
     monkeypatch.setattr("provisa.api.admin.orgs_router._org_model_db", _org_model_db)
 
     async def _go(forward: bool) -> dict:
-        # A request with no identity, as an unsecured deployment's: the router asks it for the
-        # caller's right to change agents (REQ-2465).
-        request = Request({"type": "http"})
         # Under a request's own change scope, as the undo and redo endpoints run.
         async with model_change.scope(f"POST /admin/environments/{DEV}/undo", actor=lambda: ACTOR):
-            return await er._move(request, planes.org_id, DEV, forward)
+            return await er._move(None, planes.org_id, DEV, forward)
 
     return _go
 
