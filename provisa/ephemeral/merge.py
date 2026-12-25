@@ -54,7 +54,7 @@ class MergeOf:
     items, and the clause following it, if any."""
 
     pattern: CreatePattern
-    bound: set[str]
+    bound: dict[str, tuple[str, ...]]  # pattern.bound_by
     read: str
     #: The read when the pattern names a label or type nothing carries yet: the leading clauses
     #: alone, the pattern's own variables null, since nothing can match it.
@@ -206,7 +206,7 @@ def merge_of(statement: str, keep: tuple[str, ...] = ()) -> MergeOf | None:
 def _read(
     prefix: str,
     p: CreatePattern,
-    bound: set[str],
+    bound: dict[str, tuple[str, ...]],
     own: tuple[str | None, ...],
     extra: tuple[str, ...] = (),
     *,
@@ -396,7 +396,7 @@ def _named_by_sets(m: MergeOf) -> tuple[str, ...]:
     item's object and every variable its value reads."""
     from provisa.ephemeral.then import names_in
 
-    in_scope = set(m.own) | m.bound
+    in_scope = set(m.own) | set(m.bound)
     named: list[str] = []
     for item in (*m.on_create_props, *m.on_match_props):
         named.append(item.variable)
@@ -486,14 +486,22 @@ def _governed(statement: str, label_map: Any, graph: store.Graph) -> bool:
 
 def _matchable(m: MergeOf, kind: Any, label_map: Any, graph: store.Graph) -> bool:
     """Whether anything can match the pattern: every label it names is the model's or carried in
-    the session, and every relationship type the model's or written in the session."""
-    from provisa.ephemeral.classify import _model_type
+    the session, and every relationship type written in the session or the model's -- the
+    session's alone where an end is a node of its own, which no model relationship has."""
+    from provisa.ephemeral.classify import _model_type, of_session
+
+    def own(i: int) -> bool:
+        node = m.pattern.nodes[i]
+        assert node.variable is not None  # merge_of names every one
+        labels = {n.variable: tuple(n.labels) for n in reversed(m.pattern.nodes)} | m.bound
+        return of_session(labels[node.variable], label_map, graph)
 
     for c in kind.created:
         if any(label not in graph.labels for label in c.labels.free):
             return False
     return all(
-        _model_type(label_map, rel.rel_type) or rel.rel_type in graph.types
+        rel.rel_type in graph.types
+        or (_model_type(label_map, rel.rel_type) and not (own(rel.source) or own(rel.target)))
         for rel in m.pattern.rels
     )
 

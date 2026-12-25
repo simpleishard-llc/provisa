@@ -198,9 +198,9 @@ async def test_a_person_stating_a_proposed_edge_confirms_it_and_a_proposal_never
             person = await _term(conn, "employee")
             company = await _term(conn, "employer")
             await _propose(conn, person, company, "RELATED_TO")
-            await glossary_repo.add_edge(conn, person, company, "RELATED_TO", "WORKS_FOR")
+            await glossary_repo.add_edge(conn, person, company, "RELATED_TO")
             [out] = (await glossary_repo.get_term(conn, person))["edges_out"]
-            assert (out["status"], out["alias"]) == (CONFIRMED, "WORKS_FOR")
+            assert out["status"] == CONFIRMED
             await _propose(conn, person, company, "RELATED_TO")
             [out] = (await glossary_repo.get_term(conn, person))["edges_out"]
             assert out["status"] == CONFIRMED
@@ -210,14 +210,14 @@ async def test_a_person_stating_a_proposed_edge_confirms_it_and_a_proposal_never
 async def test_only_a_part_of_or_related_to_edge_may_relate_a_term_to_itself(
     control_plane, monkeypatch
 ):
-    # A hierarchy or relation within one concept (a party's subsidiary) is a term edge from the
-    # term to itself, which entity edges are read from (rule 3); no other type relates a term to
-    # itself.
+    # A hierarchy within one concept (a party and its subsidiary) is a term edge from the term to
+    # itself; no other type relates a term to itself.
     async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
         async with db.acquire() as conn:
             party = await _term(conn, "trading party")
-            await glossary_repo.add_edge(conn, party, party, "PART_OF", "SUBSIDIARY_OF")
-            assert await glossary_repo.edge_alias(conn, party, party, "PART_OF") == "SUBSIDIARY_OF"
+            await glossary_repo.add_edge(conn, party, party, "PART_OF")
+            [out] = (await glossary_repo.get_term(conn, party))["edges_out"]
+            assert (out["term_id"], out["rel_type"]) == (party, "PART_OF")
             with pytest.raises(ValueError, match="cannot relate to itself"):
                 await glossary_repo.add_edge(conn, party, party, "KIND_OF")
 

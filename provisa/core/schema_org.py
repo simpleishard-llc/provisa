@@ -422,6 +422,9 @@ registered_tables = Table(
     Column("clusters_computed_at", DateTime(timezone=True)),
     # REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     Column("approval_hook", Boolean, nullable=False, server_default=false()),  # REQ-204/247
+    # REQ-2281 (amended 2026-12-24): the table is in the canonical MDM crosswalk table's shape,
+    # and every entity build reads it (provisa.entities.crosswalk_store).
+    Column("mdm_mapping", Boolean, nullable=False, server_default=false()),
     Column("hot", Boolean),  # NULL = auto-detect
     Column("promotions", JSON, nullable=False, default=list, server_default="[]"),  # REQ-119
     Column("query_template", Text),  # REQ-1668/1683: neo4j / sparql tables
@@ -1087,8 +1090,6 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
-    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
-    Column("alias", Text),
     # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
     # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),
@@ -1220,9 +1221,6 @@ entities = Table(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
     # each [{table_id, canonical_column, alias_column, score_column, cutoff}] of one table.
     Column("alias_lists", JSON, nullable=False, server_default="[]"),
-    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
-    # cross-reference adapters (provisa.entities.crosswalk_store).
-    Column("crosswalks", JSON, nullable=False, server_default="[]"),
     # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
     # have read values from, kept after it stops feeding the entity, so a value of a retired hub
     # row is still judged by the column it came from: [{ref, table_id, column_name}].

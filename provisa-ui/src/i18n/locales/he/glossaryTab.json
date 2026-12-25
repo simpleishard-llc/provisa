@@ -283,8 +283,6 @@
     "stewardshipColTerm": "מונח",
     "stewardshipColStatus": "סטטוס",
     "stewardshipColApprove": "לאשר כדי להגיע לנתונים",
-    "edgeAliasLabel": "שם קשת הישות",
-    "edgeAliasFormat": "השתמשו באותיות גדולות עם קווים תחתונים, כמו WORKS_FOR.",
     "edgeProposed": "מוצע",
     "confirmEdge": "אישור",
     "uncoveredLabel": "קשרי טבלה היררכיים בין המונחים האלה שאף קשת מונח אינה מכסה",

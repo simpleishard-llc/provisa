@@ -146,9 +146,13 @@ def test_the_encoder_crate_is_linked_and_the_local_build_builds_the_shipped_modu
     assert "cargo build --release --lib" in build
 
 
-def test_the_build_root_carries_the_encoder_crates_release_profile():
-    """Only the build root's profile applies, so the extension repeats the encoder's."""
-    assert _toml(EXTENSION / "Cargo.toml")["profile"] == _toml(PGWIRE / "Cargo.toml")["profile"]
+def test_the_build_root_alone_carries_the_release_profile():
+    """Only the build root's profile applies (REQ-2445: one workspace). Cargo ignores a member's,
+    with a warning on every build."""
+    root = _toml(EXTENSION / "Cargo.toml")
+    assert root["profile"] == {"release": {"lto": "fat", "codegen-units": 1}}
+    members = [EXTENSION / member / "Cargo.toml" for member in root["workspace"]["members"]]
+    assert [str(m) for m in members if "profile" in _toml(m)] == []
 
 
 def test_no_shipped_build_is_tuned_for_the_build_machines_cpu():

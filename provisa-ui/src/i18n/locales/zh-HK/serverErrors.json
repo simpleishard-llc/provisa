@@ -1073,13 +1073,6 @@
       "product_required": "請指定數據產品。",
       "product_not_found": "網域 {{domain}} 沒有數據產品 {{data_product}}。"
     },
-    "agents": {
-      "database_unavailable": "無法連接控制平面",
-      "not_found": "沒有名為 {{name}} 的代理",
-      "invalid": "代理無效：{{reason}}",
-      "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
-      "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}"
-    },
     "column_rules": {
       "database_unavailable": "無法連接控制平面",
       "right_not_everywhere": "欄位規則作用於所有網域；需要在所有網域中擁有 {{right}}",
@@ -1139,23 +1132,9 @@
       "record_not_found": "沒有 {{name}} 記錄 {{key}}，或者您無權讀取它。",
       "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
       "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。",
-      "bad_crosswalks": "交叉參照轉接器需指定其表、黃金 ID 欄、來源系統欄和來源鍵欄，以及至少一個對應。",
-      "crosswalk_table_not_found": "沒有您可讀取的表 {{address}}：交叉參照轉接器以 domain.table 形式指定表。",
-      "crosswalk_requires_parameters": "表 {{table}} 帶有參數（{{parameters}}），因此交叉參照轉接器無法完整讀取它。",
-      "crosswalk_column_not_found": "表 {{table}} 沒有欄 {{column}}。",
-      "crosswalk_source_table_value": "僅當轉接器有來源表欄時，對應才指定來源表值（系統 {{system}}）。",
-      "crosswalk_table_without_key": "表 {{table}} 沒有宣告或推斷的鍵，因此任何鍵文字都無法定位其列。",
-      "crosswalk_key_columns": "表 {{table}} 的鍵是 {{key}}：對應按各部分在鍵文字中出現的次序，將其每一欄列出一次。",
-      "crosswalk_bad_separator": "分隔符是非空文字。",
-      "crosswalk_separator_needed": "表 {{table}} 的鍵有多個欄：其鍵文字需要分隔符。",
-      "crosswalk_key_type_unsupported": "{{table}} 的鍵欄 {{column}} 為 {{dataType}}：鍵文字只能解碼為整數欄或文字欄。",
-      "crosswalk_columns_repeat": "{{table}} 的黃金 ID 欄、來源系統欄、來源表欄和來源鍵欄必須是不同的欄。",
-      "crosswalk_mapping_repeated": "來源系統 {{system}} 被對應了兩次。",
-      "crosswalk_not_held": "實體 {{entity}} 沒有這樣的交叉參照轉接器；請按其表指定新的轉接器。",
-      "crosswalk_repeated": "實體 {{entity}} 被兩次指定同一交叉參照表。",
-      "crosswalk_unreadable": "實體 {{entity}} 的交叉參照轉接器讀取的表 {{tableId}} 無法被建置讀取（已不再註冊、已撤回或帶有參數）；請將其刪除。",
-      "crosswalk_table_not_a_source": "實體 {{entity}} 將來源系統對應到表 {{table}}，但該表不是它的來源：請先為其列連結名稱或識別碼。",
-      "crosswalk_key_changed": "自實體 {{entity}} 將來源系統對應到表 {{table}} 以來，該表的鍵已變更；請重新對應。"
+      "mdm_mapping_missing_column": "{{table}} 不能作為 MDM 對應：缺少欄 {{missing}}。標準 MDM 對照表的欄為 {{columns}}。",
+      "mdm_mapping_parameterized": "{{table}} 不能作為 MDM 對應：讀取它需要提供 {{parameters}}。",
+      "mdm_mapping_withdrawn": "{{table}} 已標記為 MDM 對應，但已撤回。請還原它或清除標記。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
@@ -1194,6 +1173,13 @@
     "model": {
       "metric_not_compiled": "未儲存：以下指標無法編譯。{{reasons}}",
       "metric_unread": "未儲存：您權限以外的某個指標使用了此次儲存所更改的內容。"
+    },
+    "agents": {
+      "database_unavailable": "無法連接控制平面",
+      "not_found": "沒有名為 {{name}} 的代理",
+      "invalid": "代理無效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
+      "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}"
     }
   }
 }

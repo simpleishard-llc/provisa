@@ -26,7 +26,6 @@ const t = i18n.getFixedT("en");
 const edge = (over: Partial<GlossaryEdge>): GlossaryEdge => ({
   term_id: 2,
   rel_type: "PART_OF",
-  alias: null,
   status: "confirmed",
   name: "order",
   domains: ["sales"],

@@ -178,12 +178,10 @@ describe("a term's relationships", () => {
   const edge = (i: number) => ({
     term_id: i + 2,
     rel_type: "PART_OF" as const,
-    alias: null,
     status: "confirmed",
     name: `term ${i}`,
     domains: [],
   });
-  const alias = vi.fn(async () => undefined);
   function Terms({ refusedEdge }: { refusedEdge?: { edge: string } }) {
     const [out, setOut] = useState(() => many(edge, 600));
     const [termId, setTermId] = useState<string | null>("5000");
@@ -223,7 +221,6 @@ describe("a term's relationships", () => {
         addGlossaryEdge={async (_from, to) =>
           setOut((held) => [...held, { ...edge(0), term_id: to, name: "added" }])
         }
-        setGlossaryEdgeAlias={alias}
         refusedEdge={refusedEdge}
       />
     );

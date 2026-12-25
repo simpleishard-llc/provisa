@@ -269,14 +269,6 @@ Le relazioni sono orientate. La UI mostra sia gli archi in uscita (questo termin
 
 Gli archi stanno in una tabella associativa dichiarata come relazione di giunzione. La sua colonna del tipo di relazione è il discriminatore, così ogni tipo sopra è un tipo di relazione Cypher distinto tra due nodi termine. Nulla di tutto questo è specifico dell'ontologia: è dichiarata come dichiarereste una giunzione sulle vostre tabelle, e lo stesso codice la legge.
 
-### Alias dell'arco di termine {: #term-edge-alias }
-
-Un arco di termine può avere un alias facoltativo: un nome secondo la convenzione Cypher, letto dal suo termine di origine al suo termine di destinazione. Per esempio, un arco `RELATED_TO` da `company` a `person` potrebbe avere l'alias `EMPLOYS`. Gli archi di entità tra le righe dell'hub di quei due termini vengono allora serviti come `EMPLOYS` invece che come `RELATED_TO`.
-
-Il significato e l'inferenza derivano solo dal tipo dell'arco. `PART_OF` è gerarchico sia che il suo alias dica `SUBSIDIARY_OF` sia qualsiasi altra cosa. L'alias è un nome mostrato a chi scrive le query; non cambia nulla nel modo in cui Provisa percorre il grafo.
-
-Uno steward aggiunge un alias dal modulo di modifica del termine. La mappa delle entità mostra ogni arco con il suo alias quando è impostato.
-
 ## Costruire un glossario che ancora {: #building-a-glossary-that-grounds }
 
 Un termine aiuta un agente solo quando è ancorato, cioè quando un percorso di relazioni porta da lui a una colonna o a una tabella. Gli agenti vedono solo i termini su percorsi del genere, come descrive [Che cosa vede un agente](#what-an-agent-sees). Un termine ancorato vi dice dove stanno i suoi dati. Uno non ancorato nomina un'idea e vi lascia cercare i dati da soli.

@@ -282,8 +282,6 @@
     "stewardshipColTerm": "术语",
     "stewardshipColStatus": "状态",
     "stewardshipColApprove": "批准后可到达数据",
-    "edgeAliasLabel": "实体边名称",
-    "edgeAliasFormat": "请使用大写字母加下划线，例如 WORKS_FOR。",
     "edgeProposed": "已提议",
     "confirmEdge": "确认",
     "uncoveredLabel": "这些术语之间没有术语边覆盖的层级表关系",

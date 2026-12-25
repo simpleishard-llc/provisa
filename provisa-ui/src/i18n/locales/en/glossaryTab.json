@@ -282,8 +282,6 @@
     "stewardshipColTerm": "Term",
     "stewardshipColStatus": "Status",
     "stewardshipColApprove": "Approve to reach data",
-    "edgeAliasLabel": "Entity edge name",
-    "edgeAliasFormat": "Use upper snake case, such as WORKS_FOR.",
     "edgeProposed": "Proposed",
     "confirmEdge": "Confirm",
     "uncoveredLabel": "Hierarchical table relationships between these terms that no term edge covers",

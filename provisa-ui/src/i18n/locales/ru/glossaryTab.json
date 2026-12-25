@@ -284,8 +284,6 @@
     "stewardshipColTerm": "Термин",
     "stewardshipColStatus": "Статус",
     "stewardshipColApprove": "Утвердить, чтобы достичь данных",
-    "edgeAliasLabel": "Имя ребра сущности",
-    "edgeAliasFormat": "Используйте заглавные буквы с подчёркиваниями, например WORKS_FOR.",
     "edgeProposed": "Предложено",
     "confirmEdge": "Подтвердить",
     "uncoveredLabel": "Иерархические связи таблиц между этими терминами, не покрытые ребром термина",

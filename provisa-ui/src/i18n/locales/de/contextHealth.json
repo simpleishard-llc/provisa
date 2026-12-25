@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "Vorgeschlagene Begriffskanten annehmen",
     "bulkAcceptEdge": "Begriffskante",
     "bulkAcceptCovers": "Beziehungen",
-    "crosswalkTitle": "Abgelehnte Querverweiszeilen",
-    "crosswalkCount": "Nicht verknüpfte Zeilen",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, System {{system}}, Schlüssel {{key}}",
+    "crosswalkTitle": "Nicht angewendete MDM-Crosswalk-Zeilen",
+    "crosswalkCount": "Nicht angewendete Zeilen",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Keine Golden-ID",
-      "unmapped_system": "Keine Zuordnung nennt ihr Quellsystem (Golden-ID {{golden}})",
-      "undecodable_key": "Ihr Schlüsseltext lässt sich nicht in den Schlüssel der Tabelle decodieren (Golden-ID {{golden}})",
-      "no_source_row": "Keine Zeile der zugeordneten Tabelle hat diesen Schlüssel (Golden-ID {{golden}})"
+      "no_master_id": "Keine Master-ID",
+      "unknown_table": "Keine solche Tabelle speist die Entität (Master-ID {{master}})",
+      "unknown_columns": "Keine solchen Spalten in der Tabelle (Master-ID {{master}})",
+      "bad_keys": "Die Schlüssel sind nicht lesbar (Master-ID {{master}})",
+      "unknown_key": "Keine Zeile hat diese Schlüssel (Master-ID {{master}})",
+      "several_rows": "Mehrere Zeilen haben diese Schlüssel (Master-ID {{master}})",
+      "mdms_disagree": "MDMs widersprechen sich bei diesem Datensatz (Master-ID {{master}})"
     }
   }
 }

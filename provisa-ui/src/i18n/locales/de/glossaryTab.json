@@ -282,8 +282,6 @@
     "stewardshipColTerm": "Begriff",
     "stewardshipColStatus": "Status",
     "stewardshipColApprove": "Freigeben, um Daten zu erreichen",
-    "edgeAliasLabel": "Name der Entitätskante",
-    "edgeAliasFormat": "Verwenden Sie Großbuchstaben mit Unterstrichen, etwa WORKS_FOR.",
     "edgeProposed": "Vorgeschlagen",
     "confirmEdge": "Bestätigen",
     "uncoveredLabel": "Hierarchische Tabellenbeziehungen zwischen diesen Begriffen, die keine Begriffskante abdeckt",

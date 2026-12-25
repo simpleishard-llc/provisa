@@ -200,6 +200,7 @@ async function stub(page: Page) {
     rlsRuleId: null,
     roleId: null,
     metricName: null,
+    agentName: null,
     tableRef: null,
     reason: s.input.reason,
     expiresOn: null,

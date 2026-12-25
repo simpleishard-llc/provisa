@@ -282,8 +282,6 @@
     "stewardshipColTerm": "शब्द",
     "stewardshipColStatus": "स्थिति",
     "stewardshipColApprove": "डेटा तक पहुँचने के लिए स्वीकृत करें",
-    "edgeAliasLabel": "एंटिटी किनारे का नाम",
-    "edgeAliasFormat": "अंडरस्कोर वाले बड़े अक्षरों का उपयोग करें, जैसे WORKS_FOR।",
     "edgeProposed": "प्रस्तावित",
     "confirmEdge": "पुष्टि करें",
     "uncoveredLabel": "इन शब्दों के बीच पदानुक्रमित तालिका संबंध जिन्हें कोई शब्द किनारा कवर नहीं करता",
