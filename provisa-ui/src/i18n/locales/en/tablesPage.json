@@ -96,7 +96,7 @@
     "withdrawnTitle": "Out of production: no role reads it until it is put back",
     "sourceWithdrawnTitle": "Its source {{source}} is withdrawn: no role reads it until the source is put back",
     "suggestProduct": "Suggest a product",
-    "tagFilter": "Derived tag",
+    "tagFilter": "Tag",
     "tagName": {
       "fact": "fact",
       "dimension": "dimension",

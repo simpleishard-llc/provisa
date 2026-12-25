@@ -8,41 +8,44 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1443 (amended 2026-12-23): the Tables and Views lists' filter by derived tag (derivedTags.ts),
-// on the filter box's line: an icon opening a menu, so the page's named actions keep their room,
-// highlighted while a tag is chosen. Absent while no table of the list carries one.
+// REQ-1443 (amended 2026-12-25): the Tables and Views lists' tag menu, on the filter box's line: an
+// icon opening a menu, so the page's named actions keep their room. It narrows nothing by itself: a
+// choice writes its text into the filter box, or takes it out, and a check marks what the box holds.
+// Absent while no table of the list carries a tag.
 
-import { ActionIcon, Menu } from "@mantine/core";
+import { ActionIcon, Menu, ScrollArea } from "@mantine/core";
 import { Check, Tags } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Tip } from "../../components/Tip";
-import type { RegisteredTable } from "../../types/admin";
-import { tagChoices } from "./derivedTags";
+import { chooseTag, DERIVED_TAGS, holdsChoice, NOT_GENERATED, tagChoices } from "./derivedTags";
+
+/** The choices the page has words for; an assigned tag is named by its id, as its pill is. */
+const WORDED: readonly string[] = [...DERIVED_TAGS, NOT_GENERATED];
 
 export function DerivedTagFilter({
-  tables,
-  value,
-  onChange,
+  tags,
+  search,
+  onSearch,
 }: {
-  /** The tables the list holds, before any narrowing. */
-  tables: readonly RegisteredTable[];
-  /** The tag chosen, "" for none. */
-  value: string;
-  onChange: (tag: string) => void;
+  /** The tags of each table the list holds, before any narrowing. */
+  tags: readonly (readonly string[])[];
+  /** The filter box's text, and its setter. */
+  search: string;
+  onSearch: (search: string) => void;
 }) {
   const { t } = useTranslation();
-  const choices = tagChoices(tables, value);
+  const choices = tagChoices(tags);
   if (choices.length === 0) return null;
-  const nameOf = (tag: string) =>
-    tag === "" ? t("countStrip.all") : t(`tablesPage.tagName.${tag}`);
-  const label =
-    value === "" ? t("tablesPage.tagFilter") : `${t("tablesPage.tagFilter")}: ${nameOf(value)}`;
+  const nameOf = (choice: string) =>
+    WORDED.includes(choice) ? t(`tablesPage.tagName.${choice}`) : choice;
+  const held = choices.filter((choice) => holdsChoice(search, choice));
+  const label = [t("tablesPage.tagFilter"), held.map(nameOf).join(", ")].filter(Boolean).join(": ");
   return (
     <Menu withinPortal position="bottom-start">
       <Menu.Target>
         <Tip text={label}>
           <ActionIcon
-            variant={value === "" ? "subtle" : "light"}
+            variant={held.length === 0 ? "subtle" : "light"}
             size="md"
             aria-label={label}
             data-testid="tables-tag-filter"
@@ -52,16 +55,18 @@ export function DerivedTagFilter({
         </Tip>
       </Menu.Target>
       <Menu.Dropdown>
-        {["", ...choices].map((tag) => (
-          <Menu.Item
-            key={tag}
-            aria-current={tag === value ? "true" : undefined}
-            rightSection={tag === value ? <Check size={14} /> : null}
-            onClick={() => onChange(tag)}
-          >
-            {nameOf(tag)}
-          </Menu.Item>
-        ))}
+        <ScrollArea.Autosize mah="60vh" type="auto">
+          {choices.map((choice) => (
+            <Menu.Item
+              key={choice}
+              aria-current={held.includes(choice) ? "true" : undefined}
+              rightSection={held.includes(choice) ? <Check size={14} /> : null}
+              onClick={() => onSearch(chooseTag(search, choice))}
+            >
+              {nameOf(choice)}
+            </Menu.Item>
+          ))}
+        </ScrollArea.Autosize>
       </Menu.Dropdown>
     </Menu>
   );
