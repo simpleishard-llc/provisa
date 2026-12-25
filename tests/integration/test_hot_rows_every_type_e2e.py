@@ -210,23 +210,29 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
     }
 
 
+def _held(worker: Worker) -> set[str]:
+    """The tables held hot, less those only named a candidate."""
+    listed = worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"]
+    return {t["tableName"] for t in listed if t["kind"] == "hot"}
+
+
 def _until_hot(boot: WorkerBoot, worker: Worker, table: str) -> None:
     deadline = time.monotonic() + _HOT_WITHIN_S
-    listed = None
     while time.monotonic() < deadline:
         _answers(boot, worker, table)
-        listed = worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"]
-        if {"tableName": table, "kind": "hot"} in listed:
+        if table in _held(worker):
             return
         time.sleep(0.2)
-    raise AssertionError(f"{table} is not hot in {_HOT_WITHIN_S}s: {listed}\n{boot.log_text()}")
+    raise AssertionError(
+        f"{table} is not hot in {_HOT_WITHIN_S}s: {_held(worker)}\n{boot.log_text()}"
+    )
 
 
 def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
     with _booted(engine, threshold=0) as boot:
         worker = Worker(boot.ports["http"])
         of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
-        assert worker.admin("{ hotTables { tableName kind } }")["data"]["hotTables"] == []
+        assert _held(worker) == set()
         worker.conn.close()
 
     with _booted(engine, threshold=1000) as boot:
