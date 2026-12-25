@@ -30,6 +30,7 @@ import main
 from provisa import otel_compat
 from provisa.api import build_after_answer, http_cypher, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
 from tests.settled_main import WithRoutes, epoch_moves, settled
 
@@ -81,6 +82,19 @@ def _counted_served(*args: Any) -> Any:
 served_plan.served = _counted_served
 
 
+#: The statements the DuckDB engine has begun to stream (``run_sync``), whoever asked.
+_duckdb_runs: collections.Counter[str] = collections.Counter()
+_run_sync = DuckDBFederationRuntime.run_sync
+
+
+def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+    _duckdb_runs["begun"] += 1
+    return _run_sync(self, statement)
+
+
+DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+
+
 async def _state(_request: Request) -> JSONResponse:
     from provisa.api.app import state
     from provisa.auth.wiring import resolve_default_org_id
@@ -96,6 +110,7 @@ async def _state(_request: Request) -> JSONResponse:
             "pid": os.getpid(),
             "served": http_graphql.served(),
             "pgwire_served": _pgwire["served"],
+            "duckdb_runs": _duckdb_runs["begun"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),

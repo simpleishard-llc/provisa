@@ -1258,6 +1258,26 @@ class EngineBackend:
         """REQ-2404: the ``PostgreSQLDriver`` whose lender lends a read's connections."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
 
+    def kept_line(self, state: Any) -> Any | None:
+        """REQ-2404: what the compiled adapter's line of this engine is made for, when the
+        engine's own driver runs the reads it keeps (:meth:`kept_read`); None where it does not.
+        One object for as long as those runs are made alike: a new one, and the last no longer
+        ``is_connected``, once they are not."""
+        del state
+        return None
+
+    def keeps(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
+        has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
+        """REQ-2404: ``statement`` (one the engine :meth:`keeps`) run for the compiled adapter on
+        a thread of its line, as :meth:`execute_sync` runs it for a request. None when something
+        is to be done for it first that takes a request of Python's."""
+        raise NotImplementedError(f"engine {self.engine.name!r} runs no kept read itself")
+
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
         engine has no describe-without-running (Trino, the Arrow warehouse engines — the pgwire

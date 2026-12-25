@@ -7537,6 +7537,7 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
+            handed_failure.raise_for_read()  # REQ-2404
             async with _org_secrets_bound(plan, state):
                 stream = await asyncio.to_thread(
                     engine.execute_engine_sync,
