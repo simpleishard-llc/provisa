@@ -15,7 +15,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LayoutArrangement } from "../api/erdLayouts";
+import type { ErdDiagramState, LayoutArrangement } from "../api/erdLayouts";
 import { render } from "../test-utils/render";
 import {
   ENTITY_TABLES,
@@ -25,7 +25,12 @@ import {
 } from "../test-utils/erdEntityFixture";
 
 interface Cy {
-  getElementById(id: string): { length: number; emit(event: string): void };
+  getElementById(id: string): {
+    length: number;
+    emit(event: string): void;
+    position(): { x: number; y: number };
+    position(to: { x: number; y: number }): void;
+  };
   nodes(selector?: string): { map<T>(f: (n: { id(): string }) => T): T[] };
   edges(): {
     map<T>(f: (e: { id(): string; data(k: string): unknown; style(k: string): string }) => T): T[];
@@ -88,6 +93,21 @@ vi.mock("../api/erdLayouts", () => ({
   },
 }));
 
+// REQ-2425: the favorites, as the server keeps them.
+const favorites = vi.hoisted(() => ({ states: [] as unknown[] }));
+vi.mock("../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/favorites")>()),
+  createFavorite: async (label: string, target: { state: unknown }) => {
+    favorites.states.push(structuredClone(target.state));
+    return { id: favorites.states.length, kind: "diagram", label };
+  },
+  fetchFavorite: async (id: number) => ({
+    id,
+    kind: "diagram",
+    state: structuredClone(favorites.states[id - 1]),
+  }),
+}));
+
 // What the reader is answered: the tables and the entities, each cut to those they may read.
 const reader = vi.hoisted(() => ({ hidden: [] as number[], problem: null as string | null }));
 vi.mock("../api/entities", async (importOriginal) => ({
@@ -121,6 +141,7 @@ const FILTER = vi.hoisted(() => ({
   domains: ["crm", "billing", "web", "store", "entities"],
   domainsEnabled: true,
   setDomainMenuOpen: () => undefined,
+  selectDomains: vi.fn(),
 }));
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => FILTER }));
 const READER = vi.hoisted(() => ({
@@ -134,6 +155,7 @@ vi.mock("../context/AuthContext", () => ({ useAuth: () => READER }));
 import { ErdView } from "../components/erd/ErdView";
 import { ErdToggle } from "../components/erd/ErdToggle";
 import { RelationshipRead } from "../components/relationships/RelationshipRead";
+import { getStored, setStored } from "../lib/browserStorage";
 import { readScreen } from "../mcp/screenState";
 
 const opened = vi.fn();
@@ -155,26 +177,27 @@ function Relationships() {
     </>
   );
 }
+/** The Entities page as its panel's entity reaches the ERD. */
+function Entities() {
+  return (
+    <>
+      <ErdToggle page="entities" label="ERD" />
+      <ErdView page="entities" selected={useSearchParams()[0].get("entity")} onOpen={opened} />
+    </>
+  );
+}
 function Where() {
   const { pathname, search } = useLocation();
   return <output data-testid="where">{`${pathname}${search}`}</output>;
 }
-const open = (url: string) =>
+const open = (url: string | { pathname: string; search: string; state: unknown }) =>
   render(
     <>
       <Routes>
         <Route path="/tables" element={<ErdView page="tables" onOpen={opened} />} />
         <Route path="/schema" element={<ErdView page="schema" />} />
         <Route path="/relationships" element={<Relationships />} />
-        <Route
-          path="/context/entities"
-          element={
-            <>
-              <ErdToggle page="entities" label="ERD" />
-              <ErdView page="entities" onOpen={opened} />
-            </>
-          }
-        />
+        <Route path="/context/entities" element={<Entities />} />
       </Routes>
       <Where />
     </>,
@@ -223,6 +246,7 @@ beforeEach(() => {
   drawn.cy = null;
   saved.blobs = [];
   store.layouts.clear();
+  favorites.states = [];
   reader.hidden = [];
   reader.problem = null;
   answers.tables = { tables: ENTITY_TABLES.tables, loading: false };
@@ -423,6 +447,121 @@ describe("one ERD shown in many places", () => {
   });
 });
 
+const laidOut = () =>
+  waitFor(() => expect(screen.queryByTestId("erd-laying-out")).not.toBeInTheDocument());
+
+describe("a diagram favorite (REQ-2425) in the Entities view", () => {
+  const keep = async (n = 1): Promise<ErdDiagramState> => {
+    await laidOut();
+    fireEvent.click(screen.getByTestId("erd-favorite"));
+    await waitFor(() => expect(favorites.states).toHaveLength(n));
+    return favorites.states[n - 1] as ErdDiagramState;
+  };
+  /** The favorite pressed in Favorites, on the page it was kept on. */
+  const press = (pathname: string, id = 1) =>
+    open({ pathname, search: `?view=erd&favorite=${id}`, state: { favoriteOpened: 1 } });
+  const option = (place: string, name: string) => getStored(`erd.${place}.${name}`);
+  const keptIn = (state: ErdDiagramState) =>
+    state.tables.map((tb) => tb.tableId).sort((a, b) => a - b);
+
+  it("puts the Entities view back with its options, its boxes, its focus and its panel", async () => {
+    setStored("erd.entities.columnDetail", "all");
+    setStored("erd.entities.edgeRouting", "taxi");
+    setStored("erd.entities.gridSnap", "10");
+    setStored("erd.entities.showOrphans", "false");
+    const page = open(
+      "/context/entities?view=erd&entities=customer&expanded=customer&erdFilter=customer&entity=customer",
+    );
+    await shows(SOURCES[0]);
+    const state = await keep();
+    expect(state.options).toEqual({
+      view: "entities",
+      columnDetail: "all",
+      edgeRouting: "taxi",
+      gridSnap: 10,
+      showOrphans: false,
+    });
+    expect(state.entities).toEqual([
+      expect.objectContaining({ name: "customer", selected: true, expanded: true }),
+    ]);
+    expect(state.panel).toEqual({ kind: "entity", id: "customer" });
+    page.unmount();
+
+    // The page has been left otherwise since.
+    localStorage.clear();
+    setStored("erd.entities.view", "tables");
+    drawn.cy = null;
+    press("/context/entities");
+    await shows("e:customer");
+    await shows(SOURCES[0]);
+    expect(chosen()).toBe("entities");
+    await waitFor(() => expect(where().searchParams.get("entities")).toBe("customer"));
+    expect(where().searchParams.get("erdFilter")).toBe("customer");
+    expect(where().searchParams.get("entity")).toBe("customer");
+    await waitFor(() =>
+      expect(
+        ["view", "columnDetail", "edgeRouting", "gridSnap", "showOrphans"].map((o) =>
+          option("entities", o),
+        ),
+      ).toEqual(["entities", "all", "taxi", "10", "false"]),
+    );
+    // No other place's.
+    expect(option("tables", "view")).toBeNull();
+  });
+
+  it("stands each entity's box where it was left", async () => {
+    const page = open("/tables?view=erd&erdView=entities");
+    await shows("e:pet");
+    await laidOut();
+    act(() => cy().getElementById("e:pet").position({ x: 1234, y: 567 }));
+    const state = await keep();
+    expect(state.entities.find((e) => e.name === "pet")).toMatchObject({ x: 1234, y: 567 });
+    page.unmount();
+
+    drawn.cy = null;
+    press("/tables");
+    await shows("e:pet");
+    await waitFor(() =>
+      expect(cy().getElementById("e:pet").position()).toMatchObject({ x: 1234, y: 567 }),
+    );
+    expect(chosen()).toBe("entities");
+  });
+
+  it("holds the tables of the collapsed boxes drawn, and of no other", async () => {
+    open("/context/entities?view=erd&entities=customer&erdFilter=customer");
+    await shows("e:customer");
+    expect(has(SOURCES)).toEqual([]);
+    const state = await keep();
+    const held: number[] = [IDS.customers, IDS.accounts, IDS.visitors, IDS.customerHub];
+    expect(keptIn(state).filter((id) => held.includes(id))).toEqual(
+      [...held].sort((a, b) => a - b),
+    );
+    expect(keptIn(state)).not.toContain(IDS.pets);
+  });
+
+  it("adds no domain to a focus on an entity and a table", async () => {
+    open("/tables?view=erd&erdView=entities&entities=customer&objects=store.vets");
+    await shows("e:customer");
+    const state = await keep();
+    expect(state.domains.filter((d) => d.selected)).toEqual([]);
+  });
+
+  it("puts the Tables view back on the Entities page", async () => {
+    setStored("erd.entities.view", "tables");
+    const page = open("/context/entities?view=erd");
+    await shows(SOURCES[0]);
+    expect((await keep()).options.view).toBe("tables");
+    page.unmount();
+
+    localStorage.clear();
+    drawn.cy = null;
+    press("/context/entities");
+    await shows(SOURCES[0]);
+    expect(chosen()).toBe("tables");
+    expect(has(["e:customer"])).toEqual([]);
+  });
+});
+
 describe("saved layouts and export, in both views", () => {
   const saveAs = async (name: string) => {
     fireEvent.click(screen.getByTestId("erd-layout-menu"));
@@ -431,8 +570,6 @@ describe("saved layouts and export, in both views", () => {
     fireEvent.click(screen.getByTestId("erd-layout-save-as-ok"));
     await waitFor(() => expect(store.layouts.has(name)).toBe(true));
   };
-  const laidOut = () =>
-    waitFor(() => expect(screen.queryByTestId("erd-laying-out")).not.toBeInTheDocument());
 
   it("saves an Entities arrangement and opens it in Entities from another place", async () => {
     const page = open("/context/entities?view=erd&expanded=customer");

@@ -14,6 +14,7 @@
 import { useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ERD_FILTER_PARAM, ERD_VIEW_PARAM } from "../../lib/entityHref";
+import type { ErdDiagramState } from "../../api/erdLayouts";
 import { erdSearch, NO_FOCUS, readErdFocus, writeErdFocus, type ErdFocus } from "./erd-focus";
 import type { ErdMode } from "./useErdOptions";
 
@@ -23,6 +24,7 @@ export function useErdView() {
   const domains = params.get("domains");
   const objects = params.get("objects");
   const entities = params.get("entities");
+  const favorite = params.get("favorite");
   const focus = useMemo(
     () =>
       readErdFocus(
@@ -70,6 +72,7 @@ export function useErdView() {
         next.delete("expanded");
         next.delete("layout");
         next.delete(ERD_VIEW_PARAM);
+        next.delete("favorite");
         next.delete(ERD_FILTER_PARAM);
         writeErdFocus(next, NO_FOCUS);
       }),
@@ -83,7 +86,19 @@ export function useErdView() {
         next.delete("collapsed");
         next.delete("expanded");
         next.delete(ERD_VIEW_PARAM);
+        next.delete("favorite");
       }),
+    /** REQ-2425: the diagram favorite opened, by id; null for none. */
+    favorite: favorite === null ? null : Number(favorite),
+    /** REQ-2425: what a diagram favorite holds of the link -- the focus, the ERD's filter and the
+     * panel open -- taking its place as the favorite opens. */
+    takeDiagram: (held: ErdFocus, { filter, panel }: ErdDiagramState) =>
+      write((next) => {
+        writeErdFocus(next, held);
+        if (filter === "") next.delete(ERD_FILTER_PARAM);
+        else next.set(ERD_FILTER_PARAM, filter);
+        if (panel !== null) next.set(panel.kind, panel.id);
+      }, true),
     /** REQ-2189: the focus a saved layout holds, taking the link's place as the layout loads. */
     takeFocus: (held: ErdFocus) => write((next) => writeErdFocus(next, held), true),
   };

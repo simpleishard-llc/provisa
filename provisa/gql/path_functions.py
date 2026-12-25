@@ -362,7 +362,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
                 fill_alias(rel.source_expr, src_ref)
                 if rel.source_expr is not None
                 else exp.Column(
-                    this=exp.Identifier(this=rel.join_source_column, quoted=True),
+                    this=exp.Identifier(this=rel.source_read, quoted=True),
                     table=exp.Identifier(this=src_ref),
                 )
             )
@@ -371,7 +371,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             fill_alias(rel.target_expr, tgt_alias)
             if rel.target_expr is not None
             else exp.Column(
-                this=exp.Identifier(this=rel.join_target_column, quoted=True),
+                this=exp.Identifier(this=rel.target_read, quoted=True),
                 table=exp.Identifier(this=tgt_alias),
             )
         ),
@@ -388,6 +388,8 @@ def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
         target_label=rel.source_label,
         join_source_column=rel.join_target_column,
         join_target_column=rel.join_source_column,
+        source_published=rel.target_published,
+        target_published=rel.source_published,
         source_expr=rel.target_expr,
         target_expr=rel.source_expr,
         via=None
@@ -1227,7 +1229,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                         fill_alias(rel_mapping.source_expr, prev_alias)
                         if rel_mapping.source_expr is not None
                         else exp.Column(
-                            this=exp.Identifier(this=rel_mapping.join_source_column, quoted=True),
+                            this=exp.Identifier(this=rel_mapping.source_read, quoted=True),
                             table=exp.Identifier(this=prev_alias),
                         )
                     )
@@ -1236,7 +1238,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     fill_alias(rel_mapping.target_expr, nxt_alias)
                     if rel_mapping.target_expr is not None
                     else exp.Column(
-                        this=exp.Identifier(this=rel_mapping.join_target_column, quoted=True),
+                        this=exp.Identifier(this=rel_mapping.target_read, quoted=True),
                         table=exp.Identifier(this=nxt_alias),
                     )
                 ),

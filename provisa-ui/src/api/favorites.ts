@@ -12,16 +12,21 @@
 // (provisa/api/admin/favorites_router.py), so they follow the person to any machine and browser.
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import type { ErdDiagramState } from "./erdLayouts";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-export type FavoriteKind = "query" | "view" | "metric" | "report";
+export type FavoriteKind = "query" | "view" | "metric" | "report" | "diagram";
+/** The pages whose ERD a diagram favorite keeps. */
+export type ErdPage = "tables" | "relationships" | "views" | "schema" | "entities";
 export type FavoriteLanguage = "sql" | "graphql" | "cypher" | "sparql";
 
-/** What a favorite keeps: a query with its language, or a view, metric or report by its id. */
+/** What a favorite keeps: a query with its language, a view, metric or report by its id, or a
+ *  diagram: the page it is on and that page as it was left. */
 export type FavoriteTarget =
   | { kind: "query"; language: FavoriteLanguage; text: string }
-  | { kind: "view" | "metric" | "report"; objectId: string };
+  | { kind: "view" | "metric" | "report"; objectId: string }
+  | { kind: "diagram"; objectId: ErdPage; state: ErdDiagramState };
 
 export interface Favorite {
   id: number;
@@ -35,6 +40,12 @@ export interface Favorite {
   available: boolean;
   /** The name of the view's or report's table, or the metric, while it opens; null otherwise. */
   target: string | null;
+}
+
+/** One favorite, a diagram's with its state: what the person reads of it now. */
+export interface OpenedFavorite extends Favorite {
+  /** Null for any other kind, and for a diagram that is unavailable. */
+  state: ErdDiagramState | null;
 }
 
 async function call<T>(
@@ -57,6 +68,9 @@ async function call<T>(
 
 export const fetchFavorites = () =>
   call<{ favorites: Favorite[] }>("fetchFavorites", "/admin/favorites");
+
+export const fetchFavorite = (id: number) =>
+  call<OpenedFavorite>("fetchFavorite", `/admin/favorites/${id}`);
 
 /** Keep `target` under `label`. `copiedFrom` is the id this browser kept it under before the server
  *  did: the server keeps one favorite per such id, however often it is sent. */

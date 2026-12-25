@@ -20,6 +20,10 @@ error: a3f3f29940 sent a statement with no values unformatted, so PyMySQL no lon
   too); a NULL operand answers NULL (mod is strict); any other call is guarded row by row by an
   addition past BIGINT UNSIGNED where the divisor is zero, whose error 1690 echoes the expression it
   overflowed, PostgreSQL's error marked in it (pg_error.from_engine).
+- mod of a numeric literal past 38 digits: a DECIMAL of no precision is DECIMAL(10, 0) there, so
+  the literal was read as 9999999999 and the remainder was of that (run 51725902566). The literal is
+  cast to the DECIMAL of its digits; past 65 digits or 30 past the point, and of NaN or infinity,
+  the call is refused by name.
 - to_date: STR_TO_DATE answers NULL of a template that leaves a field out (PostgreSQL's 1999-01-01
   of to_date('1999', 'YYYY')), NULL of a day the month has not (PostgreSQL's 22008), and MariaDB's
   is a text. Refused by name.
@@ -89,6 +93,54 @@ def test_mod_of_another_constant_is_the_engines(kind, a, b):
     tree = sqlglot.parse_one(written, read="mysql")
     assert not list(tree.find_all(exp.Case)), written
     assert len(list(tree.find_all(exp.Mod))) == 1, written
+
+
+_WIDE = "123456789012345678901234567890.123456789012345678901234567890"
+
+
+@pytest.mark.parametrize("kind", _FAMILY)
+@pytest.mark.parametrize(
+    ("statement", "size"),
+    [
+        (f"SELECT pg_catalog.\"mod\"('{_WIDE}'::numeric, 2.5::numeric) AS v", "60, 30"),
+        (f"SELECT pg_catalog.\"mod\"(2.5::numeric, '{_WIDE}'::numeric) AS v", "60, 30"),
+        (f"SELECT mod(-({_WIDE}::numeric), 2.5) AS v", "60, 30"),
+        (f"SELECT '{'9' * 65}'::numeric % 7 AS v", "65, 0"),
+        (f"SELECT mod(a, '{_WIDE}'::numeric) AS v FROM t", "60, 30"),
+        (f"SELECT mod('{_WIDE}'::numeric, a) AS v FROM t", "60, 30"),
+    ],
+)
+def test_mod_reads_every_digit_of_a_wide_numeric_literal(kind, statement, size):
+    written = _written(statement, kind)
+    assert f"AS DECIMAL({size}))" in written, written
+    assert "AS DECIMAL)" not in written, written
+
+
+@pytest.mark.parametrize("kind", _FAMILY)
+@pytest.mark.parametrize(
+    ("literal", "said"),
+    [
+        ("9" * 66, "mod() of a numeric literal past its DECIMAL"),
+        ("0." + "1" * 31, "mod() of a numeric literal past its DECIMAL"),
+        ("1e30", "mod() of a numeric literal past its DECIMAL"),
+        ("1e65", "mod() of a numeric literal past its DECIMAL"),
+        ("NaN", "mod() of NaN or infinity has no form on mysql"),
+        ("-Infinity", "mod() of NaN or infinity has no form on mysql"),
+    ],
+)
+@pytest.mark.parametrize("call", ["mod({x}, 2.5)", "mod(2.5, {x})", "mod(a, {x})", "mod({x}, a)"])
+def test_mod_of_a_numeric_literal_no_decimal_holds_is_refused_by_name(kind, literal, said, call):
+    with pytest.raises(FunctionRefused) as refused:
+        _written(f"SELECT {call.format(x=f"'{literal}'::numeric")} AS v FROM t", kind)
+    assert refused.value.sqlstate == "0A000"
+    assert str(refused.value).startswith(said)
+
+
+@pytest.mark.parametrize("kind", _FAMILY)
+def test_mod_of_a_wide_literal_by_a_constant_zero_raises_division_by_zero(kind):
+    with pytest.raises(PostgresError) as raised:
+        _written(_MOD.format(a=f"'{_WIDE}'::numeric", b="'0'::numeric"), kind)
+    assert raised.value.sqlstate == "22012"
 
 
 #: MySQL 8.4's error 1690 of the guard, as PyMySQL raises it: the expression the addition

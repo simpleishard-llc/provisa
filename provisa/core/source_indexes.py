@@ -30,7 +30,8 @@ A nested field is read per row of its parent only where the child's key is index
   (``core.config_watch``).
 
 Each process holds them on its org's runtime and replaces them only when they changed, which makes
-every plan they decided again (:func:`turn`; ``core.model_epochs``). No request reads or waits for
+every plan they decided again (:func:`turn`; ``core.model_epochs``), and no plan of another source
+(:func:`turns`). No request reads or waits for
 any of it. A source whose indexes cannot be read has none, and :func:`unread` says why. A read the
 source did not answer -- its pool's connections were all in use, or the statement was cancelled
 (``DirectDriver.unanswered``) -- learned nothing of it: what was known before stands, and the next
@@ -71,7 +72,7 @@ from dataclasses import dataclass, field, replace
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-from provisa.core import config_stamp
+from provisa.core import config_stamp, model_epochs
 from provisa.core.connection_loop import spawn_background
 from provisa.core.environments import PROD
 from provisa.core.request_context import (
@@ -508,6 +509,12 @@ def turn(state: Any, source_id: str | None) -> int:
     return held.turns.get(source_id, 0)
 
 
+def turns(state: Any) -> Mapping[str, int]:
+    """Each source's :func:`turn` as it stands, none of them counted as in use: what a plan kept
+    whole is of (``pgwire.served_plan``)."""
+    return _held(state).turns
+
+
 def answered(state: Any, source_id: str) -> None:
     """Counts ``source_id`` as in use: a read of it was served. One that was quiet is read again,
     detached."""
@@ -871,6 +878,13 @@ def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, 
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)
+    # REQ-2404: once in force. The copies' indexes state the engine's reads, whatever their source,
+    # and what a file declares decides its reads' route; the rest, its own source's direct reads.
+    # A runtime no request reads yet has decided nothing (``OrgRuntime.__setattr__``).
+    if runtime.served and (declares or "copies" in changed):
+        model_epochs.moved()
+    elif runtime.served and moved and runtime.env == PROD:
+        model_epochs.sources_moved(runtime.org_id, moved)
     if declares:
         # REQ-1660: a route rests on what the file declares, and is kept by the model's version.
         from provisa.api.app import next_schema_version

@@ -626,7 +626,8 @@ SYSTEM_SECTION = (
     "collapses with collapsed=<domain id>. Its Layout menu (erd-layout-menu) chooses "
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
-    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
+    "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm; the star beside it "
+    "(erd-favorite) keeps the page as it stands in Favorites."
     + "".join(
         f"{about(EXPLORE) if route in EXPLORE_PAGES else CUT}\n- {_row(route, page)}"
         for route, page in PAGES.items()

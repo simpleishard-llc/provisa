@@ -166,13 +166,9 @@ def junction_hop(
         own, outer = (c.this, c.expression) if _own(c.this) else (c.expression, c.this)
         if not _own(own) or outer.table != near_alias:
             continue
-        if (own.name,) == tuple(
-            first.via.source_columns
-        ) and outer.name == first.join_source_column:
+        if (own.name,) == tuple(first.via.source_reads) and outer.name == first.source_read:
             near_is_source, correlation = True, c
-        elif (own.name,) == tuple(
-            first.via.target_columns
-        ) and outer.name == first.join_target_column:
+        elif (own.name,) == tuple(first.via.target_reads) and outer.name == first.target_read:
             near_is_source, correlation = False, c
         if correlation is not None:
             break
@@ -180,7 +176,7 @@ def junction_hop(
         raise UntranslatableSubquery(f"junction {alias} tied to no key of its row")
     rest = [c for c in conjuncts if c is not correlation]
 
-    type_columns = {r.via.type_column for r in rels if r.via is not None}
+    type_columns = {r.via.type_read for r in rels if r.via is not None}
     if type_columns != {None}:
         (type_column,) = type_columns if len(type_columns) == 1 else (None,)
         if type_column is None:
@@ -213,13 +209,13 @@ def junction_hop(
     columns: dict[str, tuple[str, str]] = {}
     via = first.via
     sides = (
-        ("near", near_nm, via.source_columns, key_list(first.join_source_column)),
-        ("far", far_nm, via.target_columns, key_list(first.join_target_column)),
+        ("near", near_nm, via.source_reads, key_list(first.source_read)),
+        ("far", far_nm, via.target_reads, key_list(first.target_read)),
     )
     if not near_is_source:
         sides = (
-            ("near", near_nm, via.target_columns, key_list(first.join_target_column)),
-            ("far", far_nm, via.source_columns, key_list(first.join_source_column)),
+            ("near", near_nm, via.target_reads, key_list(first.target_read)),
+            ("far", far_nm, via.source_reads, key_list(first.source_read)),
         )
     keys: dict[str, str] = {}
     props: dict[str, dict[str, str]] = {}
@@ -231,9 +227,9 @@ def junction_hop(
             columns[junction_col] = (role, by_column.get(key, key))
             keys[role] = by_column.get(key, key)
     for prop, col in via.attributes.items():
-        columns[col] = ("rel", prop)
-    if via.type_column is not None:
-        columns[via.type_column] = ("type", "")
+        columns[via.read_as(col)] = ("rel", prop)
+    if via.type_read is not None:
+        columns[via.type_read] = ("type", "")
     return JunctionHop(
         rels=rels,
         near_is_source=near_is_source,
@@ -477,7 +473,7 @@ def _junction_root_cypher(
     if not rels:
         return None
     table_alias = from_tbl.alias or from_tbl.name
-    type_columns = {rel.via.type_column for rel in rels if rel.via is not None}
+    type_columns = {rel.via.type_read for rel in rels if rel.via is not None}
     if type_columns != {None}:
         # A junction carrying several types is every relationship only for the rows whose type
         # is one the role's graph declares: a row of another type is a row of the SQL answer and
@@ -518,17 +514,17 @@ def _junction_root_cypher(
             return None
         columns: dict[str, tuple[str, str]] = {}
         for end, nm, junction_cols, keys in (
-            ("a", src, via.source_columns, key_list(rel.join_source_column)),
-            ("b", tgt, via.target_columns, key_list(rel.join_target_column)),
+            ("a", src, via.source_reads, key_list(rel.source_read)),
+            ("b", tgt, via.target_reads, key_list(rel.target_read)),
         ):
             by_column = {col: prop for prop, col in nm.properties.items()}
             for junction_col, key in zip(junction_cols, keys, strict=True):
                 columns[junction_col] = (end, by_column.get(key, key))
         for prop, col in via.attributes.items():
-            columns[col] = ("r", prop)
+            columns[via.read_as(col)] = ("r", prop)
         type_value = via.type_value if via.type_value is not None else rel.rel_type
 
-        _cypher = _junction_columns(columns, via.type_column, type_value, table_alias)
+        _cypher = _junction_columns(columns, via.type_read, type_value, table_alias)
 
         try:
             items = []

@@ -27,13 +27,15 @@ import { useLeaveGuard } from "../list/panelLeave";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useAllRelationships, useDomains, useTables } from "../../hooks/useAdminQueries";
 import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
-import type { SavedLayout } from "../../api/erdLayouts";
 import type { ListedTable } from "../../types/admin";
+import { ErdFavoriteStar } from "./ErdFavoriteStar";
 import { ErdPanel } from "./ErdPanel";
-import { ErdLayoutMenu } from "./ErdLayoutMenu";
+import { ErdLayoutMenu, ErdProblem } from "./ErdLayoutMenu";
 import { ErdNewTray } from "./ErdNewTray";
 import { focusIsOn, NO_FOCUS, resolveErdFocus, type ResolvedErdFocus } from "./erd-focus";
 import { erdFilterTables, tagsByTable } from "./erd-filter";
+import type { StandingLayout } from "./erd-saved-layout";
+import { useErdFavorite } from "./useErdFavorite";
 import { useErdOpens } from "./useErdOpens";
 import { useErdView } from "./useErdView";
 import { useEntityTables } from "./useEntityTables";
@@ -70,7 +72,13 @@ function ErdFocusBar({ resolved, onClear }: { resolved: ResolvedErdFocus; onClea
 }
 
 const NONE: string[] = [];
-const NONE_BOXED: ReadonlySet<number> = new Set();
+/** The kind of item each page's own panel shows. The Schema page has none. */
+const PANEL_KINDS = {
+  tables: "table",
+  relationships: "relationship",
+  entities: "entity",
+  schema: null,
+} as const;
 
 /** The route each place publishes what it shows under (mcp/screenState). */
 const SCREEN: Record<ErdPlace, string> = {
@@ -219,24 +227,21 @@ export function ErdView({
       erdFilterTables(placed, erdFilter, tableTags, view === "entities" ? sets : null),
     [erdFilter, tableTags, view, sets],
   );
-  const boxed = useMemo(
-    () =>
-      view === "entities" && sets !== null
-        ? new Set([...sets.entities.flatMap((e) => e.tables), ...sets.views])
-        : NONE_BOXED,
-    [view, sets],
-  );
   // REQ-2189: the saved layouts, the one shown (null for Automatic), and what is edited since it
   // was loaded or saved.
+  const favorite = useErdFavorite(place, withdrawn.set);
   const saved = useErdSavedLayouts({
     tables,
     tablesLoading,
     shownDomains,
     filter: filterDrawn,
-    boxed,
+    entities: view === "entities" ? sets : null,
+    opened: favorite.opened,
+    pressed: favorite.pressed,
   });
-  // REQ-2189: a saved layout chosen brings its options, the view among them.
-  const [applied, setApplied] = useState<SavedLayout | null>(null);
+  // REQ-2189: a saved layout chosen, or a favorite opened (REQ-2425), brings its options, the view
+  // among them.
+  const [applied, setApplied] = useState<StandingLayout | null>(null);
   if (saved.shown !== applied) {
     setApplied(saved.shown);
     if (saved.shown !== null) changeOptions(saved.shown.options);
@@ -266,6 +271,7 @@ export function ErdView({
     () => (page === "entities" && selected !== null ? [selected] : NONE),
     [page, selected],
   );
+  const panelKind = PANEL_KINDS[page];
   const chooseView = (next: ErdMode) => {
     changeOptions({ view: next });
     if (mode !== null) clearMode();
@@ -321,12 +327,24 @@ export function ErdView({
                 remember={false}
                 inputRef={filterRef}
               />
-              <ErdLayoutMenu {...saved.menu} />
-              {saved.layoutError !== null && (
-                <Text size="sm" c="red" data-testid="erd-layout-error">
-                  {saved.layoutError}
-                </Text>
-              )}
+              <ErdLayoutMenu
+                {...saved.menu}
+                star={
+                  <ErdFavoriteStar
+                    page={place}
+                    filter={erdFilter}
+                    panel={
+                      selected === null || panelKind === null
+                        ? null
+                        : { kind: panelKind, id: selected }
+                    }
+                    showWithdrawn={withdrawn.include}
+                    empty={drawn.length === 0}
+                    diagramState={saved.diagramState}
+                  />
+                }
+              />
+              <ErdProblem message={saved.layoutError ?? favorite.error} />
             </>
           }
           overlay={waiting.length > 0 && <ErdNewTray tables={waiting} onPlace={saved.place} />}

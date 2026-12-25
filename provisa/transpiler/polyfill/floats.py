@@ -38,17 +38,19 @@ import sqlglot.expressions as exp
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 from provisa.pgwire import function_types
 from provisa.transpiler import pg_forms
+from provisa.transpiler.form_templates import decimal as decimal_type
 from provisa.transpiler.polyfill import notation, trino
 from provisa.transpiler.polyfill.clickhouse import _NUMERIC_MOD, numerics_read
 from provisa.transpiler.polyfill.grid import (
     Feature,
+    Limitation,
     Rule,
     Side,
     last_digits,
     written_in,
 )
 from provisa.transpiler.polyfill.matching import graft, match
-from provisa.transpiler.polyfill.notation import Form, Rewrite, replacement
+from provisa.transpiler.polyfill.notation import Form, Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.templates import fill
 from provisa.transpiler.polyfill.numbers import (
     FAMILY,
@@ -787,11 +789,51 @@ def _constant(node: exp.Expr) -> decimal.Decimal | None:
     return -number if negative else number
 
 
+#: The digits a DECIMAL of the MySQL family holds, and those of them past the point.
+_MY_DIGITS, _MY_SCALE = 65, 30
+_MY_NUMERIC_PAST = Refusal(
+    "0A000", "mod() of a numeric literal past its DECIMAL has no exact form on mysql"
+)
+_MY_NOT_FINITE = Refusal("0A000", "mod() of NaN or infinity has no form on mysql")
+
+
+def _my_operand(operand: exp.Expr) -> exp.Expr:
+    """An operand of mod that is a literal cast to a numeric, as the DECIMAL of its digits: the
+    MySQL family reads a DECIMAL of no precision as DECIMAL(10, 0), and answers its greatest value
+    of a literal past it. Refused by name where no DECIMAL there holds the literal, and of NaN and
+    infinity. Any other operand is as it is."""
+    cast = operand.unnest()
+    while isinstance(cast, (exp.Neg, exp.Paren)):
+        cast = cast.this
+    if not isinstance(cast, exp.Cast) or not cast.to.is_type(exp.DataType.Type.DECIMAL):
+        return operand
+    literal = cast.this
+    while isinstance(literal, (exp.Neg, exp.Paren)):
+        literal = literal.this
+    number = _constant(literal) if isinstance(literal, exp.Literal) else None
+    if number is None:
+        return operand
+    if not number.is_finite():
+        raise Refused(_MY_NOT_FINITE)
+    scale = max(0, -int(number.as_tuple().exponent))
+    whole = max(0, number.adjusted() + 1)
+    if scale > _MY_SCALE or whole + scale > _MY_DIGITS:
+        raise Refused(_MY_NUMERIC_PAST)
+    if not cast.to.expressions:
+        cast.set("to", decimal_type(max(1, whole + scale), scale))
+        return operand
+    precision, *held = (int(size.name) for size in cast.to.expressions)
+    if whole > precision - sum(held):  # its greatest value would be read in the literal's place
+        raise Refused(_MY_NUMERIC_PAST)
+    return operand
+
+
 def _my_mod(node: exp.Expr, dialect: str) -> exp.Expr | None:
     """mod (and %) on the MySQL family: PostgreSQL's 22012 of a zero divisor. A call of two
     constants raises it as the statement is read, as PostgreSQL's planner folds such a call; a NULL
     operand (mod is strict) and a constant divisor that is no zero keep the engine's own; any other
-    call is guarded row by row (_MY_DIVISOR), so a statement that reads no row raises nothing."""
+    call is guarded row by row (_MY_DIVISOR), so a statement that reads no row raises nothing.
+    A numeric literal is read with every digit it has, or refused by name (_my_operand)."""
     if isinstance(node, exp.Mod):  # sqlglot's node of mod(a, b) and of a % b, which are one
         args = [node.this, node.expression]
     else:
@@ -802,11 +844,12 @@ def _my_mod(node: exp.Expr, dialect: str) -> exp.Expr | None:
     dividend, divisor = args
     if isinstance(_bare(dividend), exp.Null) or isinstance(_bare(divisor), exp.Null):
         return None
-    number = _constant(divisor)
-    if number is not None and number != 0:
-        return None
-    if number == 0 and _constant(dividend) is not None:
+    number, divided = _constant(divisor), _constant(dividend)
+    if number == 0 and divided is not None and divided.is_finite():
         raise PostgresError("22012", "division by zero")
+    dividend, divisor = _my_operand(dividend), _my_operand(divisor)
+    if number is not None and number != 0:
+        return None  # the engine's own, of the operands as they now read
     guarded = fill(
         _MY_DIVISOR, "mysql", message=_MY_DIVISION_BY_ZERO.copy(), a=dividend.copy(), b=divisor
     )
@@ -881,7 +924,21 @@ MOD = Feature(
                     "mysql": Rewrite(_my_mod, mentions=r"\bmod\b|%"),
                 },
             ),
-        )
+        ),
+        limitations={
+            "mysql": (
+                Limitation(
+                    f"A numeric literal of more than {_MY_DIGITS} digits, of more than "
+                    f"{_MY_SCALE} past the point, or past the precision its cast has is refused "
+                    "by name: MySQL would read the greatest value of its DECIMAL in its place.",
+                    _MY_NUMERIC_PAST,
+                ),
+                Limitation(
+                    "A NaN or infinity literal is refused by name: no DECIMAL there holds one.",
+                    _MY_NOT_FINITE,
+                ),
+            )
+        },
     ),
 )
 

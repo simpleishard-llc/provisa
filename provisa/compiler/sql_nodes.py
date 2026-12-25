@@ -227,7 +227,7 @@ def join_sides(
     source's value (a column of ``source_alias``, an administrator's expression, a constant or a
     virtual column) and its target's."""
     if join_meta.source_expr is not None:
-        source = aliased(join_meta.source_expr, source_alias)
+        source = aliased(ctx.written_side(source_table_id, join_meta.source_expr), source_alias)
     else:
         source = _source_side(join_meta, source_alias, source_table_id, ctx)
     return source, _target_side(join_meta, target_alias, ctx)
@@ -248,12 +248,13 @@ def _source_side(
         )
     if join_meta.source_json_key:
         as_json = exp.Cast(
-            this=col(join_meta.source_column, parent_alias), to=bare_type(exp.DType.JSON)
+            this=col(ctx.written(parent_table_id, join_meta.source_column), parent_alias),
+            to=bare_type(exp.DType.JSON),
         )
         return json_key(as_json, join_meta.source_json_key, scalar=True)
     return join_column(
         parent_alias,
-        join_meta.source_column,
+        ctx.written(parent_table_id, join_meta.source_column),
         join_meta.source_column_type,
         join_meta.target_column_type,
     )
@@ -262,7 +263,7 @@ def _source_side(
 def _target_side(join_meta: JoinMeta, alias: str, ctx: CompilationContext) -> exp.Expr:
     """A nested relationship's target side of its join condition."""
     if join_meta.target_expr is not None:
-        return aliased(join_meta.target_expr, alias)
+        return aliased(ctx.written_side(join_meta.target.table_id, join_meta.target_expr), alias)
     if join_meta.target_column in _VIRTUAL_COLS:
         return str_value(
             (ctx.virtual_columns.get(join_meta.target.table_id) or {}).get(
@@ -271,7 +272,7 @@ def _target_side(join_meta: JoinMeta, alias: str, ctx: CompilationContext) -> ex
         )
     return join_column(
         alias,
-        join_meta.target_column,
+        ctx.written(join_meta.target.table_id, join_meta.target_column),
         join_meta.target_column_type,
         join_meta.source_column_type,
     )

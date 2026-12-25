@@ -245,6 +245,9 @@ class Org:
     def publish(self, epochs: Epochs) -> None:
         """The versions in force from now on. A read kept under any other is served no more."""
 
+    def end_sources(self, source_ids: list[str]) -> None:
+        """What decided the reads run on ``source_ids`` has changed: they are served no more."""
+
     def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
         served.

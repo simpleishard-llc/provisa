@@ -178,6 +178,13 @@ const ERD_PAGES = {
   entities: "/context/entities",
 } as const;
 
+/** REQ-2425: a link that opens a diagram favorite on the ERD of the page it was kept on. */
+export function diagramHref(page: keyof typeof ERD_PAGES | "views" | "schema", id: number) {
+  // Schema's ERD is its own tab, not the page's `view`.
+  if (page === "schema") return `/schema?favorite=${id}`;
+  return `${page === "views" ? "/views" : ERD_PAGES[page]}?view=erd&favorite=${id}`;
+}
+
 /** A link to the ERD view of a page (REQ-2187): the focus, and the panel to open. */
 export function erdViewHref(
   page: keyof typeof ERD_PAGES,

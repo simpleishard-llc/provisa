@@ -19,8 +19,8 @@ import type { GraphPlaces, StandPlaces } from "../provisa-graph/places";
 import type {
   DomainPlace,
   EntityPlace,
+  ErdDiagramState,
   LayoutArrangement,
-  SavedLayout,
   TablePlace,
 } from "../../api/erdLayouts";
 import { entityNodeId, entityOfNode } from "./erd-entities";
@@ -41,13 +41,17 @@ export interface ErdPlaces {
   entities: Map<string, Pt & { w: number | null; h: number | null; expanded: boolean }>;
 }
 
+/** What stands on the ERD: a saved layout, or a diagram favorite's state (REQ-2425), which also
+ * names the tables it held and did not draw. */
+export type StandingLayout = LayoutArrangement & Partial<Pick<ErdDiagramState, "notDrawn">>;
+
 /** The focus a layout's selection comes to: its domains, and its tables by the names they have
  * now. A table gone from the model is not named. */
-export function layoutFocus(layout: SavedLayout, tables: ListedTable[]): ErdFocus {
+export function layoutFocus(layout: StandingLayout, tables: ListedTable[]): ErdFocus {
   const byId = new Map(tables.map((t) => [t.id, t]));
   return {
     domains: layout.domains.filter((d) => d.selected).map((d) => d.domainId),
-    objects: layout.tables.flatMap((place) => {
+    objects: [...layout.tables, ...(layout.notDrawn ?? [])].flatMap((place) => {
       const table = byId.get(place.tableId);
       return place.selected && table ? [catalogTableName(table)] : [];
     }),
@@ -64,12 +68,15 @@ export function sameFocus(a: ErdFocus, b: ErdFocus): boolean {
 /** The tables new since the layout was saved: in a domain shown (`shown`; null, every one), and
  * not held by the layout. REQ-2459: one drawn in an entity's box (`boxed`) has its place there. */
 export function newSinceSaved(
-  layout: SavedLayout,
+  layout: StandingLayout,
   tables: ListedTable[],
   shown: Set<string> | null,
   boxed: ReadonlySet<number>,
 ): ListedTable[] {
-  const held = new Set([...layout.tables.map((t) => t.tableId), ...boxed]);
+  const held = new Set([
+    ...[...layout.tables, ...(layout.notDrawn ?? [])].map((t) => t.tableId),
+    ...boxed,
+  ]);
   return tables.filter((t) => !held.has(t.id) && (shown === null || shown.has(t.domainId)));
 }
 
@@ -80,7 +87,7 @@ export function arrangementOf(
   places: ErdPlaces,
   focus: ErdFocus,
   members: ListedTable[],
-  before: SavedLayout | null,
+  before: LayoutArrangement | null,
 ): LayoutArrangement {
   const selected = new Set(focus.objects);
   const held = new Map((before?.tables ?? []).map((t) => [t.tableId, t]));
@@ -125,6 +132,64 @@ export function arrangementOf(
   return { options: places.options, domains, tables, entities };
 }
 
+/** The page's settings a diagram favorite keeps beside the arrangement (REQ-2425). */
+export type DiagramSettings = Omit<ErdDiagramState, keyof LayoutArrangement | "notDrawn">;
+
+/** The state a diagram favorite keeps (REQ-2425): the arrangement of what is drawn (of `members`,
+ * the tables of the domains shown that the filter keeps), the other `tables` the page holds, and
+ * its `settings`. REQ-2459: `boxOf` is the entity each table is drawn in the box of. */
+export function diagramStateOf(
+  places: ErdPlaces,
+  focus: ErdFocus,
+  members: ListedTable[],
+  before: LayoutArrangement | null,
+  tables: ListedTable[],
+  boxOf: ReadonlyMap<number, string>,
+  settings: DiagramSettings,
+): ErdDiagramState {
+  const objects = new Set(focus.objects);
+  // Objects alone show their own domains; the state names those, so that one of the objects lost
+  // since the save leaves the same domains shown. Beside an entity they show themselves alone.
+  const domains =
+    focus.domains.length > 0 || focus.entities.length > 0
+      ? focus.domains
+      : [...new Set(tables.filter((t) => objects.has(catalogTableName(t))).map((t) => t.domainId))];
+  // A parameterized table left out of the diagram is held by the page, not drawn.
+  // One in the box of an entity drawn is drawn, with no place of its own while the box is collapsed.
+  const drawn = members.filter((t) => {
+    const entity = boxOf.get(t.id);
+    return (
+      places.tables.has(t.id) ||
+      (entity === undefined ? places.collapsed.has(t.domainId) : places.entities.has(entity))
+    );
+  });
+  const arrangement = arrangementOf(places, { ...focus, domains }, drawn, before);
+  const placed = new Set(arrangement.domains.map((d) => d.domainId));
+  const drawnIds = new Set(drawn.map((t) => t.id));
+  return {
+    ...arrangement,
+    domains: [
+      ...arrangement.domains,
+      // A domain the focus names or the reader collapsed, with none of its tables drawn.
+      ...[...new Set([...domains, ...places.collapsed])]
+        .filter((d) => !placed.has(d))
+        .map((domainId) => ({
+          domainId,
+          selected: domains.includes(domainId),
+          collapsed: places.collapsed.has(domainId),
+          x: null,
+          y: null,
+          w: null,
+          h: null,
+        })),
+    ],
+    notDrawn: tables
+      .filter((t) => !drawnIds.has(t.id))
+      .map((t) => ({ tableId: t.id, selected: objects.has(catalogTableName(t)) })),
+    ...settings,
+  };
+}
+
 /** The ERD's places, from the graph's: its tables by id, its domains by id. */
 export function erdPlaces(
   graph: GraphPlaces,
@@ -150,7 +215,7 @@ export function erdPlaces(
 }
 
 /** A saved layout's places, by the ids the graph draws them with. */
-export function standOf(layout: SavedLayout): StandPlaces {
+export function standOf(layout: LayoutArrangement): StandPlaces {
   const boxes = layout.entities.map((p) => ({ ...p, id: entityNodeId(p.name) }));
   return {
     nodes: [
