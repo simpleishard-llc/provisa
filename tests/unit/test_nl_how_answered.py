@@ -207,8 +207,10 @@ async def test_the_job_records_what_it_sent_the_model(monkeypatch, failure):
 
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
     monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", lambda *_a: None)
-    monkeypatch.setattr("provisa.llm.client.ProvisaLLMClient", _Sql)
-    how = (await _job(state, strict=False))["sql"].how
+    # Not by monkeypatch, which is undone after ``_recorder``'s own patch of the same name and would
+    # leave its stand-in to every later test.
+    with patch("provisa.llm.client.ProvisaLLMClient", _Sql):
+        how = (await _job(state, strict=False))["sql"].how
     assert how["tables"] == ["orders", "customers"]
     assert how["joins"] == [_ON_CUSTOMER]
     # Every table by name, to choose from; the chosen two described; an attempt that failed as it
