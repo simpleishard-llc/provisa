@@ -17,6 +17,8 @@ import { test, expect, BACKEND_URL, type Page } from "./coverage";
 test.describe.configure({ timeout: 180_000 });
 
 const NAME = "layout_desk";
+const ROLE = "org_admin";
+const SYSTEM = new Set(["meta", "ontology", "ops", "entities"]);
 
 async function noWiderThanTheWindow(page: Page): Promise<void> {
   const overflow = await page.evaluate(
@@ -67,24 +69,19 @@ for (const width of [1280, 1900]) {
       });
       await noWiderThanTheWindow(page);
     };
-    const headers = { "x-provisa-role": "admin" };
-    const roles = await request.get(`${BACKEND_URL}/admin/agent-widgets`, { headers });
-    expect(roles.status(), await roles.text()).toBe(200);
-    await page.goto("/commands");
-    const domain = await page.evaluate(async () => {
-      const answer = await fetch("/admin/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-provisa-role": "admin" },
-        body: JSON.stringify({ query: "{ domains { id } }" }),
-      });
-      const { data } = (await answer.json()) as { data: { domains: { id: string }[] } };
-      return data.domains.map((d) => d.id).filter((id) => id !== "" && id !== "meta")[0];
+    const headers = { "x-provisa-role": ROLE };
+    const model = await request.post(`${BACKEND_URL}/admin/graphql`, {
+      headers,
+      data: { query: "{ domains { id } }" },
     });
+    expect(model.status(), await model.text()).toBe(200);
+    const { data } = (await model.json()) as { data: { domains: { id: string }[] } };
+    const domain = data.domains.map((d) => d.id).find((id) => id !== "" && !SYSTEM.has(id));
     const saved = await request.put(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
       data: {
         domainId: domain,
-        roles: ["admin"],
+        roles: [ROLE],
         purpose: "Answers questions about sales, by region and month",
         instructions: "Sales are net of returns.",
         openingMessage: "Ask about **sales** by region, month or product.",

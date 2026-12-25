@@ -69,6 +69,7 @@ export function madeFor(
 /** A name of the contract as a person reads it: `revenue_drivers`, Revenue drivers. */
 export function readable(name: string): string {
   const words = name.replaceAll("_", " ");
+  // naming-ok: the words of a heading on the page, not a name a client uses
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
