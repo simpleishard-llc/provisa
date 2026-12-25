@@ -35,6 +35,7 @@ from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
+from provisa.federation.exact_numeric import WideTable, _kept
 from provisa.security.source_errors import (
     SourceBatches,
     postgres_code,
@@ -671,6 +672,51 @@ def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
     """REQ-2236: it names the function, and no value."""
     said = _raised_by_duckdb(sql, rows)
     assert (said.sqlstate, str(said)) == ("0A000", words)
+
+
+def _size_refusal(column: str, table: str, data_type: str) -> str:
+    return (
+        f"column {column!r} of {table} holds a value its registered type {data_type} does not "
+        "hold: register the column as numeric(p,s), s the most decimals and p - s the most digits "
+        "before the point a value of it can have"
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "table", "data_type"),
+    [
+        ("amount", "sales-pg.public.measures", "numeric(20,5)"),
+        ("owner's cut", "sales-pg.public.My Table", "DECIMAL(38, 6)"),
+    ],
+)
+def test_a_value_the_registered_size_does_not_hold_is_told_naming_the_column(
+    column, table, data_type
+):
+    """REQ-826, REQ-1961: the read DuckDB refuses names the column, the table, the registered type
+    and what to do, whether the error is raised by the statement or in a later batch of it."""
+    held = WideTable((column,), {column: data_type}, table)
+    read = sqlglot.exp.select(_kept(held, column)).from_("sent").sql(dialect="duckdb")
+    connection = duckdb.connect()
+    connection.execute(
+        f'CREATE TABLE sent AS SELECT 0.123456 AS "{column}", true AS provisa_rounds_0'
+    )
+    with pytest.raises(duckdb.Error) as raised:
+        connection.execute(read).fetchall()
+    for met in (raised.value, OSError(str(raised.value))):
+        said = pg_error.postgres_error(told(met, _role("SELECT amount FROM t")))
+        assert said is not None
+        assert (said.sqlstate, str(said)) == ("22003", _size_refusal(column, table, data_type))
+
+
+def test_a_size_refusal_is_told_only_as_provisa_raised_it():
+    """The sentence with no mark is a client's or a source's own; one with more in it than the
+    names and the type can hold a value."""
+    sentence = _size_refusal("amount", "sales-pg.public.measures", "numeric(20,5)")
+    marked = f"{pg_error.MARK} 22003: {sentence}: 331{pg_error.END}"
+    for raised in (sentence, marked):
+        said = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {raised}")))
+        assert "measures" not in said
+        assert "331" not in said
 
 
 @pytest.mark.parametrize(
