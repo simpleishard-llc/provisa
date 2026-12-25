@@ -486,7 +486,7 @@ async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]
     from provisa.core.schema_org import mv_build_state
     from provisa.core.view_builds import view_build_id
     from provisa.entities import views
-    from provisa.entities.served import VIEW_SCHEMA
+    from provisa.entities.served import VIEW_SCHEMA, stored_view_of
 
     model = Database(
         _pool().engine, name="org-model", search_path=org_schema(template_org), holds="model"
@@ -494,7 +494,9 @@ async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]
     async with model.acquire() as conn:
         held = await views.registered(conn)
     wanted = sorted(
-        view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]
+        view_build_id(VIEW_SCHEMA, name)
+        for name, row in held.items()
+        if not row["retired"] and stored_view_of(row) is not None
     )
     if not wanted:
         raise RuntimeError(f"{template_org} registers none of its demo's entities")

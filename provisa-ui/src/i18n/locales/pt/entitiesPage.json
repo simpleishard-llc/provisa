@@ -213,6 +213,7 @@
     "pickCreate": "Criar um termo no glossário",
     "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
     "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios."
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
+    "goldenRelationships": "Relacionamentos criados com ela:"
   }
 }

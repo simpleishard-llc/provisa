@@ -1207,6 +1207,16 @@ class _MatchedRowWhere:
             return number
         return exp.Cast(this=number, to=exp.DataType.build("VARCHAR"))
 
+    def resolve_node(
+        self,
+        expr: Any,
+        lower: Any,
+    ) -> tuple[exp.Expression, exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused("a virtual node or relationship")
+
+    def resolve_path(self, expr: Any, lower: Any) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused("a path")
+
     def resolve_term(self, node: Any) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         raise self._refused("an RDF term")
 

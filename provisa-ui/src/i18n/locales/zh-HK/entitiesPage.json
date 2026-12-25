@@ -211,6 +211,7 @@
     "pickOpenTerm": "開啟詞語",
     "pickNoTerm": "沒有合適的詞語？實體需要先有詞語。",
     "pickCreate": "在詞彙表中建立詞語",
-    "pickCreateNamed": "在詞彙表中建立詞語「{{name}}」"
+    "pickCreateNamed": "在詞彙表中建立詞語「{{name}}」",
+    "goldenRelationships": "隨之建立的關聯："
   }
 }
