@@ -27,7 +27,6 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -402,11 +401,11 @@ def _money_and_json(answers: dict[str, dict[str, Any]]) -> dict[str, dict[str, A
 
 def _money(number: str, shown: str) -> dict[str, Any]:
     """What each surface answers of a money: its number, but PostgreSQL's own type and text over
-    pgwire. Bolt has no decimal and says its digits, as many as the engine holds it with."""
+    pgwire. Bolt has no decimal and says its digits."""
     return {
         "sql": float(number),
         "graphql": float(number),
-        "bolt": Decimal(number),
+        "bolt": number,
         "pgwire": (790, shown),
         "sparql": ("decimal", number),
         "grpc": ("TYPE_STRING", number),
@@ -454,9 +453,6 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
         assert _held(worker) == set()
         worker.conn.close()
     read = _money_and_json(of_the_source)
-    for c in ("cmoney", "cprice"):
-        assert isinstance(read[c]["bolt"], str)
-        read[c]["bolt"] = Decimal(read[c]["bolt"])
     # cmoney is configured as its plain numeric, cprice as money: one answer of either (REQ-2320).
     assert read == {
         "cjsonb": _json(_TYPED["cjsonb"][2]),

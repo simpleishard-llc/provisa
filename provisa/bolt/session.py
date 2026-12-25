@@ -2147,6 +2147,7 @@ async def _execute_cypher(
         take_overrun,
         to_serializable,
     )
+    from provisa.executor.money_typing import money_digit_rows
     from provisa.cypher.params import CypherParamError, bind_params, collect_param_names
     from provisa.cypher.parser import (
         CypherParseError,
@@ -2403,7 +2404,7 @@ async def _execute_cypher(
     if result.redirect is not None:
         # Materialized to a sink — no records stream; the handle rides the trailing SUCCESS metadata.
         return [], [], result.redirect
-    raw_rows = take_overrun([dict(zip(result.column_names, row)) for row in result.rows])
+    raw_rows = take_overrun(await money_digit_rows(result, plan.result_shape))
     assembled = assemble_rows(raw_rows, graph_vars)
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 

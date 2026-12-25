@@ -133,6 +133,22 @@ def test_bolt_sends_a_money_value_as_the_string_of_its_digits():
     assert unpack(pack(row["o"]["properties"]["price"])) == "12.34"
 
 
+async def test_bolt_sends_the_same_money_digits_whichever_reads_it():
+    """REQ-2320: the engine holds money as numeric(21,4) and its source's numeric has two decimals;
+    a column that is no money keeps its own digits."""
+    from provisa.executor.money_typing import money_digit_rows
+
+    shape = _plan([("price", "money"), ("amount", "numeric(21,4)")]).result_shape
+    held, read, finer = "-1234.5000", "-1234.50", "0.1250"
+    result = QueryResult(
+        rows=[(Decimal(d), Decimal(d)) for d in (held, read, finer)] + [(None, None)],
+        column_names=["price", "amount"],
+    )
+    rows = await money_digit_rows(result, shape)
+    assert [str(r["price"]) for r in rows] == ["-1234.50", "-1234.50", "0.125", "None"]
+    assert [str(r["amount"]) for r in rows] == [held, read, finer, "None"]
+
+
 def test_flight_answers_a_money_value_as_the_string_of_its_digits(monkeypatch):
     # REQ-2171 states no Flight encoding for money; the Cypher stream writes a Decimal as its
     # exact digits (a utf8 column), and a node as its JSON text, its money the number the

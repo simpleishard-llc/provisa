@@ -59,6 +59,32 @@ async def money_rows(result: Any, result_shape: Any) -> list[dict]:  # REQ-2171
     ]
 
 
+def _money_digits(value: Any) -> Any:
+    """A money's decimal with the two decimals PostgreSQL's numeric of it has, and more only where
+    it holds more (another database's money has four)."""
+    if not isinstance(value, Decimal) or not value.is_finite():
+        return value
+    whole, _, fraction = f"{value:f}".partition(".")
+    return Decimal(f"{whole}.{fraction.rstrip('0').ljust(2, '0')}")
+
+
+async def money_digit_rows(result: Any, result_shape: Any) -> list[dict]:  # REQ-2171, REQ-2320
+    """``result``'s rows as dicts for a surface that sends a decimal as its digits (Bolt), each
+    money column's the same digits whether read of its source or through an engine, which holds
+    money as its base, numeric(21,4). The statement's shape is asked for only by an answer that
+    holds a decimal."""
+    if not any(isinstance(v, Decimal) for row in result.rows for v in row):
+        return [dict(zip(result.column_names, row, strict=True)) for row in result.rows]
+    flags = await money_columns(result, result_shape)
+    return [
+        {
+            name: _money_digits(v) if is_money else v
+            for name, v, is_money in zip(result.column_names, row, flags, strict=True)
+        }
+        for row in result.rows
+    ]
+
+
 async def decimal_arrays(result: Any, result_shape: Any) -> list[bool]:  # REQ-2171
     """For each result column, whether it is a registered column typed an array of decimals, whose
     elements an engine writes as their digits' strings (``transpiler.native_json``)."""
