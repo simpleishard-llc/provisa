@@ -1184,6 +1184,24 @@
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "Accedi per chiedere una correzione.",
+      "text_required": "Indica cosa è sbagliato o manca.",
+      "kind_unknown": "{{kind}} non è qualcosa che una richiesta può indicare come da cambiare.",
+      "object_type_unknown": "Una richiesta non può riguardare {{type}}.",
+      "object_not_found": "Non c'è alcun {{name}} che tu possa vedere.",
+      "agent_required": "Indica l'agente di cui riguarda le istruzioni, la skill o il modello.",
+      "object_required": "Indica l'oggetto interessato, o il dominio a cui appartengono i dati.",
+      "no_steward": "Il dominio {{domain}} e i domini superiori non hanno un data steward che decida la richiesta.",
+      "not_found": "Non c'è alcuna richiesta n. {{id}} su cui tu possa agire.",
+      "not_pending": "La richiesta n. {{id}} è già inviata o decisa.",
+      "note_required": "Indica in una nota perché è di sua competenza.",
+      "domain_not_found": "Il dominio {{domain}} non esiste.",
+      "change_unknown": "{{changes}} non è una modifica che hai fatto da quando è stata inviata la richiesta."
+    },
+    "nl": {
+      "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
     }
   }
 }

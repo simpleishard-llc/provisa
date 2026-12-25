@@ -1184,6 +1184,24 @@
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "修正をリクエストするにはサインインしてください。",
+      "text_required": "誤っている点、または不足している点を記入してください。",
+      "kind_unknown": "{{kind}} は、変更が必要なものとしてリクエストで指定できません。",
+      "object_type_unknown": "{{type}} についてのリクエストはできません。",
+      "object_not_found": "あなたが参照できる {{name}} はありません。",
+      "agent_required": "指示、スキル、またはテンプレートの対象となるエージェントを指定してください。",
+      "object_required": "対象のオブジェクト、またはデータが属するドメインを指定してください。",
+      "no_steward": "ドメイン {{domain}} とその上位のドメインには、リクエストを決定するデータスチュワードがいません。",
+      "not_found": "あなたが操作できるリクエスト #{{id}} はありません。",
+      "not_pending": "リクエスト #{{id}} は送信済みか、決定済みです。",
+      "note_required": "そこに属する理由をメモに記入してください。",
+      "domain_not_found": "ドメイン {{domain}} はありません。",
+      "change_unknown": "{{changes}} は、リクエストの送信後にあなたが行った変更ではありません。"
+    },
+    "nl": {
+      "examples_not_written": "言語モデルが質問例を作成できませんでした"
     }
   }
 }

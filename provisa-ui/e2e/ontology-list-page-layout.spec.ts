@@ -81,6 +81,7 @@ const detailOf = (id: number) => ({
   ],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],

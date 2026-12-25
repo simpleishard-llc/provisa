@@ -1184,6 +1184,24 @@
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
       "setting_refused": "設定 {{setting}} 未儲存：{{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "請登入以請求修正。",
+      "text_required": "請說明哪裡有誤或缺漏。",
+      "kind_unknown": "請求不能將 {{kind}} 指定為需要更改的內容。",
+      "object_type_unknown": "請求不能針對 {{type}}。",
+      "object_not_found": "沒有你可以看到的 {{name}}。",
+      "agent_required": "請指明所涉及的指示、技能或範本屬於哪個代理。",
+      "object_required": "請指明所涉及的物件，或數據所屬的網域。",
+      "no_steward": "網域 {{domain}} 及其上層網域沒有可裁定該請求的數據管家。",
+      "not_found": "沒有你可以處理的請求 #{{id}}。",
+      "not_pending": "請求 #{{id}} 已發送或已裁定。",
+      "note_required": "請在備註中說明為何屬於該網域。",
+      "domain_not_found": "沒有網域 {{domain}}。",
+      "change_unknown": "{{changes}} 不是你在請求發送之後所作的更改。"
+    },
+    "nl": {
+      "examples_not_written": "語言模型未能寫出示例問題"
     }
   }
 }

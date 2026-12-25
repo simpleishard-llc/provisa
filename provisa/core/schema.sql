@@ -1885,9 +1885,13 @@ CREATE TABLE IF NOT EXISTS agents (
     opening_message     TEXT,
     suggested_questions JSONB NOT NULL DEFAULT '[]',
     chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
-    contract            JSONB               -- its settings, ask, answer and layout (agents/contract.py)
+    contract            JSONB,              -- what it asks and returns (agents/contract.py)
+    settings            JSONB NOT NULL DEFAULT '[]',
+    layout              JSONB NOT NULL DEFAULT '[]'
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS layout JSONB NOT NULL DEFAULT '[]';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
@@ -2328,6 +2332,13 @@ ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS unresolved_roles JSONB NO
 -- and whose rejection ends it.
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS request_id TEXT UNIQUE;
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS waits_on INTEGER REFERENCES creation_requests(id) ON DELETE CASCADE;
+-- REQ-2467: an improvement request's thread, oldest first (who wrote each note, when, and the
+-- domain it referred the request to, when it did: REQ-1995); the commits of the model's history the
+-- person who accepted it made for it; and when its requester was told, in a conversation, what
+-- became of it (null: something is still to be told).
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS notes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS changes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS told_at TIMESTAMPTZ;
 DO $$ BEGIN
     ALTER TABLE creation_requests DROP CONSTRAINT IF EXISTS creation_requests_status_check;
     ALTER TABLE creation_requests ADD CONSTRAINT creation_requests_status_check

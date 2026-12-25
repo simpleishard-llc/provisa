@@ -139,6 +139,7 @@ async def load_direct(  # REQ-586
     which says what ``served`` is). Never tried again: a write is sent once."""
     with _stage(_tracer, "direct.load", name="execute") as span:
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.row_count", len(rows))
         log.info(
             "[LOAD DIRECT] source=%s | table=%s.%s | rows=%d", source_id, schema, table, len(rows)

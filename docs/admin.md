@@ -481,6 +481,8 @@ A tag is a named label you apply to a table, column, source, role, row rule or o
 
 **Development state.** Tags are queryable data. A `needs-docs` lifecycle tag on a column whose glossary term is missing shows up in `tags_report` alongside every other tag assignment. Query it in SQL, ask Polly, or walk to it from a table in the Cypher explorer.
 
+**Finding tables by tag.** On the Tables and Views pages, type `tag:NAME` in the filter box to list the tables that carry a tag: `tag:fact`, `tag:entity_links`, `tag:pii`. It finds the tags Provisa derives and the ones people assign, on the table or on any of its columns. Put `-` in front to leave those tables out, and `or` between two items to accept either. The tag menu beside the box writes this text for you. Choose a tag to add it and choose it again to take it out. **Not generated** adds `-tag:entity_links -tag:library`, which leaves out the views Provisa generates.
+
 ### Tags report
 
 Use `tags_report` to monitor workflow progress, track development state and find objects where required tags are missing or citations have drifted.

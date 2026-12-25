@@ -360,6 +360,14 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "a snapshot calendar",
   },
+  "components/requests/ImprovementRequest.tsx::improvementRequests.acceptTitle": {
+    kind: "form",
+    what: "the changes that fixed what a request asked for",
+  },
+  "components/requests/ImprovementRequest.tsx::improvementRequests.referTitle": {
+    kind: "form",
+    what: "another domain a request is referred to",
+  },
   "components/requests/RequestAccessModal.tsx::accessRequests.title": {
     kind: "form",
     what: "a role or columns asked for",

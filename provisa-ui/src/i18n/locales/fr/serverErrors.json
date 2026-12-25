@@ -1184,6 +1184,24 @@
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "Connectez-vous pour demander une correction.",
+      "text_required": "Indiquez ce qui est faux ou manquant.",
+      "kind_unknown": "{{kind}} n'est pas un élément qu'une demande peut désigner comme à changer.",
+      "object_type_unknown": "Une demande ne peut pas porter sur {{type}}.",
+      "object_not_found": "Il n'y a pas de {{name}} que vous puissiez voir.",
+      "agent_required": "Nommez l'agent dont les instructions, le skill ou le modèle sont concernés.",
+      "object_required": "Nommez l'objet concerné, ou le domaine dont relèvent les données.",
+      "no_steward": "Le domaine {{domain}} et les domaines parents n'ont pas de data steward pour décider de la demande.",
+      "not_found": "Il n'y a pas de demande n° {{id}} sur laquelle vous puissiez agir.",
+      "not_pending": "La demande n° {{id}} est déjà envoyée ou décidée.",
+      "note_required": "Indiquez dans une note pourquoi elle en relève.",
+      "domain_not_found": "Il n'y a pas de domaine {{domain}}.",
+      "change_unknown": "{{changes}} n'est pas une modification que vous avez faite depuis l'envoi de la demande."
+    },
+    "nl": {
+      "examples_not_written": "Le modèle de langage n’a pas rédigé d’exemples de questions"
     }
   }
 }
