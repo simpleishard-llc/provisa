@@ -41,6 +41,7 @@ from sqlglot.errors import ParseError
 
 from provisa.compiler.context import ModelNotServable
 from provisa.core.json_refusal import JsonColumnDrift
+from provisa.transpiler.pg_literals import text_span
 
 if TYPE_CHECKING:
     from provisa.core.models import Metric, ViewMetricsSpec
@@ -181,6 +182,20 @@ def metric_reference_columns(metric_name: str, expression: str) -> dict[str, set
     for column in parsed.find_all(exp.Column):
         named[column.table].add(column.name)
     return named
+
+
+def expression_references(  # REQ-1317
+    metric_name: str, expression: str
+) -> list[tuple[int, int, str, str | None]]:
+    """Where a metric expression's text names a table or a column, in text order: each as
+    ``(start, end, table, column)``, the text ``expression[start:end]`` naming ``table`` (its
+    ``column`` None) or that table's ``column``, both as the expression says them."""
+    found: list[tuple[int, int, str, str | None]] = []
+    for col in _parse_expression(metric_name, expression).find_all(exp.Column):
+        for node, column in ((col.args.get("table"), None), (col.this, col.name)):
+            if isinstance(node, exp.Identifier):
+                found.append((*text_span(node), col.table, column))
+    return sorted(found, key=lambda ref: ref[0])
 
 
 def _metric_calls(parsed: Expr) -> list[str]:

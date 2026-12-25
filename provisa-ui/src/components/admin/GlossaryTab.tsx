@@ -48,6 +48,7 @@ import {
 } from "./termListFilters";
 import { RetireTermDialog } from "./RetireTermDialog";
 import { FindTermsDialog } from "./FindTermsDialog";
+import { REVIEW_DRAFT_PARAM } from "../../lib/entityHref";
 import { OPEN, useDialogParam } from "../modal/useDialogParam";
 import { OntologyImportsView } from "./ontologyImport/OntologyImportsView";
 import { ImportsToggle } from "./ontologyImport/ImportsToggle";
@@ -348,6 +349,8 @@ export function GlossaryTab() {
   // is the dialog on its scan form and scans, `?findTerms=<scan id>` the review of that scan.
   const findTerms = useDialogParam("findTerms");
   const findTermsOpen = findTerms.value !== null;
+  // REQ-2185 (amended 2026-12-24): a document's panel links a waiting term to its place there.
+  const openDraft = searchParams.get(REVIEW_DRAFT_PARAM);
   // REQ-2115: the open term (its id is the page's `term`, useGlossaryPanel), once the glossary has
   // answered for it, and whether the Find terms dialog is open. Two domains may each hold a term of
   // one name (REQ-1591), so its domains tell it apart; its status and definition are what the panel
@@ -1042,7 +1045,8 @@ export function GlossaryTab() {
           defaultDomains={defaultFindDomains(viewDomains, addDomainOptions)}
           openScan={findTerms.value === OPEN ? null : Number(findTerms.value)}
           onOpenScan={(scanId) => findTerms.replace(scanId === null ? OPEN : String(scanId))}
-          onClose={() => findTerms.close()}
+          openDraft={openDraft === null ? null : Number(openDraft)}
+          onClose={() => findTerms.close([REVIEW_DRAFT_PARAM])}
           onGlossaryChanged={() => void refreshList()}
         />
       )}

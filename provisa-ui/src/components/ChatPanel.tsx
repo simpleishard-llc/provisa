@@ -35,7 +35,14 @@ import {
   Title,
 } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
-import { POLLY_ATTR, POLLY_Z, usePollyRoom } from "./modal/pollyLayer";
+import {
+  POLLY_ATTR,
+  POLLY_MIN_WIDTH,
+  POLLY_Z,
+  pollyWidthCap,
+  useDrawnPollyWidth,
+  usePollyRoom,
+} from "./modal/pollyLayer";
 import { useApolloClient } from "@apollo/client/react";
 import {
   Check,
@@ -80,8 +87,6 @@ import { insertAtCaret } from "../lib/insertAtCaret";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { forgetTables } from "../apolloClient";
 
-const MIN_WIDTH = 320;
-const MAX_WIDTH = 900;
 const DEFAULT_WIDTH = 360;
 
 // REQ-1806: a brief, enumerated demo prompt list shown only before the first message — picked to
@@ -145,14 +150,15 @@ export function ChatPanel() {
   // The mechanism is shared with the pages' detail panels (useResizableSize).
   const {
     ref: panelRef,
-    size: width,
+    size: keptWidth,
     startResize,
     onHandleKeyDown,
   } = useResizableSize<HTMLDivElement>("provisa.chatPanel.width", {
     initial: DEFAULT_WIDTH,
-    min: MIN_WIDTH,
-    max: MAX_WIDTH,
+    min: POLLY_MIN_WIDTH,
+    max: pollyWidthCap,
   });
+  const width = useDrawnPollyWidth(keptWidth);
   // REQ-2277 (amended 2026-12-21): every dialog lays out beside the open panel.
   usePollyRoom(open ? width : null);
 

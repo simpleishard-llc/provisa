@@ -20,7 +20,7 @@ import os
 from typing import TYPE_CHECKING, AsyncGenerator, cast
 
 if TYPE_CHECKING:
-    from provisa.subscriptions.owner import Owner
+    from provisa.subscriptions.owner import Owner, ReadsAs
     from provisa.subscriptions.pg_provider import PgNotificationProvider
 from urllib.parse import urlparse
 
@@ -192,9 +192,10 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
 
     # REQ-812: a sink or a stream ends when the principal that started it no longer holds the role
     # it acts as.
-    from provisa.subscriptions.owner import owner_of
+    from provisa.subscriptions.owner import ReadsAs, owner_of
 
     owner = owner_of(raw_request, state, role_id)
+    reads = ReadsAs()
 
     # Kafka sink redirect — @sink directive or X-Provisa-Sink header
     sink_topic = (directives.sink_topic if directives else None) or None
@@ -223,6 +224,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
             role=role,
             role_id=role_id,
             owner=owner,
+            reads=reads,
         )
 
     disconnect = asyncio.Event()
@@ -235,7 +237,8 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
             await asyncio.sleep(1)
 
     async def _run_query() -> dict:
-        return await _answer(query_text, schema, ctx, state, variables, role, role_id)
+        with reads.scope():
+            return await _answer(query_text, schema, ctx, state, variables, role, role_id)
 
     subscription_id = new_subscription_id()
 
@@ -334,7 +337,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
                 from provisa.subscriptions.owner import bounded_by_owner, ensure_held
 
                 # REQ-812: the owner losing its role ends the stream with a last frame saying so.
-                async for _ in bounded_by_owner(watcher, lambda: ensure_held(state, owner)):
+                async for _ in bounded_by_owner(watcher, lambda: ensure_held(state, owner, reads)):
                     if disconnect.is_set():
                         break
                     try:
@@ -421,7 +424,7 @@ def _hasura_stream_sse(  # REQ-194
         stream_batches,
         stream_request,
     )
-    from provisa.subscriptions.owner import bounded_by_owner, ensure_held, owner_of
+    from provisa.subscriptions.owner import ReadsAs, bounded_by_owner, ensure_held, owner_of
 
     if (directives and directives.sink_topic) or raw_request.headers.get("x-provisa-sink"):
         return _error_stream(["A Hasura stream subscription is answered to its client, not a sink"])
@@ -435,10 +438,12 @@ def _hasura_stream_sse(  # REQ-194
     except StreamRefused as exc:
         return _error_stream([str(exc)])
     owner = owner_of(raw_request, state, role_id)
+    reads = ReadsAs()
     subscription_id = new_subscription_id()
 
     async def run(query_text: str) -> dict:
-        return await _answer(query_text, schema, ctx, state, None, role, role_id)
+        with reads.scope():
+            return await _answer(query_text, schema, ctx, state, None, role, role_id)
 
     async def idle() -> bool:
         await asyncio.sleep(STREAM_REFETCH_SECONDS)
@@ -448,7 +453,7 @@ def _hasura_stream_sse(  # REQ-194
         try:
             # REQ-812: the owner losing its role ends the stream with a last frame saying so.
             batches = stream_batches(req, run, idle)
-            async for frame in bounded_by_owner(batches, lambda: ensure_held(state, owner)):
+            async for frame in bounded_by_owner(batches, lambda: ensure_held(state, owner, reads)):
                 yield f"data: {dumps(frame).decode()}\n\n"
         except Exception as exc:
             yield graphql_stream_error(exc, subscription_id, f"stream of {table_meta.table_name}")
@@ -514,6 +519,7 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
     role,
     role_id: str,
     owner: "Owner",
+    reads: "ReadsAs",
 ) -> JSONResponse:
     """Start a background task that publishes subscription results to Kafka.
 
@@ -557,11 +563,12 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
         raise ApiError(429, refused.code, str(refused), **refused.params) from refused
 
     async def _owner_check() -> None:
-        await ensure_held(state, owner)
+        await ensure_held(state, owner, reads)
         await running.beat(sink_db, sink_id)
 
     async def _run_query() -> dict:
-        return await _answer(query_text, schema, ctx, state, variables, role, role_id)
+        with reads.scope():
+            return await _answer(query_text, schema, ctx, state, variables, role, role_id)
 
     async def _sink_loop() -> None:
         from provisa.subscriptions.owner import OwnerRightEnded

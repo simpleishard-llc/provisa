@@ -71,6 +71,7 @@
     "failed": "De scan is gestopt: {{error}}",
     "summary": "{{passages}} passages gelezen, {{mentions}} vermeldingen, {{candidates}} kandidaattermen.",
     "leftOut": "Weggelaten: {{count}} geen ontologieconcepten (zoals personen of bedrijven met een naam), {{misquoted}} niet uit hun passage geciteerd, {{unresolved}} niet tot een term herleid.",
+    "leftOutEveryday": "Alledaagse woorden die wel gebruikt maar niet uitgelegd zijn: {{n}}.",
     "filterToReview": "Te beoordelen",
     "filterAll": "Alle",
     "selectAll": "Alle te beoordelen concepten selecteren",
