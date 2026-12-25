@@ -88,6 +88,13 @@ function provisionExtraSources(cmd: "up" | "down"): void {
 const RUN_DEMO_SOURCES = (process.env.PROVISA_E2E_RUN_DEMO_SOURCES ?? "").split(",");
 const OWN_DEMO_SOURCES = sourceToQueryNeeds().filter((s) => !RUN_DEMO_SOURCES.includes(s));
 
+// What one case may take: it adds a source, registers a table and queries it, up to three saves
+// that each build the whole model, with that build's role warm-up running beside the pages the case
+// opens next. The cases walk the same steps, so they share one budget (Splunk's slow server has its
+// own). The trino case took 99 s on a fast runner (run 51322970400) and passed 180 s, still typing
+// its SQL, on one half as fast (run 51834042768: npm install 28 s against 15 s).
+const CASE_BUDGET_MS = 300000;
+
 test.describe("source to query through the UI (REQ-1671)", () => {
   test.beforeAll(() => {
     // Splunk's first start is the slowest of the set: about three minutes to a healthy container.
@@ -110,7 +117,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("neo4j: add the source, register a Cypher table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_neo4j_${stamp}`;
     const tableName = `adopter_${stamp}`;
@@ -159,7 +166,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("mongodb: add the source, register a collection, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_mongodb_${stamp}`;
     const tableName = "product_reviews";
@@ -195,7 +202,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("elasticsearch: add the source, register an index, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_es_${stamp}`;
     const tableName = "support_tickets";
@@ -230,7 +237,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("elasticsearch: register a native search with an argument, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_es_search_${stamp}`;
     const tableName = `ticket_search_${stamp}`;
@@ -287,7 +294,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("redis: add the source, register a key prefix, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_redis_${stamp}`;
     const tableName = "support_agent";
@@ -323,7 +330,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("cassandra: add the source, register a keyspace table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_cassandra_${stamp}`;
     const tableName = "intake_events";
@@ -359,7 +366,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("sparql: add the source, register a SELECT projection, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_sparql_${stamp}`;
     const tableName = `volunteer_${stamp}`;
@@ -408,7 +415,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("prometheus: add the source, register a metric, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_prometheus_${stamp}`;
     const tableName = "up";
@@ -493,7 +500,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("files: add the source, register a CSV table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_files_${stamp}`;
     const tableName = "widgets";
@@ -545,7 +552,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
       !process.env.SP_SITE_URL,
       "no live SharePoint credentials: set the SP_* block in the root .env",
     );
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_sharepoint_${stamp}`;
     const tableName = "documents";
@@ -599,7 +606,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   // already reads, under a fresh source_id, so this is a genuine second live registration of the
   // same file rather than a rename of the existing one.
   test("sqlite: add the source, register a table, query it on the SQL page", async ({ page }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_sqlite_${stamp}`;
 
@@ -635,7 +642,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("csv: add the source, register its one table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_csv_${stamp}`;
 
@@ -664,7 +671,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("parquet: add the source, register its one table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_parquet_${stamp}`;
 
@@ -699,7 +706,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("graphql_remote: add the source, register one of its tables, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_gql_${stamp}`;
     const namespace = `e2e_gql_${stamp}`;
@@ -750,7 +757,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("openapi: add the source, register an operation, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_openapi_${stamp}`;
     // petstore-api's own `path` already IS the full spec URL (…/openapi.json); base_url is that
@@ -826,7 +833,7 @@ test.describe("source to query through the UI, extra RDBMS coverage (REQ-1732)",
   // mysql itself had zero coverage — mariadb/tidb (MySQL wire-compatible siblings) were already
   // tested, mysql was not.
   test("mysql: add the source, register a table, query it on the SQL page", async ({ page }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_mysql_${stamp}`;
 
@@ -867,7 +874,7 @@ test.describe("source to query through the UI, extra RDBMS coverage (REQ-1732)",
   test("trino-as-a-source: add the source, register a tpch table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_trino_src_${stamp}`;
 
