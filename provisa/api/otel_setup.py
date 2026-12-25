@@ -103,9 +103,12 @@ class _SpanExports:
         self._by_channel: dict[str, Any] = {}
         self._recorded: dict[str, Any] = {}
         self._lock = Lock()
+        # Held while a batch is given to the recorded exports, and while one is replaced: one is
+        # shut down with every batch meant for it, and is given none after.
+        self._sending = Lock()
 
     def set(self, channel: str, processor: Any, recorded: Any = None) -> None:
-        with self._lock:
+        with self._sending, self._lock:
             old = self._by_channel.pop(channel, None)
             old_recorded = self._recorded.pop(channel, None)
             if processor is not None:
@@ -118,7 +121,7 @@ class _SpanExports:
             old.shutdown()
 
     def clear(self) -> None:
-        with self._lock:
+        with self._sending, self._lock:
             old, self._by_channel = list(self._by_channel.values()), {}
             old_recorded, self._recorded = list(self._recorded.values()), {}
         for export in old_recorded:
@@ -139,9 +142,17 @@ class _SpanExports:
         with self._lock:
             return dict(self._recorded)
 
+    def send_recorded(self, batch: Any, resource: Any, literals: list[tuple]) -> list[str]:
+        """Give ``batch`` to each recorded export; the channels sent it."""
+        with self._sending:
+            recorded = self.recorded()
+            for export in recorded.values():
+                export.send(batch, resource, literals)
+        return list(recorded)
+
     def forked(self) -> None:
         """In a process just forked, whose one thread this is."""
-        self._lock = Lock()
+        self._lock, self._sending = Lock(), Lock()
         for export in self._recorded.values():
             export.forked()
 
@@ -328,17 +339,17 @@ class _SpanRecords:  # REQ-2442
         from provisa.observability.redaction_otel import _attribute
 
         assert self._exports is not None  # started with them
-        channels, recorded = self._exports.by_channel(), self._exports.recorded()
+        channels = self._exports.by_channel()
         batch.read_events()
         redact_sql, dropped = _internal_redaction
-        scrubs = redact_sql or any(export.redact_sql for export in recorded.values())
         changed = []
         literals = []
         for org, name, value in batch.strings():
             redacted = _attribute(name, value, org)
             if redacted != value:
                 changed.append((org, name, value, redacted))
-            if scrubs and name == "db.statement":
+            # For whichever channel scrubs them: one can be set while the batch is handed on.
+            if name == "db.statement":
                 scrubbed = _SQL_LITERAL_RE.sub("?", redacted)
                 if scrubbed != redacted:
                     literals.append((org, name, redacted, scrubbed))
@@ -352,9 +363,8 @@ class _SpanRecords:  # REQ-2442
                 native_traces.traces_dir(),
                 batch.rows(*self._row_resource, dropped, literals if redact_sql else []),
             )
-        for name, export in recorded.items():
+        for name in self._exports.send_recorded(batch, self._otlp_resource, literals):
             channels.pop(name, None)
-            export.send(batch, self._otlp_resource, literals)
         if channels:
             spans = [self._sdk_span(span) for span in reversed(batch.spans())]
             for processor in channels.values():
