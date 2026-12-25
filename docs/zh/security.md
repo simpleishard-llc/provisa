@@ -653,7 +653,11 @@ roles:
 
 角色本身的定义及其行过滤器属于模型。对它们的更改会在每个 worker 加载模型时生效，即在[设置重新加载间隔](environments.md#changing-the-model-of-a-running-server)之内。
 
-外部标识提供程序中的账户归该提供程序所有。在那里禁用一个账户会阻止下一次登录。已经打开的 pgwire 或 Bolt 连接会继续，直到其登录所用的令牌到期；如果用密码登录，则直到它断开连接。会话令牌在到期前一直有效。要更早停止它们，请在 Provisa 中移除该用户的成员资格或授予。
+外部标识提供程序中的账户归该提供程序所有。在那里禁用一个账户会阻止下一次登录。已经打开的 pgwire 或 Bolt 连接会怎样，取决于 Provisa 能否再次询问该提供程序：
+
+- **LDAP 和 Firebase 账户，以及来自 `auth.directory` 的组**，会在距上次读取满 5 秒后由第一条语句重新读取。此后连接持有的就是新登录会得到的内容：其角色、权益列表和属性。如果账户已被移除或禁用，连接会关闭。对于 LDAP，Provisa 从账户的条目中读取它是否被禁用：Active Directory 中为 `userAccountControl`（其 Lightweight Directory Services 中为 `msDS-UserAccountDisabled`），389 Directory Server 和 FreeIPA 中为 `nsAccountLock`，OpenLDAP 中为设为 `000001010000Z` 的 `pwdAccountLockedTime`，eDirectory 中为 `loginDisabled`。服务账户必须能够读取该属性；在 Active Directory 中，当它无法读取 `userAccountControl` 时，连接的语句会被拒绝，浏览器会话的每个请求也会被拒绝（HTTP 503）。已过期的账户，或因密码错误而被暂时锁定的账户，会在下一次登录时被拒绝，并保留其已有的连接。
+- **Firebase 令牌携带的 claim 若在账户上不存在，或值不同**，连接会关闭，错误会说明需要重新登录。这适用于自定义 claim，也适用于个人资料：姓名、电子邮件地址及其是否已验证、头像和电话号码。因此，更改账户上的 claim，或更改您的姓名或地址，都需要重新登录。请将角色、列表和属性放在[账户的自定义 claim](sources.md#authentication) 中。
+- **其他 OIDC、OAuth 和 SAML 登录**无法再次询问。连接或会话令牌在其令牌到期前一直有效。要更早停止它们，请在 Provisa 中移除该用户的成员资格或授予。
 
 ### 接口与凭据 {: #surfaces-and-credentials }
 
