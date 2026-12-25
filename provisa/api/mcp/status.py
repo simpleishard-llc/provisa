@@ -24,10 +24,15 @@ call is refused until one is named).
 
 from __future__ import annotations
 
+import contextlib
 import os
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
+
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.command_tools import CONFIRMED_PATH
@@ -280,6 +285,20 @@ def _selected_domains(body: dict) -> list[str] | None:
     return domains
 
 
+class _ChatStream(StreamingResponse):  # REQ-2470
+    """The chat's events, closed whenever the response ends. A client that leaves while an event is
+    being sent leaves the generator waiting at that event, where nothing else would end it: closing
+    it closes the turn, which stops the lookups still running."""
+
+    def __init__(self, events: AsyncGenerator[str]) -> None:
+        self._events = events
+        super().__init__(events, media_type="text/event-stream")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with contextlib.aclosing(self._events):
+            await super().__call__(scope, receive, send)
+
+
 @router.post("/admin/mcp/chat")
 async def mcp_chat(request: Request):  # REQ-1008
     """Stream an LLM chat that drives the MCP tools, governed by the caller's role.
@@ -294,8 +313,6 @@ async def mcp_chat(request: Request):  # REQ-1008
     """
     require_capability_request(request, "chat")  # REQ-2469
     import json as _json
-
-    from fastapi.responses import StreamingResponse
 
     from provisa.api.app import state
     from provisa.api.mcp.chat import run_chat
@@ -318,7 +335,7 @@ async def mcp_chat(request: Request):  # REQ-1008
 
     async def _events():
         try:
-            async for event in run_chat(
+            turn = run_chat(
                 state,
                 role,
                 messages,
@@ -326,11 +343,13 @@ async def mcp_chat(request: Request):  # REQ-1008
                 current_route=current_route,
                 domains=domains,
                 attachments=attachments,
-            ):
-                yield f"data: {_json.dumps(event)}\n\n"
+            )
+            async with contextlib.aclosing(turn) as events:
+                async for event in events:
+                    yield f"data: {_json.dumps(event)}\n\n"
         except (PermissionError, ValueError) as exc:
             yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
         except Exception as exc:  # noqa: BLE001 - surface any LLM/transport failure to the client
             yield f"data: {_json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
 
-    return StreamingResponse(_events(), media_type="text/event-stream")
+    return _ChatStream(_events())

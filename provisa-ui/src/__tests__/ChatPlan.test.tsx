@@ -159,8 +159,8 @@ describe("Polly's plan", () => {
     const first = await ask("register orders and chart it");
     first.send(
       plan(step(REGISTER, "running"), step(CHART, "pending")),
-      { type: "tool_use", name: "search_catalog", input: {} },
-      { type: "tool_result", name: "search_catalog", is_error: false },
+      { type: "tool_use", id: "e1", name: "search_catalog", input: {} },
+      { type: "tool_result", id: "e1", name: "search_catalog", is_error: false },
       {
         type: "awaiting_client_tools",
         pending: [],

@@ -51,10 +51,10 @@ describe("McpExplorePage -- what the agent's calls ran", () => {
         const path = String(url);
         if (path.endsWith("/admin/mcp/chat")) {
           return sse([
-            { type: "tool_use", name: "list_tables", input: { schema: "shop" } },
-            { type: "tool_result", name: "list_tables", is_error: false },
-            { type: "tool_use", name: "run_sql", input: { sql: SENT } },
-            { type: "tool_result", name: "run_sql", is_error: false },
+            { type: "tool_use", id: "e1", name: "list_tables", input: { schema: "shop" } },
+            { type: "tool_result", id: "e1", name: "list_tables", is_error: false },
+            { type: "tool_use", id: "e2", name: "run_sql", input: { sql: SENT } },
+            { type: "tool_result", id: "e2", name: "run_sql", is_error: false },
             { type: "text", text: "Two West customers ordered." },
           ]);
         }
