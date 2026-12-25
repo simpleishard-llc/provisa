@@ -135,6 +135,27 @@ def test_an_answer_that_is_not_the_checked_one_is_an_error(binary: Path, server,
     assert got["p50_ms"] is None
 
 
+def test_an_answers_length_is_that_before_its_timings(binary: Path) -> None:
+    """REQ-2441: the figures that end an answer change in width; the rows before them do not."""
+    made = _Server(body=ANSWER[:-1] + b',"extensions":{"timings":{"prep_ms":0.125}}}')
+    asked = {"query": "{ rows { id } }"}, {"X-Role": "analyst"}
+    for expect, right in ((len(ANSWER) - 1, True), (len(ANSWER) + 4, False)):
+        got = _step(binary, made.url, expect=expect)
+        assert (got["errors"] == 0) is right and (got["requests"] > 0) is right, got
+    sent = [loadgen.Sent(loadgen.request_bytes(made.url, *asked))]
+    _, answers = loadgen.play(binary, made.url, sent, 1, 0.0, 0.2, {}, samples=True)
+    made.httpd.shutdown()
+    assert {size for _, _, size, _ in answers} == {len(ANSWER) - 1}
+
+
+def test_two_answers_say_the_same_whatever_their_timings() -> None:
+    timed = b',"extensions":{"timings":{"prep_ms":%s}}}'
+    one, two = b'{"data":{"a":{"b":1}}' + timed % b"0.1", b'{"data":{"a":{"b" : 1}}' + timed % b"12"
+    assert "the same JSON value" in loadgen.Differing(0, one, two).told()
+    other = two.replace(b"1}}", b"2}}")
+    assert "different JSON values" in loadgen.Differing(0, one, other).told()
+
+
 def test_the_request_is_the_same_bytes_every_time() -> None:
     made = loadgen.request_bytes("http://127.0.0.1:80/v1/graphql", {"query": "{a}"}, {"r": "x"})
     head, body = made.split(b"\r\n\r\n")

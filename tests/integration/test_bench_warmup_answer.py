@@ -185,7 +185,8 @@ def _answers(srv) -> list[bytes]:
             assert response.status_code == 200 and b'"errors"' not in response.content, (
                 f"{response.text}\n{srv.dump_stderr_debug()[-6000:]}"
             )
-            out.append(response.content)
+            # Without its timings (REQ-2441), which are each request's own.
+            out.append(response.content[: loadgen.data_size(response.content)] + b"}")
     return out
 
 
@@ -238,10 +239,11 @@ def test_the_warm_up_after_a_step_that_times_out_answers_as_before(stack, tmp_pa
     differ = [pair.told() for pair in pairs if pair.checked != pair.answered]
     assert not differ, f"{len(differ)} of {_DRAWS}: {differ[:3]}"
 
-    # The benchmark's own warm-up, each answer held to the length of the one checked before.
+    # The benchmark's own warm-up, each answer held to the length of the one checked before: that
+    # before its timings, so without the brace that closes it above.
     url, headers = f"{srv.base_url}/data/graphql", {"X-Provisa-Role": _ADMIN}
     sent = [
-        loadgen.Sent(loadgen.request_bytes(url, _body(n), headers), len(body))
+        loadgen.Sent(loadgen.request_bytes(url, _body(n), headers), len(body) - 1)
         for n, body in enumerate(checked)
     ]
     row, _ = loadgen.play(

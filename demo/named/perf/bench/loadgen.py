@@ -33,6 +33,17 @@ SOURCE = Path(__file__).resolve().parent / "loadgen.rs"
 LIMIT_S = 600.0
 # A part using this share of its CPUs or more may be what limits a step.
 LIMIT_SHARE = 0.9
+# How far from its end an answer's closing member is looked for (loadgen.rs, SCAN).
+SCAN = 4096
+
+
+def data_size(body: bytes) -> int:
+    """The bytes of an answer before its closing ``extensions`` member, all of them when it has
+    none. Provisa ends every answer with the request's phase timings (REQ-2441,
+    ``extensions.timings``), whose figures change in width from one request to the next; the
+    rows before them do not."""
+    at = body.rfind(b',"extensions":', max(0, len(body) - SCAN))
+    return len(body) if at < 0 else at
 
 
 def build(directory: Path) -> Path:
@@ -58,8 +69,9 @@ def request_bytes(url: str, body: Mapping[str, Any], headers: Mapping[str, str])
 
 @dataclass(frozen=True)
 class Sent:
-    """One request of a sequence: its bytes, the length its answer must have (0: any, the first
-    answer's from then on) and the text whose occurrences in the answer are its rows."""
+    """One request of a sequence: its bytes, the length its answer must have before its
+    ``extensions`` (``data_size``; 0: any, the first answer's from then on) and the text whose
+    occurrences in the answer are its rows."""
 
     request: bytes
     expect_bytes: int = 0
@@ -115,26 +127,30 @@ def step(
 
 @dataclass(frozen=True)
 class Differing:
-    """Two answers to one request whose lengths differ, each up to its first ``keep_bytes``: the
-    checked one (empty where the caller stated its length and no answer had it) and the other."""
+    """Two answers to one request whose lengths before their ``extensions`` differ, each up to
+    its first ``keep_bytes``: the checked one (empty where the caller stated its length and no answer
+    had it) and the other."""
 
     request: int
     checked: bytes
     answered: bytes
 
     def told(self) -> str:
-        """Where the two part, with what stands around it, and whether they say the same."""
+        """Where the two part, with what stands around it, and whether they say the same, their
+        ``extensions`` (each request's own timings) apart."""
         at = next(
             (i for i, (a, b) in enumerate(zip(self.checked, self.answered)) if a != b),
             min(len(self.checked), len(self.answered)),
         )
         around = slice(max(0, at - 40), at + 40)
         try:
-            same = json.loads(self.checked) == json.loads(self.answered)
+            said = [json.loads(body) for body in (self.checked, self.answered)]
         except ValueError:
             alike = "not both whole JSON"
         else:
-            alike = "the same JSON value" if same else "different JSON values"
+            for document in said:
+                document.pop("extensions", None)
+            alike = "the same JSON value" if said[0] == said[1] else "different JSON values"
         checked, answered = (
             b[around].decode(errors="replace") for b in (self.checked, self.answered)
         )

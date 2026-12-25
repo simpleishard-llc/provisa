@@ -378,7 +378,7 @@ def ask(
     headers: Mapping[str, str],
     limit_s: float = loadgen.LIMIT_S,
 ) -> tuple[dict[str, Any], int, float]:
-    """One request: its data, the bytes of its answer and its milliseconds."""
+    """One request: its data, the bytes of its answer before its ``extensions`` and its milliseconds."""
     with httpx.Client(timeout=httpx.Timeout(limit_s, connect=30.0)) as client:
         try:
             ms, status, answer = ct.timed_request(client, stack.url(product), body, headers)
@@ -390,7 +390,7 @@ def ask(
         raise Unanswered(
             f"{product}: HTTP {status}: {answer[:600].decode(errors='replace')} to {body}"
         )
-    return json.loads(answer)["data"], len(answer), ms
+    return json.loads(answer)["data"], ct.data_size(answer), ms
 
 
 def mask_failure(kind: nf.Kind, answer: Any) -> str | None:

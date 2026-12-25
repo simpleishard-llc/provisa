@@ -8,6 +8,7 @@
 // `marker N` with the N bytes whose occurrences in an answer are its rows (0: not counted), and
 // `request N` with the N bytes of the request as they are sent. The warm-up takes the sequence's
 // first requests and the window goes on from there; past its end it begins again.
+// An answer's length, here and below, is that before its closing `extensions` member.
 // stdout: `open` once every connection is, `measure` when the window begins, `end` when it ends
 // (the caller reads the product's CPU at these), then one JSON line. An answer counts when it
 // finished inside the window with status 200, no `"errors"` and the expected length. A request with
@@ -202,6 +203,14 @@ impl Connection {
     }
 }
 
+/// The bytes of an answer before its closing `extensions` member, all of them when it has none:
+/// Provisa's holds the request's own timings (REQ-2441), which change in width.
+fn sized(body: &[u8]) -> usize {
+    let mark = b",\"extensions\":";
+    let from = body.len().saturating_sub(SCAN);
+    body[from..].windows(mark.len()).rposition(|w| w == mark).map_or(body.len(), |at| from + at)
+}
+
 fn failure(status: u16, body: &[u8], expect: usize) -> Option<String> {
     let has = |part: &[u8]| part.windows(8).any(|w| w == b"\"errors\"");
     if status != 200 {
@@ -210,7 +219,7 @@ fn failure(status: u16, body: &[u8], expect: usize) -> Option<String> {
     if has(&body[..body.len().min(SCAN)]) || has(&body[body.len().saturating_sub(SCAN)..]) {
         return Some("GraphQL errors".into());
     }
-    (expect != 0 && body.len() != expect).then(|| format!("answer of {} bytes, the checked one was {expect}", body.len()))
+    (expect != 0 && sized(body) != expect).then(|| format!("answer of {} bytes, the checked one was {expect}", sized(body)))
 }
 
 /// An answer of another length than its request's checked one: the request's number, and the answer.
@@ -278,7 +287,7 @@ fn main() {
                     let done = Instant::now();
                     // The first answer alone: two connections may each have it as their first.
                     if said.is_none() && request.checked.get().is_none() && request.checked.set(kept(&body)).is_ok() {
-                        request.expect.store(body.len(), Ordering::Relaxed);
+                        request.expect.store(sized(&body), Ordering::Relaxed);
                         request.rows.store(occurrences(&body, &request.marker), Ordering::Relaxed);
                     }
                     if done < from || done > until {
