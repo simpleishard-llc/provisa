@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} não lista modelos aqui; digite o nome do modelo.",
       "answer_unreadable": "A resposta do modelo não continha uma lista legível.",
       "source_tables_outside_domains": "As tabelas de origem escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}.",
-      "target_tables_outside_domains": "As tabelas de destino escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}."
+      "target_tables_outside_domains": "As tabelas de destino escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}.",
+      "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
+      "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",

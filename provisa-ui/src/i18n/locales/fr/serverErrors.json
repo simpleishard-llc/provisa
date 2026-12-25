@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} ne liste aucun modèle ici ; saisissez le nom du modèle.",
       "answer_unreadable": "La réponse du modèle ne contenait aucune liste lisible.",
       "source_tables_outside_domains": "Les tables source choisies sont en dehors des domaines sélectionnés dans le filtre de domaines : {{names}}.",
-      "target_tables_outside_domains": "Les tables cibles choisies sont en dehors des domaines sélectionnés dans le filtre de domaines : {{names}}."
+      "target_tables_outside_domains": "Les tables cibles choisies sont en dehors des domaines sélectionnés dans le filtre de domaines : {{names}}.",
+      "mdm_no_rule": "Choisissez la table à laquelle correspond au moins un système.",
+      "mdm_rule_stale": "La table ou son entité a changé depuis cette suggestion : {{what}} n'y est plus. Relancez la découverte.",
+      "mdm_sql_refused": "Le SQL est illisible : {{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",

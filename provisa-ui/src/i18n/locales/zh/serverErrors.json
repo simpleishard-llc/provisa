@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} 在此处不列出模型；请输入模型名称。",
       "answer_unreadable": "模型的回答中没有可读取的列表。",
       "source_tables_outside_domains": "所选源表不在域筛选器中选定的域内：{{names}}。",
-      "target_tables_outside_domains": "所选目标表不在域筛选器中选定的域内：{{names}}。"
+      "target_tables_outside_domains": "所选目标表不在域筛选器中选定的域内：{{names}}。",
+      "mdm_no_rule": "请选择至少一个系统所映射到的表。",
+      "mdm_rule_stale": "提出此建议后，表或其实体已更改：{{what}} 现已不存在。请重新运行发现。",
+      "mdm_sql_refused": "无法读取 SQL：{{reason}}"
     },
     "llm": {
       "request_failed": "对模型的请求失败：{{reason}}",

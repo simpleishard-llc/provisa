@@ -26,6 +26,7 @@ import { isReading, type DiscoveryRun } from "../../api/admin";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { FormFooter, FormLayout } from "../form/FormLayout";
 import { discoveryResultLines } from "./discoveryResult";
+import { MdmMapping } from "./MdmMapping";
 import { ProposalsTable } from "./ProposalsTable";
 import { runFraction, runLine, runStatus } from "./runLine";
 import { waitingCount } from "./useDiscoveryRun";
@@ -193,6 +194,7 @@ export function DiscoverRunView({
           {readError}
         </Alert>
       )}
+      {!running && <MdmMapping key={run.id} runId={run.id} />}
       {!running && (
         <ProposalsTable
           state={proposals}

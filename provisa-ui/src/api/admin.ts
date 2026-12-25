@@ -1100,6 +1100,109 @@ export async function stopDiscoveryRun(id: number): Promise<DiscoveryRun> {
   ).run;
 }
 
+/** REQ-2371: how one location's rows of an external MDM's crosswalk read as a registered table's
+ *  keys, as the server gave it: chosen here, never written here. */
+export type MdmRule = { table_id: number } & Record<string, unknown>;
+
+/** What one view into the canonical MDM crosswalk table translates. */
+export type MdmMappingRules = { entity: string; rules: MdmRule[] } & Record<string, unknown>;
+
+/** One reading of a location's rows: the table, how many different values are keys of it, and how
+ *  many of the records it pairs agree. `reads`: the example as that table's key columns. */
+export interface MdmOption {
+  rule: MdmRule;
+  table: string;
+  found: number;
+  of: number;
+  agree: number;
+  compared: number;
+  reads: [string, string][] | null;
+}
+
+/** One location's rows: the values that name it, the text before its keys, and its readings. More
+ *  than one reading is left for the person to choose. */
+export interface MdmPlace {
+  column: string;
+  where: [string, string | null][];
+  prefix: string;
+  rows: number;
+  example: string;
+  options: MdmOption[];
+}
+
+/** What a view gives: the rows of each registered table it names and how many find their record,
+ *  the rows of each location it leaves out, and the rows naming another entity. */
+export interface MdmPreview {
+  lines: {
+    source: string | null;
+    table: string | null;
+    rows: number;
+    found: number;
+    refused: { reason: string; rows: number; samples: string[] }[];
+  }[];
+  uncovered: { location: string; rows: number; samples: string[] }[];
+  other_entities: { entity: string | null; rows: number }[];
+}
+
+/** The view's SQL and what it gives; both null while no reading is chosen. */
+export type MdmView = { sql: string; preview: MdmPreview } | { sql: null; preview: null };
+
+/** A table that looks like an external MDM's crosswalk, with the view that would translate it. */
+export type MdmSuggestion = MdmView & {
+  mapping: MdmMappingRules;
+  table: string;
+  domain_id: string;
+  name: string;
+  places: MdmPlace[];
+  checks: {
+    tables: string[];
+    once: number;
+    agreeing: number;
+    compared: number;
+    /** Records the crosswalk pairs, as each is called, and whether they agree. */
+    pairs: [string, string, boolean][];
+  };
+};
+
+/** The tables of an ended run's sets that look like an external MDM's crosswalk, read now as the
+ *  signed-in person: a run keeps no row it read. */
+export async function fetchMdmMappings(
+  runId: number,
+  domains: ReadonlySet<string> | null,
+): Promise<MdmSuggestion[]> {
+  return (
+    await discoveryRequest<{ suggestions: MdmSuggestion[] }>(
+      `/runs/${runId}/mdm-mappings${selectedDomainsQuery(domains)}`,
+      "MDM mappings",
+    )
+  ).suggestions;
+}
+
+/** The view for the readings chosen, and what it gives. */
+export function chooseMdmReadings(mapping: MdmMappingRules): Promise<MdmView> {
+  return discoveryRequest("/mdm-mappings/sql", "MDM mapping", postJson(mapping));
+}
+
+/** What a view's SQL gives, as the person edited it. */
+export async function previewMdmMapping(entity: string, sql: string): Promise<MdmPreview> {
+  return (
+    await discoveryRequest<{ preview: MdmPreview }>(
+      "/mdm-mappings/preview",
+      "MDM mapping counts",
+      postJson({ entity, sql }),
+    )
+  ).preview;
+}
+
+/** Create the view, marked as an MDM mapping. `queued`: it waits for approval. */
+export function acceptMdmMapping(view: {
+  name: string;
+  domain_id: string;
+  sql: string;
+}): Promise<{ name: string; status: "created" | "queued" }> {
+  return discoveryRequest("/mdm-mappings", "MDM mapping", postJson(view));
+}
+
 /** Every proposal of a run no reviewer has decided, the highest score first, and the score from
  *  which a row starts ticked. */
 export interface RunProposals {

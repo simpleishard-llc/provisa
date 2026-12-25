@@ -344,6 +344,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "the relationship joined through a middle table",
   },
+  "components/relationships/MdmMapping.tsx::mdmMapping.title": {
+    kind: "form",
+    what: "the suggested view into the canonical MDM crosswalk table, edited before it is created",
+  },
   "components/relationships/ProposalEditDialog.tsx::proposalEdit.title": {
     kind: "form",
     what: "a proposed relationship, edited before it is accepted",

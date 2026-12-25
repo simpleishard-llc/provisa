@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} 在此處不列出模型；請輸入模型名稱。",
       "answer_unreadable": "模型的回答中沒有可讀取的清單。",
       "source_tables_outside_domains": "所選來源表不在域篩選器中選定的域內：{{names}}。",
-      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。"
+      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。",
+      "mdm_no_rule": "請選擇至少一個系統所對應的資料表。",
+      "mdm_rule_stale": "提出此建議後，資料表或其實體已變更：{{what}} 現已不存在。請重新執行探索。",
+      "mdm_sql_refused": "無法讀取 SQL：{{reason}}"
     },
     "llm": {
       "request_failed": "對模型的請求失敗：{{reason}}",

@@ -119,6 +119,27 @@ You can mark more than one table, for example one per MDM. Nothing is declared o
 
 Write text keys with the characters themselves. Inside a string, only `\"`, `\\` and `\/` are read as escapes, and a row that uses `\n` or `\u00e9` is not applied.
 
+### Let discovery write the view
+
+First make the entity, with two or more tables that feed it, and register the MDM's crosswalk table. Then open **Relationships**, press **Discover**, and run it over the domains that hold them.
+
+Above the run's suggestions, Provisa names each table that looks like the crosswalk table of an external MDM. It goes by the keys in the table, not by its name. Three things must hold:
+
+- its keys belong to at least two tables that feed the entity
+- each key appears about once
+- the records it pairs agree on a name or an identifier
+
+A list of orders, or of companies and their parents, does not pass. Neither does a table whose keys are hashed or random, because they match no record.
+
+Press **Review the view** to see:
+
+- how each system's keys read, with an example. Provisa handles leading zeros, a fixed text in front, several key columns in one text, and the system's name written into the key
+- the SQL, which you can edit
+- how many rows find their record, and samples of those that do not
+- the systems in the MDM that are no registered table of the entity
+
+If a system's keys fit two tables equally well, Provisa shows both and you choose. If you edit the SQL, press **Count again** before you create the view. **Create view** saves it in the MDM table's domain with **MDM mapping** switched on. The entity's next build reads it.
+
 ### Rows that are not applied
 
 Provisa never guesses. **Context Health** lists each of an entity's rows it could not apply under **MDM crosswalk rows not applied**, with one of these reasons:

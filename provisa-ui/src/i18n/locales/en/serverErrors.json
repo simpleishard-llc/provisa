@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} lists no models here; enter the model name.",
       "answer_unreadable": "The model's answer held no readable list.",
       "source_tables_outside_domains": "The chosen source tables are outside the domains selected in the domain filter: {{names}}.",
-      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}."
+      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}.",
+      "mdm_no_rule": "Choose the table at least one system maps to.",
+      "mdm_rule_stale": "The table or its entity changed since this was suggested: {{what}} is not there now. Run discovery again.",
+      "mdm_sql_refused": "The SQL cannot be read: {{reason}}"
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",

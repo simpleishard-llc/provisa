@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} はここではモデルを一覧表示しません。モデル名を入力してください。",
       "answer_unreadable": "モデルの回答に読み取れるリストがありませんでした。",
       "source_tables_outside_domains": "選択したソーステーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
-      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。"
+      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
+      "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
+      "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
+      "mdm_sql_refused": "SQL を読み取れません: {{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",

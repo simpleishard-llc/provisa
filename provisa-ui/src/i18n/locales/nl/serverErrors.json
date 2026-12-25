@@ -208,7 +208,10 @@
       "vendor_unknown": "{{vendor}} toont hier geen modellen; voer de modelnaam in.",
       "answer_unreadable": "Het antwoord van het model bevatte geen leesbare lijst.",
       "source_tables_outside_domains": "De gekozen brontabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
-      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}."
+      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
+      "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
+      "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
