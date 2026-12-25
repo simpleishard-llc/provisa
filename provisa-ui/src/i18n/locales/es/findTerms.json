@@ -71,13 +71,13 @@
     "failed": "El análisis se detuvo: {{error}}",
     "summary": "{{passages}} pasajes leídos, {{mentions}} menciones, {{candidates}} términos candidatos.",
     "leftOut": "Omitidos: {{count}} que no son conceptos de la ontología (como personas o empresas con nombre propio), {{misquoted}} no citados de su pasaje, {{unresolved}} no resueltos en un término.",
+    "leftOutEveryday": "Palabras corrientes usadas pero no explicadas: {{n}}.",
     "filterToReview": "Por revisar",
     "filterAll": "Todos",
     "selectAll": "Seleccionar todos los borradores por revisar",
     "acceptSelected": "Aceptar seleccionados",
     "acceptSelectedHint": "Cada borrador seleccionado se decide según lo que propone: se añade un término nuevo y una coincidencia se fusiona con el término con el que coincide.",
     "bulkDone_one": "{{count}} borrador decidido.",
-    "bulkDone_many": "{{count}} de borradores decididos.",
     "bulkDone_other": "{{count}} borradores decididos.",
     "bulkRefused": "{{name}}: {{message}}",
     "proposeRelationships": "Proponer relaciones",
@@ -113,7 +113,6 @@
     "variantReference": "referencia",
     "noSynonyms": "No se encontró ninguno.",
     "passages_one": "{{count}} pasaje de origen",
-    "passages_many": "{{count}} de pasajes de origen",
     "passages_other": "{{count}} pasajes de origen",
     "passageWhere": "{{document}}, {{where}}",
     "section": "sección {{section}}",
@@ -135,6 +134,8 @@
     "name": "Nombre",
     "acceptDone": "{{name}} añadido a la ontología.",
     "mergeDone": "{{name}} fusionado.",
-    "rejectDone": "{{name}} rechazado."
+    "rejectDone": "{{name}} rechazado.",
+    "bulkDone_many": "{{count}} de borradores decididos.",
+    "passages_many": "{{count}} de pasajes de origen"
   }
 }
