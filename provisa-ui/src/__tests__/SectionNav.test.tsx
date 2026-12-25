@@ -276,7 +276,13 @@ describe("the section's list", () => {
     const sql = listAt("/sql");
     expect(within(sql.list).getByTestId("page-help")).toBeInTheDocument();
     sql.unmount();
-    // /lineage keeps its title, so its help is in the title, not the list (7521ca3f1f).
-    expect(within(listAt("/lineage").list).queryByTestId("page-help")).toBeNull();
+    // REQ-2277 (amended 2026-12-24): no page of Data or Context has a title, work surfaces included.
+    for (const path of ["/lineage", "/context/health", "/context/ontology"]) {
+      const { list, unmount } = listAt(path);
+      expect(within(list).getAllByTestId("page-help"), path).toHaveLength(1);
+      unmount();
+    }
+    // An Admin tab keeps its title, so its help is in the title, not the list.
+    expect(within(listAt("/admin/tags").list).queryByTestId("page-help")).toBeNull();
   });
 });
