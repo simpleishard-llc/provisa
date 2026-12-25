@@ -19,6 +19,8 @@ import { Alert, Button, Checkbox, Code, Group, Loader, Stack, Table, Text } from
 import { EntityLink } from "../../components/EntityLink";
 import { FormFooter } from "../../components/form/FormLayout";
 import { usePendingPress } from "../../components/form/usePendingPress";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { RelationshipListCount } from "../../components/relationships/RelationshipListCount";
 import {
@@ -111,6 +113,9 @@ function Preview({
       live = false;
     };
   }, [relationships]);
+  // REQ-2367: one page of the mappings is drawn; what is accepted is what is checked on every page,
+  // which the accept button counts.
+  const page = useListPage(preview?.mappings ?? [], `${T}-mappings`);
   const chosen = (preview?.mappings ?? []).filter((m) => m.refused === null && !left.has(keyOf(m)));
   const { busy, press } = usePendingPress(
     () => acceptTermEdges(chosen),
@@ -131,25 +136,28 @@ function Preview({
       )}
       {preview === null && error === null && <Loader size="sm" />}
       {preview !== null && preview.mappings.length > 0 && (
-        <Table withTableBorder fz="sm">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th />
-              <Table.Th>{t("contextHealth.bulkAcceptEdge")}</Table.Th>
-              <Table.Th ta="end">{t("contextHealth.bulkAcceptCovers")}</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {preview.mappings.map((m) => (
-              <MappingRow
-                key={keyOf(m)}
-                mapping={m}
-                checked={m.refused === null && !left.has(keyOf(m))}
-                onToggle={() => toggle(keyOf(m))}
-              />
-            ))}
-          </Table.Tbody>
-        </Table>
+        <>
+          <Table withTableBorder fz="sm">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th />
+                <Table.Th>{t("contextHealth.bulkAcceptEdge")}</Table.Th>
+                <Table.Th ta="end">{t("contextHealth.bulkAcceptCovers")}</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {page.rows.map((m) => (
+                <MappingRow
+                  key={keyOf(m)}
+                  mapping={m}
+                  checked={m.refused === null && !left.has(keyOf(m))}
+                  onToggle={() => toggle(keyOf(m))}
+                />
+              ))}
+            </Table.Tbody>
+          </Table>
+          <ListPager state={page.state} />
+        </>
       )}
       {preview !== null && preview.without_suggestion.length > 0 && (
         <Text size="xs" c="dimmed" data-testid={`${T}-without`}>

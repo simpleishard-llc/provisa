@@ -19,7 +19,7 @@
 # Where the tour's "Look around on my own" leaves the visitor: the MCP explorer, to ask their own.
 landing:
   route: /explore
-  capability: query_development
+  capability: chat
 steps:
 - key: agentdataScenario
   route: /sources
@@ -32,7 +32,7 @@ steps:
 # The header's role: the explorer's agent acts as it.
 - key: agentdataSupportAsks
   route: /explore
-  capability: query_development
+  capability: chat
   role: support_west
   mcp: Which of our customers ordered more than once in the last two weeks of September 2026? List each with their name and email.
 - key: agentdataExplain

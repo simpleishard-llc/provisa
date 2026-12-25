@@ -774,6 +774,7 @@ Ferramentas Cypher e frameworks de agentes chamam o APOC antes de escrever Cyphe
 | Introspecção | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Um comando `builtin`, respondido a partir do mapa de rótulos da função atuante |
 | Funções | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Uma função `sql_expression`, empurrada para a fonte junto com a consulta |
 | Travessia | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compilada no padrão de comprimento variável que elas percorrem, o mesmo SQL recursivo |
+| Caminhos | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Um comando `builtin`, que lê os relacionamentos passo a passo com o papel que atua |
 
 Um comando `builtin` executa código que acompanha o Provisa, nomeado no seu binding:
 

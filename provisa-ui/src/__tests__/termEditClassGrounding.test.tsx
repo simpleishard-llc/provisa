@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   tagAssignments: [] as unknown[],
 }));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
+const aliasEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
 const move = vi.hoisted(() => vi.fn(async () => ({ source_term_removed: false })));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
@@ -37,6 +38,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
   moveGlossaryRef: move,
+  setGlossaryEdgeAlias: aliasEdge,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -617,5 +619,42 @@ describe("Grounded in tables (REQ-2141)", () => {
       await screen.findByTestId("glossary-claim-columns");
       expect(screen.queryByTestId("glossary-claim-identifiers")).toBeNull();
     });
+  });
+});
+
+// REQ-2367 (amended 2026-12-24): a term's relationships page, and a refused Save opens the page of
+// the relationship it was refused over, its edit still in it.
+describe("a Save refused over a relationship on another page", () => {
+  it("opens that relationship's page", async () => {
+    aliasEdge.mockRejectedValue(new Error("alias taken"));
+    renderForm({
+      ...term([]),
+      edges_out: Array.from({ length: 150 }, (_, i) => ({
+        term_id: 100 + i,
+        rel_type: "PART_OF" as const,
+        alias: null,
+        status: "confirmed" as const,
+        name: `Term ${i}`,
+        domains: [],
+      })),
+    });
+    const page = async (n: number) =>
+      fireEvent.click(
+        within(await screen.findByTestId("glossary-relationships-pager")).getByRole("button", {
+          name: String(n),
+        }),
+      );
+    await page(3);
+    fireEvent.change(screen.getByTestId("glossary-edge-out-alias-220"), {
+      target: { value: "WITHIN" },
+    });
+    await page(1);
+    expect(screen.queryByTestId("glossary-edge-out-alias-220")).toBeNull();
+    fireEvent.click(screen.getByTestId("glossary-edit-save"));
+    expect(await screen.findByTestId("glossary-edge-out-alias-220")).toHaveValue("WITHIN");
+    expect(aliasEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "WITHIN");
+    expect(screen.getByTestId("glossary-edit-refused-relationships")).toHaveTextContent(
+      "alias taken",
+    );
   });
 });

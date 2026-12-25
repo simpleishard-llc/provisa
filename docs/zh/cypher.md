@@ -232,12 +232,26 @@ Cypher 通过两种传输方式访问同一个受治理的流水线：
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | 统计每个节点所属的三角形数 |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | 返回节点的邻居中彼此也是邻居的比例 |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | 返回每个节点的核心值：使该节点属于一个每个节点都有 k 个关系的组的最大 k |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | 按关系所指向的节点，找出最相似的节点 |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | 按您指定的节点属性值，找出每个节点的最近邻 |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | 找出从一个节点到一个或多个其他节点的最短路径 |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | 返回有路径相连的每两个节点之间的距离 |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | 访问源节点可到达的节点，由近及远 |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | 访问源节点可到达的节点，先沿每个分支走到尽头 |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | 找出一棵把源节点与其可到达的每个节点连接起来的树 |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | 为起始节点可到达的每个节点返回一条路径，按关系类型、标签和深度选择 |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | 按您指定的关系属性，找出两个节点之间成本最低的路径 |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | 返回两个节点之间不重复访问任何节点的所有路径，直到您指定的长度 |
 | [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 运行 `gds.pageRank`，并在您的图会话中把每个节点的得分设为该节点的属性 |
 | [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 运行 `gds.wcc`，并在您的图会话中把每个节点所属的连通分量设为该节点的属性 |
 | `gds.util.asNode` | 返回 `nodeId` 所代表的节点 |
 | `gds.util.asNodes` | 按列表顺序返回一组 `nodeId` 值所代表的节点 |
 
-每个算法都有以下三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.pageRank` 和 `gds.wcc` 还有第四种：`gds.pageRank.write` 和 `gds.wcc.write` 把结果设为节点本身的属性，保存在您的[图会话](#graph-session)中。与 Neo4j 一样，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在无向关系上运行：请用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影这些关系。不在表中的 GDS 过程会按名称被拒绝。
+每个算法都有以下三种模式。`gds.pageRank.stream` 为每个节点返回一行，`gds.pageRank.stats` 返回运行摘要，`gds.pageRank.mutate` 把结果设为投影图中的属性。`gds.pageRank` 和 `gds.wcc` 还有第四种：`gds.pageRank.write` 和 `gds.wcc.write` 把结果设为节点本身的属性，保存在您的[图会话](#graph-session)中。与 Neo4j 一样，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient`、`gds.kcore` 和 `gds.spanningTree` 只在无向关系上运行：请用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影这些关系。不在表中的 GDS 过程会按名称被拒绝。
+
+相似度和路径过程有四点不同。`gds.shortestPath.dijkstra` 和 `gds.dfs` 没有 `stats` 模式，`gds.allShortestPaths` 只有 `stream`。它们的 `mutate` 向投影图添加关系，类型由 `mutateRelationshipType` 指定。`gds.knn` 比较先前的 `mutate` 设置的节点属性，因为投影不包含其他属性。每个关系都计为距离 1。三个 `apoc` 过程不需要投影：它们沿着您的角色可以看到的关系前进。
+
+节点参数（例如 `sourceNode`、`targetNodes` 或 `apoc` 过程的起始节点）接受您的语句匹配到的节点或节点 ID。`path` 列就是一条路径：Bolt 驱动程序把它读作路径，Graph 页面会绘制它，`nodes(path)`、`relationships(path)` 和 `length(path)` 可以读取它。
 
 此示例按伙伴关系为演示中的宠物排名。请逐条发送每个语句。首先投影图：
 

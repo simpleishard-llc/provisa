@@ -4,6 +4,7 @@
     "table_registration": "Registrar tabelas de uma fonte e alterá-las ou removê-las.",
     "create_relationship": "Definir relacionamentos entre tabelas.",
     "access_config": "Configurar regras de linha e outras definições de acesso.",
+    "chat": "Usar os chats do Provisa, que consomem o modelo de IA da organização. Outros clientes de IA não precisam disso.",
     "query_development": "Usar os recursos de desenvolvimento de consultas. Não é necessário para ler dados.",
     "approve_view": "Aprovar views.",
     "full_results": "Obter resultados completos em vez de uma amostra.",

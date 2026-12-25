@@ -54,7 +54,7 @@ roles:
 - id: realcustomers_analyst
   parents: [analyst]
   description: Reads the three systems and the customers resolved across them.
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access: [crm, billing, support, reference, entities]
 server:
   limits:

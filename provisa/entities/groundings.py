@@ -122,9 +122,8 @@ def _now() -> datetime:
 
 
 @once
-async def kind_of_closure(conn: "Connection", term_id: int) -> list[int]:
-    """``term_id`` and every term that is a kind of it, transitively (an edge ``(a, b, KIND_OF)``
-    says a is a kind of b), in the order they are reached."""
+async def _narrower_terms(conn: "Connection") -> dict[int, list[int]]:
+    """Each term's directly narrower ones (an edge ``(a, b, KIND_OF)`` says a is a kind of b)."""
     edges = (
         await conn.execute_core(
             select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
@@ -135,6 +134,14 @@ async def kind_of_closure(conn: "Connection", term_id: int) -> list[int]:
     narrower: dict[int, list[int]] = {}
     for e in edges:
         narrower.setdefault(e.to_term_id, []).append(e.from_term_id)
+    return narrower
+
+
+@once
+async def kind_of_closure(conn: "Connection", term_id: int) -> list[int]:
+    """``term_id`` and every term that is a kind of it, transitively, in the order they are
+    reached."""
+    narrower = await _narrower_terms(conn)
     out = [term_id]
     seen = {term_id}
     i = 0
@@ -1466,33 +1473,52 @@ async def refuse_library_table(conn: "Connection", table_id: int, column_name: s
         )
 
 
+@once
+async def _grounded_tables(conn: "Connection") -> dict[int, set[int]]:
+    """The tables each term is grounded to, by a column or as the table's Class."""
+    out: dict[int, set[int]] = {}
+    refs = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.term_id, glossary_term_refs.c.table_id).where(
+                glossary_term_refs.c.table_id.is_not(None)
+            )
+        )
+    ).fetchall()
+    for r in refs:
+        out.setdefault(r.term_id, set()).add(int(r.table_id))
+    for term_id, tables in (await _class_tables(conn)).items():
+        out.setdefault(term_id, set()).update(tables)
+    return out
+
+
+@once
+async def _class_tables(conn: "Connection") -> dict[int, set[int]]:
+    """The tables each Class term grounds."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.class_term_id, registered_tables.c.id).where(
+                registered_tables.c.class_term_id.is_not(None)
+            )
+        )
+    ).fetchall()
+    out: dict[int, set[int]] = {}
+    for r in rows:
+        out.setdefault(r.class_term_id, set()).add(int(r.id))
+    return out
+
+
 async def refuse_library_grounding_only(conn: "Connection", term_id: int) -> None:
     """REQ-2281 (amended 2026-12-16): refuse, naming the term, Make entity on a term whose only
     groundings -- its own and those of every term that is a kind of it, on a column or as a
     table's Class -- are on library tables: it has no data grounding, and must first be grounded
     to a table that holds its records. A term grounded nowhere is not this refusal's: the one for
     a term with no name or identifier names it."""
-    closure = await kind_of_closure(conn, term_id)
-    grounded = {
-        int(r.table_id)
-        for r in (
-            await conn.execute_core(
-                select(glossary_term_refs.c.table_id).where(
-                    glossary_term_refs.c.term_id.in_(closure)
-                )
-            )
-        ).fetchall()
-    } | {
-        int(r.id)
-        for r in (
-            await conn.execute_core(
-                select(registered_tables.c.id).where(registered_tables.c.class_term_id.in_(closure))
-            )
-        ).fetchall()
-    }
+    held = await _grounded_tables(conn)
+    grounded = {t for term in await kind_of_closure(conn, term_id) for t in held.get(term, ())}
     if not grounded:
         return
-    library = await library_tables(conn, sorted(grounded))
+    every = sorted({t for tables in held.values() for t in tables})
+    library = {t: n for t, n in (await library_tables(conn, every)).items() if t in grounded}
     if grounded - library.keys():
         return
     name = await term_name(conn, term_id)
@@ -1884,10 +1910,63 @@ async def refuse_without_name_or_identifier(conn: "Connection", term_id: int) ->
     column is text (REQ-2281 amended 2026-12-02)."""
     if await _matched(conn, term_id):
         return
-    name = (
-        await conn.execute_core(select(glossary_terms.c.name).where(glossary_terms.c.id == term_id))
-    ).scalar()
-    raise EntityRefused(
+    raise _no_name_or_identifier(await term_name(conn, term_id))
+
+
+@once
+async def _groundings_by_term(conn: "Connection") -> dict[int, list[dict]]:
+    """Every term's own :func:`term_groundings` rows, in its order."""
+    out: dict[int, list[dict]] = {}
+    for g in await term_groundings(conn, sorted(await _grounded_tables(conn))):
+        out.setdefault(g["term_id"], []).append(g)
+    return out
+
+
+@once
+async def _every_prose_column(conn: "Connection") -> set[tuple[int, str]]:
+    """The prose columns (:func:`prose_columns`) among every term's groundings."""
+    held = await _groundings_by_term(conn)
+    return await prose_columns(conn, [g for rows in held.values() for g in rows])
+
+
+async def _any_usable(conn: "Connection", rows: list[dict]) -> bool:
+    """Whether one of an entity's groundings ``rows`` can make it: hold, or be given, a name or
+    identifier role on a text column or the authoritative key (:func:`refuse_foreign_key`,
+    :func:`refuse_prose` and :func:`refuse_key_role` refuse the others by name)."""
+    if any(g["role"] == KEY_ROLE for g in rows) or any(
+        g["role"] in MATCHED_ROLES and is_text(g["data_type"]) for g in rows
+    ):
+        return True
+    references = await foreign_keys(conn, rows)
+    free = [g for g in rows if (g["table_id"], g["column_name"]) not in references]
+    prose = await _every_prose_column(conn)
+    if any(
+        is_text(g["data_type"]) and (g["table_id"], g["column_name"]) not in prose for g in free
+    ):
+        return True
+    keys = await table_keys(conn, sorted({g["table_id"] for g in free}))
+    return any(keys[g["table_id"]] == (g["column_name"],) for g in free)
+
+
+async def refuse_without_usable_grounding(conn: "Connection", term_id: int, name: str) -> None:
+    """REQ-2281 (amended 2026-12-24): refuse, as Make an entity does, term ``term_id`` where none
+    of its groundings can take the role an entity needs, whatever a steward confirms: a text name
+    or identifier, or its table's authoritative key."""
+    held = await _groundings_by_term(conn)
+    closure = await kind_of_closure(conn, term_id)
+    rows = [g for t in closure for g in held.get(t, ())]
+    # Only an entity with a Class table, or an identifier shared with a reference table, owns
+    # groundings beyond its closure's (owned_groundings).
+    if (await _class_tables(conn)).keys() & set(closure) or any(
+        g["role"] == "identifier" for g in rows
+    ):
+        rows = await entity_groundings_of(conn, term_id)
+    if not await _any_usable(conn, rows):
+        raise _no_name_or_identifier(name)
+
+
+def _no_name_or_identifier(name: str) -> EntityRefused:
+    return EntityRefused(
         f"Term {name!r} has no text grounding -- a name or an identifier whose column is text -- "
         "so it cannot be an entity",
         "entity.term_without_name_or_identifier",

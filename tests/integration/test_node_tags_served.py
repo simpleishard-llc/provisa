@@ -50,6 +50,7 @@ from provisa.node.reader import ensure_typescript, read_bundle
 from provisa.node.worker import HOST, host_command
 from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver
 from tests.helpers import engine_state
+from tests.launched_server import launch_server
 
 pytestmark = [pytest.mark.integration]
 
@@ -371,7 +372,7 @@ class FrontHost:
             "LIFECYCLE_TRAIL": str(self.trail),
             "LIFECYCLE_HEALTH": str(health),
         }
-        self.process = subprocess.Popen(  # noqa: S603 -- the test's interpreter, Provisa's front
+        self.process = launch_server(
             [
                 sys.executable,
                 front.__file__,

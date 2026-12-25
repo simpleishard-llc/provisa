@@ -19,7 +19,10 @@ import type { ComputedColumn, RegisteredTable, Source, TableColumn } from "../..
 import type { Role } from "../../types/auth";
 import { fetchIrTypes } from "../../api/admin";
 import { IR_TYPES_FALLBACK, isMeasured, shownType, toIrType } from "../../irTypes";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { NumericSizeInputs } from "./NumericSizeInputs";
+import { useNumericSizeDrafts } from "./numericSizeDrafts";
 import { TestDataColumns } from "./testdata/TestDataColumns";
 import { DescriptionField } from "./DescriptionField";
 import { ColumnNameCell } from "./ColumnNameCell";
@@ -52,6 +55,7 @@ export function TableColumnsSection({
   describeColumn,
   scanTableId,
   onComputedChange,
+  refusedColumn,
 }: {
   editingTable: RegisteredTable;
   updateEditCol: UpdateEditCol;
@@ -69,6 +73,8 @@ export function TableColumnsSection({
   scanTableId?: number;
   /** REQ-2378: replaces the table's computed columns; absent where they are not edited. */
   onComputedChange?: (computed: ComputedColumn[]) => void;
+  /** The column the last Save was refused over, a new object per refusal: its page opens. */
+  refusedColumn?: { column: string } | null;
 }) {
   const { t } = useTranslation();
   const roleOptions = roles.map((r) => ({ id: r.id, label: r.id }));
@@ -111,6 +117,23 @@ export function TableColumnsSection({
   const hinted = (scan.state?.hints.length ?? 0) > 0;
   // REQ-2378: the computed column the dialog edits ("new" for one being added).
   const [editingComputed, setEditingComputed] = useState<number | "new" | null>(null);
+  const sizeDraft = useNumericSizeDrafts();
+  // REQ-2367: the table's columns, then its computed ones, are one list drawn a page at a time.
+  // Each row keeps its place in its own array, which is what an edit names.
+  const listed = [
+    ...editingTable.columns.map((c, i) => ({ name: c.columnName, computed: false, i })),
+    ...editingTable.computedColumns.map((c, i) => ({ name: c.name, computed: true, i })),
+  ];
+  const page = useListPage(listed, "table-columns", {
+    of: editingTable.id,
+    open: refusedColumn && {
+      key: refusedColumn,
+      index: listed.findIndex((r) => r.name === refusedColumn.column),
+    },
+  });
+  const pageColumns = page.rows
+    .filter((r) => !r.computed)
+    .map(({ i }) => ({ c: editingTable.columns[i], i }));
   // The table's column count on the tab in view, which the computed columns' rows span.
   const tabWidth =
     tab === "naming"
@@ -161,238 +184,255 @@ export function TableColumnsSection({
       {tab === "writeGrants" ? (
         writeGrants
       ) : tab === "testing" ? (
-        <TestDataColumns table={editingTable} updateEditCol={updateEditCol} />
+        <TestDataColumns
+          table={editingTable}
+          updateEditCol={updateEditCol}
+          refusedColumn={refusedColumn}
+        />
       ) : (
-        <Table.ScrollContainer minWidth={640}>
-          <Table className="data-table" style={{ margin: "0 0 0.5rem" }}>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>{t("tableEditForm.columnHeader")}</Table.Th>
-                {tab === "naming" && (
-                  <>
-                    <Table.Th>{t("tableEditForm.sqlAliasHeader")}</Table.Th>
-                    <Table.Th w="60%">{t("tableEditForm.descriptionHeader")}</Table.Th>
-                    {editSource?.type === "ingest" && (
-                      <Table.Th>{t("tableEditForm.jsonPathHeader")}</Table.Th>
-                    )}
-                  </>
-                )}
-                {tab === "type" && (
-                  <>
-                    <Table.Th>{t("tableEditForm.dataTypeHeader")}</Table.Th>
-                    <Table.Th>{t("tableEditForm.pkHeader")}</Table.Th>
-                    <Table.Th>{t("tableEditForm.scopeHeader")}</Table.Th>
-                  </>
-                )}
-                {/* REQ-1958: a caller who is not shown a column's grant lists and mask edits
+        <>
+          <Table.ScrollContainer minWidth={640}>
+            <Table className="data-table" style={{ margin: "0 0 0.5rem" }}>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>{t("tableEditForm.columnHeader")}</Table.Th>
+                  {tab === "naming" && (
+                    <>
+                      <Table.Th>{t("tableEditForm.sqlAliasHeader")}</Table.Th>
+                      <Table.Th w="60%">{t("tableEditForm.descriptionHeader")}</Table.Th>
+                      {editSource?.type === "ingest" && (
+                        <Table.Th>{t("tableEditForm.jsonPathHeader")}</Table.Th>
+                      )}
+                    </>
+                  )}
+                  {tab === "type" && (
+                    <>
+                      <Table.Th>{t("tableEditForm.dataTypeHeader")}</Table.Th>
+                      <Table.Th>{t("tableEditForm.pkHeader")}</Table.Th>
+                      <Table.Th>{t("tableEditForm.scopeHeader")}</Table.Th>
+                    </>
+                  )}
+                  {/* REQ-1958: a caller who is not shown a column's grant lists and mask edits
                   the table without them: the Access tab is not offered, the save names none
                   and the store keeps them. */}
-                {tab === "access" && (
-                  <>
-                    <Table.Th>{t("tableEditForm.visibleToHeader")}</Table.Th>
-                    <Table.Th>{t("tableEditForm.maskingHeader")}</Table.Th>
-                    {hinted && <Table.Th>{t("sensitiveScan.header")}</Table.Th>}
-                  </>
-                )}
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {editingTable.columns.map((c, i) => (
-                <Fragment key={c.id}>
-                  <Table.Tr data-testid={`column-row-${c.columnName}`}>
-                    <ColumnNameCell table={editingTable} c={c} definition={definitionOf(c)} />
-                    {tab === "naming" && (
-                      <>
-                        <Table.Td>
-                          <TextInput
-                            aria-label={t("tableEditForm.sqlAliasHeader")}
-                            value={c.alias || c.computedSqlAlias}
-                            onChange={(e) => updateEditCol(i, "alias", e.target.value)}
-                            disabled={hidingOnly}
-                          />
-                        </Table.Td>
-                        <Table.Td>
-                          {hidingOnly ? (
-                            <Text size="sm">{c.description || ""}</Text>
-                          ) : (
-                            <DescriptionField
-                              value={c.description || ""}
-                              onChange={(v) => updateEditCol(i, "description", v)}
-                              placeholder={t("tableEditForm.descriptionHeader")}
-                              rows={1}
-                              generating={generatingColDesc === c.columnName}
-                              onGenerate={
-                                describeColumn &&
-                                (async () => {
-                                  setGeneratingColDesc(c.columnName);
-                                  try {
-                                    const desc = await describeColumn(c.columnName);
-                                    if (desc) updateEditCol(i, "description", desc);
-                                  } catch (err) {
-                                    console.error("generateColumnDescription failed:", err);
-                                  } finally {
-                                    setGeneratingColDesc(null);
-                                  }
-                                })
-                              }
-                            />
-                          )}
-                        </Table.Td>
-                        {editSource?.type === "ingest" && (
+                  {tab === "access" && (
+                    <>
+                      <Table.Th>{t("tableEditForm.visibleToHeader")}</Table.Th>
+                      <Table.Th>{t("tableEditForm.maskingHeader")}</Table.Th>
+                      {hinted && <Table.Th>{t("sensitiveScan.header")}</Table.Th>}
+                    </>
+                  )}
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {pageColumns.map(({ c, i }) => (
+                  <Fragment key={c.id}>
+                    <Table.Tr data-testid={`column-row-${c.columnName}`}>
+                      <ColumnNameCell table={editingTable} c={c} definition={definitionOf(c)} />
+                      {tab === "naming" && (
+                        <>
                           <Table.Td>
                             <TextInput
-                              aria-label={t("tableEditForm.jsonPathHeader")}
-                              value={c.path || ""}
-                              onChange={(e) => updateEditCol(i, "path", e.target.value)}
+                              aria-label={t("tableEditForm.sqlAliasHeader")}
+                              value={c.alias || c.computedSqlAlias}
+                              onChange={(e) => updateEditCol(i, "alias", e.target.value)}
                               disabled={hidingOnly}
-                              placeholder="payload.order_id"
-                              data-testid={`table-edit-col-path-${c.columnName}`}
                             />
                           </Table.Td>
-                        )}
-                      </>
-                    )}
-                    {tab === "type" && (
-                      <>
-                        <Table.Td>
-                          <Select
-                            aria-label={t("tableEditForm.dataTypeHeader")}
-                            placeholder={t("tableEditForm.dataTypePlaceholder")}
-                            data={Array.from(
-                              new Set([...(c.dataType ? [toIrType(c.dataType)] : []), ...irTypes]),
-                            ).map((v) => ({ value: v, label: v }))}
-                            value={c.dataType ? toIrType(c.dataType) : null}
-                            onChange={(v) => updateEditCol(i, "dataType", v ?? "")}
-                            disabled={hidingOnly}
-                            searchable
-                            comboboxProps={{ withinPortal: true }}
-                            styles={{ input: { fontFamily: "monospace" } }}
-                          />
-                          {c.subtype && (
-                            // REQ-2171: the subtype the column was registered as, beside its base.
-                            <Text
-                              size="xs"
-                              ff="monospace"
-                              c="dimmed"
-                              data-testid={`edit-table-col-subtype-${c.columnName}`}
-                            >
-                              {shownType(c.dataType, c.subtype)}
-                            </Text>
-                          )}
-                          {c.dataType && toIrType(c.dataType) === "numeric" && (
-                            <NumericSizeInputs
-                              key={c.columnName}
-                              dataType={c.dataType}
-                              onChange={(v) => updateEditCol(i, "dataType", v)}
-                              disabled={hidingOnly}
-                              inKey={keyColumns.has(c.columnName)}
-                              measured={
-                                isMeasured(c)
-                                  ? {
-                                      declared: c.declareSize ?? false,
-                                      onDeclare: (on) => updateEditCol(i, "declareSize", on),
-                                    }
-                                  : undefined
-                              }
-                              testId={`edit-table-col-numeric-size-${c.columnName}`}
-                            />
-                          )}
-                        </Table.Td>
-                        <Table.Td style={{ textAlign: "center" }}>
-                          <Tip text={t("tableEditForm.primaryKeyAria")}>
-                            <Checkbox
-                              aria-label={t("tableEditForm.primaryKeyAria")}
-                              checked={c.isPrimaryKey || false}
-                              disabled={hidingOnly}
-                              onChange={(e) =>
-                                updateEditCol(i, "isPrimaryKey", e.currentTarget.checked)
-                              }
-                            />
-                          </Tip>
-                        </Table.Td>
-                        <Table.Td>
-                          <Select
-                            aria-label={t("tableEditForm.scopeHeader")}
-                            title={t("tableEditForm.scopeHelp")}
-                            data={[
-                              { value: "domain", label: t("tableEditForm.scopeDomain") },
-                              { value: "listed", label: t("tableEditForm.scopeListed") },
-                              { value: "public", label: t("tableEditForm.scopePublic") },
-                              {
-                                value: "own-domain",
-                                label: t("tableEditForm.scopeOwnDomain"),
-                              },
-                            ]}
-                            value={c.scope || "domain"}
-                            onChange={(v) => updateEditCol(i, "scope", v ?? "domain")}
-                            disabled={hidingOnly}
-                            comboboxProps={{ withinPortal: true }}
-                            allowDeselect={false}
-                          />
-                        </Table.Td>
-                      </>
-                    )}
-                    {tab === "access" && (
-                      <>
-                        <Table.Td>
-                          <GrantPicker
-                            options={roleOptions}
-                            value={shownGrants(c.visibleTo)}
-                            onChange={(selected) => updateEditCol(i, "visibleTo", selected)}
-                            ariaLabel={t("tableEditForm.visibleToHeader")}
-                          />
-                        </Table.Td>
-                        <Table.Td>
-                          <Button
-                            variant="subtle"
-                            size="xs"
-                            aria-expanded={masksOpen.has(c.columnName)}
-                            onClick={() => toggleMasks(c.columnName)}
-                            data-testid={`mask-toggle-${c.columnName}`}
-                          >
-                            {masksSummary(c.masks, t)}
-                          </Button>
-                        </Table.Td>
-                        {hinted && (
                           <Table.Td>
-                            <SensitiveHintText
-                              column={c.columnName}
-                              hints={scan.hintsOf(c.columnName)}
+                            {hidingOnly ? (
+                              <Text size="sm">{c.description || ""}</Text>
+                            ) : (
+                              <DescriptionField
+                                value={c.description || ""}
+                                onChange={(v) => updateEditCol(i, "description", v)}
+                                placeholder={t("tableEditForm.descriptionHeader")}
+                                rows={1}
+                                generating={generatingColDesc === c.columnName}
+                                onGenerate={
+                                  describeColumn &&
+                                  (async () => {
+                                    setGeneratingColDesc(c.columnName);
+                                    try {
+                                      const desc = await describeColumn(c.columnName);
+                                      if (desc) updateEditCol(i, "description", desc);
+                                    } catch (err) {
+                                      console.error("generateColumnDescription failed:", err);
+                                    } finally {
+                                      setGeneratingColDesc(null);
+                                    }
+                                  })
+                                }
+                              />
+                            )}
+                          </Table.Td>
+                          {editSource?.type === "ingest" && (
+                            <Table.Td>
+                              <TextInput
+                                aria-label={t("tableEditForm.jsonPathHeader")}
+                                value={c.path || ""}
+                                onChange={(e) => updateEditCol(i, "path", e.target.value)}
+                                disabled={hidingOnly}
+                                placeholder="payload.order_id"
+                                data-testid={`table-edit-col-path-${c.columnName}`}
+                              />
+                            </Table.Td>
+                          )}
+                        </>
+                      )}
+                      {tab === "type" && (
+                        <>
+                          <Table.Td>
+                            <Select
+                              aria-label={t("tableEditForm.dataTypeHeader")}
+                              placeholder={t("tableEditForm.dataTypePlaceholder")}
+                              data={Array.from(
+                                new Set([
+                                  ...(c.dataType ? [toIrType(c.dataType)] : []),
+                                  ...irTypes,
+                                ]),
+                              ).map((v) => ({ value: v, label: v }))}
+                              value={c.dataType ? toIrType(c.dataType) : null}
+                              onChange={(v) => updateEditCol(i, "dataType", v ?? "")}
+                              disabled={hidingOnly}
+                              searchable
+                              comboboxProps={{ withinPortal: true }}
+                              styles={{ input: { fontFamily: "monospace" } }}
+                            />
+                            {c.subtype && (
+                              // REQ-2171: the subtype the column was registered as, beside its base.
+                              <Text
+                                size="xs"
+                                ff="monospace"
+                                c="dimmed"
+                                data-testid={`edit-table-col-subtype-${c.columnName}`}
+                              >
+                                {shownType(c.dataType, c.subtype)}
+                              </Text>
+                            )}
+                            {c.dataType && toIrType(c.dataType) === "numeric" && (
+                              <NumericSizeInputs
+                                key={c.columnName}
+                                draft={sizeDraft(c.columnName)}
+                                dataType={c.dataType}
+                                onChange={(v) => updateEditCol(i, "dataType", v)}
+                                disabled={hidingOnly}
+                                inKey={keyColumns.has(c.columnName)}
+                                measured={
+                                  isMeasured(c)
+                                    ? {
+                                        declared: c.declareSize ?? false,
+                                        onDeclare: (on) => updateEditCol(i, "declareSize", on),
+                                      }
+                                    : undefined
+                                }
+                                testId={`edit-table-col-numeric-size-${c.columnName}`}
+                              />
+                            )}
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: "center" }}>
+                            <Tip text={t("tableEditForm.primaryKeyAria")}>
+                              <Checkbox
+                                aria-label={t("tableEditForm.primaryKeyAria")}
+                                checked={c.isPrimaryKey || false}
+                                disabled={hidingOnly}
+                                onChange={(e) =>
+                                  updateEditCol(i, "isPrimaryKey", e.currentTarget.checked)
+                                }
+                              />
+                            </Tip>
+                          </Table.Td>
+                          <Table.Td>
+                            <Select
+                              aria-label={t("tableEditForm.scopeHeader")}
+                              title={t("tableEditForm.scopeHelp")}
+                              data={[
+                                { value: "domain", label: t("tableEditForm.scopeDomain") },
+                                { value: "listed", label: t("tableEditForm.scopeListed") },
+                                { value: "public", label: t("tableEditForm.scopePublic") },
+                                {
+                                  value: "own-domain",
+                                  label: t("tableEditForm.scopeOwnDomain"),
+                                },
+                              ]}
+                              value={c.scope || "domain"}
+                              onChange={(v) => updateEditCol(i, "scope", v ?? "domain")}
+                              disabled={hidingOnly}
+                              comboboxProps={{ withinPortal: true }}
+                              allowDeselect={false}
                             />
                           </Table.Td>
-                        )}
-                      </>
-                    )}
-                  </Table.Tr>
-                  {tab === "access" && masksOpen.has(c.columnName) && (
-                    <Table.Tr>
-                      <Table.Td colSpan={hinted ? 5 : 4} style={{ paddingInlineStart: "1.5rem" }}>
-                        <MaskListEditor
-                          value={shownMasks(c.masks)}
-                          onChange={(next) => updateEditCol(i, "masks", next)}
-                          roleOptions={roleOptions}
-                          dataType={c.dataType || null}
-                          testId={`mask-list-${c.columnName}`}
-                        />
-                      </Table.Td>
+                        </>
+                      )}
+                      {tab === "access" && (
+                        <>
+                          <Table.Td>
+                            <GrantPicker
+                              options={roleOptions}
+                              value={shownGrants(c.visibleTo)}
+                              onChange={(selected) => updateEditCol(i, "visibleTo", selected)}
+                              ariaLabel={t("tableEditForm.visibleToHeader")}
+                            />
+                          </Table.Td>
+                          <Table.Td>
+                            <Button
+                              variant="subtle"
+                              size="xs"
+                              aria-expanded={masksOpen.has(c.columnName)}
+                              onClick={() => toggleMasks(c.columnName)}
+                              data-testid={`mask-toggle-${c.columnName}`}
+                            >
+                              {masksSummary(c.masks, t)}
+                            </Button>
+                          </Table.Td>
+                          {hinted && (
+                            <Table.Td>
+                              <SensitiveHintText
+                                column={c.columnName}
+                                hints={scan.hintsOf(c.columnName)}
+                              />
+                            </Table.Td>
+                          )}
+                        </>
+                      )}
                     </Table.Tr>
-                  )}
-                </Fragment>
-              ))}
-              <ComputedColumnRows
-                computed={editingTable.computedColumns}
-                width={tabWidth}
-                onEdit={onComputedChange && setEditingComputed}
-                onChange={onComputedChange}
-              />
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+                    {tab === "access" && masksOpen.has(c.columnName) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={hinted ? 5 : 4} style={{ paddingInlineStart: "1.5rem" }}>
+                          <MaskListEditor
+                            value={shownMasks(c.masks)}
+                            onChange={(next) => updateEditCol(i, "masks", next)}
+                            roleOptions={roleOptions}
+                            dataType={c.dataType || null}
+                            testId={`mask-list-${c.columnName}`}
+                          />
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Fragment>
+                ))}
+                <ComputedColumnRows
+                  computed={editingTable.computedColumns}
+                  shown={page.rows.filter((r) => r.computed).map((r) => r.i)}
+                  width={tabWidth}
+                  onEdit={onComputedChange && setEditingComputed}
+                  onChange={onComputedChange}
+                />
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+          <ListPager state={page.state} />
+        </>
       )}
       {onComputedChange && tab !== "writeGrants" && tab !== "testing" && (
         <ComputedColumnEditor
           computed={editingTable.computedColumns}
-          onChange={onComputedChange}
+          onChange={(next) => {
+            onComputedChange(next);
+            // One just added is listed last: its page opens.
+            if (editingComputed === "new")
+              page.showRow(editingTable.columns.length + next.length - 1);
+          }}
           editing={editingComputed}
           setEditing={setEditingComputed}
         />
