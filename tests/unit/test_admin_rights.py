@@ -81,6 +81,7 @@ _MUTATIONS = {
         "masking_config",
         "user_management",
         "org_settings",
+        "agent_rw",  # REQ-2465: an agent's owner tags it
     },
     "refreshMv": {"table_registration"},
     "createScheduledTask": {"query_development"},

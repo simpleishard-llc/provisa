@@ -305,6 +305,7 @@ query TagAssignmentsQuery {
     rlsRuleId
     roleId
     metricName
+    agentName
     tableRef
     reason
     expiresOn

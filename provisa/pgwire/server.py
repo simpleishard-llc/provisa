@@ -4103,7 +4103,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         assert auth_config is not None  # not trust mode ⇒ a provider is configured
         provider = auth_config["provider"]
 
-        from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
+        from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, OwnerListsUnread
         from provisa.auth.throttle import LockedOut
 
         try:
@@ -4124,6 +4124,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             # REQ-1393: a distinct answer from a wrong password. 28000 is invalid_authorization_
             # specification — the attempt was refused before the credential was examined at all.
             self._send_pg_error("FATAL", "28000", str(locked))
+            return
+        except OwnerListsUnread as unread:  # REQ-1263
+            self._send_pg_error("FATAL", "28000", str(unread))
             return
         except DirectoryUnreachable:
             self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, DIRECTORY_NOT_ASKED)  # REQ-2440

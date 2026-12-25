@@ -1073,6 +1073,13 @@
       "product_required": "डेटा प्रोडक्ट का नाम दें।",
       "product_not_found": "डोमेन {{domain}} में डेटा प्रोडक्ट {{data_product}} नहीं है।"
     },
+    "agents": {
+      "database_unavailable": "कंट्रोल प्लेन तक पहुँचा नहीं जा सकता",
+      "not_found": "{{name}} नाम का कोई एजेंट नहीं",
+      "invalid": "एजेंट मान्य नहीं है: {{reason}}",
+      "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
+      "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए"
+    },
     "column_rules": {
       "database_unavailable": "कंट्रोल प्लेन तक पहुँचा नहीं जा सकता",
       "right_not_everywhere": "कॉलम नियम हर डोमेन पर लागू होता है; इसके लिए हर डोमेन में {{right}} चाहिए",

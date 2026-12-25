@@ -5,7 +5,6 @@
     "addTag": "タグ",
     "closeForm": "閉じる",
     "scope_source": "ソース",
-    "scope_domain": "ドメイン",
     "scope_table": "テーブル",
     "scope_column": "カラム",
     "scope_relationship": "リレーションシップ",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "行ルール",
     "scope_role": "ロール",
     "scope_metric": "メトリクス",
+    "scope_agent": "エージェント",
     "scope_document": "ドキュメント",
     "scope_section": "ドキュメントのセクション",
     "idLabel": "タグID",
@@ -72,6 +72,7 @@
     "outsideBody": "保存後もこれらの割り当ては残っています。不要になったオブジェクトからはタグを外してください。",
     "outsideItem": "{{kind}} {{name}}（{{domains}}）",
     "templateSection": "テンプレート",
-    "noMatch": "フィルターに一致するタグはありません"
+    "noMatch": "フィルターに一致するタグはありません",
+    "scope_domain": "ドメイン"
   }
 }

@@ -262,6 +262,13 @@ async def tag_target_domains(conn: "Connection", assignment: Any) -> set[str]:
         if metric_reads is None:
             raise DomainLookupError(f"no metric {assignment.metric_name!r}")
         return metric_reads
+    if kind == "agent":  # REQ-2465: the domain it sits in
+        from provisa.core.repositories import agent as agent_repo
+
+        agent = await agent_repo.get(conn, assignment.agent_name)
+        if agent is None:
+            raise DomainLookupError(f"no agent {assignment.agent_name!r}")
+        return {agent["domain_id"]}
     raise DomainLookupError(f"a {kind!r} tag assignment has no target this gate can place")
 
 

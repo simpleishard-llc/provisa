@@ -1073,6 +1073,13 @@
       "product_required": "ציינו את מוצר הנתונים.",
       "product_not_found": "לתחום {{domain}} אין מוצר נתונים {{data_product}}."
     },
+    "agents": {
+      "database_unavailable": "מישור הבקרה אינו זמין",
+      "not_found": "אין סוכן בשם {{name}}",
+      "invalid": "הסוכן אינו תקין: {{reason}}",
+      "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
+      "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}"
+    },
     "column_rules": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "right_not_everywhere": "כלל עמודה חל על כל הדומיינים; הוא דורש {{right}} בכל הדומיינים",

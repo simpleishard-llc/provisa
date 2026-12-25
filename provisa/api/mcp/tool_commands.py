@@ -96,6 +96,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "navigate": "UI route change",
     "present_choice": "UI widget",
     "show_plan": "chat UI: the plan Polly shows for the turn",
+    "run_helpers": "chat only: Polly's own model working on independent parts at once",
     "read_screen": "UI state",
     "web_search": "hosted by the model vendor",
     "web_fetch": "hosted by the model vendor",

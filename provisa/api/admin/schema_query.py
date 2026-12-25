@@ -400,6 +400,20 @@ def _sees_metric(info: StrawberryInfo, row: Any) -> bool:
     return scope.role is not None and any(r in granted for r in acting_roles(state, scope.role))
 
 
+def _sees_agent(info: StrawberryInfo, row: Any) -> bool:
+    """REQ-2465: an agent is named to a caller whose acting role is granted it (or inherits from
+    one that is), and to one who may define agents in its domain."""
+    from provisa.agents.offer import granted
+    from provisa.api.admin.capabilities import holds_right_in_domains
+    from provisa.api.app import state
+    from provisa.security.meta_role import reader_chain
+
+    scope = catalog_scope(info)
+    if scope.whole or holds_right_in_domains(info, "agent_rw", {row["domain_id"]}):
+        return True
+    return scope.role is not None and granted(row, reader_chain(state, scope.role))
+
+
 #: The source "column" of a HAS_TABLE row: the table's own id, a literal, no column of it.
 _HAS_TABLE_KEY = "__table_id__"
 
@@ -642,9 +656,9 @@ async def _assignments_in_scope(conn, rows: list[dict], scope: frozenset[str]) -
             return row["rls_rule_id"] in rule_domains and all(
                 reachable(d) for d in rule_domains[row["rls_rule_id"]]
             )
-        # REQ-2208: a role is in no domain, and a metric is listed by its grant, not its domains
-        # (_assignments_on_readable).
-        return kind in ("role", "metric")
+        # REQ-2208: a role is in no domain, and a metric or an agent (REQ-2465) is listed by its
+        # grant, not its domains (_assignments_on_readable).
+        return kind in ("role", "metric", "agent")
 
     from provisa.api.admin.domain_guard import DomainLookupError
     from provisa.api.admin.domain_guard import rule_domains as _rule_domains
@@ -709,7 +723,9 @@ async def _assignments_on_readable(
     """The tag assignments whose object the caller may read: a tag on a row rule is read only by
     a reader of row rules (access_config, the rules' own listing gate), one on a role only by
     whoever may read the role's definition, one on a metric only by a caller the metric is
-    granted to. Every other assignment is left to the domain scope."""
+    granted to, one on an agent only by whoever may read the agent. Every other assignment is
+    left to the domain scope."""
+    from provisa.core.repositories import agent as agent_repo
     from provisa.core.repositories import metric as metric_repo
 
     kinds = {r["object_type"] for r in rows}
@@ -722,6 +738,7 @@ async def _assignments_on_readable(
     metric_rows = (
         {m["name"]: m for m in await metric_repo.list_all(conn)} if "metric" in kinds else {}
     )
+    agent_rows = {a["name"]: a for a in await agent_repo.list_all(conn)} if "agent" in kinds else {}
 
     def readable(row: dict) -> bool:
         kind = row["object_type"]
@@ -732,6 +749,9 @@ async def _assignments_on_readable(
         if kind == "metric":
             metric = metric_rows.get(row["metric_name"])
             return metric is not None and _sees_metric(info, metric)
+        if kind == "agent":  # REQ-2465
+            agent = agent_rows.get(row["agent_name"])
+            return agent is not None and _sees_agent(info, agent)
         return True
 
     return [r for r in rows if readable(r)]
@@ -1449,6 +1469,7 @@ class Query:  # REQ-021, REQ-042
                 rls_rule_id=r.get("rls_rule_id"),  # REQ-2208
                 role_id=r.get("role_id"),
                 metric_name=r.get("metric_name"),
+                agent_name=r.get("agent_name"),  # REQ-2465
                 domain_id=r.get("domain_id"),  # REQ-1375 (amended 2026-12-08)
                 object_key=r["object_key"],  # REQ-2208
                 citations=[citation_type(c) for c in _cited(r)],

@@ -8,21 +8,22 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// Maintainer 2026-12-15: the Context and Data management pages are laid out as the Explore pages
+// Maintainer 2026-12-15 and 2026-12-24: every Context and Data page is laid out as the Explore pages
 // are: no page title (icon + name) in the header, and the page help (?) at the foot of the
 // section's list (placement "list"), drawn by SectionNav. The header keeps its filter and actions.
-// The work surfaces of these sections (Context Health, Ontology, Lineage) keep the one page head of
-// REQ-2277 rule 15 and are not listed here.
+// The work surfaces of these sections (Context Health, Ontology, Lineage) are held to it too
+// (REQ-2277, amended 2026-12-24); no page of the two sections keeps a title.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { NAV_GROUPS } from "../components/navGroups";
 import { PAGE_HELP } from "../components/pageHelpRegistry";
 
 const SRC = resolve(__dirname, "..");
 const source = (path: string) => readFileSync(resolve(SRC, path), "utf8");
 
-/** Each converted route and the file that draws its header. */
+/** Each page of the two sections and the file that draws its header. */
 const PAGES: [string, string][] = [
   ["/sources", "pages/SourcesPage.tsx"],
   ["/tables", "pages/TablesPage.tsx"],
@@ -30,6 +31,9 @@ const PAGES: [string, string][] = [
   ["/relationships", "pages/RelationshipsPage.tsx"],
   ["/metrics", "pages/MetricsPage.tsx"],
   ["/commands", "pages/CommandsPage.tsx"],
+  ["/lineage", "pages/LineagePage.tsx"],
+  ["/context/health", "pages/context/ContextHealthPage.tsx"],
+  ["/context/ontology", "components/admin/GlossaryTab.tsx"],
   ["/context/glossary", "pages/context/GlossaryPage.tsx"],
   ["/context/metrics", "pages/MetricsPage.tsx"],
   ["/context/tags", "pages/context/ContextTagsPage.tsx"],
@@ -41,6 +45,13 @@ const PAGES: [string, string][] = [
 ];
 
 describe("Context and Data pages have no page title", () => {
+  it("lists every page of the two sections", () => {
+    const inNav = NAV_GROUPS.filter((g) => g.id === "data" || g.id === "context").flatMap((g) =>
+      g.items.filter((item) => !item.comingSoon).map((item) => item.to),
+    );
+    expect(PAGES.map(([route]) => route).sort()).toEqual([...inNav].sort());
+  });
+
   it.each(PAGES)("%s keeps its help in the section's list", (route) => {
     expect(PAGE_HELP[route].placement).toBe("list");
     expect(PAGE_HELP[route].placement).toBe(PAGE_HELP["/grpc"].placement);
