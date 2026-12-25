@@ -105,7 +105,8 @@ export function addTableToFocus(focus: ErdFocus, table: FocusTable): ErdFocus {
 }
 
 /** The elements a focus marks on the graph: its tables' nodes, and the lines of its relationships
- * (a relationship drawn as two legs through its junction is both). */
+ * (a relationship drawn as two legs through its junction is both; one drawn by its inverse's line
+ * is that line). */
 export function erdFocusIds(
   graph: GraphSpec,
   tableIds: number[],
@@ -114,7 +115,11 @@ export function erdFocusIds(
   const named = new Set(relationshipIds);
   return [
     ...tableIds.map((id) => `t:${id}`),
-    ...graph.edges.filter((e) => named.has(String(e.data?.relationshipId))).map((e) => e.id),
+    ...graph.edges
+      .filter(
+        (e) => named.has(String(e.data?.relationshipId)) || named.has(String(e.data?.inverseId)),
+      )
+      .map((e) => e.id),
   ];
 }
 
@@ -142,8 +147,7 @@ export function erdSearchMarks(
     for (const n of graph.nodes)
       if (matchesSearch([n.name, String(n.data?.domainId ?? "")], items)) marked.add(n.id);
     marked.forEach((id) => lit.add(id));
-    for (const e of graph.edges)
-      if (marked.has(e.source) || marked.has(e.target)) lit.add(e.id);
+    for (const e of graph.edges) if (marked.has(e.source) || marked.has(e.target)) lit.add(e.id);
   } else {
     for (const e of graph.edges) {
       const ends = [e.source, e.target];

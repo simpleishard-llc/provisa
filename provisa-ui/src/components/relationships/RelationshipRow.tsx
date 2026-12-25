@@ -16,6 +16,7 @@ import { kindReading, relationshipTargetLabel } from "./relationship-types";
 import { TagControl } from "../TagControl";
 import { ListRow } from "../list/ListTable";
 import { FkBadge } from "./FkBadge";
+import { GeneratedBadge } from "./GeneratedBadge";
 import { PropBadge, RelShapeBadge } from "./RelShape";
 
 interface RelationshipRowProps {
@@ -56,16 +57,16 @@ export function RelationshipRow({
           }
         }}
       >
-        {domainsEnabled && (
-          <Table.Td>{r.sourceDomainId || t("relationshipRow.none")}</Table.Td>
-        )}
+        {domainsEnabled && <Table.Td>{r.sourceDomainId || t("relationshipRow.none")}</Table.Td>}
         <Table.Td>
           <Group gap="0.4rem" wrap="wrap">
             {r.autoSuggested && <FkBadge />}
+            {r.generated && <GeneratedBadge />}
             {/* REQ-1586 (amended 2026-11-22): only where it has properties. */}
             <PropBadge properties={r.properties} />
             <span>{`${r.sourceTableName}.${r.sourceColumn}`}</span>
-            <TagControl objectType="relationship" relationshipId={String(r.id)} />
+            {/* REQ-2281: a generated one is stored nowhere, so there is nothing to tag. */}
+            {!r.generated && <TagControl objectType="relationship" relationshipId={String(r.id)} />}
           </Group>
         </Table.Td>
         <Table.Td>{targetLabel}</Table.Td>
