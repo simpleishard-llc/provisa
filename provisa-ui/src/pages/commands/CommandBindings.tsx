@@ -13,19 +13,10 @@
 // since every language compiles to it. The MCP binding may name a template, one HTML file the
 // result is shown in, with the output columns it needs (REQ-2466).
 
-import {
-  Button,
-  Checkbox,
-  FileButton,
-  Group,
-  Table,
-  Tabs,
-  TagsInput,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Button, Checkbox, FileButton, Group, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { FormField, FormLayout } from "../../components/form/FormLayout";
+import { TagsInput } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import type { LanguageBinding, ResultTemplate } from "../../api/actions";
 import {
