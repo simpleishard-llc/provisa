@@ -35,6 +35,7 @@ from provisa.otel_compat import (
     timed_stage,
     trace_detail,
 )
+from tests.bound_statements import authored
 from tests.helpers import stand_in_plan
 
 
@@ -567,3 +568,73 @@ def test_pgwire_opens_no_execute_stage_around_its_terminals():
         )
     ]
     assert named_execute == []
+
+
+# -- a direct statement's execute stage names the source's system ----------------------------------
+
+
+class _MysqlSource:
+    """One MySQL source's pool, as the executor's direct terminals read it."""
+
+    def dialect_for(self, source_id: str) -> str:
+        assert source_id == "shop"
+        return "mysql"
+
+    async def execute(self, _source_id, _statement):
+        from provisa.executor.result import QueryResult
+
+        return QueryResult(rows=[(1,)], column_names=["n"])
+
+    async def open_stream(self, _source_id, _statement):
+        from provisa.executor.result import StreamingQueryResult
+
+        return StreamingQueryResult(iter([[(1,)]]), column_names=["n"], column_types=["int"])
+
+    async def load(self, _source_id, _schema, _table, _columns, _rows, *, served=None):
+        return None
+
+
+async def _buffered(pool):
+    from provisa.executor.direct import execute_direct
+
+    await execute_direct(pool, "shop", authored("SELECT 1 AS n", "mysql"))
+
+
+async def _streamed(pool):
+    from provisa.executor.direct import open_direct_stream
+
+    await open_direct_stream(pool, "shop", authored("SELECT 1 AS n", "mysql"))
+
+
+async def _loaded(pool):
+    from provisa.executor.direct import load_direct
+
+    await load_direct(pool, "shop", "s", "t", ["n"], [[1]])
+
+
+@pytest.mark.parametrize(
+    ("run", "span_name"),
+    [
+        pytest.param(_buffered, "direct.execute", id="buffered"),
+        pytest.param(_streamed, "direct.stream", id="streamed"),
+        pytest.param(_loaded, "direct.load", id="loaded"),
+    ],
+)
+@pytest.mark.parametrize("detail", ["normal", "debug"])
+async def test_a_direct_execute_stage_names_its_source_and_system(
+    traced, monkeypatch, run, span_name, detail
+):
+    """REQ-1910: each direct terminal's execute stage carries the source's id and its dialect as
+    db.system: on the request span in normal detail, on the stage's own span in debug detail."""
+    from provisa.executor import direct
+
+    tracer, exporter = traced
+    monkeypatch.setattr(direct, "_tracer", tracer)
+    token = set_trace_detail(detail)
+    try:
+        with request_span(tracer, "pgwire.query", transport="pgwire"):
+            await run(_MysqlSource())
+    finally:
+        reset_trace_detail(token)
+    named = _by_name(exporter)["pgwire.query" if detail == "normal" else span_name]
+    assert (named.attributes["db.source_id"], named.attributes["db.system"]) == ("shop", "mysql")

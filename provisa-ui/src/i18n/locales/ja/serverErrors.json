@@ -1197,6 +1197,9 @@
       "note_required": "そこに属する理由をメモに記入してください。",
       "domain_not_found": "ドメイン {{domain}} はありません。",
       "change_unknown": "{{changes}} は、リクエストの送信後にあなたが行った変更ではありません。"
+    },
+    "nl": {
+      "examples_not_written": "言語モデルが質問例を作成できませんでした"
     }
   }
 }
