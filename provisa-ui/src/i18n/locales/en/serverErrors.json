@@ -1196,6 +1196,9 @@
       "note_required": "Say in a note why it belongs there.",
       "domain_not_found": "There is no domain {{domain}}.",
       "change_unknown": "{{changes}} is not a change you made since the request was sent."
+    },
+    "nl": {
+      "examples_not_written": "The language model did not write example questions"
     }
   }
 }

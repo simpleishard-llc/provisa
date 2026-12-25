@@ -1196,6 +1196,9 @@
       "note_required": "请在备注中说明为何归属该域。",
       "domain_not_found": "没有域 {{domain}}。",
       "change_unknown": "{{changes}} 不是您在请求发送之后所做的更改。"
+    },
+    "nl": {
+      "examples_not_written": "语言模型未能写出示例问题"
     }
   }
 }
