@@ -238,9 +238,10 @@ async function choose(testId: string, option: string) {
   fireEvent.click(within(list as HTMLElement).getByRole("option", { name: option, hidden: true }));
 }
 
-function open() {
+function open(at: { atScan?: number; openDraft?: number } = {}) {
   return render(
     <FindTermsHarness
+      {...at}
       terms={[]}
       domainOptions={["sales", "finance"]}
       domainsEnabled
@@ -267,9 +268,7 @@ describe("FindTermsDialog", () => {
     expect(row).toHaveTextContent("Client policy");
     expect(row).toHaveTextContent("2 to review, 0 decided");
     fireEvent.click(screen.getByRole("radio", { name: "A URL" }));
-    expect(screen.getByTestId("find-terms-new-note")).toHaveTextContent(
-      "is added as proposed",
-    );
+    expect(screen.getByTestId("find-terms-new-note")).toHaveTextContent("is added as proposed");
     fireEvent.click(screen.getByTestId("find-terms-start"));
     expect(await screen.findByText("Choose a document to scan.")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("find-terms-url"), {
@@ -343,6 +342,23 @@ describe("FindTermsDialog", () => {
       "Another name for client",
     );
     expect(within(match).queryByTestId("find-terms-accept-12")).toBeNull();
+  });
+
+  // REQ-2185 (amended 2026-12-24): a waiting term in a document's panel links to its place here.
+  it("opens at the draft its link names, and says how many everyday words were left out", async () => {
+    api.fetchScan.mockResolvedValue({
+      drafts: [NEW_DRAFT, MATCH_DRAFT],
+      scan: {
+        ...SCAN,
+        summary: { ...SCAN.summary, left_out: { ...SCAN.summary.left_out, everyday: 4 } },
+      },
+    });
+    open({ atScan: 7, openDraft: 12 });
+    expect(await screen.findByTestId("find-terms-draft-12")).toHaveAttribute("data-at", "true");
+    expect(screen.getByTestId("find-terms-draft-11")).not.toHaveAttribute("data-at");
+    expect(screen.getByTestId("find-terms-left-out")).toHaveTextContent(
+      "Everyday words used but not explained: 4.",
+    );
   });
 
   it("accepts, merges, rejects and bulk accepts", async () => {
