@@ -2718,6 +2718,7 @@
   "es/entitiesPage.json::entitiesPage.goldenNone": "No domain has adopted these records.",
   "es/entitiesPage.json::entitiesPage.goldenNotBuilt": "Refresh the entity first: it has no records yet.",
   "es/entitiesPage.json::entitiesPage.goldenRefresh": "Refresh Interval (s)",
+  "es/entitiesPage.json::entitiesPage.goldenRelationships": "Relationships made with it:",
   "es/entitiesPage.json::entitiesPage.goldenTitle": "Golden records",
   "es/entitiesPage.json::entitiesPage.hiddenEdges": "Edges you cannot read: {{count}}",
   "es/entitiesPage.json::entitiesPage.hiddenReferences": "References in domains you cannot read: {{count}}",

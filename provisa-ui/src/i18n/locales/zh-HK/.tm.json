@@ -2718,6 +2718,7 @@
   "zh-HK/entitiesPage.json::entitiesPage.goldenNone": "No domain has adopted these records.",
   "zh-HK/entitiesPage.json::entitiesPage.goldenNotBuilt": "Refresh the entity first: it has no records yet.",
   "zh-HK/entitiesPage.json::entitiesPage.goldenRefresh": "Refresh Interval (s)",
+  "zh-HK/entitiesPage.json::entitiesPage.goldenRelationships": "Relationships made with it:",
   "zh-HK/entitiesPage.json::entitiesPage.goldenTitle": "Golden records",
   "zh-HK/entitiesPage.json::entitiesPage.hiddenEdges": "Edges you cannot read: {{count}}",
   "zh-HK/entitiesPage.json::entitiesPage.hiddenReferences": "References in domains you cannot read: {{count}}",

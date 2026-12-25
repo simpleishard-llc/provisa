@@ -211,6 +211,7 @@
     "pickOpenTerm": "打开术语",
     "pickNoTerm": "没有合适的术语？实体需要先有术语。",
     "pickCreate": "在术语表中创建术语",
-    "pickCreateNamed": "在术语表中创建术语“{{name}}”"
+    "pickCreateNamed": "在术语表中创建术语“{{name}}”",
+    "goldenRelationships": "随之创建的关系："
   }
 }
