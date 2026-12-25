@@ -199,7 +199,7 @@ async def _imputed(request: Request, body: ImputeRequest) -> JSONResponse:
                     elements.setdefault(("edge", value["identity"]), _as_shown(value, shown))
                 elif "label" in value:
                     node = _as_shown(value, shown)
-                    elements.setdefault((node["label"], node["id"]), node)
+                    elements.setdefault(("node", node["label"], node["id"]), node)
     merged = sorted(elements.values(), key=lambda v: "identity" in v)  # nodes, then edges
     return JSONResponse(
         content={"columns": ["node"], "rows": [{"node": v} for v in merged], "unread": unread}
