@@ -637,10 +637,7 @@ def withdrawing(plane, monkeypatch):
     """The withdraw / put back mutations on the plane, nothing rebuilt."""
     from provisa.api.admin import schema_mutation
 
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", AsyncMock(return_value=None))
     monkeypatch.setattr(schema_mutation, "_table_unread", AsyncMock(return_value=None))
 

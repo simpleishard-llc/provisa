@@ -296,16 +296,13 @@ async def _read_by(role_id: str, monkeypatch) -> set[str]:
     from provisa.api.admin import schema_query
     from provisa.api.admin.catalog_scope import CatalogScope
 
-    async def _pool():
-        return appmod.state.tenant_db
-
     def _scope(info):
         role = info.context["request"].state.role
         return CatalogScope(
             whole=role == "everyone", reach=None, served={}, governance=False, role=role
         )
 
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", appmod.state.tenant_db, raising=False)
     monkeypatch.setattr(schema_query, "catalog_scope", _scope)
     seen = await Query().tag_assignments(_info(role_id))
     return {

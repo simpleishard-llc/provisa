@@ -18,7 +18,6 @@ states. The listing asked without them, so it raised for every derived view."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import insert
@@ -46,7 +45,7 @@ def listing(monkeypatch):
             async def acquire(self):
                 yield conn
 
-        monkeypatch.setattr(schema_query, "_get_pool", AsyncMock(return_value=_Pool()))
+        monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
         return await schema_query.resolve_available_columns_metadata(
             DERIVED_SOURCE_ID, schema_name, table_name
         )

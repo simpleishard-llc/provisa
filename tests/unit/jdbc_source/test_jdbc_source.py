@@ -370,14 +370,10 @@ def _upload_client(monkeypatch):
     async def _reprovision(*_args):
         return None
 
-    async def _pool():
-        return None
-
     monkeypatch.setattr(source_files_router, "require_capability_request", lambda *_: None)
     # What the router reaches once the file is kept: a stand-in for the running server's.
-    monkeypatch.setitem(sys.modules, "provisa.api.app", SimpleNamespace(state=SimpleNamespace()))
     monkeypatch.setitem(
-        sys.modules, "provisa.api.admin.schema_helpers", SimpleNamespace(_get_pool=_pool)
+        sys.modules, "provisa.api.app", SimpleNamespace(state=SimpleNamespace(model_db=object()))
     )
     monkeypatch.setitem(
         sys.modules,
