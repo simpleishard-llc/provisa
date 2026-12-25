@@ -238,6 +238,8 @@ export function RelationshipsPage() {
           relTypeNarrowing,
           kindNarrowing,
         ]),
+    // REQ-2425: a favorite opens with its own panel, or none.
+    { reopen: erd.favorite === null },
   );
   const expanded = detail.id;
   const setExpanded = (id: string | null) => (id === null ? detail.close() : detail.open(id));

@@ -10,7 +10,9 @@ name: Conformance (functions)
 # (scripts/conformance/baseline_gate.py), which holds base calls and edge calls apart: a wrong
 # answer or an engine error the file does not list fails the run, at a base call or at an edge
 # value, as do base calls right below the committed count and refusals by name above theirs. The
-# file is written from a run's merged result by scripts/conformance/functions_baseline.py.
+# file is written from a run's merged result by scripts/conformance/functions_baseline.py, in the
+# list job: a dispatch on a branch with list_from_run set measures nothing and commits the list of
+# that finished run of the branch, with the polyfill pages that name the run, to the branch.
 # Separate from Conformance (pgwire), whose land gate reads its own report.
 # Each overload with a sample value is called once more reading it from a column of
 # conformance.function_columns, which this workflow alone seeds and registers: a pass whose column
@@ -66,12 +68,21 @@ on:
         required: false
         type: boolean
         default: false
+      list_from_run:
+        description: "A finished run of this workflow on this branch: write expected/functions.json and the polyfill pages from its result and commit them here. Nothing is measured"
+        required: false
+        default: ""
+      list_job:
+        description: "With list_from_run: the queue job (J<n> or NAME-N) a newly listed failure is given"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# A dispatch that only writes the list is a group of its own: it never cancels a measurement.
 concurrency:
-  group: conformance-functions-${{ github.ref }}
+  group: conformance-functions-${{ inputs.list_from_run && 'list-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -79,8 +90,78 @@ defaults:
     shell: bash
 
 jobs:
+  list:
+    name: expected list from a run
+    if: ${{ inputs.list_from_run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RUN: ${{ inputs.list_from_run }}
+      JOB: ${{ inputs.list_job }}
+    steps:
+      - name: Refuse a run this branch cannot list
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error::$1"; exit 1; }
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/heads/release/*) refuse "$GITHUB_REF takes no list commit: dispatch on the fix's own branch" ;;
+            refs/heads/*) ;;
+            *) refuse "$GITHUB_REF is not a branch" ;;
+          esac
+          [[ "$RUN" =~ ^[0-9]+$ ]] || refuse "list_from_run '$RUN' is not a run id"
+          [ -n "$JOB" ] || refuse "list_job is empty: a newly listed failure names its queue job"
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '[.path, .head_branch, .status, .head_sha] | @tsv')"
+          IFS=$'\t' read -r path branch status sha <<< "$found"
+          [ "${path%@*}" = .github/workflows/conformance-functions.yml ] || refuse "run $RUN is of $path, not of this workflow"
+          [ "$branch" = "$GITHUB_REF_NAME" ] || refuse "run $RUN is of branch $branch, not of $GITHUB_REF_NAME"
+          [ "$status" = completed ] || refuse "run $RUN is $status, not finished"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          extras: dev
+
+      - name: Take the run's merged result
+        uses: actions/download-artifact@v4
+        with:
+          name: function-support
+          path: ${{ runner.temp }}/run
+          run-id: ${{ inputs.list_from_run }}
+          github-token: ${{ github.token }}
+
+      - name: Write the list and the pages that name its run
+        env:
+          SHA: ${{ steps.run.outputs.sha }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/conformance/functions_baseline.py \
+            "$RUNNER_TEMP/run/scripts/conformance/function_support.json" \
+            --job "$JOB" --since "$(date -u +%F)" --run "$RUN" --sha "${SHA:0:10}"
+          .venv/bin/python scripts/gen_polyfill_docs.py
+
+      # A plain push: a branch that moved on since the dispatch refuses it.
+      - name: Commit them to the branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A scripts/conformance/expected/functions.json docs/conformance/polyfill
+          git commit -m "test(conformance): functions expected list to run $RUN (REQ-2167)"
+          git show --stat --format=%H HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          git push origin "HEAD:$GITHUB_REF"
+
   plan:
     name: legs
+    if: ${{ inputs.list_from_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -228,29 +309,26 @@ jobs:
         timeout-minutes: 15
         run: .venv/bin/python scripts/conformance/statement_values.py --engine "$PROVISA_ENGINE"
 
-      # The Trino leg alone mounts the pinned plugin jars, so it primes them itself: a cache hit,
-      # or one fetch from Maven Central, checksum-verified (.github/actions/trino-plugins). The
-      # stack script below fetches nothing.
+      # The Trino leg alone mounts the pinned plugin jars, so each of its shards has them itself: a
+      # cache hit, or one fetch from Maven Central, checksum-verified (.github/actions/trino-plugins).
+      # `keep`, not `prime`: no other job reads them, and each shard's prime would replace the run's
+      # artifact another shard uploaded. The stack script below fetches nothing.
       - name: Trino plugins
         if: matrix.engine == 'trino'
         uses: ./.github/actions/trino-plugins
         with:
-          phase: prime
+          phase: keep
 
-      # The stack script builds zaychik only when absent: primed here (pulled, or one build)
-      # and loaded, so Maven Central is not asked for it on every run. The image is public and
-      # pulled without a sign-in, so no push-token is given: only a warehouse leg reads a secret.
-      - name: Prime the zaychik image
+      # The stack script builds zaychik only when absent: put on this runner here (pulled, or one
+      # build), so Maven Central is not asked for it on every run. `keep`, with no artifact between:
+      # a shard that downloaded the artifact it had just uploaded was told there is none (run
+      # 51707165734). The image is public and pulled without a sign-in, so no push-token is given:
+      # only a warehouse leg reads a secret.
+      - name: The zaychik image
         if: matrix.engine == 'trino'
         uses: ./.github/actions/zaychik-image
         with:
-          phase: prime
-
-      - name: Restore the zaychik image
-        if: matrix.engine == 'trino'
-        uses: ./.github/actions/zaychik-image
-        with:
-          phase: restore
+          phase: keep
 
       # scripts/ci/lanes/trino-stack-prepare.sh, the Trino lanes' one copy; no catalog here reads
       # the certificate. The app runs on this host and Trino in a container, so each is told the

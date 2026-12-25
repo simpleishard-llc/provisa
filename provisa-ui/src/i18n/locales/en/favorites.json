@@ -3,12 +3,13 @@
     "add": "Add to favorites",
     "added": "Added {{label}} to favorites",
     "title": "Favorites",
-    "empty": "No favorites yet. Add a query, view, metric or report with its star button.",
+    "empty": "No favorites yet. Add a query, view, metric, report or diagram with its star button.",
     "kind": {
       "query": "Queries",
       "view": "Views",
       "metric": "Metrics",
-      "report": "Reports"
+      "report": "Reports",
+      "diagram": "Diagrams"
     },
     "unavailable": "Unavailable",
     "unavailableHint": "You can no longer open this: it was removed, or it is outside your access.",
