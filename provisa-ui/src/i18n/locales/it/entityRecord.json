@@ -17,6 +17,9 @@
     "nameWithheld": "Il nome di questo record proviene da una fonte che non potete leggere.",
     "noName": "Nessuna fonte dà un nome a questo record.",
     "adoptedIn": "Adottato in",
+    "keptValue": "Valore",
+    "source": "Origine",
+    "whyKept": "Motivo della conservazione",
     "sources": "Record di origine",
     "noSources": "Non potete leggere nessuna delle righe di origine abbinate a questo record.",
     "system": "Sistema",
@@ -24,6 +27,7 @@
     "key": "Chiave",
     "keyUnavailable": "Chiave non disponibile per voi",
     "matchedBy": "Abbinato da",
+    "valuesOf": "Valori di {{table}}, {{key}}",
     "rung": {
       "locator": "Localizzatore di riga",
       "identifier": "Identificatore",
