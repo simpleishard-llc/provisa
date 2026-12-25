@@ -257,7 +257,7 @@ _ANSWERED_JSON = [
 
 @pytest.fixture(scope="module")
 def database(embedded_postgres):
-    return governed_database(embedded_postgres, "test_relations_after_lateral").dsn
+    return governed_database(embedded_postgres, "test_relations_after_lateral")
 
 
 @pytest.fixture
@@ -289,7 +289,7 @@ async def source(request, database, embedded_postgres, tmp_path, in_org):
             f"(3, '{_HIDDEN}', '{_HIDDEN}', 'south', '[30]')",
         ]
         if on_pg:
-            with psycopg.connect(database, autocommit=True) as conn:
+            with psycopg.connect(database.dsn, autocommit=True) as conn:
                 for statement in made:
                     conn.execute(statement)
         else:
@@ -297,7 +297,7 @@ async def source(request, database, embedded_postgres, tmp_path, in_org):
                 for statement in made:
                     conn.execute(statement)
         pool = SourcePool()
-        name = "test_relations_after_lateral" if on_pg else path
+        name = database.database if on_pg else path
         host, port = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
         await pool.add("shop", request.param, host, port, name, ROLE, PASSWORD, made_at=0)
         shop = served_table._Served(request.param, pool, "public", None, None)
