@@ -719,6 +719,15 @@ async def _upsert(
     await _require_not_retired(conn, table)
     await _require_free_sql_address(conn, table, domain_id)
     await _require_label_not_a_domain(conn, table)
+    if table.mdm_mapping:
+        # REQ-2281: a table marked as an MDM mapping has the canonical MDM crosswalk table's
+        # columns, whoever saves it: an admin, an agent or a configuration.
+        from provisa.entities.crosswalk_store import check_mapping
+
+        check_mapping(
+            f"{domain_id}.{table.alias or table.table_name}",
+            [(c.name, c.alias, c.native_filter_type is not None) for c in table.columns],
+        )
     from provisa.core.repositories.region import require_table_region
 
     await require_table_region(  # REQ-1921: a table names one of its org's regions, or none
@@ -888,6 +897,7 @@ async def _upsert(
         "read_wait": table.read_wait,  # REQ-2224
         # REQ-1919: every setting a configuration can give a table is the store's to hold.
         "approval_hook": table.approval_hook,
+        "mdm_mapping": table.mdm_mapping,  # REQ-2281
         "hot": table.hot,
         "promotions": list(table.promotions),
         "query_template": table.query_template,
@@ -958,6 +968,7 @@ async def _upsert(
         "landing_filter",  # REQ-2062
         "read_wait",  # REQ-2224
         "approval_hook",  # REQ-1919
+        "mdm_mapping",  # REQ-2281
         "hot",
         "promotions",
         "query_template",
@@ -1330,6 +1341,7 @@ async def _upsert(
 KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "approval_hook",  # REQ-204: kept unless the form carries it (TableInput.approval_hook)
     "hot",
+    "mdm_mapping",  # REQ-2281: kept unless the form carries it (TableInput.mdm_mapping)
     "log",  # REQ-2451: kept unless the form carries it (TableInput.log)
     "promotions",
     "relay_pagination",

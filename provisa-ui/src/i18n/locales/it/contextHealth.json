@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "Accetta gli archi di termine suggeriti",
     "bulkAcceptEdge": "Arco di termine",
     "bulkAcceptCovers": "Relazioni",
-    "crosswalkTitle": "Righe di riferimento incrociato rifiutate",
-    "crosswalkCount": "Righe non collegate",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, sistema {{system}}, chiave {{key}}",
+    "crosswalkTitle": "Righe del crosswalk MDM non applicate",
+    "crosswalkCount": "Righe non applicate",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Nessun ID d'oro",
-      "unmapped_system": "Nessuna associazione indica il suo sistema di origine (ID d'oro {{golden}})",
-      "undecodable_key": "Il suo testo di chiave non si decodifica nella chiave della tabella (ID d'oro {{golden}})",
-      "no_source_row": "Nessuna riga della tabella associata ha questa chiave (ID d'oro {{golden}})"
+      "no_master_id": "Nessun ID master",
+      "unknown_table": "Nessuna tabella con quel nome alimenta l'entità (ID master {{master}})",
+      "unknown_columns": "La tabella non ha quelle colonne (ID master {{master}})",
+      "bad_keys": "Le sue chiavi non sono leggibili (ID master {{master}})",
+      "unknown_key": "Nessuna riga ha queste chiavi (ID master {{master}})",
+      "several_rows": "Più righe hanno queste chiavi (ID master {{master}})",
+      "mdms_disagree": "Gli MDM non concordano su questo record (ID master {{master}})"
     }
   }
 }

@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "（在 GraphQL 中公开 _aggregate 根字段）",
     "enableGroupByLabel": "启用分组",
     "enableGroupByDesc": "（在 GraphQL 中公开 _group_by 根字段）",
+    "mdmMappingLabel": "MDM 映射",
+    "mdmMappingDesc": "集成外部 MDM，就是把它的对照表转换为 Provisa 的规范对照表。Provisa 用它构建链接表，将每条源记录连接到其中心记录。这样您就有了一个跨所有数据源的关联模型。Provisa 可以帮助编写转换，但并非总能做到。请为规范 MDM 对照表开启此项。它的列为 entity、master_id、source、table、columns 和 keys，保存时会指出缺少的列。",
     "apiEndpointLabel": "API 终结点",
     "apiEndpointUnread": "无法读取其源的 API 文档",
     "changeSignalLabel": "变更信号",

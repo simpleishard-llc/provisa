@@ -168,19 +168,21 @@ def link_definition(
     text: Iterable[tuple["ScanTarget", exp.Table]],
 ) -> exp.Query:
     """Domain ``domain_id``'s link view: its observations of each entity it grounds, read from its
-    grounded tables and alias lists, and its scanned text columns."""
+    grounded tables and alias lists, its scanned text columns, and the MDM crosswalk tables whose
+    rows its links or refusals come of (REQ-2281 amended 2026-12-24)."""
     from provisa.entities.build import OBS_COLUMNS, observation_select
+    from provisa.entities.crosswalk import input_select
+
+    plans = list(plans)
 
     parts: list[exp.Query] = [
         found
         for plan in plans
-        if (
-            found := observation_select(
-                plan.entity, plan.groundings, domain_id, plan.alias_lists, plan.crosswalks
-            )
-        )
+        if (found := observation_select(plan.entity, plan.groundings, domain_id, plan.alias_lists))
         is not None
     ]
+    walks = {w.space: w for plan in plans for w in plan.crosswalks if domain_id in w.domains}
+    parts += [input_select(w, OBS_COLUMNS) for _, w in sorted(walks.items())]
     parts += [_text_input(t, node) for t, node in text if t.domain_id == domain_id]
     return union_all(parts) if parts else _none(OBS_COLUMNS)
 
