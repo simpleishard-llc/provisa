@@ -109,16 +109,19 @@ from provisa.gql.translator_helpers import (
     via_column,
 )
 from provisa.compiler.sql_types import LeftOut
-from provisa.core.builtin_commands import json_outputs
+from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     AS_NODE,
+    AS_NODE_ITEMS,
     AS_NODES,
     CALL_MARKER,
+    CALL_NODE,
     CUT_COLUMN,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
     CypherTranslateError,
+    GivenNode,
     GraphVarKind,
     map_key_column,
 )
@@ -328,9 +331,48 @@ _GRAPH_OF = frozenset(
 
 
 def _named_nodes(ast: CypherAST) -> CypherAST:  # REQ-2448, REQ-394
-    """``ast`` with each ``gds.util.asNode(id(n))`` read as ``n``, the node it is, and each
+    """``ast`` with each ``gds.util.asNode(id(n))`` read as ``n``, the node it is, each
     ``gds.util.asNodes(collect(x))`` as ``collect(gds.util.asNode(x))``: collect leaves out the
-    ids that are no node, as asNodes does."""
+    ids that are no node, as asNodes does, and each ``[i IN ids | gds.util.asNode(i).name]`` as
+    ``[i IN nodes of ids | i.name]``: an engine reads no relation inside a list's own item."""
+    from provisa.gql.expr_ast import ListComprehension
+    from provisa.gql.expr_ast import walk as walk_expr
+
+    def of_items(value: Any) -> ListComprehension | None:
+        """A comprehension whose variable is only ever the id asNode is given, over the nodes."""
+        if not isinstance(value, ListComprehension):
+            return None
+        item = Variable(name=value.var)
+
+        def is_node(node: Any) -> bool:
+            return (
+                isinstance(node, FunctionCall)
+                and node.name.lower() == AS_NODE.lower()
+                and node.args == [item]
+            )
+
+        parts = [p for p in (value.predicate, value.projection) if p is not None]
+        named = sum(is_node(n) for p in parts for n in walk_expr(p))
+        read = sum(n == item for p in parts for n in walk_expr(p))
+        if not named or named != read:
+            return None
+
+        def put(node: Any) -> Any:
+            if is_node(node):
+                return item
+            if isinstance(node, (list, tuple)):
+                return type(node)(put(n) for n in node)
+            if dataclasses.is_dataclass(node) and not isinstance(node, type):
+                fields = {f.name: getattr(node, f.name) for f in dataclasses.fields(node)}
+                return dataclasses.replace(node, **{k: put(v) for k, v in fields.items()})
+            return node
+
+        return dataclasses.replace(
+            value,
+            source=FunctionCall(name=AS_NODE_ITEMS, args=[value.source]),
+            predicate=put(value.predicate),
+            projection=put(value.projection),
+        )
 
     def of_collected(value: Any) -> FunctionCall | None:
         if not (
@@ -374,6 +416,10 @@ def _named_nodes(ast: CypherAST) -> CypherAST:  # REQ-2448, REQ-394
         if is_named(value):
             found = True
             return value.args[0].args[0]
+        items = of_items(value)
+        if items is not None:
+            found = True
+            return named(items)
         if isinstance(value, list):
             return [named(v) for v in value]
         if isinstance(value, tuple):
@@ -1966,11 +2012,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return self._element_list_kind(expr.obj)
         if isinstance(expr, FunctionCall) and len(expr.args) == 1:
             arg, fn = expr.args[0], expr.name.lower()
-            if fn == AS_NODES.lower() or (fn == "collect" and self._is_as_node(arg)):
+            if fn in (AS_NODES.lower(), AS_NODE_ITEMS.lower()) or (
+                fn == "collect" and self._is_as_node(arg)
+            ):
                 return "node"
             if fn in ("relationships", "nodes"):
                 walked = isinstance(arg, Variable) and (
-                    arg.name in self._walk_trails
+                    self._element_vars.get(arg.name) == "path"
+                    or arg.name in self._walk_trails
                     or arg.name in getattr(self, "_every_rel_paths", {})
                 )
                 if not walked:
@@ -2094,12 +2143,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if isinstance(expr, ListComprehension):
             return self._element_list_types(expr.source)
         if isinstance(expr, FunctionCall) and len(expr.args) == 1:
-            if expr.name.lower() == AS_NODES.lower() or self._is_as_node(expr.args[0]):
+            named = (AS_NODES.lower(), AS_NODE_ITEMS.lower())
+            if expr.name.lower() in named or self._is_as_node(expr.args[0]):
                 return list(self._lm.nodes)
         if not (
             isinstance(expr, FunctionCall) and expr.args and isinstance(expr.args[0], Variable)
         ):
             return []
+        if self._element_vars.get(expr.args[0].name) == "path":
+            return list(self._lm.nodes)  # a path held as its value: any node may be in it
         return self._element_types(expr.args[0].name)
 
     def _element_types(self, name: str) -> list[str]:
@@ -2195,8 +2247,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         cross_joins: list[dict] = []
         for uw in unwinds:
             if isinstance(uw, ProcedureCall):  # REQ-2168
-                source = self._procedure_source(uw)
-                if not has_from and from_expr is None:
+                source, given = self._procedure_source(uw)
+                if given is not None:
+                    # Its rows for the nodes this row matched: never those of another row's.
+                    cross_joins.append({"table": source, "on": given, "join_type": "INNER"})
+                elif not has_from and from_expr is None:
                     from_expr = source
                     has_from = True
                 else:
@@ -2262,31 +2317,70 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 cross_joins.append({"table": unnest, "on": None, "join_type": "CROSS"})
         return from_expr, cross_joins
 
-    def _call_value(self, arg: CypherExpr, call: ProcedureCall, position: int) -> Any:
+    def _call_node(self, arg: CypherExpr) -> exp.Expr | None:
+        """The graph identity of the node a CALL argument names: one the statement matched
+        (``sourceNode: n``) or its ``id(n)``; None for any other argument."""
+        from provisa.gql.expr_context import graph_identity
+
+        if isinstance(arg, FunctionCall) and arg.name.lower() == "id" and len(arg.args) == 1:
+            arg = arg.args[0]
+        if not isinstance(arg, Variable) or self._element_kind(arg.name) != "node":
+            return None
+        return graph_identity(self, arg.name)
+
+    def _call_value(
+        self,
+        arg: CypherExpr,
+        call: ProcedureCall,
+        position: int,
+        nodes: list[tuple[GivenNode, exp.Expr]],
+        at: tuple[Any, ...],
+    ) -> Any:
         """A CALL argument's value: a literal, a ``$parameter``'s value, or a list or map of
-        them (``apoc.meta.data({sample: $SAMPLE})``)."""
+        them (``apoc.meta.data({sample: $SAMPLE})``). A node the statement matched is null here
+        and added to ``nodes``: where it stands in the arguments (``at``) and its identity. So is
+        a list of them a WITH names (``[a, b] AS ends``), by its nodes' JSON."""
         from provisa.gql.expr_ast import ListLiteral, Literal, Parameter
 
         if isinstance(arg, Literal):
             return arg.value
         if isinstance(arg, ListLiteral):
-            return [self._call_value(item, call, position) for item in arg.items]
+            return [
+                self._call_value(item, call, position, nodes, (*at, i))
+                for i, item in enumerate(arg.items)
+            ]
         if isinstance(arg, MapLiteral):
-            return {k: self._call_value(v, call, position) for k, v in arg.entries}
+            return {k: self._call_value(v, call, position, nodes, (*at, k)) for k, v in arg.entries}
         if isinstance(arg, Parameter):
             if arg.name not in self._params:
                 raise CypherTranslateError(
                     f"CALL {call.name}: parameter ${arg.name} (argument {position}) was not supplied"
                 )
             return self._params[arg.name]
+        identity = self._call_node(arg)
+        if identity is not None:
+            nodes.append(({"at": list(at), "listed": False}, identity))
+            return None
+        if isinstance(arg, Variable) and self._element_list_kind(arg) == "node":
+            listed = exp.Anonymous(this="to_json", expressions=[self._parse_expr(arg)])
+            text = exp.Cast(this=listed, to=exp.DataType.build("VARCHAR"))
+            nodes.append(({"at": list(at), "listed": True}, text))
+            return None
         raise CypherTranslateError(
-            f"CALL {call.name}: argument {position} is not a value or a $parameter"
+            f"CALL {call.name}: argument {position} is not a value, a $parameter or a node the "
+            "statement matched"
         )
 
-    def _procedure_source(self, call: ProcedureCall) -> exp.Expression:  # REQ-2168
+    def _procedure_source(
+        self, call: ProcedureCall
+    ) -> tuple[exp.Expression, exp.Expression | None]:  # REQ-2168
         """A composed CALL as a source: the marker table function (CALL_MARKER) aliased with the
         variables it yields, filtered by its WHERE. Each argument's value is written into it, so
-        a statement holding one is translated for its parameters' values."""
+        a statement holding one is translated for its parameters' values.
+
+        A call given nodes the statement matched (REQ-2448) is made for each of them: its rows
+        carry the identity of each node they are for (CALL_NODE columns), and what joins them to
+        the rows that matched those nodes is answered beside the source."""
         import json
 
         alias = f"_call{self._unwind_count}"
@@ -2297,11 +2391,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             columns=[exp.Identifier(this=v, quoted=True) for v in variables],
         )
         schema = self._lm.schema_procedure(call.name)
+        joined: list[exp.Expression] = []
         table: exp.Expression
         if schema is not None:
             table = _schema_procedure_rows(call, *schema, table_alias)
         else:
-            values = [self._call_value(a, call, i + 1) for i, a in enumerate(call.args)]
+            nodes: list[tuple[GivenNode, exp.Expr]] = []
+            values = [
+                self._call_value(a, call, i + 1, nodes, (i,)) for i, a in enumerate(call.args)
+            ]
             marker = exp.Anonymous(
                 this=CALL_MARKER,
                 expressions=[
@@ -2310,20 +2408,32 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     exp.Literal.string(json.dumps(values, default=str)),
                 ],
             )
+            if nodes:
+                marker.append("expressions", exp.Literal.string(json.dumps([g for g, _ in nodes])))
+            for n, (_given, identity) in enumerate(nodes):
+                name = f"{CALL_NODE}{n}"
+                table_alias.append("columns", exp.to_identifier(name, quoted=True))
+                joined.append(
+                    exp.EQ(this=exp.column(name, table=alias, quoted=True), expression=identity)
+                )
             table = exp.Table(this=marker, alias=table_alias)
         for var in variables:
             self._var_table[var] = (alias, None)
         # A column a shipped command answers a map in: a key of it is read from its JSON.
         maps = json_outputs(call.name)
         self._json_value_vars |= {var for col, var in call.yields if col in maps}
+        paths = path_outputs(call.name)
+        self._element_vars |= {var: "path" for col, var in call.yields if col in paths}
         self._unwind_aliases.add(alias)
+        given = cast("exp.Expression", exp.and_(*joined)) if joined else None
         condition = self._build_where(call.where)
         if condition is None:
-            return table
-        return exp.Subquery(
+            return table, given
+        filtered = exp.Subquery(
             this=exp.select(exp.Star()).from_(table).where(condition),
             alias=exp.TableAlias(this=exp.Identifier(this=alias)),
         )
+        return filtered, given
 
     def _register_node(self, node: "NodePattern") -> None:
         """Register a single node into var_table and domain_nodes if not already present."""

@@ -570,6 +570,7 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     admitted, a YIELD of a VOID one refused naming VOID (REQ-2001), its arguments bound, run,
     and its rows shaped by the call's YIELD and RETURN. A refusal of the call as written is a
     ``CommandCallRefused``."""
+    from provisa.core.builtin_commands import path_outputs
     from provisa.core.void_command import is_void
     from provisa.cypher.command_call import check_yields, project
 
@@ -577,7 +578,17 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     check_yields(call, is_void(_admitted(name, state, role_id)))
     args = bind_command_args(name, call.values, state, role_id)
     rows = await invoke_tracked_function(name, args, state, role_id)
-    return project(call, rows)
+    cols, shaped = project(call, rows)
+    if path_outputs(call.name):
+        # REQ-2448: a path's nodes and relationships by their numbers, as a statement's are.
+        from provisa.compiler import temp_tables
+        from provisa.ephemeral import seam
+        from provisa.graph_analytics.projection import caller_graph
+
+        assert role_id is not None  # the command was admitted for it
+        graph = caller_graph(state, role_id)
+        shaped = await seam.identified(shaped, state, temp_tables.current(), graph)
+    return cols, shaped
 
 
 async def invoke_tracked_function(name: str, args: dict, state, role_id: str | None) -> list[dict]:

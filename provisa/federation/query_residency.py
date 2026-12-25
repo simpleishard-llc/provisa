@@ -271,6 +271,12 @@ OLD_COPY_CODE = "statement.old_copy_served"
 _FETCH_FAILURE_REFUSES = frozenset({SourceType.rss.value})
 
 
+def refuses_after_failure(source: Any) -> bool:
+    """Whether a read of ``source`` past a refresh that failed is refused, never answered from the
+    copy before it."""
+    return source.type.value in _FETCH_FAILURE_REFUSES
+
+
 def old_copy_warning(key: ReplicaKey, current_as_of: datetime) -> Any:
     """What an answer read from ``key``'s last completed copy, after the build that was to
     refresh it failed, says about itself (REQ-860, amended 2026-12-14): the table and the time
@@ -1099,7 +1105,7 @@ async def ensure_resident(
         a refresh that kept parts in place, may have left a copy of two builds)."""
         return (
             not source.freshness_gate
-            and source.type.value not in _FETCH_FAILURE_REFUSES
+            and not refuses_after_failure(source)
             and record is not None
             and record.last_error is not None
             and record.exists_in(_store())
@@ -1154,10 +1160,9 @@ async def ensure_resident(
     def _judged(source: Any, table: Any, key: ReplicaKey, rule: Any) -> bool:
         """REQ-2404: whether the replica facts this process holds answer the read of ``key``
         (``freshness.Table.judge``), with no control-plane read; the statement reads it if so.
-        Fresh, it reads the copy; old, it reads the copy while its refresh runs, with the warning
-        when that refresh failed. A source gated on freshness is judged by its own predicate
+        Fresh, it reads the copy; old, it reads the copy, with the warning when its last refresh
+        failed, and the background reader asks for the refresh after (``replica_state_view.keep``). A source gated on freshness is judged by its own predicate
         (:func:`replica_rule`), on the record the facts hold. Otherwise Python's path decides."""
-        nonlocal refreshing
         verdict, record = view.judge(
             org_id, key, rule, protected=protected_of[source.id], store=_store(), now=time.time()
         )
@@ -1166,11 +1171,9 @@ async def ensure_resident(
             return True
         if verdict == freshness.OLD:
             _read_from(key, record)
-            refreshing = True
             return True
         if verdict == freshness.OLD_WARNED:
             _read_old_copy(key, record)
-            refreshing = True
             return True
         if source.freshness_gate:
             known, record = view.known(org_id, key)
@@ -1178,13 +1181,6 @@ async def ensure_resident(
                 _read_from(key, record)
                 return True
         return False
-
-    def _grant_old(key: ReplicaKey, record: Any, *, warn: bool) -> None:
-        """Python answered this read from the old copy by ``record``, with its refresh asked for:
-        the reads of the next moment are answered so from the facts
-        (``replica_state_view.OLD_S``). Granted onto the entry of ``record`` only: the replica's
-        lock has been let go, and a record published since was never judged by this read."""
-        view.grant_old_on(org_id, key, record, warn=warn, now=time.time())
 
     # When the read began, before it first looks at any record: a landing after this answers
     # it whatever its TTL (_landed_since). Taken later, a build that lands between the read's
@@ -1206,7 +1202,9 @@ async def ensure_resident(
         for t in tables:
             key = (source.id, t.schema_name, t.table_name)
             # Before the replica is judged: whether its copy fits is judged by this read's model.
-            view.model_declares(org_id, key, t, platform=backend.dialect, stamp=state.model_stamp)
+            view.model_declares(
+                org_id, key, source, t, platform=backend.dialect, stamp=state.model_stamp
+            )
             rule = replica_rule(source, t, reader_role)
             if source.freshness_gate:
                 facts_decide = False  # judged by its own predicate, on every read (REQ-860)
@@ -1215,11 +1213,12 @@ async def ensure_resident(
             )
             # REQ-1661 (amended 2026-10-01), REQ-2404: decided in memory first, by the replica
             # facts. A replica they say is fresh for this reader is served with no control-plane
-            # read, and so is one whose old copy answers while its refresh runs.
+            # read, and so is one whose old copy answers, its refresh asked for after.
             if _judged(source, t, key, rule):
                 continue
-            # Stale or unknown by the copy: re-read this ONE record, and ask for the build,
-            # under the replica's lock — a burst of stale reads makes one read and one request.
+            # Unknown by the copy, or stale and not to be read so: re-read this ONE record, and
+            # ask for the build, under the replica's lock — a burst of stale reads makes one read
+            # and one request.
             async with view.lock(org_id, key):
                 if _judged(source, t, key, rule):
                     # Another reader of this process re-read it while this one waited.
@@ -1231,6 +1230,10 @@ async def ensure_resident(
                 if not (known and _joins(record, view.age(org_id, key))):
                     async with db.acquire() as conn:
                         record = await replica_state.read(conn, key)
+                        view.read(org_id, key, record)
+                        if _judged(source, t, key, rule):
+                            # What the process did not know: the copy answers as it stands.
+                            continue
                         probed = _stale(source, t, record) and _asks_probe(source, key, record)
                         if not probed:
                             record = await _request_if_stale(conn, source, t, key, record)
@@ -1254,7 +1257,6 @@ async def ensure_resident(
             if failed and _old_copy_serves(source, key, record):
                 # In the retry wait: answered at once from the copy it holds, with a warning.
                 _read_old_copy(key, record)
-                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if never_expires(t, source) and (
@@ -1271,21 +1273,20 @@ async def ensure_resident(
                 # answer from (_old_copy_serves): the read fails with the build's own error. It
                 # never reads what the failed build left.
                 raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
-            if live_while_building(source, t, engine.engine):
-                # Read live while the build runs; the build is requested, not awaited. The next
-                # read may find the replica built, which no facts of this one say.
-                facts_decide = False
-                continue
             if _old_copy_serves(source, key, record):
                 # The retry of a failed build is requested or running: not waited for.
                 _read_old_copy(key, record)
-                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if _answers_while_refreshing(source, key, record):
                 _read_from(key, record)
-                _grant_old(key, record, warn=False)
                 refreshing = True
+                continue
+            if live_while_building(source, t, engine.engine):
+                # No copy to answer from yet: read live while the build runs, which is requested,
+                # not awaited. The next read may find the replica built, which no facts of this
+                # one say.
+                facts_decide = False
                 continue
             if t.read_wait is not None and _nothing_landed(key, record):
                 if t.read_wait == READ_WAIT_NO_ROWS:
@@ -2452,8 +2453,10 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
 
 
 async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
-    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at its replica's
-    address (REQ-1912)."""
+    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at the address its
+    reads are routed to: its row cache of its source's version (REQ-1914). A source that moved
+    since is not refused here, where every row-level table is looked at, read or not: the plan is,
+    as its statement is written (``_Plan.refuse_moved``)."""
     import sqlglot.expressions as exp
 
     backend = state.federation_engine.engine.backend
@@ -2461,8 +2464,13 @@ async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
     if not row_level:
         return False
     addresses = {
-        backend.replica_address(
-            state, source_id=t.source_id, schema_name=t.schema_name, table_name=t.table_name
+        row_cache_address(
+            state,
+            backend,
+            source_id=t.source_id,
+            schema_name=t.schema_name,
+            table_name=t.table_name,
+            version=row_cache_version_known(state, t.source_id),
         ).table
         for t in row_level
     }

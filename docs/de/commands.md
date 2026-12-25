@@ -791,6 +791,7 @@ Cypher-Werkzeuge und Agent-Frameworks rufen APOC auf, bevor sie Cypher schreiben
 | Introspektion | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Ein `builtin`-Command, beantwortet aus der Label-Map der handelnden Rolle |
 | Funktionen | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Eine `sql_expression`-Funktion, mit der Abfrage gepusht |
 | Traversierung | `apoc.path.expand`, `apoc.path.subgraphNodes` | Kompiliert zu dem Muster variabler Länge, das sie ablaufen, demselben rekursiven SQL |
+| Pfade | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Ein `builtin`-Befehl, der die Beziehungen Schritt für Schritt als handelnde Rolle liest |
 
 Ein `builtin`-Command führt Code aus, der mit Provisa ausgeliefert wird und in seinem Binding genannt ist:
 

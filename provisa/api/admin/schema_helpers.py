@@ -614,7 +614,7 @@ async def _fetch_table_with_columns(
         mv_business_day_grain=bool(row.get("mv_business_day_grain", False)),  # REQ-962
         modeling_role=row.get("modeling_role"),  # REQ-1320
         modeling_history=row.get("modeling_history"),  # REQ-1320
-        derived_tags=list(derived_tags_for_table(row, _source_type)),  # REQ-1443
+        derived_tags=list(derived_tags_for_table(row, _source_type, col_rows)),  # REQ-1443
         stored_product_ids=listing.products.get(row["id"], []),  # REQ-1634
         enable_aggregates=bool(row.get("enable_aggregates", False)),
         enable_group_by=bool(row.get("enable_group_by", False)),

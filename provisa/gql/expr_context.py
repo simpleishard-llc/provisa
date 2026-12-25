@@ -161,6 +161,10 @@ _GRAPH_FUNCTIONS = frozenset(
 )
 
 
+#: Each function of a path held as its JSON, and the list of it the function reads.
+_PATH_LISTS = {"nodes": "$.nodes", "relationships": "$.edges", "length": "$.edges"}
+
+
 def _anon(name: str, *args: exp.Expression) -> exp.Anonymous:
     return exp.Anonymous(this=name, expressions=list(args))
 
@@ -905,8 +909,17 @@ class TranslatorExprContext:
         return self._t._element_list_kind(expr)
 
     def element_property_type(self, expr: CypherExpr, name: str) -> exp.DataType | None:
-        from provisa.gql.translator_union import union_type
+        from provisa.gql.expr_ast import FunctionCall
+        from provisa.gql.translator_union import attribute_type, union_type
 
+        if (
+            isinstance(expr, FunctionCall)
+            and expr.name.lower() == "relationships"
+            and isinstance(expr.args[0], Variable)
+            and self._t._element_vars.get(expr.args[0].name) == "path"
+        ):
+            # Of a path held as its value: any relationship of the graph may be in it.
+            return attribute_type(name, list(self._t._lm.relationships.values()))
         labels = self._t._element_list_types(expr)
         return union_type(name, labels, self._t._lm) if labels else None
 
@@ -1211,6 +1224,17 @@ class TranslatorExprContext:
     def _graph_scalar_fn(self, name: str, var: str) -> exp.Expression | None:
         """Scalar/array graph functions: length, labels, keys, type."""
         t = self._t
+        if t._element_vars.get(var) == "path" and name in _PATH_LISTS:
+            # A path held as its value (a CALL's ``path``, REQ-2448): the lists its JSON holds.
+            held = exp.Cast(
+                this=_anon(
+                    "JSON_EXTRACT",
+                    self.resolve_variable(var),
+                    exp.Literal.string(_PATH_LISTS[name]),
+                ),
+                to=exp.DataType.build("JSON[]"),
+            )
+            return _anon("cardinality", held) if name == "length" else held
         nm = (t._var_table.get(var) or (None, None))[1]
         if name == "length":
             if var in t._path_vars and var in t._walk_trails:

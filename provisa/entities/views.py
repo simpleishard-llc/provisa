@@ -272,23 +272,30 @@ async def _role_ids(conn: "Connection") -> list[str]:
     return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
 
 
-async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
-    """The roles view ``table_id`` was granted at its last sync. Every entity view's registration
-    records them (``table_repo.record_granted_roles``), so a view without the record is a defect,
-    raised."""
+async def _granted_roles(conn: "Connection", table_id: int) -> list[str] | None:
+    """The roles view ``table_id`` was granted at its last sync, which records them
+    (``table_repo.record_granted_roles``). None for a view registered by a release before the
+    record (alpha.521 and earlier) and not synced since."""
     from provisa.core.schema_org import registered_tables as rt
 
     record = (
         await conn.execute_core(sa_select(rt.c.granted_roles).where(rt.c.id == table_id))
     ).scalar_one()
-    if record is None:
-        raise RuntimeError(f"entity view {table_id} has no record of the roles it was granted")
-    return list(record)
+    return None if record is None else list(record)
 
 
-async def _removed(conn: "Connection", table_id: int) -> set[str]:
-    """The roles a steward took off every column of view ``table_id``: granted at its last sync
-    (its record) and named by none of its columns now."""
+def _known_roles(recorded: list[str] | None, role_ids: list[str]) -> set[str]:
+    """The roles a sync does not treat as new to the org: the view's record. For a view registered
+    before the record, a role none of its columns names may be one a steward took off or one
+    created since, and nothing stored tells which. REQ-2281 (amended 2026-12-19) keeps a removed
+    role off, so every role of the org is known: that first sync grants nothing new, and records
+    the role set the next one compares with."""
+    return set(role_ids if recorded is None else recorded)
+
+
+async def _removed(conn: "Connection", table_id: int, role_ids: list[str]) -> set[str]:
+    """The roles a steward took off every column of view ``table_id``: known at its last sync
+    (:func:`_known_roles`) and named by none of its columns now."""
     from provisa.core.schema_org import table_columns
 
     rows = (
@@ -297,7 +304,7 @@ async def _removed(conn: "Connection", table_id: int) -> set[str]:
         )
     ).fetchall()
     named = {role for r in rows for role in (r.visible_to or [])}
-    return set(await _granted_roles(conn, table_id)) - named
+    return _known_roles(await _granted_roles(conn, table_id), role_ids) - named
 
 
 async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
@@ -317,15 +324,16 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
         )
     ).fetchall()
     wanted = set(role_ids)
-    recorded = set(await _granted_roles(conn, table_id))
-    new = wanted - recorded
+    recorded = await _granted_roles(conn, table_id)
+    new = wanted - _known_roles(recorded, role_ids)
     readers = {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
     grants_changed = any(readers[r.id] != sorted(r.visible_to or []) for r in rows)
     if grants_changed:
         await table_repo.set_column_readers(conn, readers)
-    if recorded != wanted:
+    record_changed = recorded is None or set(recorded) != wanted
+    if record_changed:
         await table_repo.record_granted_roles(conn, table_id, role_ids)
-    return grants_changed or recorded != wanted
+    return grants_changed or record_changed
 
 
 async def _recorded_tags(conn: "Connection", table_id: int) -> Any:
@@ -491,7 +499,7 @@ async def sync(conn: "Connection") -> bool:
             )
             continue
         # A role a steward took off every column of the view stays off its new registration.
-        removed = await _removed(conn, row["id"]) if row is not None else set()
+        removed = await _removed(conn, row["id"], role_ids) if row is not None else set()
         table_id = await table_repo.upsert(
             conn, _registration(d.view, d.sql, [r for r in role_ids if r not in removed])
         )
