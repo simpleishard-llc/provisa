@@ -1043,7 +1043,9 @@ Zwei Ablehnungen, beide 403:
 
 ### Gemerkte Genehmigungen {: #remembered-approvals }
 
-Sie können Provisa die Antworten des Dienstes für kurze Zeit merken lassen, damit für dieselbe Abfrage derselben Person innerhalb dieser Zeit nicht erneut gefragt wird. Standardmäßig ist dies aus. Schalten Sie es unter **Admin > Security > Approval Hook** ein, oder setzen Sie `remember_s` im Block des Hooks. In der Seite eingeschaltet, beginnt es bei 5 Sekunden; einstellbar ist es von 1 bis 60. Die Einstellung wirkt nach einem Neustart.
+Sie können Provisa die Antworten des Dienstes für kurze Zeit merken lassen, damit für dieselbe Abfrage derselben Person innerhalb dieser Zeit nicht erneut gefragt wird. Standardmäßig ist dies aus. Schalten Sie es unter **Admin > Security > Approval Hook** ein; dort beginnt es bei 5 Sekunden.
+
+Die Dauer ist die Einstellung `auth.approval_hook.remember_s`, in ganzen Sekunden. Bei 0 ist es aus; einstellbar ist sie von 1 bis 60. Sie steht auch auf der Einstellungsseite in der Karte „Sicherheit“. Für eine Bereitstellung ohne gespeicherten Wert setzen Sie die Umgebungsvariable `PROVISA_APPROVAL_HOOK_REMEMBER_S`, oder Sie tragen `remember_s` im Block des Hooks ein. Ein gespeicherter Wert hat Vorrang vor der Umgebungsvariable, und diese hat Vorrang vor der Konfigurationsdatei.
 
 ```yaml
 auth:
@@ -1052,6 +1054,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Eine gespeicherte Änderung braucht keinen Neustart. Der Serverprozess, der sie speichert, verwendet sie ab der nächsten Abfrage, und die übrigen übernehmen sie innerhalb weniger Sekunden.
 
 Ist es eingeschaltet, sieht Ihr Genehmigungsdienst nicht mehr jede Abfrage, und eine Änderung, die Sie am Dienst vornehmen, wird erst nach bis zu `remember_s` Sekunden wirksam. Die Seite sagt das neben der Einstellung.
 
@@ -1062,7 +1066,7 @@ Was gemerkt wird, und wofür:
 - Eine Ablehnung wird genauso lange gemerkt wie eine Genehmigung.
 - Der `additional_filter` einer Genehmigung wird mit ihr gemerkt und jedes Mal angewendet, wenn die Genehmigung verwendet wird.
 - Eine Antwort, die der Dienst nicht gegeben hat, wird nie gemerkt: Die `fallback`-Antwort für einen Dienst, der nicht erreichbar, zu langsam oder hinter einem offenen Circuit Breaker ist, gilt nur für diese Anfrage.
-- Antworten werden im Speicher jedes Provisa-Prozesses gehalten. Eine Änderung an der Konfiguration des Hooks beginnt ohne gemerkte Antworten.
+- Antworten werden im Speicher jedes Provisa-Prozesses gehalten. Eine Änderung an der Konfiguration des Hooks beginnt ohne gemerkte Antworten, ebenso eine Änderung an `remember_s`.
 
 Das Abfrage-Audit-Log zeigt, wann eine Anweisung aufgrund einer gemerkten Antwort durchgelassen oder abgelehnt wurde: Seine Spalte `enforced` enthält `"approval": "remembered"`.
 
