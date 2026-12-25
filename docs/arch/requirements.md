@@ -29645,3 +29645,15 @@ Maintainer 2026-12-25 (idea; the detail is the lead's): a benchmark of large gra
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2477 · Business Glossary & Ontology {#REQ-2477}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Lead 2026-12-25, from the maintainer's points that clear ownership is a key to quality and that a coherent model gives every correction a place to go: a person who sees a wrong answer can say so, and it reaches the one who owns what is wrong. (1) THIS IS WRONG: an action on a query's result, on a chat answer and on an agent's answer. It asks which kind it is, each in plain words: the data is wrong, the definition is wrong, it is about the wrong record, or the answer misread the question; and takes an optional note. (2) IT GOES TO THE OWNER: from the kind and the answer's own lineage Provisa finds the object concerned (a table or column, a term, an entity's record, an agent) and puts the report on the list of its owner or its domain's steward. When several objects could be meant, the person picks one. An object with no owner is itself shown as the problem, on Context Health. (3) THE OWNER CLOSES IT by changing the object or by saying why it stands, and the person who reported it is told. (4) A report holds the question, the statement and the object, and no rows of the result: its reader may hold fewer rights than the person who reported it. Reports are readable in SQL in the ops domain under its rules, so the objects reported most are a query.
+
+**Code:** —
+
+**Tests:** —
