@@ -750,7 +750,7 @@ class Run:
         why = wrong_rows(target, resp.status_code, resp.content, self.want[:size])
         if why is not None:
             raise RuntimeError(f"{target.name}, {size} rows: {why}")
-        return len(resp.content)
+        return loadgen.data_size(resp.content)
 
     def _calls(
         self, target: Target, body: Mapping[str, Any], headers: Mapping[str, str], size: int
