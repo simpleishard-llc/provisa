@@ -1144,7 +1144,28 @@ def _the_session_is_a_launched_node():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _audit_writer_lives_with_the_session():
+def _audit_clock_is_read_of_a_database():
+    """The writer that lives with the session reads the clock of the application's control plane on
+    its own thread, whenever it looks. A test that has a stand-in for the application's state then
+    has it ask a mock, whose answer is no time and would be kept for the tests that follow
+    (``ControlClock``). A stand-in tells no time: only a control plane's Database is read."""
+    from provisa.audit.control_clock import ControlClock
+    from provisa.core.database import Database
+
+    read = ControlClock.read
+
+    async def read_of_a_database(self, control_plane):
+        # Its type: a mock made with ``spec=Database`` passes isinstance.
+        if issubclass(type(control_plane), Database):
+            await read(self, control_plane)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(ControlClock, "read", read_of_a_database)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _audit_writer_lives_with_the_session(_audit_clock_is_read_of_a_database):
     """The audit writer's lifetime is its application's (the lifespan starts and stops it). An app
     built in-process by a fixture runs no lifespan, so the session stands in for it: the writer
     is running before any test and is flushed and stopped at session end — which is before the
