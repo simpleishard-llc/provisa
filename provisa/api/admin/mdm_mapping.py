@@ -224,13 +224,20 @@ def _part(rule: Rule, position: int, exposed: Mapping[str, str]) -> exp.Expr:
     return st.func("split_part", _rest(rule, exposed), st.lit(rule.separator), st.num(position + 1))
 
 
+def _without_zeros(value: exp.Expr) -> exp.Expr:
+    """``value`` without its leading zeros; one of zeros alone keeps one."""
+    dropped = st.func("ltrim", value, st.lit("0"))
+    first = st.func("substring", value, st.num(1), st.num(1))
+    return st.case([(st.eq(dropped, st.lit("")), first)], dropped)
+
+
 def _keys(rule: Rule, kinds: Sequence[str], exposed: Mapping[str, str]) -> exp.Expr:
     """The key's values as a JSON array of strings: each is compared as its column's type."""
     pieces: list[exp.Expr] = [st.lit('["')]
     for i, (position, kind) in enumerate(zip(rule.order, kinds, strict=True)):
         value = _part(rule, position, exposed)
         if rule.zeros and kind == "text":
-            value = st.func("regexp_replace", value, st.lit("^0+(.)"), st.lit("\\1"))
+            value = _without_zeros(value)
         pieces += [*([st.lit('","')] if i else []), _json_text(value)]
     return st.concat([*pieces, st.lit('"]')])
 

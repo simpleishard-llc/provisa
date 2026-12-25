@@ -15,8 +15,9 @@ list sends the statement to the engine, naming the construct and the source.
 One list, per dialect, of the constructs a semantic statement can hold: common table expressions,
 joins, GROUP BY, window functions, a subquery read as a value, EXISTS, JSON aggregation and
 object construction, JSON path extraction, the engine-only functions a Cypher read is lowered to
-(REQ-345) and cosine similarity (REQ-423). A dialect missing from the list supports none of them:
-a plain read of one table still goes direct to it, anything more is the engine's."""
+(REQ-345), cosine similarity (REQ-423) and split_part, which several dialects have no form of. A
+dialect missing from the list supports none of them: a plain read of one table still goes direct to
+it, anything more is the engine's."""
 
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ JSON_LITERAL = "a JSON literal"
 JSON_PATH = "JSON path extraction"
 ENGINE_FUNCTION = "an engine-only function"
 SIMILARITY = "cosine_similarity"
+SPLIT_PART = "split_part"
 DURATION = "a duration (an interval of months, days and seconds)"  # REQ-2173
 
 _RELATIONAL = frozenset({CTE, JOIN, GROUP_BY, WINDOW, SCALAR_SUBQUERY, EXISTS})
@@ -47,24 +49,24 @@ _NESTED = frozenset({JSON_ORDERED, JSON_LITERAL})
 
 #: Each dialect's constructs, as its own SQL runs them once SQLGlot has written them for it.
 CAPABILITIES: dict[str, frozenset[str]] = {
-    "postgres": _RELATIONAL | _JSON | _NESTED | {JSON_PATH, SIMILARITY, DURATION},
-    "redshift": _RELATIONAL,
+    "postgres": _RELATIONAL | _JSON | _NESTED | {JSON_PATH, SIMILARITY, DURATION, SPLIT_PART},
+    "redshift": _RELATIONAL | {SPLIT_PART},
     "mysql": _RELATIONAL | _JSON | {JSON_LITERAL},
     "singlestore": _RELATIONAL | _JSON | _NESTED,
     "sqlite": _RELATIONAL | _JSON | _NESTED,
-    "duckdb": _RELATIONAL | _JSON | _NESTED | {DURATION},
+    "duckdb": _RELATIONAL | _JSON | _NESTED | {DURATION, SPLIT_PART},
     "oracle": _RELATIONAL | _JSON,
     "tsql": _RELATIONAL,
-    "snowflake": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS, SIMILARITY}),
+    "snowflake": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS, SIMILARITY, SPLIT_PART}),
     "bigquery": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS}),
-    "databricks": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS}),
+    "databricks": frozenset({CTE, JOIN, GROUP_BY, WINDOW, EXISTS, SPLIT_PART}),
     "hive": frozenset({CTE, JOIN, GROUP_BY, WINDOW}),
-    "clickhouse": frozenset({CTE, JOIN, GROUP_BY, WINDOW}),
+    "clickhouse": frozenset({CTE, JOIN, GROUP_BY, WINDOW, SPLIT_PART}),
     "exasol": frozenset({CTE, JOIN, GROUP_BY, WINDOW, SCALAR_SUBQUERY, EXISTS}),
     "druid": frozenset({GROUP_BY}),
-    "athena": _RELATIONAL | {ENGINE_FUNCTION},
-    "trino": _RELATIONAL | {ENGINE_FUNCTION},
-    "presto": _RELATIONAL | {ENGINE_FUNCTION},
+    "athena": _RELATIONAL | {ENGINE_FUNCTION, SPLIT_PART},
+    "trino": _RELATIONAL | {ENGINE_FUNCTION, SPLIT_PART},
+    "presto": _RELATIONAL | {ENGINE_FUNCTION, SPLIT_PART},
     # REQ-2000: Qdrant's own similarity search; its route check names every other construct.
     "qdrant": frozenset({SIMILARITY}),
 }
@@ -131,6 +133,8 @@ def _constructs(tree: exp.Expr, said: str, json_path: bool) -> list[str]:
         found.append(JSON_PATH)
     if uncomputable(said, tree, "") is not None:
         found.append(ENGINE_FUNCTION)
+    if has(exp.SplitPart):
+        found.append(SPLIT_PART)
     if any(c.to.is_type(exp.DataType.Type.INTERVAL) for c in tree.find_all(exp.Cast)) or any(
         n.name.upper() == "AGE" for n in tree.find_all(exp.Anonymous)
     ):

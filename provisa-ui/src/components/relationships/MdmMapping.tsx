@@ -29,6 +29,7 @@ import {
   type MdmPreview,
   type MdmSuggestion,
 } from "../../api/admin";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { useViewDomains } from "../../lib/viewDomains";
 import { CodeEditorField } from "../CodeEditorField";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -210,7 +211,13 @@ function MdmMappingDialog({
         domain_id: suggestion.domain_id,
         sql,
       });
-      onAccepted({ view: made.name, queued: made.status === "queued" });
+      const queued = made.status === "queued";
+      if (!queued) {
+        notifySuccess(
+          t("mdmMapping.created", { table: suggestion.table, entity, view: made.name }),
+        );
+      }
+      onAccepted({ view: made.name, queued });
     });
   };
 

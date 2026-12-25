@@ -155,7 +155,13 @@ class World:
         read = await mm.read_table(self, self.facts[name], fed)
         if read is None:
             return None
-        return await mm._described(self, self.facts[name], fed, *read)
+        found = await mm._described(self, self.facts[name], fed, *read)
+        if found["sql"] is not None:
+            # A view is saved with the columns its SQL gives, each of a known type (REQ-1426).
+            table = self.facts[name]
+            held = {table.table_name: {c.name: c.data_type for c in table.columns}}
+            assert set(_annotate_view_output_types(found["sql"], held)) == set(COLUMNS)
+        return found
 
     def canonical(self, sql: str) -> list[tuple]:
         return self.con.execute(_duck(sqlglot.parse_one(sql, read="postgres"))).fetchall()
@@ -542,12 +548,22 @@ def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(eng
     assert re.search(r"COALESCE\(SPLIT_PART\(", written)
 
 
-async def test_the_columns_of_the_view_are_typed_from_its_sql_so_its_mark_is_kept():
-    """A view is saved with the columns its SQL gives (REQ-1426); the mark's check asks for them."""
-    w, _, sql = await _simple()
-    [facts] = [f for f in w.facts.values() if f.table_name == "xref"]
-    held = {"xref": {c.name: c.data_type for c in facts.columns}}
-    assert set(_annotate_view_output_types(sql, held)) == set(COLUMNS)
+def test_leading_zeros_are_dropped_with_what_every_dialect_writes_the_same():
+    """A replacement's back reference is written \\1 on some engines and $1 on others."""
+    rule = mm.Rule(column="k", order=[0], zeros=True, table_id=1)
+    dropped = mm._keys(rule, ["text"], {"k": "k"}).sql("postgres")
+    assert "REGEXP" not in dropped.upper()
+    con = duckdb.connect()
+    con.execute("CREATE TABLE x (k VARCHAR)")
+    con.execute("INSERT INTO x VALUES ('0012'), ('000'), ('7'), (''), ('1020')")
+    read = con.execute(_duck(sqlglot.parse_one(f"SELECT x.k, {dropped} FROM x", read="postgres")))
+    assert {k: json.loads(v)[0] for k, v in read.fetchall()} == {
+        "0012": "12",
+        "000": "0",
+        "7": "7",
+        "": "",
+        "1020": "1020",
+    }
 
 
 # -- what is never suggested -----------------------------------------------------------------------
@@ -606,6 +622,29 @@ def test_an_identifier_of_several_columns_agrees_by_any_and_conflicts_within_its
     assert mdm.agree(record("crm", "a@x"), record("crm", "c@x")) is False
     # REQ-2373: an identifier is stable only within its domain; across two the name decides.
     assert mdm.agree(record("crm", "a@x"), record("desk", "c@x")) is True
+    # Names only near each other do not decide against identifiers that differ.
+    other = mdm.Record(frozenset({"acmee"}), frozenset({("email_address", "c@x")}), "", "desk")
+    assert mdm.agree(record("crm"), other) is True
+    assert mdm.agree(record("crm", "a@x"), other) is False
+
+
+async def test_parents_and_subsidiaries_of_like_names_in_two_systems_are_not_suggested():
+    w = World()
+    for name, start, ending in (("crm.parents", 100, ""), ("desk.companies", 900, " Labs")):
+        w.table(
+            name,
+            "id INTEGER, name VARCHAR, email VARCHAR",
+            [(start + i, NAMES[i] + ending, f"{start + i}@example.com") for i in _N],
+            ("id",),
+        )
+    w.table(
+        "mdm.owned",
+        "group_id VARCHAR, part VARCHAR, company VARCHAR",
+        [(f"G-{i}", "parent", str(100 + i)) for i in _N]
+        + [(f"G-{i}", "subsidiary", str(900 + i)) for i in _N],
+    )
+    fed = w.feeding("crm.parents", "desk.companies", email=True)
+    assert await w.found("mdm.owned", fed) is None
 
 
 async def test_companies_of_like_names_and_different_identifiers_are_not_suggested():

@@ -347,8 +347,8 @@ Records = Mapping[tuple[int, Key], Record]
 def agree(a: Record, b: Record) -> bool | None:
     """Whether two records are one thing by the entity's rules: a shared identifier says so; two
     of one domain holding a kind and sharing no value of it are two things whatever they are called
-    (REQ-2373); else a name of one is equal to, or near, a name of the other. None: neither can be
-    compared."""
+    (REQ-2373); else a name of one is a name of the other, or near it where no identifier of one kind
+    differs. None: neither can be compared."""
     if a.identifiers & b.identifiers:
         return True
     apart = {kind for kind, _ in a.identifiers} & {kind for kind, _ in b.identifiers}
@@ -356,6 +356,8 @@ def agree(a: Record, b: Record) -> bool | None:
         return False
     if not a.names or not b.names:
         return False if apart else None
+    if apart:
+        return bool(a.names & b.names)
     far = NEAR_BANDS[-1][0]
     return any(x == y or near_band(similarity(x, y))[0] != far for x in a.names for y in b.names)
 

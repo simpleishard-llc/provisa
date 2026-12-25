@@ -23,6 +23,7 @@ import {
   fetchMdmMappings,
   previewMdmMapping,
 } from "../../../api/admin";
+import { notifySuccess } from "../../../lib/notifySuccess";
 import { MdmMapping } from "../MdmMapping";
 import { PREVIEW_BOTH, PREVIEW_ONE, SQL_BOTH, SQL_ONE, SUGGESTION } from "./mdmSuggestion";
 
@@ -34,6 +35,7 @@ vi.mock("../../../api/admin", async (original) => ({
   previewMdmMapping: vi.fn(),
   acceptMdmMapping: vi.fn(),
 }));
+vi.mock("../../../lib/notifySuccess", () => ({ notifySuccess: vi.fn() }));
 // The editor's own behavior is its tests'; here it is its text.
 vi.mock("../../CodeEditorField", () => ({
   CodeEditorField: (p: {
@@ -64,6 +66,7 @@ async function chooseStripe() {
 }
 
 beforeEach(() => {
+  vi.mocked(notifySuccess).mockReset();
   vi.mocked(fetchMdmMappings)
     .mockReset()
     .mockResolvedValue({ suggestions: [SUGGESTION], unread: [] });
@@ -135,6 +138,7 @@ describe("MdmMapping", () => {
       "the view xref_mdm_mapping was created and marked as an MDM mapping",
     );
     expect(screen.queryByTestId("mdm-mapping-review-0")).toBeNull();
+    expect(notifySuccess).toHaveBeenCalledOnce();
   });
 
   it("creates edited SQL only once it is counted", async () => {
@@ -173,5 +177,6 @@ describe("MdmMapping", () => {
     await waitFor(() => expect(create()).toBeEnabled());
     await userEvent.click(create());
     expect(await screen.findByTestId("mdm-mapping-0")).toHaveTextContent("waits for approval");
+    expect(notifySuccess).not.toHaveBeenCalled();
   });
 });
