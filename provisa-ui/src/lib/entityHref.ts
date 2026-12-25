@@ -168,14 +168,30 @@ export function pageLink(capabilities: string[], href: string): string | undefin
   return meetsRequirement(capabilities, pageRequirement(href)) ? href : undefined;
 }
 
+/** REQ-2459: the URL parameter naming the view the ERD opens in, Tables or Entities. */
+export const ERD_VIEW_PARAM = "erdView";
+
+/** The pages with the ERD as their view, and where each is. */
+const ERD_PAGES = {
+  tables: "/tables",
+  relationships: "/relationships",
+  entities: "/context/entities",
+} as const;
+
 /** A link to the ERD view of a page (REQ-2187): the focus, and the panel to open. */
 export function erdViewHref(
-  page: "tables" | "relationships",
+  page: keyof typeof ERD_PAGES,
   link: {
     domains?: string[];
     objects?: string[];
+    /** REQ-2459: the entities it is narrowed to. */
+    entities?: string[];
     table?: string | number;
     relationship?: string | number;
+    /** REQ-2459: the entity whose panel is open, on its Records tab. */
+    entity?: string;
+    /** REQ-2459: Tables or Entities; none for the page's own. */
+    view?: "tables" | "entities";
     /** REQ-2189: the saved layout shown; none for Automatic. */
     layout?: string | null;
     /** REQ-2368: the ERD's filter; none when empty. */
@@ -186,9 +202,12 @@ export function erdViewHref(
   const query = ["view=erd"];
   if (link.domains?.length) query.push(`domains=${list(link.domains)}`);
   if (link.objects?.length) query.push(`objects=${list(link.objects)}`);
+  if (link.entities?.length) query.push(`entities=${list(link.entities)}`);
+  if (link.view !== undefined) query.push(`${ERD_VIEW_PARAM}=${link.view}`);
   if (link.table !== undefined) query.push(`table=${q(link.table)}`);
   if (link.relationship !== undefined) query.push(`relationship=${q(link.relationship)}`);
+  if (link.entity !== undefined) query.push(`entity=${q(link.entity)}`);
   if (link.layout) query.push(`layout=${q(link.layout)}`);
   if (link.filter) query.push(`${ERD_FILTER_PARAM}=${q(link.filter)}`);
-  return `/${page}?${query.join("&")}`;
+  return `${ERD_PAGES[page]}?${query.join("&")}`;
 }

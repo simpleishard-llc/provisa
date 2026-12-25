@@ -397,6 +397,10 @@ export const fetchEntities = () =>
 export const fetchEntity = (name: string) =>
   call<EntityDetail>("fetchEntity", `/admin/entities/${encodeURIComponent(name)}`);
 
+/** REQ-2459: what each table is to the entities, for the ERD's Entities view. */
+export const fetchEntityTables = () =>
+  call<EntityTables>("fetchEntityTables", "/admin/entities/tables");
+
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
   call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");

@@ -37,6 +37,7 @@ export function useErdSavedLayouts({
   tablesLoading,
   shownDomains,
   filter,
+  boxed,
 }: {
   tables: ListedTable[];
   tablesLoading: boolean;
@@ -44,6 +45,8 @@ export function useErdSavedLayouts({
   shownDomains: Set<string> | null;
   /** Narrows the tables placed to those drawn (the ERD's own filter); kept stable by the caller. */
   filter: (placed: ListedTable[]) => ListedTable[];
+  /** REQ-2459: the tables drawn in an entity's box; kept stable by the caller. */
+  boxed: ReadonlySet<number>;
 }) {
   const { t } = useTranslation();
   const { focus, layout, setLayout, takeFocus } = useErdView();
@@ -96,8 +99,8 @@ export function useErdSavedLayouts({
     () =>
       shown === null
         ? []
-        : newSinceSaved(shown, tables, shownDomains).filter((tb) => !placed.has(tb.id)),
-    [shown, tables, shownDomains, placed],
+        : newSinceSaved(shown, tables, shownDomains, boxed).filter((tb) => !placed.has(tb.id)),
+    [shown, tables, shownDomains, boxed, placed],
   );
   const drawn = useMemo(() => {
     const held = new Set(waiting.map((tb) => tb.id));

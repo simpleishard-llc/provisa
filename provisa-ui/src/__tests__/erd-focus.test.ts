@@ -71,6 +71,7 @@ describe("a link to the ERD view", () => {
     expect(readErdFocus(new URL(href, "http://x").searchParams)).toEqual({
       domains: ["sales", "post sale"],
       objects: ["sales.orders"],
+      entities: [],
     });
   });
 
@@ -91,51 +92,75 @@ describe("readErdFocus", () => {
     expect(readErdFocus(new URLSearchParams("domains=a,b,a&objects=a.x,,a.y"))).toEqual({
       domains: ["a", "b"],
       objects: ["a.x", "a.y"],
+      entities: [],
     });
-    expect(readErdFocus(new URLSearchParams("view=erd"))).toEqual({ domains: [], objects: [] });
+    expect(readErdFocus(new URLSearchParams("view=erd"))).toEqual({
+      domains: [],
+      objects: [],
+      entities: [],
+    });
   });
 
   it("is on with either list", () => {
-    expect(focusIsOn({ domains: [], objects: [] })).toBe(false);
-    expect(focusIsOn({ domains: ["a"], objects: [] })).toBe(true);
-    expect(focusIsOn({ domains: [], objects: ["a.x"] })).toBe(true);
+    expect(focusIsOn({ domains: [], objects: [], entities: [] })).toBe(false);
+    expect(focusIsOn({ domains: ["a"], objects: [], entities: [] })).toBe(true);
+    expect(focusIsOn({ domains: [], objects: ["a.x"], entities: [] })).toBe(true);
   });
 });
 
 describe("writeErdFocus", () => {
   it("keeps the rest of the link, drops an empty list, and writes commas plain", () => {
     const params = new URLSearchParams("view=erd&table=4&domains=old");
-    writeErdFocus(params, { domains: [], objects: ["sales.orders", "sales.x y"] });
+    writeErdFocus(params, { domains: [], objects: ["sales.orders", "sales.x y"], entities: [] });
     expect(erdSearch(params)).toBe("?view=erd&table=4&objects=sales.orders,sales.x+y");
   });
 });
 
 describe("resolveErdFocus", () => {
   it("is no focus without either list: the page's filter decides", () => {
-    expect(resolveErdFocus({ domains: [], objects: [] }, TABLES, DOMAINS)).toEqual({
+    expect(
+      resolveErdFocus({ domains: [], objects: [], entities: [] }, TABLES, DOMAINS, null),
+    ).toEqual({
       shownDomains: null,
       domains: [],
       tables: [],
+      entities: [],
+      narrowing: null,
       highlighted: [],
       missing: [],
     });
   });
 
   it("shows only the objects' own domains when only objects are given", () => {
-    const r = resolveErdFocus({ domains: [], objects: ["finance.ledger"] }, TABLES, DOMAINS);
+    const r = resolveErdFocus(
+      { domains: [], objects: ["finance.ledger"], entities: [] },
+      TABLES,
+      DOMAINS,
+      null,
+    );
     expect(r.shownDomains).toEqual(new Set(["finance"]));
     expect(r.highlighted).toEqual([3]);
     expect(r.domains).toEqual(["finance"]);
   });
 
   it("highlights nothing when only domains are given", () => {
-    const r = resolveErdFocus({ domains: ["sales"], objects: [] }, TABLES, DOMAINS);
+    const r = resolveErdFocus(
+      { domains: ["sales"], objects: [], entities: [] },
+      TABLES,
+      DOMAINS,
+      null,
+    );
     expect(r.shownDomains).toEqual(new Set(["sales"]));
     expect(r.highlighted).toEqual([]);
   });
 
   it("shows the domains given, whatever the objects' own are", () => {
-    const r = resolveErdFocus({ domains: ["sales"], objects: ["finance.ledger"] }, TABLES, DOMAINS);
+    const r = resolveErdFocus(
+      { domains: ["sales"], objects: ["finance.ledger"], entities: [] },
+      TABLES,
+      DOMAINS,
+      null,
+    );
     expect(r.shownDomains).toEqual(new Set(["sales"]));
     // Named, and in no domain shown: nothing is drawn to highlight.
     expect(r.highlighted).toEqual([]);
@@ -145,9 +170,10 @@ describe("resolveErdFocus", () => {
 
   it("names what does not exist and keeps what does", () => {
     const r = resolveErdFocus(
-      { domains: ["sales", "atlantis"], objects: ["sales.orders", "sales.ghosts"] },
+      { domains: ["sales", "atlantis"], objects: ["sales.orders", "sales.ghosts"], entities: [] },
       TABLES,
       DOMAINS,
+      null,
     );
     expect(r.shownDomains).toEqual(new Set(["sales"]));
     expect(r.highlighted).toEqual([1]);
@@ -157,14 +183,23 @@ describe("resolveErdFocus", () => {
   });
 
   it("takes a domain with no tables as existing, and a table's domain as existing", () => {
-    expect(resolveErdFocus({ domains: ["empty"], objects: [] }, TABLES, DOMAINS).missing).toEqual(
-      [],
-    );
-    expect(resolveErdFocus({ domains: ["finance"], objects: [] }, TABLES, []).missing).toEqual([]);
+    expect(
+      resolveErdFocus({ domains: ["empty"], objects: [], entities: [] }, TABLES, DOMAINS, null)
+        .missing,
+    ).toEqual([]);
+    expect(
+      resolveErdFocus({ domains: ["finance"], objects: [], entities: [] }, TABLES, [], null)
+        .missing,
+    ).toEqual([]);
   });
 
   it("shows nothing when nothing named exists", () => {
-    const r = resolveErdFocus({ domains: [], objects: ["sales.ghosts"] }, TABLES, DOMAINS);
+    const r = resolveErdFocus(
+      { domains: [], objects: ["sales.ghosts"], entities: [] },
+      TABLES,
+      DOMAINS,
+      null,
+    );
     expect(r.shownDomains).toEqual(new Set());
     expect(r.missing).toEqual(["sales.ghosts"]);
   });
@@ -172,26 +207,35 @@ describe("resolveErdFocus", () => {
 
 describe("the panel's actions", () => {
   it("Focus is the table's domain and the table, whatever was focused before", () => {
-    expect(focusOnTable(TABLES[2])).toEqual({ domains: ["finance"], objects: ["finance.ledger"] });
+    expect(focusOnTable(TABLES[2])).toEqual({
+      domains: ["finance"],
+      objects: ["finance.ledger"],
+      entities: [],
+    });
   });
 
   it("Add to focus adds the table and a new domain, once each", () => {
-    const focus = { domains: ["sales"], objects: ["sales.orders"] };
+    const focus = { domains: ["sales"], objects: ["sales.orders"], entities: [] };
     expect(addTableToFocus(focus, TABLES[1])).toEqual({
       domains: ["sales"],
       objects: ["sales.orders", "sales.customers"],
+      entities: [],
     });
     expect(addTableToFocus(focus, TABLES[2])).toEqual({
       domains: ["sales", "finance"],
       objects: ["sales.orders", "finance.ledger"],
+      entities: [],
     });
     expect(addTableToFocus(focus, TABLES[0])).toEqual(focus);
   });
 
   it("leaves a link of objects alone naming no domains: its objects' domains are the ones shown", () => {
-    expect(addTableToFocus({ domains: [], objects: ["sales.orders"] }, TABLES[2])).toEqual({
+    expect(
+      addTableToFocus({ domains: [], objects: ["sales.orders"], entities: [] }, TABLES[2]),
+    ).toEqual({
       domains: [],
       objects: ["sales.orders", "finance.ledger"],
+      entities: [],
     });
   });
 });

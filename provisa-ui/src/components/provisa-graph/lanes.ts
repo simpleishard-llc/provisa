@@ -832,42 +832,6 @@ function ownEnds(lines: LaneLine[]): Map<string, string> {
   );
 }
 
-/** How far above and below its node's middle a loop's control points stand: the loop is half as tall
- * each way, clear of a name and inside its node's row. */
-const LOOP_HALF = 24;
-
-/** REQ-2281 (amended 2026-12-23): the loops on the left of the ``beside`` lane when it is the first
- * lane, where nothing else is drawn: each line from a node to itself, by id, its reach out from the
- * node's middle. A node's loops stand one outside the other, by id, each as far out as its name
- * takes beside the ones within it. */
-export function sideLoops(items: LaneItem[], lines: LaneLine[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const n of items) {
-    let edge = n.w / 2 + NAME_END;
-    for (const k of lines
-      .filter((l) => l.source === n.id && l.target === n.id)
-      .sort((p, q) => (p.id < q.id ? -1 : 1))) {
-      const w = k.label ? nameWidth(k.label) : TRACK_STEP;
-      out.set(k.id, edge + w / 2);
-      edge += w + NAME_GAP;
-    }
-  }
-  return out;
-}
-
-/** Draws ``loops`` (sideLoops) to the left of their nodes, each name on its loop's far end. */
-function drawSideLoops(cy: Core, loops: Map<string, number>): void {
-  loops.forEach((reach, id) => {
-    const sweep = 2 * Math.atan2(LOOP_HALF, reach);
-    cy.getElementById(id).style({
-      "loop-direction": "-90deg",
-      "loop-sweep": `${-sweep}rad`,
-      // Cytoscape stands a loop's control points 1.4 times this distance out.
-      "control-point-step-size": Math.hypot(reach, LOOP_HALF) / 1.4,
-    });
-  });
-}
-
 /** A box drawn on the canvas. */
 export interface NameBox {
   x1: number;
@@ -944,9 +908,6 @@ export function runLanes(
     const where = placeLanes(lanes, lines, opts.beside, gap, laid);
     cy.batch(() => where.forEach((p, id) => cy.getElementById(id).position(p)));
     const routed = opts.beside === undefined ? new Set<string>() : routeBeside(cy, opts.beside);
-    const loops = loopsBeside(cy, opts);
-    drawSideLoops(cy, loops);
-    for (const id of loops.keys()) routed.add(id);
     bendLanePairs(cy as unknown as CyInstance, routed);
     boxLanes(cy, opts);
     titleSections(cy, opts);
@@ -963,15 +924,6 @@ function growSides(cy: Core, lane: string, lines: LaneLine[]): void {
     const n = cy.getElementById(id);
     if ((n.data("h") as number) < h) n.data("h", h);
   });
-}
-
-/** The side loops of the lanes drawn on ``cy`` (sideLoops): none unless the beside lane is first. */
-function loopsBeside(cy: Core, opts: LanesOptions): Map<string, number> {
-  if (opts.beside === undefined || opts.lanes[0].id !== opts.beside) return new Map();
-  return sideLoops(
-    placedItems(cy).filter((n) => n.lane === opts.beside),
-    drawnLines(cy),
-  );
 }
 
 /** REQ-2277, as on every graph (pairs.ts): the lines between one pair of nodes bend apart and
@@ -1092,14 +1044,6 @@ function boxLanes(cy: Core, opts: LanesOptions): void {
     ...[...routes.values()].map((p) => p[1].x),
     ...names.map((b) => b.x2),
   );
-  const loops = loopsBeside(cy, opts);
-  const at = new Map(items.map((n) => [n.id, n.x]));
-  const loopsLeft = drawnLines(cy)
-    .filter((k) => loops.has(k.id))
-    .map(
-      (k) =>
-        (at.get(k.source) as number) - (loops.get(k.id) as number) - nameWidth(k.label ?? "") / 2,
-    );
   for (const lane of opts.lanes) {
     const inLane = items.filter((n) => n.lane === lane.id);
     if (inLane.length === 0) continue;
@@ -1107,7 +1051,7 @@ function boxLanes(cy: Core, opts: LanesOptions): void {
     const titles = titlesWidth(inLane, opts.sections);
     const titleRoom = titles > 0 ? NODE_GAP / 2 + SECTION_TITLE : 0;
     const nodesLeft = inLane.map((n) => n.x - Math.max(n.w, titles) / 2);
-    const x1 = Math.min(...nodesLeft, ...(lane.id === opts.beside ? loopsLeft : [])) - LANE_PAD;
+    const x1 = Math.min(...nodesLeft) - LANE_PAD;
     const nodesRight = Math.max(...inLane.map((n) => n.x + Math.max(n.w, titles) / 2));
     const x2 = (lane.id === opts.beside ? Math.max(nodesRight, trackRight) : nodesRight) + LANE_PAD;
     const own = lane.id === opts.beside ? names : [];

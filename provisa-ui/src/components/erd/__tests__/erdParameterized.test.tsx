@@ -35,7 +35,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
   ),
 }));
 
-import { ErdPanel } from "../ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 
 const column = (columnName: string, nativeFilterType: string | null = null) => ({
   columnName,
@@ -78,12 +78,12 @@ function open(
   checkedDomains: Set<string> | null = null,
 ) {
   return render(
-    <ErdPanel
+    <ErdPanelAt
       tables={tables}
       relationships={RELATIONSHIPS}
       domains={[{ id: "sales", description: "" } as never]}
       checkedDomains={checkedDomains}
-      opens={{ table: () => true, relationships: true }}
+      opens={{ table: () => true, relationships: true, entities: true }}
       onTableClick={() => undefined}
       highlightTableIds={highlightTableIds}
     />,

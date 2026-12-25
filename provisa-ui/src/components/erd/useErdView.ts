@@ -13,18 +13,28 @@
 
 import { useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ERD_FILTER_PARAM } from "../../lib/entityHref";
-import { erdSearch, readErdFocus, writeErdFocus, type ErdFocus } from "./erd-focus";
+import { ERD_FILTER_PARAM, ERD_VIEW_PARAM } from "../../lib/entityHref";
+import { erdSearch, NO_FOCUS, readErdFocus, writeErdFocus, type ErdFocus } from "./erd-focus";
+import type { ErdMode } from "./useErdOptions";
 
 export function useErdView() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const domains = params.get("domains");
   const objects = params.get("objects");
+  const entities = params.get("entities");
   const focus = useMemo(
-    () => readErdFocus(new URLSearchParams({ domains: domains ?? "", objects: objects ?? "" })),
-    [domains, objects],
+    () =>
+      readErdFocus(
+        new URLSearchParams({
+          domains: domains ?? "",
+          objects: objects ?? "",
+          entities: entities ?? "",
+        }),
+      ),
+    [domains, objects, entities],
   );
+  const asked = params.get(ERD_VIEW_PARAM);
   const write = useCallback(
     (change: (next: URLSearchParams) => void, replace = false) => {
       const next = new URLSearchParams(params);
@@ -38,18 +48,30 @@ export function useErdView() {
     focus,
     /** The domains a link asks to collapse, "all" for every one; null when it asks nothing. */
     collapsed: params.get("collapsed"),
-    /** The icon: the view on, or off and back to the list without its focus. */
-    setOn: (on: boolean) =>
+    /** REQ-2459: the entities a link asks to expand, "all" for every one; null when it asks
+     * nothing. */
+    expanded: params.get("expanded"),
+    /** REQ-2459: the view a link opens it in, which stands over the place's own; null when it
+     * says none. */
+    mode: asked === "tables" || asked === "entities" ? (asked as ErdMode) : null,
+    /** The reader chose a view: the link no longer says one. */
+    clearMode: () => write((next) => next.delete(ERD_VIEW_PARAM), true),
+    /** The icon: the view on, on `focusing` where the page has something chosen, or off and back to
+     * the list without its focus. */
+    setOn: (on: boolean, focusing?: ErdFocus) =>
       write((next) => {
         if (on) {
           next.set("view", "erd");
+          if (focusing !== undefined) writeErdFocus(next, focusing);
           return;
         }
         next.delete("view");
         next.delete("collapsed");
+        next.delete("expanded");
         next.delete("layout");
+        next.delete(ERD_VIEW_PARAM);
         next.delete(ERD_FILTER_PARAM);
-        writeErdFocus(next, { domains: [], objects: [] });
+        writeErdFocus(next, NO_FOCUS);
       }),
     setFocus: (changed: ErdFocus) => write((next) => writeErdFocus(next, changed)),
     /** REQ-2189: the saved layout shown, by name; null for Automatic. */
@@ -59,6 +81,8 @@ export function useErdView() {
         if (name === null) next.delete("layout");
         else next.set("layout", name);
         next.delete("collapsed");
+        next.delete("expanded");
+        next.delete(ERD_VIEW_PARAM);
       }),
     /** REQ-2189: the focus a saved layout holds, taking the link's place as the layout loads. */
     takeFocus: (held: ErdFocus) => write((next) => writeErdFocus(next, held), true),

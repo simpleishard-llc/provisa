@@ -19,6 +19,7 @@ import { render } from "../../test-utils/render";
 import type { LayoutArrangement, SavedLayout } from "../../api/erdLayouts";
 
 const OPTIONS = {
+  view: "tables",
   columnDetail: "all",
   edgeRouting: "taxi",
   gridSnap: 10,
@@ -34,6 +35,7 @@ vi.mock("../../api/erdLayouts", () => {
     name,
     updatedBy: "ada",
     updatedAt: "2026-11-04T10:00:00Z",
+    entities: [],
   });
   return {
     fetchErdLayouts: async () => ({
@@ -41,6 +43,7 @@ vi.mock("../../api/erdLayouts", () => {
         name,
         updatedBy: "ada",
         updatedAt: "2026-11-04T10:00:00Z",
+        entities: [],
       })),
     }),
     fetchErdLayout: async (name: string) => structuredClone(store.layouts.get(name)),
@@ -100,6 +103,7 @@ vi.mock("../../components/erd/ErdPanel", () => ({
         options: OPTIONS,
         collapsed: new Set<string>(),
         tables: new Map([[1, { x: canvas.x, y: 20 }]]),
+        entities: new Map(),
         domains: new Map([["sales", { x: 0, y: 0, w: 300, h: 200 }]]),
       });
     }
@@ -119,6 +123,7 @@ const place = (x: number): SavedLayout => ({
   name: "Sales overview",
   updatedBy: "ada",
   updatedAt: "2026-11-04T10:00:00Z",
+  entities: [],
   options: OPTIONS,
   domains: [{ domainId: "sales", selected: false, collapsed: false, x: 0, y: 0, w: 300, h: 200 }],
   tables: [{ tableId: 1, selected: false, x, y: 20 }],

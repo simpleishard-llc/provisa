@@ -17,15 +17,7 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Chip, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
@@ -67,7 +59,6 @@ import {
   type GraphData,
   type GraphFilters,
   type GraphEdge,
-  type GraphNode,
   type GraphScope,
   type LayerId,
   type Preset,
@@ -80,14 +71,7 @@ import type { GraphHover } from "./graphScene";
 import { GraphDetail } from "./GraphDetail";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import {
-  entitiesOnly,
-  laneDiagram,
-  relatedEntities,
-  withNodes,
-  type EntityLink,
-  type Feeding,
-} from "./laneDiagram";
+import { laneDiagram, type Feeding } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
@@ -139,9 +123,6 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
-  entityMap = null,
-  onPick,
-  actionsOf,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -212,14 +193,6 @@ export function GraphExplorer({
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
-  /** REQ-2281 (amended 2026-12-03; 2026-12-23): the Entities map, the lane diagram flipped
-   * (laneDiagram's ``entities``) with these edges between its entities, 2D only: the entities
-   * alone, or what a focus's hops reach, over these edges too. */
-  entityMap?: readonly EntityLink[] | null;
-  /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
-  onPick?: (node: GraphNode) => void;
-  /** What the view offers of the picked node in its detail (GraphDetail). */
-  actionsOf?: (node: GraphNode) => ReactNode;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -283,8 +256,7 @@ export function GraphExplorer({
   // as it was: a change made during a tour holds for the tour alone.
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
-  // The entity map is a lane diagram, drawn in 2D only.
-  const flat = entityMap !== null || (touring ? tourFlat : options.flat);
+  const flat = touring ? tourFlat : options.flat;
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -559,13 +531,8 @@ export function GraphExplorer({
     [drawOf, views.graph, data, whole],
   );
   // REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): read off the graph
-  // with nothing left out, so an option turned on or off never takes itself away. The entity map
-  // with no focus draws entities alone.
-  const mapAlone = entityMap !== null && filters.focus.length === 0;
-  const held = useMemo(
-    () => kindsHeld(data, mapAlone ? entitiesOnly(whole) : whole),
-    [data, whole, mapAlone],
-  );
+  // with nothing left out, so an option turned on or off never takes itself away.
+  const held = useMemo(() => kindsHeld(data, whole), [data, whole]);
   // REQ-2136, REQ-2174: the view opens as its own Cypher in every state: the walk its read states,
   // or -- a focus drawing a neighbourhood the read does not state -- the terms drawn.
   const viewCypher = query?.cypher ?? null;
@@ -620,43 +587,10 @@ export function GraphExplorer({
     (): Feeding | null => (sources === null ? null : { sources, focus: filters.focus }),
     [sources, filters.focus],
   );
-  const lanes = useMemo(() => {
-    if (!flat || foldedOver) return null;
-    if (entityMap === null) return laneDiagram(shown, data, expanded, null, feeding);
-    if (filters.focus.length === 0)
-      return laneDiagram(entitiesOnly(shown), data, expanded, entityMap, feeding);
-    // The focus's read follows its term links: the entities it is related to come from the whole
-    // graph, those the filters keep (a graph with no query is itself the whole).
-    const kept = visibleGraph(
-      queryAll ?? data,
-      on,
-      { ...filters, ...narrowed, focus: [] },
-      expanded,
-      reachScope,
-    );
-    const related = relatedEntities(kept, filters.focus, entityMap, depth);
-    return laneDiagram(
-      withNodes(shown, related),
-      withNodes(data, related),
-      expanded,
-      entityMap,
-      feeding,
-    );
-  }, [
-    flat,
-    foldedOver,
-    shown,
-    data,
-    queryAll,
-    on,
-    filters,
-    narrowed,
-    reachScope,
-    expanded,
-    entityMap,
-    depth,
-    feeding,
-  ]);
+  const lanes = useMemo(
+    () => (!flat || foldedOver ? null : laneDiagram(shown, data, expanded, feeding)),
+    [flat, foldedOver, shown, data, expanded, feeding],
+  );
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -713,8 +647,6 @@ export function GraphExplorer({
       return;
     }
     if (id !== null) setPicks((n) => n + 1);
-    const pickedNode = drawn.nodes.find((n) => n.id === id);
-    if (pickedNode) onPick?.(pickedNode);
     setSelected(id);
   };
   // A snippet is a glance: it turns and draws no grid, whatever the saved settings say; a drag
@@ -817,7 +749,6 @@ export function GraphExplorer({
     <LaneStage
       diagram={lanes}
       sources={sources}
-      onMap={entityMap !== null}
       selected={selected}
       setSelected={select}
       hover={hover}
@@ -882,7 +813,7 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        {entityMap === null && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
+        <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
         {depthControl}
         {params.control(held.parameterized)}
         {views.control(held.views)}
@@ -1093,7 +1024,6 @@ export function GraphExplorer({
             graph={drawn}
             data={data}
             sources={sources}
-            onMap={entityMap !== null}
             selected={selected}
             setHover={setHover}
             expanded={expanded}
@@ -1105,7 +1035,6 @@ export function GraphExplorer({
               setRotate(false);
               move("focus", id);
             }}
-            actionsOf={actionsOf}
             testId={testId}
           />
         </SidePanel>

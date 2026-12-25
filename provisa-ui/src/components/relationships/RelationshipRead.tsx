@@ -10,7 +10,7 @@
 
 import { useTranslation } from "react-i18next";
 import { Group, Text } from "@mantine/core";
-import type { Relationship } from "../../types/admin";
+import type { ListedTable, Relationship } from "../../types/admin";
 import { domainToSqlName } from "../../naming";
 import { DetailFields } from "../detail/DetailFields";
 import { FkBadge } from "./FkBadge";
@@ -34,10 +34,14 @@ function ReadHeading({ children }: { children: string }) {
  */
 export function RelationshipRead({
   rel: r,
+  junction,
   tableDomainById,
   domainsEnabled,
 }: {
   rel: Relationship;
+  /** REQ-2459: the junction table the relationship is made through; undefined for one through none,
+   * or through a table the reader does not have. */
+  junction: ListedTable | undefined;
   tableDomainById: Record<string, string>;
   domainsEnabled: boolean;
 }) {
@@ -156,6 +160,29 @@ export function RelationshipRead({
           },
         ]}
       />
+      {/* REQ-2459: a line drawn in place of its junction shows the junction, and its columns. */}
+      {junction !== undefined && (
+        <>
+          <ReadHeading>{t("addRelationshipForm.viaTableLabel")}</ReadHeading>
+          <DetailFields
+            testId="relationship-read-junction"
+            fields={[
+              {
+                label: t("relationshipRow.tableLabel"),
+                value: table(
+                  junction.id,
+                  junction.alias || junction.tableName,
+                  "relationship-read-junction-table",
+                ),
+              },
+              ...junction.columns.map((c) => ({
+                label: c.alias || c.columnName,
+                value: <code>{or(c.dataType)}</code>,
+              })),
+            ]}
+          />
+        </>
+      )}
       {/* REQ-2281: a generated one follows from the entities; it yields no edge of its own. */}
       {!isFunction && !r.generated && (
         <>

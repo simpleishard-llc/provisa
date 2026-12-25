@@ -70,7 +70,7 @@ export function erdGraph(elements: ErdElements, tables: ListedTable[]): GraphSpe
           name: e.name,
           description: e.description,
           lines: e.tables.map((name) => ({ text: name, key: true })),
-          data: { entity: e.name },
+          data: { entity: e.name, tableIds: e.tableIds },
         })),
       ...elements.nodes
         .filter((n): n is { data: ErdNodeTable; classes: string } => n.data.type === "table")
@@ -110,7 +110,11 @@ export function erdGraph(elements: ErdElements, tables: ListedTable[]): GraphSpe
       // a junction's legs included, is drawn in the shared edge colour (REQ-2239).
       // REQ-2459: nor is the line of a table that only refers to an entity solid.
       dashed: e.proxy || e.withdrawn || e.refers === true,
-      data: { relationshipId: e.relationshipId, inverseId: e.inverseId },
+      data: {
+        relationshipId: e.relationshipId,
+        inverseId: e.inverseId,
+        ...(e.relationshipIds === undefined ? {} : { relationshipIds: e.relationshipIds }),
+      },
     })),
   };
 }

@@ -40,10 +40,23 @@ export interface TablePlace {
   y: number | null;
 }
 
+/** REQ-2459: an entity the layout holds, by name: named by its focus, expanded to its tables, and
+ * its box (centre, and its size while expanded). */
+export interface EntityPlace {
+  name: string;
+  selected: boolean;
+  expanded: boolean;
+  x: number | null;
+  y: number | null;
+  w: number | null;
+  h: number | null;
+}
+
 export interface LayoutArrangement {
   options: ErdOptions;
   domains: DomainPlace[];
   tables: TablePlace[];
+  entities: EntityPlace[];
 }
 
 export interface SavedLayout extends LayoutArrangement {

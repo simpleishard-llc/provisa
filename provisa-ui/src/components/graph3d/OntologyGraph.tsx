@@ -18,7 +18,7 @@
 // Ontology page's graph opens whole. Its data is read from the ontology schema as the
 // user (ontologyData.ts) once the graph is in view; three.js loads then too.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Loader } from "@mantine/core";
 import { Network } from "lucide-react";
@@ -27,13 +27,10 @@ import { ONTOLOGY_SETTINGS, type GraphKey } from "../../pages/tables/profile3d/g
 import { useViewDomains } from "../../lib/viewDomains";
 import { GraphExplorer } from "./GraphExplorer";
 import type { LayerId } from "./graphModel";
-import { entityLinks } from "./laneDiagram";
-import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import {
   PRODUCT_GRAPH_LAYERS,
   PRODUCT_MAP,
   PRODUCT_MAP_LAYERS,
-  TERM_GRAPH_DEPTH,
   WHOLE,
   productGraph,
   scopeOf,
@@ -345,102 +342,5 @@ export function ProductMapButton() {
         settingsKey={PRODUCT_MAP_SETTINGS}
       />
     </>
-  );
-}
-
-/** The Entities map's remembered settings, apart from the whole ontology's. */
-const ENTITY_MAP_SETTINGS: GraphKey = { kind: "entity-map", subject: null };
-
-/** The table relationships that are entity edges (REQ-2281, amended 2026-12-23), as the user reads
- * them; null until they are read. */
-function useEntityRelationships() {
-  const [relationships, setRelationships] = useState<StatingRelationship[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetchStatingRelationships().then(
-      (r) => {
-        if (live) setRelationships(r.relationships);
-      },
-      (e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return { relationships, error };
-}
-
-/** REQ-2281 (amended 2026-12-03, THE ENTITY MAP IS THE ONTOLOGY GRAPH FLIPPED): the Entities page's
- * map -- the one ontology graph, read as the Ontology page's is, drawn with its lanes reversed and
- * filtered (GraphExplorer's ``entityMap``): the terms that have an entity block first, joined by the
- * table relationships between them, each by its name (amended 2026-12-23); focusing one, with the same hop control, draws its grounded
- * and related terms, then their columns, then their tables. ``focus`` names the entity it opens
- * on (its term's name), none for every entity. It is the entity model, not its records:
- * ``onEntity`` is told each entity picked on it, whose records the instance graph shows. */
-export function EntityMap({
-  focus,
-  entity,
-  asked,
-  onEntity,
-  recordsOf,
-}: {
-  focus: string | null;
-  /** The entity whose detail it opens with (REQ-2450), by its term's name; none for no detail. */
-  entity: string | null;
-  /** Counts the entities chosen outside the map, each opening it afresh. */
-  asked: number;
-  onEntity: (name: string) => void;
-  /** The search for a record of the entity picked, drawn in its detail (REQ-2450). */
-  recordsOf: (name: string) => ReactNode;
-}) {
-  // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
-  const within = useViewDomains();
-  const { read, drawn, query } = useOntology(WHOLE, true);
-  const catalog = useFocusCatalog(true);
-  const { relationships, error } = useEntityRelationships();
-  const all = read.all;
-  const links = useMemo(
-    () => (all === null || relationships === null ? null : entityLinks(all, relationships)),
-    [all, relationships],
-  );
-  const problem = catalog.error ?? error;
-  if (problem)
-    return <ReadState read={{ all: null, error: problem, done: true }} testId="entity-map" />;
-  if (read.error || all === null) return <ReadState read={read} testId="entity-map" />;
-  if (links === null) return <ReadState read={{ ...read, done: false }} testId="entity-map" />;
-  const nodeOf = (name: string | null) =>
-    name === null
-      ? null
-      : (all.nodes.find((n) => n.type === "term" && n.entity && n.label === name)?.id ?? null);
-  const focused = nodeOf(focus);
-  return (
-    <div
-      data-testid="entity-map-view"
-      style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
-    >
-      <GraphExplorer
-        // A new focus is a new opening: the graph opens on it.
-        key={`${asked}:${focused ?? ""}`}
-        data={drawn}
-        query={{ ...query(all), catalog: catalog.options }}
-        scope={scopeOf(WHOLE)}
-        preset="ontology"
-        focus={focused}
-        selected={nodeOf(entity)}
-        depth={focused === null ? WHOLE.depth : TERM_GRAPH_DEPTH}
-        settingsKey={ENTITY_MAP_SETTINGS}
-        exportName="entities"
-        within={within}
-        entityMap={links}
-        onPick={(n) => {
-          if (n.type === "term" && n.entity) onEntity(n.label);
-        }}
-        actionsOf={(n) => (n.type === "term" && n.entity ? recordsOf(n.label) : null)}
-        testId="entity-map"
-      />
-    </div>
   );
 }

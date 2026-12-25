@@ -18,9 +18,11 @@
 
 A layout is shared in the environment, and read rights apply to it as to the diagram itself: the
 tables are those the caller is answered (``catalog_scope``), and the domains those it is listed.
+REQ-2459: so are the entities of an arrangement of the Entities view, which are those its tables are
+answered (``entities_router.entity_tables``).
 """
 
-# Requirements: REQ-2189
+# Requirements: REQ-2189, REQ-2459
 
 from __future__ import annotations
 
@@ -40,6 +42,7 @@ router = APIRouter(prefix="/admin", tags=["admin", "erd"])
 class LayoutOptions(BaseModel):
     """Every option in the ERD's bar (useErdOptions.ts)."""
 
+    view: Literal["tables", "entities"]
     columnDetail: Literal["all", "key", "none"]
     edgeRouting: Literal["bezier", "taxi"]
     gridSnap: int = Field(ge=0)
@@ -63,10 +66,23 @@ class TablePlace(BaseModel):
     y: float | None
 
 
+class EntityPlace(BaseModel):
+    """REQ-2459: an entity's box, by the entity's name; its size only while it is expanded."""
+
+    name: str
+    selected: bool
+    expanded: bool
+    x: float | None
+    y: float | None
+    w: float | None
+    h: float | None
+
+
 class LayoutBody(BaseModel):
     options: LayoutOptions
     domains: list[DomainPlace]
     tables: list[TablePlace]
+    entities: list[EntityPlace]
 
 
 def _db() -> Any:
@@ -95,13 +111,25 @@ async def _readable(conn: Any, request: Request) -> Any:
 
     scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
     if scope.whole:
-        return Readable(table=lambda table_id: True, domain=lambda domain_id: True)
+        return Readable(
+            table=lambda table_id: True,
+            domain=lambda domain_id: True,
+            entity=lambda entity_name: True,
+        )
     res = await conn.execute_core(select(registered_tables.c.id, registered_tables.c.domain_id))
+    entities = {e["name"] for e in (await _entity_tables(request))["entities"]}
     holding = {r.domain_id for r in res.fetchall() if scope.lists_table(r.id)}
     return Readable(
         table=scope.lists_table,
         domain=lambda domain_id: scope.lists_domain(domain_id, domain_id in holding),
+        entity=lambda entity_name: entity_name in entities,
     )
+
+
+async def _entity_tables(request: Request) -> dict:
+    from provisa.api.admin.entities_router import entity_tables
+
+    return await entity_tables(request)
 
 
 def _not_found(name: str) -> ApiError:
@@ -111,7 +139,8 @@ def _not_found(name: str) -> ApiError:
 def _answer(layout: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": layout["name"],
-        "options": layout["options"],
+        # REQ-2459: a layout saved before the ERD had two views is one of its tables.
+        "options": {"view": "tables", **layout["options"]},
         "updatedBy": layout["updated_by"],
         "updatedAt": layout["updated_at"].isoformat(),
         "domains": [
@@ -130,6 +159,7 @@ def _answer(layout: dict[str, Any]) -> dict[str, Any]:
             {"tableId": t["table_id"], "selected": t["selected"], "x": t["x"], "y": t["y"]}
             for t in layout["tables"]
         ],
+        "entities": layout["entities"],
     }
 
 
@@ -193,6 +223,7 @@ async def save_layout(request: Request, name: str, body: LayoutBody) -> dict:
                         {"table_id": t.tableId, "selected": t.selected, "x": t.x, "y": t.y}
                         for t in body.tables
                     ],
+                    [e.model_dump() for e in body.entities],
                     readable,
                     _caller(request),
                 )

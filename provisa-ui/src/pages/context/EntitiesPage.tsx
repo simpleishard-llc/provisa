@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
@@ -33,6 +33,13 @@ import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
+import { ErdToggle } from "../../components/erd/ErdToggle";
+import { ErdView } from "../../components/erd/ErdView";
+import { ErdEntityFocusActions } from "../../components/erd/ErdFocusActions";
+import { focusOnEntity } from "../../components/erd/erd-focus";
+import { useErdView } from "../../components/erd/useErdView";
+import { mapTabHref } from "./mapTabLink";
+import { useScreenInputs } from "../../mcp/screenState";
 import {
   detailListOf,
   domainNarrowing,
@@ -48,13 +55,12 @@ import { EntityAliasReview } from "./EntityAliasReview";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
 import { GoldenRecordsSection } from "./GoldenRecordsSection";
-import { EntityMapTab } from "./EntityMapTab";
 import { NewEntityPanel } from "./NewEntityPanel";
 
-/** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
- * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
+/** REQ-2281 (amended 2026-12-01): the Entities page's tabs. REQ-2459: the page's diagram is the ERD in
+ * its Entities view, in the list's place, and no tab of its own. Rule 11 (amended 2026-12-03): the Relationship
  * types and Review tabs are retired. Rule 12: the review of alias suggestions. */
-const ENTITY_TABS = ["entities", "map", "aliases", "settings"] as const;
+const ENTITY_TABS = ["entities", "aliases", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -87,8 +93,7 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
 /**
  * REQ-2281: Context > Entities. Amended 2026-12-03, its tabs: Entities (the list, and a
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
- * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
- * entity map, leading to the instance graph), Alias review (rule 12: the names that may be other
+ * setting, normalization, aliases, exclusions, references and its edges, read only), Alias review (rule 12: the names that may be other
  * names of an entity) and Settings (text scanning). The tab is in the URL (?tab=). Amended
  * 2026-12-24: + Entity, shown to the people Make an entity is shown to on a term, asks in the
  * detail panel for the term (NewEntityPanel), then opens that same form. Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
@@ -96,7 +101,15 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
  * clearing it shows every entity the role reads.
  */
 export function EntitiesPage() {
+  const [params] = useSearchParams();
+  const moved = mapTabHref(params);
+  return moved === null ? <EntitiesTabs /> : <Navigate to={moved} replace />;
+}
+
+function EntitiesTabs() {
   const { t } = useTranslation();
+  const erd = useErdView();
+  const chosen = useSearchParams()[0].get("entity");
   const [tab, setTab] = useUrlTab<EntityTab>("tab", ENTITY_TABS);
   const [search, setSearch] = useUrlFilter();
   const [state, setState] = useState<EntityList | null>(null);
@@ -112,6 +125,14 @@ export function EntitiesPage() {
         testId="entities-filter"
       />
       <PageActions>
+        <PageCommand description={t("entitiesPage.erdHelp")} docs="ontology/#entity-map">
+          <ErdToggle
+            page="entities"
+            label={t("entitiesPage.viewErd")}
+            // REQ-2459: narrowed to the entity chosen, where one is.
+            focusing={chosen === null ? undefined : focusOnEntity(chosen)}
+          />
+        </PageCommand>
         {/* Hidden while a form is open in the panel (it ends in Save, Cancel). */}
         {state?.can_create && form === null && (
           <PageCommand description={t("pageCommands.addEntity")} docs="ontology/#entity-settings">
@@ -125,6 +146,13 @@ export function EntitiesPage() {
       </PageActions>
     </div>
   );
+  // Polly's read_screen reads the page's view from here; what the diagram shows, from ErdView.
+  useScreenInputs("/context/entities", {
+    tab,
+    view: erd.on ? "erd" : "list",
+    entity: chosen,
+    entities: erd.focus.entities,
+  });
   return (
     <div className="page page-sticky-head" data-testid="entities-page">
       {header}
@@ -154,7 +182,6 @@ export function EntitiesPage() {
           setForm={setForm}
         />
       )}
-      {tab === "map" && <EntityMapTab />}
       {tab === "aliases" && <EntityAliasReview />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
@@ -194,6 +221,7 @@ function EntitiesTab({
   // The new entity's panel head: the term picked, once one is.
   const [picked, setPicked] = useState<string | null>(null);
   const within = useViewDomains();
+  const erd = useErdView();
   const { ensureDomainChecked } = useDomainFilter();
   const narrowings = [
     // An entity is in its class term's domains; a whole-org term's entity is in every domain.
@@ -312,6 +340,7 @@ function EntitiesTab({
       />
     ) : open !== null ? (
       <PanelBody>
+        <ErdEntityFocusActions name={open.name} />
         <EntityPanel
           entity={open}
           tab={section}
@@ -354,107 +383,120 @@ function EntitiesTab({
           backToList: t("tablesPage.backToList"),
         }}
         list={
-          <SortGroupTable
-            testPrefix="entities"
-            testId="entities-table"
-            rows={shown}
-            columns={[
-              { key: "name", label: t("entitiesPage.columnName"), sortValue: (e) => e.name },
-              {
-                key: "description",
-                label: t("entitiesPage.columnDescription"),
-                sortValue: (e) => e.definition ?? "",
-              },
-              {
-                key: "owner",
-                label: t("entitiesPage.columnOwner"),
-                sortValue: (e) => e.owner ?? "",
-              },
-              {
-                key: "feeding",
-                label: t("entitiesPage.columnFeeding"),
-                sortValue: (e) => e.sources.length + e.hidden_sources,
-              },
-              {
-                key: "scan",
-                label: t("entitiesPage.columnScan"),
-                sortValue: (e) => e.scan.refreshed_at ?? "",
-              },
-            ]}
-            headers={[
-              { col: "name" },
-              { col: "description" },
-              { col: "owner" },
-              { col: "feeding" },
-              { col: "scan" },
-            ]}
-            colSpan={5}
-            rowKey={(e) => e.name}
-            empty={
-              // Not while the form making the first entity is open beside it: its button would
-              // start that form over.
-              shown.length > 0 ? undefined : state.entities.length > 0 ? (
-                <EmptyState
-                  message={t("entitiesPage.noMatch")}
-                  action={undoNarrowingAction(t, state.entities, narrowings)}
-                  testId="entities-empty-state"
-                />
-              ) : form === "new" ? undefined : state.can_create ? (
-                <EmptyState
-                  message={t("entitiesPage.empty")}
-                  action={{
-                    label: (
-                      <Group gap={6} wrap="nowrap">
-                        <Plus size={14} />
-                        {t("entitiesPage.panelLabel")}
-                      </Group>
-                    ),
-                    onClick: () => setForm("new"),
+          erd.on ? (
+            <ErdView
+              page="entities"
+              search={search}
+              selected={detail.id}
+              onOpen={(name) => {
+                closeForm();
+                // REQ-2459 (amended 2026-12-24): an entity chosen opens on its Records tab.
+                detail.open(name, { tab: "records" });
+              }}
+            />
+          ) : (
+            <SortGroupTable
+              testPrefix="entities"
+              testId="entities-table"
+              rows={shown}
+              columns={[
+                { key: "name", label: t("entitiesPage.columnName"), sortValue: (e) => e.name },
+                {
+                  key: "description",
+                  label: t("entitiesPage.columnDescription"),
+                  sortValue: (e) => e.definition ?? "",
+                },
+                {
+                  key: "owner",
+                  label: t("entitiesPage.columnOwner"),
+                  sortValue: (e) => e.owner ?? "",
+                },
+                {
+                  key: "feeding",
+                  label: t("entitiesPage.columnFeeding"),
+                  sortValue: (e) => e.sources.length + e.hidden_sources,
+                },
+                {
+                  key: "scan",
+                  label: t("entitiesPage.columnScan"),
+                  sortValue: (e) => e.scan.refreshed_at ?? "",
+                },
+              ]}
+              headers={[
+                { col: "name" },
+                { col: "description" },
+                { col: "owner" },
+                { col: "feeding" },
+                { col: "scan" },
+              ]}
+              colSpan={5}
+              rowKey={(e) => e.name}
+              empty={
+                // Not while the form making the first entity is open beside it: its button would
+                // start that form over.
+                shown.length > 0 ? undefined : state.entities.length > 0 ? (
+                  <EmptyState
+                    message={t("entitiesPage.noMatch")}
+                    action={undoNarrowingAction(t, state.entities, narrowings)}
+                    testId="entities-empty-state"
+                  />
+                ) : form === "new" ? undefined : state.can_create ? (
+                  <EmptyState
+                    message={t("entitiesPage.empty")}
+                    action={{
+                      label: (
+                        <Group gap={6} wrap="nowrap">
+                          <Plus size={14} />
+                          {t("entitiesPage.panelLabel")}
+                        </Group>
+                      ),
+                      onClick: () => setForm("new"),
+                    }}
+                    testId="entities-empty-state"
+                  />
+                ) : (
+                  <EmptyState
+                    message={t("entitiesPage.empty")}
+                    readOnlyReason={t("entitiesPage.emptyReadOnly")}
+                    testId="entities-empty-state"
+                  />
+                )
+              }
+              emptyTestId="entities-empty"
+              render={(e) => (
+                <ListRow
+                  key={e.name}
+                  testId={`entity-row-${e.name}`}
+                  selected={e.name === detail.id}
+                  onClick={() => {
+                    closeForm();
+                    if (detail.id === e.name) detail.close();
+                    else detail.open(e.name);
                   }}
-                  testId="entities-empty-state"
-                />
-              ) : (
-                <EmptyState
-                  message={t("entitiesPage.empty")}
-                  readOnlyReason={t("entitiesPage.emptyReadOnly")}
-                  testId="entities-empty-state"
-                />
-              )
-            }
-            emptyTestId="entities-empty"
-            render={(e) => (
-              <ListRow
-                key={e.name}
-                testId={`entity-row-${e.name}`}
-                selected={e.name === detail.id}
-                onClick={() => {
-                  closeForm();
-                  if (detail.id === e.name) detail.close();
-                  else detail.open(e.name);
-                }}
-              >
-                <Table.Td>
-                  <Code>{e.name}</Code>
-                </Table.Td>
-                <Table.Td>{e.definition ?? ""}</Table.Td>
-                <Table.Td>{e.owner ?? ""}</Table.Td>
-                <Table.Td>
-                  <Text fz="sm">
-                    {feedingDomains(e.sources).join(", ")}
-                    {tableCountText(t, e)}
-                  </Text>
-                  {e.hidden_sources > 0 && (
-                    <Text fz="xs" c="dimmed">
-                      {t("entitiesPage.hiddenSources", { count: e.hidden_sources })}
+                >
+                  <Table.Td>
+                    <Code>{e.name}</Code>
+                  </Table.Td>
+                  <Table.Td>{e.definition ?? ""}</Table.Td>
+                  <Table.Td>{e.owner ?? ""}</Table.Td>
+                  <Table.Td>
+                    <Text fz="sm">
+                      {feedingDomains(e.sources).join(", ")}
+                      {tableCountText(t, e)}
                     </Text>
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  <ScanStatus name={e.name} scan={e.scan} />
-                </Table.Td>
-              </ListRow>
-            )}
-          />
+                    {e.hidden_sources > 0 && (
+                      <Text fz="xs" c="dimmed">
+                        {t("entitiesPage.hiddenSources", { count: e.hidden_sources })}
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <ScanStatus name={e.name} scan={e.scan} />
+                  </Table.Td>
+                </ListRow>
+              )}
+            />
+          )
         }
       >
         {panelBody}

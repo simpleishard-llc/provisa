@@ -20,7 +20,7 @@
       "graphLabel": "{{name}} and its neighbours",
       "expand": "Expand",
       "collapse": "Collapse",
-      "showOnMap": "Show on map",
+      "showOnMap": "Show on ERD",
       "edges": "edges: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "More {{type}}",
