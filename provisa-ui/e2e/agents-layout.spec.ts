@@ -148,15 +148,32 @@ for (const width of [1280, 1900]) {
     await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
     await expect(page.getByTestId("agent-read")).toBeVisible({ timeout: 60_000 });
     await shot("agent-read");
+    for (const section of ["instructions", "contract", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") {
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
+      }
+      await shot(`agent-read-${section}`);
+    }
     await page.goto("/agents");
     await page.getByTestId(`agent-${NAME}-edit`).click();
     for (const section of ["command", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
       if (section === "page") {
-        await expect(page.getByTestId("agent-live-view")).toBeVisible();
+        await expect(page.getByTestId("agent-layout-block-0")).toBeVisible();
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
       }
       await shot(`form-${section}`);
     }
+    // What was read from the server is saved back to it.
+    await page.getByTestId("agent-section-command").click();
+    await page.getByTestId("agent-purpose").fill("Answers questions about sales");
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales");
     const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
     });

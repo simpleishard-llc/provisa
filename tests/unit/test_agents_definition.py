@@ -257,6 +257,18 @@ async def test_defining_one_asks_agent_rw_in_its_domain(org):
     assert answer["instructions"] == "Answer in euros."
 
 
+async def test_a_definition_that_was_read_can_be_sent_back(org):
+    """The form edits what it read: all of it is accepted, saved or drawn, but the name and the
+    address, which the request's own address gives."""
+    await _save("sales_steward")
+    stored = await _held(org)
+    read = await agents_admin.get_definition(_request("sales_steward"), "sales_desk")
+    body = agents_admin.AgentBody(**{k: v for k, v in read.items() if k not in ("name", "uri")})
+    await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body)
+    await agents_admin.save_definition(_request("sales_steward"), "sales_desk", body)
+    assert await _held(org) == stored
+
+
 async def test_moving_one_asks_the_right_in_both_domains(org):
     await _save("sales_steward")
     for role_id in ("sales_steward", "finance_steward"):

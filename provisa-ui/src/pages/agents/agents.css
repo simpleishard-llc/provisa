@@ -115,3 +115,12 @@
   border-radius: var(--mantine-radius-md);
   padding: 1rem;
 }
+/* A block's number, with what moves it and takes it out. */
+.agent-layout-block__head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.agent-layout-block__head > :first-child {
+  margin-inline-end: auto;
+}

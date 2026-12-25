@@ -85,6 +85,8 @@ export interface AgentContract {
 /** An agent as its owners define it. */
 export interface AgentDefinition {
   name: string;
+  /** Its address, which the server gives; an agent not saved yet has none. */
+  uri?: string;
   domainId: string;
   roles: string[];
   purpose: string | null;
@@ -100,6 +102,8 @@ export interface AgentDefinition {
   layout: AgentBlock[];
   updateWhen: string | null;
   views: AgentView[];
+  /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
+  plan?: { name: string; does: string }[];
 }
 
 export interface WidgetParameter {
@@ -179,19 +183,29 @@ export async function fetchAgentDefinitions(): Promise<AgentDefinition[]> {
     .agents;
 }
 
-export function saveAgentDefinition(agent: AgentDefinition): Promise<AgentDefinition> {
+/** What a definition is sent as: all but its name and address, which the server takes from the
+ *  request's own address and refuses in its body. */
+function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | "uri"> {
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
-  return call("Agent", `agent-definitions/${at(agent.name)}`, "PUT", body);
+  delete body.uri;
+  return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+export function saveAgentDefinition(agent: AgentDefinition): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(agent.name)}`, "PUT", definitionBody(agent));
 }
 
 /** The page `agent` would draw, and what a call of it takes and returns; nothing is saved. */
 export function previewAgentPage(
   agent: AgentDefinition,
 ): Promise<{ page: AgentPageLayout; contract: AgentContract }> {
-  const body: Partial<AgentDefinition> = { ...agent };
-  delete body.name;
-  return call("Agent page", `agent-definitions/${at(agent.name)}/page`, "POST", body);
+  return call(
+    "Agent page",
+    `agent-definitions/${at(agent.name)}/page`,
+    "POST",
+    definitionBody(agent),
+  );
 }
 
 export async function deleteAgentDefinition(name: string): Promise<void> {

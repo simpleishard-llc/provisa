@@ -73,6 +73,7 @@ from provisa.agents.contract import (
 )
 from provisa.agents.mcp_address import ServedAgent
 from provisa.agents.offer import Reach, offered
+from provisa.agents.plan import reasoning
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     acting_role_of_request,
@@ -119,6 +120,8 @@ class AgentBody(BaseModel):
     layout: list[Any] = Field(default_factory=list)
     update_when: str | None = None
     views: list[Any] = Field(default_factory=list)
+    # Its steps (agents.plan); left out, those of an agent that reasons.
+    plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
 
 
 class SettingValuesBody(BaseModel):

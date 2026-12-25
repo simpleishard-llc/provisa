@@ -11,12 +11,13 @@
 // REQ-2465: the one form that defines an agent, in sections. Read (inside FormRead) it lists the
 // same fields. The layout is edited beside a live view of the page it makes.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
   ActionIcon,
   Alert,
   Button,
   Checkbox,
+  Divider,
   NumberInput,
   Switch,
   Text,
@@ -151,6 +152,7 @@ function DefinitionFields(props: FieldsProps) {
       <FormField size="medium">
         <MultiSelect
           label={t("agents.otherDomains")}
+          placeholder="" // none chosen is none, not all
           options={withChosen(
             choices.domains.filter((d) => d !== agent.domainId),
             agent.otherDomains,
@@ -162,6 +164,7 @@ function DefinitionFields(props: FieldsProps) {
       <FormField size="medium" hint={t("agents.commandsHint")}>
         <MultiSelect
           label={t("agents.commands")}
+          placeholder=""
           options={withChosen(choices.commands, agent.commands)}
           value={agent.commands}
           onChange={(commands) => onChange({ commands })}
@@ -238,7 +241,14 @@ function Add({
   );
 }
 
-function ListHeading({ children }: { children: ReactNode }) {
+/** The heading of a list; read, as every form read heads its fields. */
+function ListHeading({ children }: { children: string }) {
+  if (useFormRead())
+    return (
+      <FormField size="full">
+        <Divider label={children} />
+      </FormField>
+    );
   return (
     <FormField size="full">
       <Title order={5}>{children}</Title>
@@ -391,10 +401,15 @@ function TypedFields<T extends Typed>({
   value,
   onChange,
   needsDefault,
+  at,
+  onRemove,
 }: {
   value: T;
   onChange: (value: T) => void;
   needsDefault: boolean;
+  /** Its place in its list, which names it until it has a name. */
+  at: number;
+  onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const chosen = value.type === "choice" || value.type === "choices";
@@ -418,6 +433,7 @@ function TypedFields<T extends Typed>({
           onChange={(type) => onChange(retyped(value, type as AgentValueType, needsDefault))}
         />
       </FormField>
+      <Remove what={value.name || String(at + 1)} onRemove={onRemove} />
       {chosen && (
         <FormField size="long" hint={t("agents.onePerLine")}>
           <Textarea
@@ -538,6 +554,10 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               }
             />
           </FormField>
+          <Remove
+            what={r.name || String(i + 1)}
+            onRemove={() => put({ results: without(contract.results, i) })}
+          />
           <FormField size="long">
             <TextInput
               label={t("agents.resultDescription")}
@@ -549,10 +569,6 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               }
             />
           </FormField>
-          <Remove
-            what={r.name || String(i + 1)}
-            onRemove={() => put({ results: without(contract.results, i) })}
-          />
         </FieldGroup>
       ))}
       <Add
@@ -569,6 +585,8 @@ function ContractFields({ agent, onChange }: FieldsProps) {
           <TypedFields
             value={v}
             needsDefault={false}
+            at={i}
+            onRemove={() => put({ ask: without(contract.ask, i) })}
             onChange={(next) => put({ ask: at(contract.ask, i, next) })}
           />
           <FormChecks>
@@ -582,10 +600,6 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               />
             </FormField>
           </FormChecks>
-          <Remove
-            what={v.name || String(i + 1)}
-            onRemove={() => put({ ask: without(contract.ask, i) })}
-          />
         </FieldGroup>
       ))}
       <Add
@@ -607,6 +621,8 @@ function ContractFields({ agent, onChange }: FieldsProps) {
           <TypedFields
             value={s}
             needsDefault
+            at={i}
+            onRemove={() => onChange({ settings: without(agent.settings, i) })}
             onChange={(next) => onChange({ settings: at(agent.settings, i, next) })}
           />
           <FormField size="medium">
@@ -628,10 +644,6 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               }
             />
           </FormField>
-          <Remove
-            what={s.name || String(i + 1)}
-            onRemove={() => onChange({ settings: without(agent.settings, i) })}
-          />
         </FieldGroup>
       ))}
       <Add
@@ -758,9 +770,35 @@ function LayoutBlockFields({
   const name = t(`agents.widget_${block.widget}`);
   return (
     <FieldGroup row data-testid={`agent-layout-block-${at}`}>
+      {read ? (
+        <ListHeading>{t("agents.block", { number: at + 1 })}</ListHeading>
+      ) : (
+        <FormField size="full">
+          <div className="agent-layout-block__head">
+            <Title order={6}>{t("agents.block", { number: at + 1 })}</Title>
+            <ActionIcon
+              variant="subtle"
+              aria-label={t("agents.moveUp", { what: name })}
+              disabled={at === 0}
+              onClick={() => onMove(at - 1)}
+            >
+              <ArrowUp size={14} />
+            </ActionIcon>
+            <ActionIcon
+              variant="subtle"
+              aria-label={t("agents.moveDown", { what: name })}
+              disabled={at === count - 1}
+              onClick={() => onMove(at + 1)}
+            >
+              <ArrowDown size={14} />
+            </ActionIcon>
+            <Remove what={name} onRemove={onRemove} />
+          </div>
+        </FormField>
+      )}
       <FormField size="medium">
         <Select
-          label={t("agents.block", { number: at + 1 })}
+          label={t("agents.type")}
           data={widgets.map((w) => ({ value: w.name, label: t(`agents.widget_${w.name}`) }))}
           value={block.widget}
           allowDeselect={false}
@@ -795,27 +833,6 @@ function LayoutBlockFields({
           }
         />
       ))}
-      {!read && (
-        <>
-          <ActionIcon
-            variant="subtle"
-            aria-label={t("agents.moveUp", { what: name })}
-            disabled={at === 0}
-            onClick={() => onMove(at - 1)}
-          >
-            <ArrowUp size={14} />
-          </ActionIcon>
-          <ActionIcon
-            variant="subtle"
-            aria-label={t("agents.moveDown", { what: name })}
-            disabled={at === count - 1}
-            onClick={() => onMove(at + 1)}
-          >
-            <ArrowDown size={14} />
-          </ActionIcon>
-        </>
-      )}
-      <Remove what={name} onRemove={onRemove} />
     </FieldGroup>
   );
 }
@@ -917,59 +934,66 @@ function PageFields({ agent, onChange }: FieldsProps) {
   )!;
   return (
     <FormField size="full">
-      <div className="agent-layout-room">
+      {/* Read, it is a field of the read view, which draws nothing else. */}
+      <div className={read ? "form-field form-field--full agent-layout-room" : "agent-layout-room"}>
         <div className="agent-layout">
-          <FormLayout>
-            <FormField size="medium">
-              <Select
-                label={t("agents.views")}
-                data={Object.keys(VIEW_CHOICES).map((v) => ({
-                  value: v,
-                  label: t(`agents.views_${v}`),
-                }))}
-                value={views}
-                allowDeselect={false}
-                onChange={(v) => onChange({ views: VIEW_CHOICES[v!] })}
-                data-testid="agent-views"
-              />
-            </FormField>
-            {error !== null && <Alert color="red">{error}</Alert>}
-            {agent.layout.length === 0 && (
-              <FormField size="full">
-                <Text size="sm" c="dimmed" data-testid="agent-plain-page">
+          <div className={read ? "form-layout form-read" : undefined}>
+            <FormLayout>
+              <FormField size="medium">
+                <Select
+                  label={t("agents.views")}
+                  data={Object.keys(VIEW_CHOICES).map((v) => ({
+                    value: v,
+                    label: t(`agents.views_${v}`),
+                  }))}
+                  value={views}
+                  allowDeselect={false}
+                  onChange={(v) => onChange({ views: VIEW_CHOICES[v!] })}
+                  data-testid="agent-views"
+                />
+              </FormField>
+              {error !== null && <Alert color="red">{error}</Alert>}
+              {agent.layout.length === 0 && (
+                <Text
+                  size="sm"
+                  c="dimmed"
+                  className="form-field form-field--full"
+                  data-testid="agent-plain-page"
+                >
                   {t("agents.plainPage")}
                 </Text>
-              </FormField>
-            )}
-            {agent.layout.map((block, i) => (
-              <LayoutBlockFields
-                key={i}
-                block={block}
-                at={i}
-                count={agent.layout.length}
-                widgets={widgets}
-                agent={agent}
-                onChange={(next) => set(agent.layout.map((b, n) => (n === i ? next : b)))}
-                onMove={(to) => set(moved(agent.layout, i, to))}
-                onRemove={() => set(agent.layout.filter((_, n) => n !== i))}
-              />
-            ))}
-            {agent.layout.length === 0 ? (
-              <Add
-                label={t("agents.startLayout")}
-                testId="agent-start-layout"
-                disabled={seen.drawn === null}
-                onAdd={() => set(seen.drawn!.page.layout)}
-              />
-            ) : (
-              <Add
-                label={t("agents.addBlock")}
-                testId="agent-add-block"
-                disabled={widgets.length === 0}
-                onAdd={() => set([...agent.layout, newBlock(widgets[0], agent)])}
-              />
-            )}
-          </FormLayout>
+              )}
+              {/* A block is edited by what its widget takes, so once the widgets are read. */}
+              {(widgets.length === 0 ? [] : agent.layout).map((block, i) => (
+                <LayoutBlockFields
+                  key={i}
+                  block={block}
+                  at={i}
+                  count={agent.layout.length}
+                  widgets={widgets}
+                  agent={agent}
+                  onChange={(next) => set(agent.layout.map((b, n) => (n === i ? next : b)))}
+                  onMove={(to) => set(moved(agent.layout, i, to))}
+                  onRemove={() => set(agent.layout.filter((_, n) => n !== i))}
+                />
+              ))}
+              {agent.layout.length === 0 ? (
+                <Add
+                  label={t("agents.startLayout")}
+                  testId="agent-start-layout"
+                  disabled={seen.drawn === null}
+                  onAdd={() => set(seen.drawn!.page.layout)}
+                />
+              ) : (
+                <Add
+                  label={t("agents.addBlock")}
+                  testId="agent-add-block"
+                  disabled={widgets.length === 0}
+                  onAdd={() => set([...agent.layout, newBlock(widgets[0], agent)])}
+                />
+              )}
+            </FormLayout>
+          </div>
           {(!read || agent.chatPage) && <LiveView {...seen} />}
         </div>
       </div>
