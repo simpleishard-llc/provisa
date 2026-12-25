@@ -10,7 +10,7 @@
 """REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE) and REQ-2371: a table
 relationship between tables grounded to different approved terms proposes one term edge per pair
 of terms and type -- lookup VALID_VALUE_OF, hierarchical PART_OF (the parent the one side by
-cardinality), related RELATED_TO, identity none. A steward confirms a proposal; a proposed edge is
+cardinality), related and identity none. A steward confirms a proposal; a proposed edge is
 read nowhere but the term edge list until then; every edge a person states is confirmed. A steward
 may reject a proposal instead: it stays rejected (never proposed again), is read nowhere but the
 term's rejected list, and is restored from there to a proposal."""
@@ -66,7 +66,7 @@ def _rel(source: int, target: int, kind: str | None, cardinality: str = "many-to
 
 
 def test_each_kind_proposes_its_term_edge_type():
-    assert proposed_edge(_rel(1, 2, "related"), (10, 20)) == (10, 20, "RELATED_TO")
+    assert proposed_edge(_rel(1, 2, "related"), (10, 20)) is None
     assert proposed_edge(_rel(1, 2, "hierarchical"), (10, 20)) == (10, 20, "PART_OF")
     assert proposed_edge(_rel(1, 3, "lookup"), (10, 30)) == (30, 10, "VALID_VALUE_OF")
     assert proposed_edge(_rel(1, 2, "identity"), (10, 20)) is None
@@ -91,26 +91,27 @@ def test_the_parent_is_the_one_side_by_cardinality():
 
 def test_one_proposal_per_pair_of_approved_different_terms_and_type():
     rels = [
-        _rel(1, 2, "related"),
-        _rel(1, 2, "related"),  # a second relationship stating the same pair and type
-        _rel(2, 1, "related"),  # the same pair the other way round
-        _rel(1, 2, "hierarchical"),  # another type: its own proposal
+        _rel(1, 2, "hierarchical"),
+        _rel(1, 2, "hierarchical"),  # a second relationship stating the same pair and type
+        _rel(2, 1, "hierarchical"),  # the same pair the other way round
+        _rel(1, 2, "lookup"),  # another type: its own proposal
+        _rel(1, 2, "related"),  # proposes none
         _rel(1, 3, "lookup"),
         _rel(1, 1, "hierarchical"),  # one term at both ends
-        _rel(1, 4, "related"),  # regions' term is not approved
-        _rel(1, 5, "related"),  # table 5 grounds no term
+        _rel(1, 4, "hierarchical"),  # regions' term is not approved
+        _rel(1, 5, "hierarchical"),  # table 5 grounds no term
         _rel(1, 2, "identity"),
     ]
     assert proposals(rels, CLASS_TERMS, APPROVED, []) == [
         (10, 20, "PART_OF"),
-        (10, 20, "RELATED_TO"),
+        (20, 10, "VALID_VALUE_OF"),
         (30, 10, "VALID_VALUE_OF"),
     ]
 
 
 def test_a_pair_already_holding_an_edge_of_the_type_gets_no_proposal():
-    rels = [_rel(1, 2, "related"), _rel(1, 2, "hierarchical")]
-    held = [(20, 10, "RELATED_TO")]  # either direction, proposed, confirmed or rejected
+    rels = [_rel(1, 2, "lookup"), _rel(1, 2, "hierarchical")]
+    held = [(10, 20, "VALID_VALUE_OF")]  # either direction, proposed, confirmed or rejected
     assert proposals(rels, CLASS_TERMS, APPROVED, held) == [(10, 20, "PART_OF")]
 
 
@@ -137,8 +138,8 @@ async def _propose(conn, a: int, b: int, rel_type: str) -> None:
     )
 
 
-async def _party_related_to_ledger(db, ids: dict[str, int]) -> None:
-    """customers -> accounts, related: party RELATED_TO ledger, once both are approved and each
+async def _party_part_of_ledger(db, ids: dict[str, int]) -> None:
+    """customers -> accounts, hierarchical: party PART_OF ledger, once both are approved and each
     grounds its table as a class."""
     async with db.acquire() as conn:
         for term in ("party", "ledger"):
@@ -162,7 +163,7 @@ async def _party_related_to_ledger(db, ids: dict[str, int]) -> None:
                 source_column="id",
                 target_column="id",
                 cardinality="many-to-one",
-                relation_kind="related",
+                relation_kind="hierarchical",
             )
         )
 
@@ -197,9 +198,9 @@ async def test_a_person_stating_a_proposed_edge_confirms_it_and_a_proposal_never
             person = await _term(conn, "employee")
             company = await _term(conn, "employer")
             await _propose(conn, person, company, "RELATED_TO")
-            await glossary_repo.add_edge(conn, person, company, "RELATED_TO", "WORKS_FOR")
+            await glossary_repo.add_edge(conn, person, company, "RELATED_TO")
             [out] = (await glossary_repo.get_term(conn, person))["edges_out"]
-            assert (out["status"], out["alias"]) == (CONFIRMED, "WORKS_FOR")
+            assert out["status"] == CONFIRMED
             await _propose(conn, person, company, "RELATED_TO")
             [out] = (await glossary_repo.get_term(conn, person))["edges_out"]
             assert out["status"] == CONFIRMED
@@ -209,14 +210,14 @@ async def test_a_person_stating_a_proposed_edge_confirms_it_and_a_proposal_never
 async def test_only_a_part_of_or_related_to_edge_may_relate_a_term_to_itself(
     control_plane, monkeypatch
 ):
-    # A hierarchy or relation within one concept (a party's subsidiary) is a term edge from the
-    # term to itself, which entity edges are read from (rule 3); no other type relates a term to
-    # itself.
+    # A hierarchy within one concept (a party and its subsidiary) is a term edge from the term to
+    # itself; no other type relates a term to itself.
     async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
         async with db.acquire() as conn:
             party = await _term(conn, "trading party")
-            await glossary_repo.add_edge(conn, party, party, "PART_OF", "SUBSIDIARY_OF")
-            assert await glossary_repo.edge_alias(conn, party, party, "PART_OF") == "SUBSIDIARY_OF"
+            await glossary_repo.add_edge(conn, party, party, "PART_OF")
+            [out] = (await glossary_repo.get_term(conn, party))["edges_out"]
+            assert (out["term_id"], out["rel_type"]) == (party, "PART_OF")
             with pytest.raises(ValueError, match="cannot relate to itself"):
                 await glossary_repo.add_edge(conn, party, party, "KIND_OF")
 
@@ -234,15 +235,15 @@ async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
     control_plane, monkeypatch
 ):
     async with _surface(control_plane, monkeypatch) as (db, ids, notified):
-        await _party_related_to_ledger(db, ids)
+        await _party_part_of_ledger(db, ids)
         party, ledger = ids["party"], ids["ledger"]
         term = await glossary_router.get_term(_request(), party)
         assert [(e["term_id"], e["rel_type"], e["status"]) for e in term["edges_out"]] == [
-            (ledger, "RELATED_TO", PROPOSED)
+            (ledger, "PART_OF", PROPOSED)
         ]
         assert term["edges_rejected"] == []
 
-        assert await _edge_route(glossary_router.reject_edge, party, ledger, "RELATED_TO") == {
+        assert await _edge_route(glossary_router.reject_edge, party, ledger, "PART_OF") == {
             "ok": True
         }
         assert notified[-1] == "ontology edge rejected"
@@ -253,7 +254,7 @@ async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
             [rejected] = term["edges_rejected"]
             assert (rejected["term_id"], rejected["rel_type"], rejected["direction"]) == (
                 ledger,
-                "RELATED_TO",
+                "PART_OF",
                 "out",
             )
             other = await glossary_router.get_term(_request(), ledger)
@@ -264,24 +265,24 @@ async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
         async with db.acquire() as conn:
             assert await glossary_repo.propose_term_edges(conn) == []
             # Nothing proposed is left to reject or confirm.
-            assert not await glossary_repo.reject_edge(conn, party, ledger, "RELATED_TO")
-            assert not await glossary_repo.confirm_edge(conn, party, ledger, "RELATED_TO")
+            assert not await glossary_repo.reject_edge(conn, party, ledger, "PART_OF")
+            assert not await glossary_repo.confirm_edge(conn, party, ledger, "PART_OF")
         with pytest.raises(ApiError) as missing:
-            await _edge_route(glossary_router.reject_edge, party, ledger, "RELATED_TO")
+            await _edge_route(glossary_router.reject_edge, party, ledger, "PART_OF")
         assert (missing.value.status_code, missing.value.code) == (404, "glossary.edge_not_found")
 
         # Restored, it is a proposal again, to confirm.
-        await _edge_route(glossary_router.restore_edge, party, ledger, "RELATED_TO")
+        await _edge_route(glossary_router.restore_edge, party, ledger, "PART_OF")
         assert notified[-1] == "ontology edge restored"
         term = await glossary_router.get_term(_request(), party)
         assert [(e["term_id"], e["status"]) for e in term["edges_out"]] == [(ledger, PROPOSED)]
         assert term["edges_rejected"] == []
         with pytest.raises(ApiError) as missing:
-            await _edge_route(glossary_router.restore_edge, party, ledger, "RELATED_TO")
+            await _edge_route(glossary_router.restore_edge, party, ledger, "PART_OF")
         assert missing.value.status_code == 404
-        await _edge_route(glossary_router.confirm_edge, party, ledger, "RELATED_TO")
+        await _edge_route(glossary_router.confirm_edge, party, ledger, "PART_OF")
         async with db.acquire() as conn:
-            assert (party, ledger, "RELATED_TO") in await glossary_repo.term_edges(conn)
+            assert (party, ledger, "PART_OF") in await glossary_repo.term_edges(conn)
 
 
 @pytest.mark.asyncio
@@ -313,6 +314,43 @@ async def test_a_rejected_edge_never_feeds_term_edges_or_entity_edges(control_pl
             )
 
 
+# -- related: no proposal, and those once made are removed ------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_related_to_proposal_nobody_confirmed_is_removed_when_proposals_are_next_derived(
+    control_plane, monkeypatch
+):
+    """REQ-2281 (amended 2026-12-23): the kind related once proposed RELATED_TO. Such a proposal is
+    removed; a confirmed or a rejected one stays, and other types' proposals do."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        await _party_part_of_ledger(db, ids)
+        party, ledger = ids["party"], ids["ledger"]
+        async with db.acquire() as conn:
+            await conn.execute_core(update(relationships).values(relation_kind="related"))
+            line = await _term(conn, "order line")
+            order = await _term(conn, "order")
+            await _propose(conn, party, ledger, "RELATED_TO")
+            await _propose(conn, party, line, "RELATED_TO")
+            assert await glossary_repo.confirm_edge(conn, party, line, "RELATED_TO")
+            await _propose(conn, party, order, "RELATED_TO")
+            assert await glossary_repo.reject_edge(conn, party, order, "RELATED_TO")
+            await _propose(conn, party, order, "PART_OF")
+            # Not counted even before it is removed.
+            assert ledger not in await glossary_repo.relationship_counts(conn)
+        term = await glossary_router.get_term(_request(), party)
+        assert {(e["term_id"], e["rel_type"], e["status"]) for e in term["edges_out"]} == {
+            (line, "RELATED_TO", CONFIRMED),
+            (order, "PART_OF", PROPOSED),
+        }
+        assert [(e["term_id"], e["rel_type"]) for e in term["edges_rejected"]] == [
+            (order, "RELATED_TO")
+        ]
+        async with db.acquire() as conn:
+            rows = (await conn.execute_core(select(glossary_term_edges))).fetchall()
+            assert (party, ledger) not in {(r.from_term_id, r.to_term_id) for r in rows}
+
+
 # -- two proposals at once -------------------------------------------------------------------------
 
 
@@ -339,8 +377,8 @@ async def test_two_proposals_at_once_write_the_edge_once_and_neither_fails(
     """Two term reads at once both propose (glossary GET): the one that finds its edge written by
     the other between its check and its insert leaves it, rather than failing the read (500)."""
     async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
-        await _party_related_to_ledger(db, ids)
-        edge = (ids["party"], ids["ledger"], "RELATED_TO")
+        await _party_part_of_ledger(db, ids)
+        edge = (ids["party"], ids["ledger"], "PART_OF")
         in_window, go = threading.Event(), threading.Event()
         async with db.acquire() as first:
             _held_after_the_existence_check(first, in_window, go)

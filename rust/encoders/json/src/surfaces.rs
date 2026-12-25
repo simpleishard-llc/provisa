@@ -73,7 +73,7 @@ impl Sink for Stream<'_> {
 
 /// `serialize_rows`' rows written as a JSON array's items at `depth`, the tree's rows after a
 /// streamed flat answer (none) or the one-to-many answer's (written here).
-fn rows_into(batches: &[Batch], p: &Plan, spec: &[Col], limit: Option<usize>, depth: usize, out: &mut Vec<u8>) -> Res<Written> {
+fn rows_into(batches: &[Batch], p: &Plan, limit: Option<usize>, depth: usize, out: &mut Vec<u8>) -> Res<Written> {
     let keys = relationship_keys(p);
     let mut e = Encoder::new(p);
     let mut s = Stream { out, limit, written: 0, depth, keys: &keys, counts: vec![0; keys.len()] };
@@ -97,7 +97,7 @@ pub fn graphql_field(batches: &[Batch], spec: &[Col], limit: Option<usize>) -> R
     let p = nest::plan(spec);
     let mut out = Vec::new();
     out.push(b'[');
-    let w = rows_into(batches, &p, spec, limit, 4, &mut out)?;
+    let w = rows_into(batches, &p, limit, 4, &mut out)?;
     out.push(b']');
     Ok((out, w))
 }
@@ -123,7 +123,7 @@ pub fn rest(batches: &[Batch], spec: &[Col], agg_alias: Option<&str>) -> Res<(Ve
         None => {
             let p = nest::plan(spec);
             out.push(b'[');
-            w = rows_into(batches, &p, spec, None, 3, &mut out)?;
+            w = rows_into(batches, &p, None, 3, &mut out)?;
             out.push(b']');
         }
     }

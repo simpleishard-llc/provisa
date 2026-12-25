@@ -468,6 +468,13 @@ class EngineBackend:
         engine that reads its store's tables as they are."""
         del state
 
+    async def republish_replica(
+        self, state: Any, *, source_id: str, schema_name: str, table_name: str
+    ) -> None:
+        """Make again what this engine's store publishes over a replica (``export_view_address``)
+        once a build has given the replica other columns. Nothing for a store that publishes none."""
+        del state, source_id, schema_name, table_name
+
     def replica_read_catalog(self, state: Any) -> str | None:
         """The catalog a statement names this engine's store by when it reads a replica, or None
         on an engine whose SQL has no catalog (the replicas schema is then addressed alone).
@@ -1256,6 +1263,26 @@ class EngineBackend:
         """REQ-2404: the ``PostgreSQLDriver`` whose lender lends a read's connections."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
 
+    def kept_line(self, state: Any) -> Any | None:
+        """REQ-2404: what the compiled adapter's line of this engine is made for, when the
+        engine's own driver runs the reads it keeps (:meth:`kept_read`); None where it does not.
+        One object for as long as those runs are made alike: a new one, and the last no longer
+        ``is_connected``, once they are not."""
+        del state
+        return None
+
+    def keeps(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
+        has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
+        """REQ-2404: ``statement`` (one the engine :meth:`keeps`) run for the compiled adapter on
+        a thread of its line, as :meth:`execute_sync` runs it for a request. None when something
+        is to be done for it first that takes a request of Python's."""
+        raise NotImplementedError(f"engine {self.engine.name!r} runs no kept read itself")
+
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
         engine has no describe-without-running (Trino, the Arrow warehouse engines — the pgwire
@@ -1519,15 +1546,21 @@ class TrinoBackend(EngineBackend):
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
         from provisa.federation.native_backend import rebuild_emptied
-        from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.replica_routing import kept_replicas, landing_worklist
 
         reconciled: list[tuple[str, str]] = []
-        for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
-            self.engine, state
-        ):
+        worklist = await landing_worklist(self.engine, state)
+        kept = await kept_replicas(state) if worklist else {}
+        for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
+            key = (src.id, schema_name, table_name)
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
+            if key in kept and await self.landed_table_exists(
+                state, schema=address.schema, table=address.table
+            ):
+                reconciled.append((src.id, table_name))
+                continue
             outcome = await store_writer.reconcile_table(
                 self.engine.materialize_store(),
                 schema=address.schema,
@@ -1536,10 +1569,10 @@ class TrinoBackend(EngineBackend):
                 pk_columns=pk_columns,
                 key_after_landing=True,
             )
-            if outcome == "recreated":
-                # The table's rows were dropped with it: its record no longer describes it, and a
-                # build is asked for (a TTL -1 replica is never refreshed otherwise).
-                await rebuild_emptied(state, (src.id, schema_name, table_name))
+            if outcome == "recreated" or (outcome == "created" and key in kept):
+                # The table's rows were dropped with it, or a kept one was gone from the store: its
+                # record no longer describes it, and a build is asked for.
+                await rebuild_emptied(state, key)
             reconciled.append((src.id, table_name))
         return reconciled
 

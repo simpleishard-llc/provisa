@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(GraphQL में _aggregate रूट फ़ील्ड एक्सपोज़ करें)",
     "enableGroupByLabel": "Group By सक्षम करें",
     "enableGroupByDesc": "(GraphQL में _group_by रूट फ़ील्ड एक्सपोज़ करें)",
+    "mdmMappingLabel": "MDM मैपिंग",
+    "mdmMappingDesc": "किसी बाहरी MDM को जोड़ने का अर्थ है उसकी क्रॉसवॉक तालिकाओं को Provisa की कैनोनिकल क्रॉसवॉक तालिका में बदलना। Provisa उससे लिंक तालिकाएँ बनाता है, जो हर स्रोत रिकॉर्ड को उसके हब रिकॉर्ड से जोड़ती हैं। इससे आपके सभी स्रोतों में एक जुड़ा हुआ मॉडल मिलता है। Provisa यह रूपांतरण लिखने में मदद कर सकता है, पर हमेशा नहीं। इसे कैनोनिकल MDM क्रॉसवॉक तालिका के लिए चालू करें। इसके कॉलम entity, master_id, source, table, columns और keys हैं, और सहेजने पर जो नहीं हैं उनके नाम बताए जाते हैं।",
     "apiEndpointLabel": "API एंडपॉइंट",
     "apiEndpointUnread": "इसके स्रोत का API दस्तावेज़ पढ़ा नहीं जा सका",
     "changeSignalLabel": "परिवर्तन संकेत",

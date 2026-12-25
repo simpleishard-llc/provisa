@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): Context Health names each
-// cross-reference row an adapter refused, with its table, source system, key text and why; the
+// REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): Context Health names each row of a table
+// marked as an MDM mapping that is not applied, with its table, the record it names and why; the
 // rows in domains the viewer does not reach are counted.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,45 +28,44 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 
 import { CrosswalkRefusalsCard } from "../CrosswalkRefusalsCard";
 
-const row = (reason: string, system: string | null, key: string | null, golden: string | null) => ({
+const RECORD = 'crm.accounts ["id"] [1007]';
+const row = (reason: string, master: string | null) => ({
   entity: "party",
   domain_id: "mdm",
-  table_name: "c_party_xref",
+  table_name: "party_crosswalk",
   reason,
-  system,
-  source_table: null,
-  key_text: key,
-  golden_id: golden,
+  record: RECORD,
+  master_id: master,
 });
+/** Every reason the server gives, and what the card says of it. */
+const REASONS: [string, string][] = [
+  ["unknown_table", "No such table feeds the entity"],
+  ["unknown_columns", "No such columns in the table"],
+  ["bad_keys", "Its keys cannot be read"],
+  ["unknown_key", "No row has these keys"],
+  ["several_rows", "Several rows have these keys"],
+  ["mdms_disagree", "MDMs disagree about this record"],
+];
 
 beforeEach(() => {
   navDomains.reset();
   api.fetchCrosswalkRefusals.mockResolvedValue({
-    refusals: [
-      row("unmapped_system", "LEGACY", "99", "G4"),
-      row("undecodable_key", "CRM", "abc", "G5"),
-      row("no_source_row", "CRM", "1000", "G8"),
-      row("no_golden_id", "CRM", "42", null),
-    ],
+    refusals: [row("no_master_id", null), ...REASONS.map(([reason], i) => row(reason, `M-${i}`))],
     hidden_count: 1,
   });
 });
 
 describe("CrosswalkRefusalsCard", () => {
-  it("names each refused row, its system, key and why, and counts the rest", async () => {
+  it("names each row not applied, the record it names and why, and counts the rest", async () => {
     render(<CrosswalkRefusalsCard />);
-    expect(await screen.findByTestId("health-crosswalk-total")).toHaveTextContent("5");
-    const texts = [0, 1, 2, 3].map(
-      (i) => screen.getByTestId(`health-crosswalk-row-${i}`).textContent,
-    );
+    expect(await screen.findByTestId("health-crosswalk-total")).toHaveTextContent("8");
+    const named = `party in mdm: party_crosswalk, ${RECORD}`;
+    const texts = screen
+      .getAllByTestId(/^health-crosswalk-row-/)
+      .map((element) => element.textContent);
     expect(texts).toEqual([
-      "party in mdm: c_party_xref, system LEGACY, key 99" +
-        "No mapping names its source system (golden id G4)",
-      "party in mdm: c_party_xref, system CRM, key abc" +
-        "Its key text does not decode into the table's key (golden id G5)",
-      "party in mdm: c_party_xref, system CRM, key 1000" +
-        "No row of the mapped table has this key (golden id G8)",
-      "party in mdm: c_party_xref, system CRM, key 42" + "No golden id",
+      `${named}No master id`,
+      ...REASONS.map(([, words], i) => `${named}${words} (master id M-${i})`),
     ]);
     expect(screen.getByTestId("health-crosswalk-hidden")).toHaveTextContent(
       "1 more you cannot read",

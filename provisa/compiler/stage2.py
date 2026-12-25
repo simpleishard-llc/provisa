@@ -175,6 +175,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # REQ-2219: the person's mask over this role's schema, when it narrows anything
     # (compiler/entitlement_rule.py); None when nothing is narrowed.
     entitlement_mask: Any = None
+    # REQ-2465: per relation whose rows may name an agent (the tags relations), the domains the role
+    # defines agents in, whose agents it reads though the person's mask leaves them out.
+    agent_rows: dict[int, frozenset[str]] = field(default_factory=dict)
     # Per table, its registered primary key's columns (CompilationContext.pk_columns): the key a
     # write that reads beyond its target matches its rows by (REQ-039).
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
@@ -1221,14 +1224,22 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         for tid in tag_relations:
             _and_rule(gov, tid, tag_rows.copy())
 
+    # REQ-2465: what is left of the agents' rows is narrowed to the person's own agents where their
+    # mask is (compiler.entitlement_rule), except the rows of agents the role may define.
+    defines_agents = has_capability(role, Capability.AGENT_RW)
+    agents_defined_in = readable_in if defines_agents else frozenset()
+
     # REQ-2208 (decision 2026-11-13): a library relation's row is read where its document is, and
     # where the tag on the object it names is.
     from provisa.security.rights import LIBRARY_ROW_VIEWS
 
+    names_objects = {*TAG_ROW_VIEWS, *(k for k, named in LIBRARY_ROW_VIEWS.items() if named)}
     for tm in ctx.tables.values():
         key = (getattr(tm, "domain_id", None), getattr(tm, "table_name", ""))
         if key in LIBRARY_ROW_VIEWS:
             _and_rule(gov, tm.table_id, library_row_predicate(role, readable_in, key[1]))
+        if agents_defined_in is not None and key in names_objects:
+            gov.agent_rows[tm.table_id] = agents_defined_in
 
     # REQ-2153: a listed name is the reader's only for a domain it does not reach -- what it reaches
     # is in registered_tables_meta / table_columns_meta -- by the same WHERE-injection.

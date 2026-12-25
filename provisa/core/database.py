@@ -52,6 +52,7 @@ Portability (Tier-2: SQLite >=3.35, MySQL 8) is layered on via
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import io
 import json
@@ -769,13 +770,23 @@ def reconnect_listeners() -> list[Callable[[], None]]:
     return [listener.reconnect for listener in list(_pg_listeners)]
 
 
+def _readable(descriptors: list[int], timeout_s: float) -> set[int]:
+    """The ``descriptors`` with something to read (or that have failed: the read then says how),
+    waiting up to ``timeout_s`` for the first. ``poll``, never ``select``: select refuses
+    descriptor numbers from 1024 up, which a busy worker reaches."""
+    waiting = select.poll()
+    for fd in descriptors:
+        waiting.register(fd, select.POLLIN)
+    return {fd for fd, _event in waiting.poll(timeout_s * 1000)}
+
+
 class _PgListener:
     """Delivers PostgreSQL NOTIFY payloads to registered callbacks.
 
     A LISTEN outlives the request that registered it, so it runs on a dedicated daemon thread over
     its own autocommit psycopg 3 connection (opened directly, not from the shared pool, which it
     would otherwise hold forever). The thread waits on the connection socket plus a wake pipe with
-    ``select()``, drains what arrived with ``conn.notifies(timeout=0)``, and hands each payload to
+    ``poll()``, drains what arrived with ``conn.notifies(timeout=0)``, and hands each payload to
     its callback on the event loop that registered it (``call_soon_threadsafe``) — the callbacks
     feed ``asyncio.Queue``s owned by that loop. LISTEN/UNLISTEN are issued on the listener thread
     (the only user of that connection), and ``subscribe`` returns only once the LISTEN is in
@@ -891,7 +902,7 @@ class _PgListener:
                 done.set()
 
     def _dispatch(self) -> None:
-        # timeout=0: consume what the socket already holds (select() reported it readable) and
+        # timeout=0: consume what the socket already holds (poll() reported it readable) and
         # return, so the loop goes back to waiting on the socket AND the wake pipe.
         for n in self._conn.notifies(timeout=0):
             with self._lock:
@@ -921,7 +932,7 @@ class _PgListener:
                     # A command that came while the connection was down: applied on the new one.
                     self._apply_commands()
                 sock = conn.fileno()
-                ready, _, _ = select.select([sock, self._wake_r], [], [], _LISTENER_RETRY_S)
+                ready = _readable([sock, self._wake_r], _LISTENER_RETRY_S)
                 if self._wake_r in ready:
                     os.read(self._wake_r, 4096)
                     self._apply_commands()
@@ -933,13 +944,12 @@ class _PgListener:
                 log.warning("LISTEN connection lost; connecting again", exc_info=True)
                 with self._lock:
                     self._reconnect = True
-                ready, _, _ = select.select([self._wake_r], [], [], _LISTENER_RETRY_S)
-                if ready:
+                if _readable([self._wake_r], _LISTENER_RETRY_S):
                     os.read(self._wake_r, 4096)
 
     def close(self) -> None:
         """Stop the listener thread, then close what it used: its connection and the wake pipe.
-        Closed under a thread still in ``select()`` or ``os.read()``, a descriptor number goes to
+        Closed under a thread still in ``poll()`` or ``os.read()``, a descriptor number goes to
         the next socket the process opens and the thread reads that socket's bytes -- so a thread
         that has not ended within ``_LISTENER_STOP_S`` is named and nothing is closed; a later
         call, once it has ended, closes them."""
@@ -973,11 +983,21 @@ class _PoolGate:
     in-memory SQLite/DuckDB store) takes a re-entrant lock instead: that one connection is not safe
     for concurrent use, so request threads use it one at a time, while a nested acquire on the
     thread already holding it proceeds (the pool hands back the same connection). ``NullPool``
-    opens a connection per checkout and has nothing to exhaust."""
+    opens a connection per checkout and has nothing to exhaust.
+
+    A thread waits for its slot blocked (:meth:`slot`); a coroutine waits on a future of its own
+    loop (:meth:`take_or_wait`), which goes on running, so the coroutines of that loop that hold
+    slots can give them back. Whichever way one was taken, :meth:`give_back` wakes both: a blocked
+    thread through the lock, and every waiting coroutine, each of which tries again. No slot is
+    handed to a coroutine: its loop may not be running (``connection_loop.CrossLoopLock``)."""
 
     def __init__(self, engine: Engine) -> None:
         pool = engine.pool
         self._lock: Any = None
+        # Re-entrant: the collector can finalize an abandoned checkout, which gives its slot back,
+        # on a thread that is inside a section of this lock.
+        self._mutex = threading.RLock()
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
         if isinstance(pool, (StaticPool, SingletonThreadPool)):
             self._lock = threading.RLock()
         elif isinstance(pool, QueuePool):
@@ -985,16 +1005,18 @@ class _PoolGate:
         elif not isinstance(pool, NullPool):
             raise TypeError(f"unsupported control-plane pool {type(pool).__name__}")
 
+    @staticmethod
+    def wait_s() -> float:
+        """How long this checkout waits for a slot."""
+        bounds = (_POOL_WAIT_S, request_deadline.remaining(), _checkout_wait())
+        return min(b for b in bounds if b is not None)
+
+    @staticmethod
+    def _busy(wait: float) -> PoolBusy:
+        return PoolBusy(f"no control-plane connection freed within {wait:.1f}s")
+
     @contextmanager
     def slot(self) -> Iterator[None]:
-        if self._lock is None:
-            yield
-            return
-        budget = request_deadline.remaining()
-        wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-        bound = _checkout_wait()
-        if bound is not None:
-            wait = min(wait, bound)
         shield = request_deadline.shielded()
         held = False
         try:
@@ -1004,15 +1026,84 @@ class _PoolGate:
             # early itself.
             with shield.lock:
                 shield.settle()
-                held = request_deadline.take_turn(self._lock, wait)
-            if not held:
-                raise PoolBusy(f"no control-plane connection freed within {wait:.1f}s")
+                self.take()
+                held = True
             yield
         finally:
             with shield.lock:
                 shield.settle()
                 if held:
-                    self._lock.release()
+                    self.give_back()
+
+    def take(self) -> None:
+        """Take a slot, the calling thread blocked until one frees; ``PoolBusy`` when none does in
+        time. Called inside the shield."""
+        if self._lock is None:
+            return
+        wait = self.wait_s()
+        if not request_deadline.take_turn(self._lock, wait):
+            raise self._busy(wait)
+
+    def take_or_wait(self, loop: asyncio.AbstractEventLoop) -> asyncio.Future[None] | None:
+        """Take a slot (None), or join the coroutines waiting for one: what wakes the caller.
+        Called inside the shield."""
+        if self._lock is None:
+            return None
+        with self._mutex:
+            # Tried under the mutex a release wakes the waiters under: a slot freed after this
+            # try finds the waiter in the list.
+            if self._lock.acquire(blocking=False):
+                return None
+            freed: asyncio.Future[None] = loop.create_future()
+            self._waiters.append((loop, freed))
+            return freed
+
+    async def freed(self, waiter: asyncio.Future[None], until: float, wait: float) -> None:
+        """Wait, the loop running, until a slot was given back or it is time to look again whether
+        the request was ended early (its own error is raised). ``PoolBusy`` once ``until`` (the
+        monotonic clock's, ``wait`` after the checkout began) has passed."""
+        try:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise self._busy(wait)
+            await asyncio.wait({waiter}, timeout=min(left, _ENDED_EARLY_LOOK_S))
+        finally:
+            with self._mutex:
+                self._waiters = [w for w in self._waiters if w[1] is not waiter]
+        dl = request_deadline.current()
+        if dl is not None and dl.ended_early:
+            raise dl.expired_error()
+
+    def give_back(self) -> None:
+        """Give a slot back and wake what waits for one. Called inside the shield."""
+        if self._lock is None:
+            return
+        self._lock.release()
+        with self._mutex:
+            woken, self._waiters = self._waiters, []
+        for loop, waiter in woken:
+            try:
+                loop.call_soon_threadsafe(_wake, waiter)
+            except RuntimeError:
+                continue  # the waiter's loop closed while it waited: the waiter is gone with it
+
+
+#: How often a coroutine waiting for a slot looks whether its request was ended early.
+_ENDED_EARLY_LOOK_S = 0.25
+
+
+def _loop_running_here() -> asyncio.AbstractEventLoop | None:
+    """The event loop running on this thread; None on one that drives a coroutine without any."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _wake(waiter: asyncio.Future[None]) -> None:
+    """Wake a coroutine waiting for a slot, unless its wait already ended."""
+    if not waiter.done():
+        waiter.set_result(None)
 
 
 _GATES: "weakref.WeakKeyDictionary[Engine, _PoolGate]" = weakref.WeakKeyDictionary()
@@ -1033,36 +1124,42 @@ def bounded_connection(engine: Engine, *, begin: bool = False) -> Iterator[sa.Co
     bounded by the request's remaining budget, and statements run on it are cancellable by the
     request deadline via :func:`deadline_execute`. ``begin`` wraps it in a transaction committed
     on exit (``engine.begin()`` semantics)."""
+    with _gate_for(engine).slot(), _checked_out(engine, begin=begin) as sc:
+        yield sc
+
+
+@contextmanager
+def _checked_out(engine: Engine, *, begin: bool = False) -> Iterator[sa.Connection]:
+    """:func:`bounded_connection`'s connection, for a caller that holds its slot of the gate."""
     shield = request_deadline.shielded()
-    with _gate_for(engine).slot():
-        scope: Any = None
-        sc: Any = None  # the sa.Connection, once checked out
-        failure: BaseException | None = None
-        try:
-            # REQ-1905: checking the connection out, and ending its transaction and handing it
-            # back, are each a section the request's deadline does not interrupt.
-            with shield.lock:
-                shield.settle()
-                scope = engine.begin() if begin else engine.connect()
-                sc = scope.__enter__()
-            yield sc
-        except BaseException as exc:
-            failure = exc
-            raise
-        finally:
-            with shield.lock:
-                shield.settle()
-                if sc is None:
-                    pass  # the checkout itself failed: nothing is held
-                elif failure is None:
-                    scope.__exit__(None, None, None)
-                else:
-                    # A connection whose statement the deadline's raise cut short is in an
-                    # unknown protocol state, and one a cancel was sent for could have the next
-                    # borrower's statement cancelled: invalidated, so the pool closes it.
-                    if request_deadline.spoiled(failure):
-                        sc.invalidate()
-                    scope.__exit__(type(failure), failure, failure.__traceback__)
+    scope: Any = None
+    sc: Any = None  # the sa.Connection, once checked out
+    failure: BaseException | None = None
+    try:
+        # REQ-1905: checking the connection out, and ending its transaction and handing it
+        # back, are each a section the request's deadline does not interrupt.
+        with shield.lock:
+            shield.settle()
+            scope = engine.begin() if begin else engine.connect()
+            sc = scope.__enter__()
+        yield sc
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        with shield.lock:
+            shield.settle()
+            if sc is None:
+                pass  # the checkout itself failed: nothing is held
+            elif failure is None:
+                scope.__exit__(None, None, None)
+            else:
+                # A connection whose statement the deadline's raise cut short is in an
+                # unknown protocol state, and one a cancel was sent for could have the next
+                # borrower's statement cancelled: invalidated, so the pool closes it.
+                if request_deadline.spoiled(failure):
+                    sc.invalidate()
+                scope.__exit__(type(failure), failure, failure.__traceback__)
 
 
 def _buffered(result: Any) -> Any:
@@ -2330,8 +2427,6 @@ class Database:
         bounds the whole block, whose work is on connections of its own: past it the lock is given
         up and the block ends with :class:`AdvisoryLockHoldExpired`. A no-op on backends without
         advisory locks."""
-        import asyncio
-
         caps = self.capabilities
         if not caps.advisory_lock:
             yield
@@ -2366,44 +2461,67 @@ class Database:
 
     @asynccontextmanager
     async def acquire(self) -> AsyncGenerator[Connection]:
+        """A connection of the pool. The wait for a free one leaves the event loop running, so
+        the loop's other coroutines go on, one that holds a connection among them; with no loop
+        running it blocks the calling thread. The bound on it and its refusal
+        (:class:`PoolBusy`) are :func:`bounded_connection`'s."""
         shield = request_deadline.shielded()
-        with bounded_connection(self._engine) as sc:
-            try:
-                # Inside the try: once the org's search_path is set on the connection, the
-                # reset below runs whatever ends the block, a request timeout included.
-                if self.dialect == "postgresql":
-                    _prepared_for_scope(sc, self.search_path)
-                # Session-level SET search_path is intentionally NOT issued here (REQ-828):
-                # PgBouncer transaction pooling resets the server connection (DISCARD ALL)
-                # after every transaction, so a session-level SET issued before the first
-                # transaction is wiped before that transaction begins.  search_path is now
-                # applied transaction-locally inside Connection.transaction() and
-                # Connection._cancellable() instead, where the server connection is held.
-                yield Connection(sc, self.capabilities, self)
-            except BaseException:
-                # A statement that failed inside the block (a duplicate-key INSERT a caller
-                # catches as its success case) leaves a PostgreSQL transaction aborted, and an
-                # aborted transaction refuses every later statement -- the RESET below
-                # included, which then surfaces as "current transaction is aborted" in place of
-                # the caller's own error. Roll it back first; the caller's exception still
-                # propagates.
-                if self.dialect == "postgresql" and not sc.invalidated:
-                    sc.rollback()
-                raise
-            finally:
-                # PG session state (search_path) survives pool checkin — SQLAlchemy's
-                # reset_on_return only rolls back an open transaction, and callers that
-                # scope a connection with a raw "SET search_path" (e.g. per-acquire org
-                # scoping) commit it. Without this, the next checkout of this pooled
-                # connection inherits the wrong schema regardless of its own Database's
-                # search_path setting. Reset unconditionally so every acquire starts the
-                # role's default search_path, matching the guarantee this class documents.
-                # A release section (REQ-1905): the request's deadline does not interrupt it.
-                # An invalidated connection (its statement was cut short) is closed, not reset.
+        gate = _gate_for(self._engine)
+        loop = _loop_running_here()
+        wait = gate.wait_s()
+        until = time.monotonic() + wait
+        held = False
+        try:
+            while not held:
+                # As in _PoolGate.slot; the wait between two tries is outside the section.
                 with shield.lock:
                     shield.settle()
+                    waiter = gate.take() if loop is None else gate.take_or_wait(loop)
+                    held = waiter is None
+                if waiter is not None:
+                    await gate.freed(waiter, until, wait)
+            with _checked_out(self._engine) as sc:
+                try:
+                    # Inside the try: once the org's search_path is set on the connection, the
+                    # reset below runs whatever ends the block, a request timeout included.
+                    if self.dialect == "postgresql":
+                        _prepared_for_scope(sc, self.search_path)
+                    # Session-level SET search_path is intentionally NOT issued here (REQ-828):
+                    # PgBouncer transaction pooling resets the server connection (DISCARD ALL)
+                    # after every transaction, so a session-level SET issued before the first
+                    # transaction is wiped before that transaction begins.  search_path is now
+                    # applied transaction-locally inside Connection.transaction() and
+                    # Connection._cancellable() instead, where the server connection is held.
+                    yield Connection(sc, self.capabilities, self)
+                except BaseException:
+                    # A statement that failed inside the block (a duplicate-key INSERT a caller
+                    # catches as its success case) leaves a PostgreSQL transaction aborted, and an
+                    # aborted transaction refuses every later statement -- the RESET below
+                    # included, which then surfaces as "current transaction is aborted" in place of
+                    # the caller's own error. Roll it back first; the caller's exception still
+                    # propagates.
                     if self.dialect == "postgresql" and not sc.invalidated:
-                        _session_statement(sc, "RESET search_path")
+                        sc.rollback()
+                    raise
+                finally:
+                    # PG session state (search_path) survives pool checkin — SQLAlchemy's
+                    # reset_on_return only rolls back an open transaction, and callers that
+                    # scope a connection with a raw "SET search_path" (e.g. per-acquire org
+                    # scoping) commit it. Without this, the next checkout of this pooled
+                    # connection inherits the wrong schema regardless of its own Database's
+                    # search_path setting. Reset unconditionally so every acquire starts the
+                    # role's default search_path, matching the guarantee this class documents.
+                    # A release section (REQ-1905): the request's deadline does not interrupt it.
+                    # An invalidated connection (its statement was cut short) is closed, not reset.
+                    with shield.lock:
+                        shield.settle()
+                        if self.dialect == "postgresql" and not sc.invalidated:
+                            _session_statement(sc, "RESET search_path")
+        finally:
+            with shield.lock:
+                shield.settle()
+                if held:
+                    gate.give_back()
 
     # -- PG-only LISTEN/NOTIFY: served by the listener thread's own connection, so a listener
     #    (an SSE stream, the event-trigger manager) never holds a pooled connection. --
@@ -2414,8 +2532,6 @@ class Database:
     async def add_listener(self, channel: str, callback: _NotifyCallback) -> None:
         """Deliver NOTIFYs on ``channel`` to ``callback(db, pid, channel, payload)``, called on
         the running event loop (asyncpg's callback signature and delivery point)."""
-        import asyncio
-
         self._pg_listener().subscribe(channel, callback, self, asyncio.get_running_loop())
 
     # Async only to keep the awaitable call-site contract; the UNLISTEN runs on the listener thread.
@@ -2804,11 +2920,22 @@ _TCP_INTERVAL_S = 10
 _TCP_PROBES = 3
 _TCP_UNACKED_MS = 60_000
 
+#: The longest opening one control-plane PostgreSQL connection may take, sign-in included, for each
+#: address its host names. Keepalives do not cover it: a server whose kernel takes the TCP connection
+#: while its process answers nothing keeps acknowledging them. The connect runs in a section the
+#: request's deadline does not interrupt (:func:`bounded_connection`, REQ-1905), so this is what ends
+#: it, as a connection timeout the caller backs off from; psycopg's own bound is 130 s, past the
+#: default request timeout (``limits.request_timeout``, 60 s). A sixth of that timeout and a third of
+#: the wait for a pooled connection (:data:`_POOL_WAIT_S`): the request has most of its budget left
+#: to answer in, and a borrower waiting on the slot outlasts the connect that holds it.
+CONNECT_TIMEOUT_S = 10
+
 
 def _tcp_liveness(url: sa.engine.URL) -> dict[str, int]:
-    """The libpq parameters of a connection to ``url`` that notices a dead server; a parameter the
-    operator's URL names itself is left to it."""
+    """The libpq parameters of a connection to ``url`` that notices a dead server, while it is
+    opened and after; a parameter the operator's URL names itself is left to it."""
     ours = {
+        "connect_timeout": CONNECT_TIMEOUT_S,
         "keepalives": 1,
         "keepalives_idle": _TCP_IDLE_S,
         "keepalives_interval": _TCP_INTERVAL_S,

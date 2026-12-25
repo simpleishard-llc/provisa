@@ -31,6 +31,9 @@ from tests.deadline_clock import deadline_clock  # noqa: F401
 # No test leaves a request deadline live for the tests after it (tests/live_deadlines.py).
 from tests.live_deadlines import _no_test_leaves_a_request_live  # noqa: F401
 
+# A process holding more descriptors than select() can take (tests/many_descriptors.py).
+from tests.many_descriptors import every_low_descriptor_taken  # noqa: F401
+
 # The one way a test launches the process in a region (tests/region_launch.py).
 from tests.region_launch import region_launch  # noqa: F401
 
@@ -86,6 +89,16 @@ def control_plane_template(embedded_postgres):
     from tests.pg_control_plane import build_template
 
     return build_template(embedded_postgres)
+
+
+@pytest.fixture
+async def source_pools():
+    """The source pools a test opens, appended by it: closed when it ends, so their sessions do not
+    stay on the worker's PostgreSQL until its last test."""
+    pools = []
+    yield pools
+    for pool in pools:
+        await pool.close_all()
 
 
 @pytest.fixture

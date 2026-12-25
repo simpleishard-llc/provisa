@@ -58,10 +58,10 @@
     "relationshipsCheck_one_to_one_repeats": "Valores uno a uno repetidos: {{count}}",
     "relationshipsCheck_identity_across_terms": "Relación de identidad entre tablas de dos términos distintos",
     "relationshipsCheck_identity_names_disagree": "Relación de identidad cuyos nombres no coinciden en ambos extremos: {{count}}",
-    "relationshipsUncovered": "Relaciones de tabla que ninguna arista de término cubre",
+    "relationshipsUncovered": "Relaciones de tabla jerárquicas que ninguna arista de término cubre",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, con términos más específicos",
-    "relationshipsUnstated": "Aristas de término que ninguna relación de tabla establece",
+    "relationshipsUnstated": "Aristas de término «Parte de» que ninguna relación de tabla establece",
     "relationshipsNoEntityEdges": "Aristas de término entre entidades sin aristas de entidad",
     "relationshipsWaiting": "Relaciones de tabla cuyos términos de tabla siguen siendo borradores",
     "relationshipsProposed": "Aristas de término propuestas por confirmar",
@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "Aceptar aristas de término sugeridas",
     "bulkAcceptEdge": "Arista de término",
     "bulkAcceptCovers": "Relaciones",
-    "crosswalkTitle": "Filas de referencias cruzadas rechazadas",
-    "crosswalkCount": "Filas no vinculadas",
-    "crosswalkRow": "{{entity}} en {{domain}}: {{table}}, sistema {{system}}, clave {{key}}",
+    "crosswalkTitle": "Filas del crosswalk de MDM no aplicadas",
+    "crosswalkCount": "Filas no aplicadas",
+    "crosswalkRow": "{{entity}} en {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Sin ID dorado",
-      "unmapped_system": "Ninguna asignación indica su sistema de origen (ID dorado {{golden}})",
-      "undecodable_key": "Su texto de clave no se decodifica en la clave de la tabla (ID dorado {{golden}})",
-      "no_source_row": "Ninguna fila de la tabla asignada tiene esta clave (ID dorado {{golden}})"
+      "no_master_id": "Sin ID maestro",
+      "unknown_table": "Ninguna tabla con ese nombre alimenta la entidad (ID maestro {{master}})",
+      "unknown_columns": "La tabla no tiene esas columnas (ID maestro {{master}})",
+      "bad_keys": "No se pueden leer sus claves (ID maestro {{master}})",
+      "unknown_key": "Ninguna fila tiene estas claves (ID maestro {{master}})",
+      "several_rows": "Varias filas tienen estas claves (ID maestro {{master}})",
+      "mdms_disagree": "Los MDM no coinciden sobre este registro (ID maestro {{master}})"
     }
   }
 }

@@ -99,6 +99,7 @@ const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],

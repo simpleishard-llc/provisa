@@ -18,7 +18,8 @@ its model (at boot, after its own change, and when another worker's change reach
 the model stamp, REQ-1914):
 
 - a table that should have a replica and has no completed build in this store, or whose
-  definition has changed since its last build, has a build requested;
+  definition has changed since its last build, has a build requested (one that never expires,
+  only when its copy cannot answer the model or its source has moved: :func:`needs_build`);
 - a replica the state store records whose table is no longer declared (table or source
   deleted, setting changed to Never, demoted) is RETIRED — marked, nothing dropped — and
   dropped by a later pass once every node has had time to reload its model and every statement
@@ -37,7 +38,8 @@ What makes it safe with many nodes running it at once:
   in the replicas schema with no record is never touched;
 - a node retires a record only when the model it has loaded is at least as new as the one the
   record was requested at, so a node that has not yet seen a new table cannot take its replica
-  for one whose table is gone;
+  for one whose table is gone; nor does it ask for a build of one: two models would build it over
+  each other;
 - a build and a drop of one replica are exclusive (the replica's lock).
 """
 
@@ -161,6 +163,34 @@ def still_answers(built_columns: list | None, columns: list[tuple[str, str]]) ->
         return False
     have = {(name, ir_type) for name, ir_type in built_columns}
     return all((name, ir_type) in have for name, ir_type in columns)
+
+
+def needs_build(
+    built_from: str | None,
+    built_columns: list | None,
+    wanted: str,
+    columns: list[tuple[str, str]],
+    *,
+    kept_for_good: bool,
+) -> bool:
+    """Whether a copy standing in its engine's store, recorded as built from the definition
+    ``built_from`` with ``built_columns``, is to be built again for the model that gives it the
+    definition ``wanted`` and ``columns``: when it was built from another definition. A table that never expires (``kept_for_good``, REQ-2031) lands once, and its
+    source is asked again only for what the model cannot be answered without: a copy that lacks what
+    the model declares (:func:`still_answers`), or one of a source that has moved (REQ-1914)."""
+    if built_from == wanted:
+        return False
+    return not (
+        kept_for_good
+        and still_answers(built_columns, columns)
+        and built_at_place(built_from) == built_at_place(wanted)
+    )
+
+
+def behind(record: replica_state.ReplicaRecord, stamp: int | None) -> bool:
+    """Whether ``record`` was asked for or built under a newer model than the one loaded at
+    ``stamp``: that model decides about it, not this one."""
+    return record.model_stamp is not None and (stamp is None or stamp < record.model_stamp)
 
 
 def _field(holder: Any, name: str) -> Any:
@@ -331,6 +361,11 @@ async def converge_replicas(state: Any) -> Converged:
             shape = shapes.get(key)
             if shape is None:
                 continue
+            if record is not None and behind(record, stamp):
+                # The newer model has asked for what it wants of it; asked again by this one, the
+                # two would build it over each other until this process loads that model.
+                view.await_definition(org_id, key, None)
+                continue
             wanted_hash, columns = shape
             built = record is not None and record.exists_in(store)
             serving = built and still_answers(record.built_columns, columns)  # type: ignore[union-attr]
@@ -339,16 +374,13 @@ async def converge_replicas(state: Any) -> Converged:
             view.await_definition(org_id, key, wanted_hash if built and not serving else None)
             if built and not serving:
                 done.not_serving.append(key)
-            if built and record.definition_hash == wanted_hash:  # type: ignore[union-attr]
-                continue
-            if (
-                built
-                and key in kept_for_good
-                and built_at_place(record.definition_hash) == built_at_place(wanted_hash)  # type: ignore[union-attr]
+            if built and not needs_build(
+                record.definition_hash,  # type: ignore[union-attr]
+                record.built_columns,  # type: ignore[union-attr]
+                wanted_hash,
+                columns,
+                kept_for_good=key in kept_for_good,
             ):
-                # REQ-2031: a table that never expires lands once; its source is not asked again,
-                # not even for a definition the model changed since. REQ-1914: unless its source
-                # has moved, which is always a reason to build it again.
                 continue
             reason = replica_state.REASON_DEFINITION if built else replica_state.REASON_MODEL
             if await replica_state.request_build(
@@ -367,7 +399,7 @@ async def converge_replicas(state: Any) -> Converged:
                 keep = table in declared and builds_here(homes[table])
             if keep or record.retired_at is not None:
                 continue
-            if record.model_stamp is not None and (stamp is None or stamp < record.model_stamp):
+            if behind(record, stamp):
                 continue  # requested under a newer model than this node has loaded: not gone
             if await replica_state.retire(conn, key, now=now):
                 done.retired.append(key)

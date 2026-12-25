@@ -467,11 +467,14 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
         return
     with pytest.raises(FunctionRefused, match="alternatives"):
         resolve()
+    # Counted before the parser is refused: the count lowers every statement of the finish, also
+    # those after the refused one, whose templates the resolution above never read.
+    expected = _case_statements(name, until_refused="clickhouse")
     sent.clear()
     _refuse_parse(monkeypatch)
     with pytest.raises(FunctionRefused, match="alternatives"):
         resolve()
-    assert len(sent) == _case_statements(name, until_refused="clickhouse")
+    assert len(sent) == expected
 
 
 @pytest.mark.parametrize("engine_name", ENGINES)

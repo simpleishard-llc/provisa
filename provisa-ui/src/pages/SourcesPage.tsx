@@ -1450,6 +1450,7 @@ export function SourcesPage() {
       handleCancelForm();
       detail.open(id, { tab: "settings" });
     },
+    onNewSource: openEmptyForm,
     cdc,
     setCdc,
     domainsEnabled,

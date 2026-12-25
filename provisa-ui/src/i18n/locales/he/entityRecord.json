@@ -17,9 +17,6 @@
     "nameWithheld": "שם הרשומה מגיע ממקור שאינכם יכולים לקרוא.",
     "noName": "אף מקור אינו נותן שם לרשומה זו.",
     "adoptedIn": "אומצה ב-",
-    "keptValue": "ערך",
-    "source": "מקור",
-    "whyKept": "סיבת השמירה",
     "sources": "רשומות מקור",
     "noSources": "אינכם יכולים לקרוא אף אחת משורות המקור שהותאמו לרשומה זו.",
     "system": "מערכת",
@@ -27,7 +24,6 @@
     "key": "מפתח",
     "keyUnavailable": "המפתח אינו זמין לכם",
     "matchedBy": "הותאמה לפי",
-    "valuesOf": "הערכים של {{table}}, {{key}}",
     "rung": {
       "locator": "מאתר שורה",
       "identifier": "מזהה",
@@ -39,7 +35,7 @@
     "match": "{{rule}}, ציון {{score}}",
     "stewardsAlias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\" שקבע Steward",
     "alias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\"",
-    "reference": "מזהה זהב {{golden}}, מערכת {{system}}, מפתח {{key}} בטבלה",
+    "reference": "מזהה מאסטר {{master}}, מפתחות {{keys}} בטבלה",
     "lineage": "Data Lineage",
     "columnLineage": "Data Lineage של העמודות של {{view}}:",
     "related": "רשומות קשורות",
@@ -54,6 +50,10 @@
     "no": "לא",
     "records": "רשומות",
     "sourceRows": "שורות מקור",
-    "needReview": "כינויים לבדיקה"
+    "needReview": "כינויים לבדיקה",
+    "keptValue": "ערך",
+    "source": "מקור",
+    "whyKept": "סיבת השמירה",
+    "valuesOf": "הערכים של {{table}}, {{key}}"
   }
 }

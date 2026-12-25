@@ -509,6 +509,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     enableAggregates
     enableGroupBy
     approvalHook
+    mdmMapping
     canDeployToDb
     writeOps
     modelingRole

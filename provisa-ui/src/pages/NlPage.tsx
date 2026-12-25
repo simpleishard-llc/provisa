@@ -42,7 +42,13 @@ import { shortcutLabel } from "../components/shortcut/shortcuts";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { fetchNlMode, submitNlQuery, streamNlResult, type NlBranchEvent } from "../api/admin";
+import {
+  fetchNlExamples,
+  fetchNlMode,
+  submitNlQuery,
+  streamNlResult,
+  type NlBranchEvent,
+} from "../api/admin";
 import { useViewDomains } from "../lib/viewDomains";
 import { getStored, setStored } from "../lib/browserStorage";
 import { kept, restored, type KeptResult } from "../lib/resultWithQuery";
@@ -84,8 +90,6 @@ const NL_QUESTION_KEY = "nl-question";
 const NL_BRANCHES_KEY = "nl-branches";
 const NL_STRICT_KEY = "nl-strict";
 const NL_LANGUAGE_KEY = "nl-language";
-
-const EXAMPLES = ["nlPage.example1", "nlPage.example2", "nlPage.example3"] as const;
 
 /** The link that opens how to write a good question. */
 function Guidance() {
@@ -151,7 +155,7 @@ function DomainChip() {
 }
 
 export function NlPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   // REQ-1620: the selected roles, the "Role: All" set included, as the question is asked.
   const { actingRoles } = useAuth();
   const navigate = useNavigate();
@@ -181,6 +185,25 @@ export function NlPage() {
   const effectiveStrict = strict || strictLocked;
   // REQ-2253: the navbar's selected domains, the only ones the question is answered within.
   const viewDomains = useViewDomains();
+  // The examples written for this role, these domains and this language. Until they are here, and
+  // where there is no language model to write them, the page offers none.
+  const { domainsPending } = useDomainFilter();
+  const language = i18n.resolvedLanguage!;
+  const [examples, setExamples] = useState<string[]>([]);
+  const [examplesError, setExamplesError] = useState<string | null>(null);
+  useEffect(() => {
+    if (actingRoleId === null || domainsPending) return;
+    let live = true;
+    fetchNlExamples(actingRoleId, viewDomains, language).then(
+      (written) => live && setExamples(written),
+      (e) => live && setExamplesError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+      setExamples([]);
+      setExamplesError(null);
+    };
+  }, [actingRoleId, viewDomains, domainsPending, language]);
   // The answers are kept with the question that produced them, and shown only beside it.
   const [branches, setBranches] = useState(() => everyBranch(EMPTY_BRANCH));
   // The question the branches answer: the answer's title, whatever the box holds since. Null: none.
@@ -381,6 +404,7 @@ export function NlPage() {
                         onClick={() =>
                           navigate("/explore", { state: { mcpQuestion: question.trim() } })
                         }
+                        data-changes="true" // its agent acts on the question at once
                         data-testid="nl-mcp-chat-button"
                       >
                         {t("nlPage.mcpChat")}
@@ -400,6 +424,7 @@ export function NlPage() {
                   disabled={!question.trim() || submitting}
                   loading={submitting}
                   onClick={() => void ask(question)}
+                  data-changes="true"
                   data-testid="nl-submit-button"
                 >
                   <ArrowUp size={20} aria-hidden />
@@ -408,28 +433,36 @@ export function NlPage() {
             </Group>
           </Paper>
 
-          <Group gap="xs" data-testid="nl-examples">
-            <Text size="sm" c="dimmed">
-              {t("nlPage.try")}
+          {examples.length > 0 && (
+            <Group gap="xs" data-testid="nl-examples">
+              <Text size="sm" c="dimmed">
+                {t("nlPage.try")}
+              </Text>
+              {examples.map((example) => (
+                <Button
+                  key={example}
+                  variant="default"
+                  size="compact-sm"
+                  radius="xl"
+                  fw={400}
+                  disabled={submitting}
+                  onClick={() => {
+                    editQuestion(example);
+                    void ask(example);
+                  }}
+                  data-testid="nl-example"
+                >
+                  {example}
+                </Button>
+              ))}
+            </Group>
+          )}
+
+          {examplesError && (
+            <Text size="sm" c="dimmed" role="status" data-testid="nl-examples-error">
+              {examplesError}
             </Text>
-            {EXAMPLES.map((key) => (
-              <Button
-                key={key}
-                variant="default"
-                size="compact-sm"
-                radius="xl"
-                fw={400}
-                disabled={submitting}
-                onClick={() => {
-                  editQuestion(t(key));
-                  void ask(t(key));
-                }}
-                data-testid="nl-example"
-              >
-                {t(key)}
-              </Button>
-            ))}
-          </Group>
+          )}
 
           {globalError && (
             <Alert color="red" variant="light" data-testid="nl-global-error">

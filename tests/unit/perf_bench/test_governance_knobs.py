@@ -250,6 +250,7 @@ def _table(tid: int, columns: list[dict[str, Any]]) -> dict[str, Any]:
             "enableAggregates": False,
             "enableGroupBy": False,
             "approvalHook": False,
+            "mdmMapping": False,
         }
     )
     return t

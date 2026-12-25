@@ -13,11 +13,12 @@
 
 POST /query/nl         — submit NL query, return { job_id }
 GET  /query/nl/mode    — whether the acting role may run non-strict NL (REQ-603)
+POST /query/nl/examples — example questions for the acting role's model (REQ-2427)
 GET  /query/nl/{id}   — poll for result
 GET  /query/nl/{id}/stream — SSE stream, one event per branch result
 """
 
-# Requirements: REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359, REQ-369, REQ-370
+# Requirements: REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359, REQ-369, REQ-370, REQ-2427
 
 from __future__ import annotations
 
@@ -28,12 +29,13 @@ from typing import TYPE_CHECKING, AsyncGenerator
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.executor.redirect import Delivery
 
+from provisa.api.errors import ApiError
 from provisa.api.json_response import AppJSONResponse as JSONResponse
 from provisa.api.json_response import dumps
 from provisa.nl.job import NlJob, make_job_store, new_job_id
@@ -57,6 +59,12 @@ class NlRequest(BaseModel):
     # REQ-2253: the domain filter's selection; absent is every domain the role reaches. A list,
     # not one joined string: the no-domain domain's id is the empty string.
     domains: list[str] | None = None
+
+
+class NlExamplesRequest(BaseModel):
+    # The page's language, as a language tag (en, zh-HK).
+    language: str = Field(pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", max_length=35)
+    domains: list[str] | None = None  # REQ-2253, as NlRequest's
 
 
 @router.post("/query/nl")
@@ -146,6 +154,51 @@ async def nl_mode(request: Request) -> JSONResponse:  # REQ-603
 
     role_id = acting_role(request, None, None, "default")
     return JSONResponse(content={"non_strict": nl_may_bypass(role_id, state)})
+
+
+@router.post("/query/nl/examples")
+async def nl_examples(body: NlExamplesRequest, request: Request) -> JSONResponse:  # REQ-2427
+    """The example questions the page offers the acting role, written by the language model that
+    answers questions; none when no language model is set up."""
+    from provisa.api.acting_role import acting_role
+    from provisa.api.admin.capabilities import require_capability_request
+    from provisa.api.app import state
+    from provisa.nl.examples import examples_for
+    from provisa.nl.scope import selected_scope
+    from provisa.security.rights import require_role
+
+    require_capability_request(request, "query_development")  # REQ-2469, as a question's
+    role_id = acting_role(request, None, None, "default")
+
+    async def _admit() -> None:
+        # REQ-370: the NL limit before any LLM call, counted apart from the reader's questions so
+        # that opening the page takes none of them.
+        nl_limit = state.config.nl.rate_limit
+        if not nl_limit:
+            return
+        assert state.rate_limiter is not None  # built at startup, before any request
+        allowed, retry_after = await state.rate_limiter.allow(
+            f"rl:nl-examples:{role_id}", nl_limit, 60.0
+        )
+        if not allowed:
+            seconds = max(1, int(retry_after + 0.999))
+            raise ApiError(
+                429,
+                "commands.nl_rate_limited",
+                f"NL query rate limit exceeded: retry in {seconds}s",
+                headers={"Retry-After": str(seconds)},
+                seconds=seconds,
+            )
+
+    examples = await examples_for(
+        state,
+        role_id,
+        selected_scope(require_role(state.roles, role_id), body.domains),
+        body.language,
+        await _get_llm(state),
+        _admit,
+    )
+    return JSONResponse(content={"examples": examples})
 
 
 @router.get("/query/nl/{job_id}")

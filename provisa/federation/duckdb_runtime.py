@@ -62,7 +62,6 @@ from provisa.federation.duckdb_quoting import (
 from provisa.federation.execution_auth import before_kept
 from provisa.federation.file_locks import ReadersWriterGate, ReadHold
 from provisa.executor.drivers.duckdb_arrow import (
-    LOSSLESS_ARROW,
     answered_batches,
     client_export,
     engine_rows,
@@ -528,6 +527,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # literal with no zone compared to one is UTC -- never the host's zone. Set once open:
         # TimeZone is icu's option, which a config cannot name with autoload off (REQ-294).
         self._con.execute("SET GLOBAL TimeZone = 'UTC'")
+        # REQ-2194: every read of this engine is exported to Arrow losslessly (duckdb_arrow says
+        # what the default drops). Set once here, for the instance: a new cursor has it, so a read
+        # sends no SET of its own (REQ-2404).
+        self._con.execute("SET GLOBAL arrow_lossless_conversion = true")
         engine_memory.log_limit(self._con, "federation engine")
         from provisa.fakes.duckdb_functions import register as register_fake_functions
 
@@ -1929,7 +1932,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if not refs:
             return False
         with self._store_relation_lock:
-            self._on_instance(create_schema(_LOCAL_STORE_SCHEMA))
             for schema, table in refs:
                 self._copy_store_table(schema, table)
         return True
@@ -1946,6 +1948,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if self._store_copy_canary.get(key) == self._store_broker.canary():
             return
         arrow_tbl, canary = self._store_broker.fetch_arrow(schema, table)
+        # Made with the copy that needs it, never by a read of a copy already current (REQ-2404).
+        self._on_instance(create_schema(_LOCAL_STORE_SCHEMA))
         reg_name = f"_matbroker_{table}"
         # A PRIVATE cursor, never the shared connection: register() makes a view holding a Python
         # reference, and DuckDB destroys it (needing the GIL) while holding the owning client
@@ -2024,7 +2028,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         Returns {column_name: duckdb_type_name}. This is the DuckDB implementation of
         the engine-introspection seam (REQ-825/840); callers reach it via EngineRuntime."""
         self.attach_source(source)
-        self._phys_name(source)  # the catalog and schema the physical table is named in
         # REQ-899: a ClickHouse table has no view at its physical name — DESCRIBE its HTTP read.
         read = exp.select(exp.Star()).from_(self._phys_table(source))
         with self._ch_lock:
@@ -2047,7 +2050,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
         """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
         self.attach_source(source)
-        self._phys_name(source)  # the catalog and schema the physical table is named in
         with self._catalog_gate.read():
             cur = self._open_cursor(live_http=False)
             try:
@@ -2080,7 +2082,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # took a cursor for this reason).
                 cur = self._open_cursor(live_http=live_http, sql=sql)
                 try:
-                    cur.execute(LOSSLESS_ARROW)
                     with request_deadline.cancel_on_deadline(cur.interrupt):
                         with named_write_conflict():
                             rel = cur.sql(sql, params=params)
@@ -2143,7 +2144,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             )
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
-                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
                     # The statement as a relation: DuckDB 2.0's DB-API result hands its Arrow
                     # reader over only once it has computed the whole result, so a later batch's
@@ -2223,7 +2223,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
                 with request_deadline.cancel_on_deadline(cur.interrupt):
-                    cur.execute(LOSSLESS_ARROW)
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)
                     table = rel.to_arrow_table()
@@ -2254,7 +2253,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             )
             cur = self._open_cursor(live_http=live_http, sql=duck_sql)
             try:
-                cur.execute(LOSSLESS_ARROW)
                 with request_deadline.cancel_on_deadline(cur.interrupt):
                     with named_write_conflict():
                         rel = cur.sql(duck_sql, params=params)

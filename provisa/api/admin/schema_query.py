@@ -401,17 +401,16 @@ def _sees_metric(info: StrawberryInfo, row: Any) -> bool:
 
 
 def _sees_agent(info: StrawberryInfo, row: Any) -> bool:
-    """REQ-2465: an agent is named to a caller whose acting role is granted it (or inherits from
-    one that is), and to one who may define agents in its domain."""
-    from provisa.agents.offer import granted
+    """REQ-2465: an agent is named to a caller entitled to it (within the roles it is granted to),
+    and to one who may define agents in its domain."""
     from provisa.api.admin.capabilities import holds_right_in_domains
     from provisa.api.app import state
-    from provisa.security.meta_role import reader_chain
+    from provisa.entitlements.runtime import reaches_agent
 
     scope = catalog_scope(info)
     if scope.whole or holds_right_in_domains(info, "agent_rw", {row["domain_id"]}):
         return True
-    return scope.role is not None and granted(row, reader_chain(state, scope.role))
+    return scope.role is not None and reaches_agent(state, scope.role, row)
 
 
 #: The source "column" of a HAS_TABLE row: the table's own id, a literal, no column of it.
@@ -932,7 +931,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests
+        from provisa.api.admin import access_requests, improvement_requests
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -949,6 +948,11 @@ class Query:  # REQ-021, REQ-042
             for r in rows:
                 if access_requests.is_access_request(r):  # REQ-2340
                     if await access_requests.may_decide(
+                        cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif improvement_requests.is_improvement(r):  # REQ-2467
+                    if await improvement_requests.may_decide(
                         cast("Connection", conn), state, identity, r
                     ):
                         decidable.add(r["id"])

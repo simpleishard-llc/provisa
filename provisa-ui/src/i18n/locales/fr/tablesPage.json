@@ -96,7 +96,7 @@
     "withdrawnTitle": "Hors production : aucun rôle ne la lit tant qu'elle n'est pas remise",
     "sourceWithdrawnTitle": "Sa source {{source}} est retirée : aucun rôle ne la lit tant que la source n'est pas remise",
     "suggestProduct": "Suggérer un produit",
-    "tagFilter": "Étiquette dérivée",
+    "tagFilter": "Étiquette",
     "tagName": {
       "fact": "fait",
       "dimension": "dimension",
