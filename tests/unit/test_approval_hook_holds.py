@@ -358,7 +358,9 @@ def viewed(two, monkeypatch):
         state.view_sql_map = {"sales.v": body}
         state.role_build_inputs = {"withdrawn_tables": []}
         if kind.startswith("bitemporal"):
-            state.bitemporal_view_reads = {"sales.v": (stored, None)}
+            from provisa.mv.bitemporal import BitemporalSpec
+
+            state.bitemporal_view_reads = {"sales.v": (stored, BitemporalSpec(key=("id",)))}
         state.view_context = context
         state.org_id = "root"
         return two

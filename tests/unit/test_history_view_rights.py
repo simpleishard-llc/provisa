@@ -21,7 +21,10 @@ table read directly is filtered by a row rule whose every column is a group key 
 unchanged; any other row rule on it is refused by name.
 
 Rows from DuckDB, through the one pipeline: each view's history is a log of two recordings, so a
-current read and a read as of the first recording answer different rows."""
+current read and a read as of the first recording answer different rows.
+
+A narrowed reader is answered only from what the view's definition of now recorded: a time before its
+first build is refused, naming the view and the time it can be read from."""
 
 # Requirements: REQ-2131, REQ-1163, REQ-1921, REQ-2107
 
@@ -39,7 +42,8 @@ from provisa.mv.bitemporal import BitemporalSpec, parse_as_of
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import RendersTrees
+from provisa.mv.coordination import log_since as _log_since
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline
 from tests.region_launch import kept_launch
 
 pytestmark = pytest.mark.unit
@@ -140,6 +144,21 @@ class _Engine(RendersTrees):
         names = [d[0] for d in cur.description]
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=names)
 
+    def engine_physical(self, tree):
+        return tree
+
+    def address_replicas(self, sql):
+        return sql
+
+    async def execute_engine(self, statement, *_args, **_kwargs):
+        """What a refresh runs."""
+        from provisa.executor.result import QueryResult
+
+        cur = self.con.execute(self.ran(statement))
+        if cur.description is None:
+            return QueryResult(rows=[], column_names=[])
+        return QueryResult(rows=cur.fetchall(), column_names=[d[0] for d in cur.description])
+
 
 class _Model:
     def __init__(self, state: Any, engine: _Engine) -> None:
@@ -230,6 +249,7 @@ def model(monkeypatch):
                 "description": "t",
                 "capabilities": ["usage"],
                 "domain_access": ["sales"],
+                "own_domain_access": ["sales"],
             }
             for r in _READERS
         ],
@@ -300,6 +320,9 @@ def model(monkeypatch):
     async def _route(exec_tree, *_args, **_kwargs):
         return exec_tree, decision, False, {"pg"}, (), {}
 
+    # Each log here is of its view's definition; what the region's record says of one that is not
+    # is read from a control plane (``refreshed``).
+    monkeypatch.setattr("provisa.mv.coordination.log_since", AsyncMock(return_value="whole"))
     monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     with kept_launch():
@@ -492,7 +515,8 @@ _TOTALS = "SELECT region, COUNT(*) AS n FROM sales.people"
     [
         "SELECT p.region, COUNT(*) AS n FROM sales.people p GROUP BY p.region",
         f"{_TOTALS} WHERE id > 0 GROUP BY region",
-        "SELECT region, COUNT(DISTINCT name) AS n FROM sales.people GROUP BY region, name",
+        "SELECT region, SUM(CASE WHEN name = 'Ada' THEN id ELSE 0 END) AS n FROM sales.people"
+        " GROUP BY region",
     ],
 )
 async def test_a_history_grouped_by_the_rules_column_is_filtered(model, sql) -> None:
@@ -522,6 +546,14 @@ async def test_a_history_grouped_by_the_rules_column_is_filtered(model, sql) -> 
         " GROUP BY region",
         "SELECT p.region, COUNT(*) AS n FROM sales.people AS p(id, region, name) GROUP BY p.region",
         f"{_TOTALS} TABLESAMPLE SYSTEM (10) GROUP BY region",
+        # A key no output shows splits a group's rows.
+        "SELECT region, COUNT(DISTINCT name) AS n FROM sales.people GROUP BY region, name",
+        # A call that may read any table.
+        "SELECT region, total_people() AS n FROM sales.people GROUP BY region",
+        "SELECT region, ops.total_people() AS n FROM sales.people GROUP BY region",
+        "SELECT region, total_people(region) AS n FROM sales.people GROUP BY region",
+        "SELECT region, CAST('people' AS regclass) AS n FROM sales.people GROUP BY region",
+        "SELECT region, COUNT(people) AS n FROM sales.people GROUP BY region",
     ],
 )
 async def test_a_history_of_any_other_shape_is_refused_under_the_rule(model, sql) -> None:
@@ -547,8 +579,11 @@ async def test_a_rule_reading_more_than_the_group_keys_is_refused(model, rule) -
         await model.sql("region_ruled", _READS["totals"])
 
 
+_DEMO_KEY = ("business_date", "branch", "product", "currency")
+
+
 def _demo_read(
-    rule: str, *, history: bool = True, joined: str = ""
+    rule: str, *, key: tuple[str, ...] | None = _DEMO_KEY, joined: str = "", **typed: str
 ) -> tuple[list[tuple], list[tuple], int]:
     """The banking demo's totals as a role under ``rule`` on its postings reads them, the totals of
     the postings the rule keeps, and how many totals there are."""
@@ -571,11 +606,18 @@ def _demo_read(
         " (i * 7 % 23 - 11)::DECIMAL(10, 2) AS amount, i AS transaction_id FROM range(200) x(i)"
     )
     con.execute(f"CREATE TABLE banking.view_eod_totals AS {view['sql']}")
+    types = {"business_date": "date", "amount": "numeric(14,2)", "transaction_id": "integer"}
+    columns = [*_DEMO_KEY, "amount", "transaction_id"]
+    postings = _table(1, "transactions", columns, source_id="ledger-db")
+    for column in postings["columns"]:
+        name = column["column_name"]
+        column["data_type"] = types.get(name, "varchar")
+        column["listed_type"] = typed.get(name)
     gov = GovernanceContext(
         rls_rules={1: parse_one(rule, read="postgres")},
         table_map={"banking.transactions": 1, "banking.view_eod_totals": 2},
         all_columns={
-            1: [(c, "varchar") for c in ("branch", "product", "currency", "transaction_id")],
+            1: [(c["column_name"], c["data_type"]) for c in postings["columns"]],
             2: [(c["name"], c["data_type"]) for c in view["columns"]],
         },
         role_id="ops_analyst",
@@ -586,9 +628,11 @@ def _demo_read(
         relationships=[],
         column_transforms={},
         roles={"ops_analyst": {"id": "ops_analyst"}},
-        role_build_inputs={"rls_rules": [], "tables": [_table(1, "transactions", [])]},
+        source_types={"ledger-db": "postgresql"},
+        role_build_inputs={"rls_rules": [], "tables": [postings]},
     )
     reference = exp.to_table("banking.view_eod_totals")
+    history = None if key is None else BitemporalSpec(key=key)
     read = reader_rows(
         "view_eod_totals", 2, reference, view["sql"], gov, state, {}, {}, None, history=history
     )
@@ -627,9 +671,22 @@ def test_totals_over_a_join_are_refused_under_the_rule() -> None:
         _demo_read("product <> 'staff'", joined=join)
 
 
+@pytest.mark.parametrize("key", [_DEMO_KEY[:3], ("group_key",), (*_DEMO_KEY, "postings")])
+def test_totals_keyed_on_other_columns_than_their_groups_are_refused(key) -> None:
+    """A history keyed on fewer holds another group's row as the next version of this one's."""
+    with pytest.raises(PermissionError, match="transactions.*view_eod_totals.*keyed"):
+        _demo_read("product <> 'staff'", key=key)
+
+
+def test_a_group_key_its_source_gives_as_another_type_is_refused() -> None:
+    """The model may call a column text its source compares otherwise."""
+    with pytest.raises(PermissionError, match="view_eod_totals.*product"):
+        _demo_read("product <> 'staff'", product="citext")
+
+
 def test_grouped_rows_that_are_no_history_are_refused_as_before() -> None:
     with pytest.raises(PermissionError, match="transactions.*view_eod_totals"):
-        _demo_read("product <> 'staff'", history=False)
+        _demo_read("product <> 'staff'", key=None)
 
 
 async def test_each_reference_read_at_its_own_time_is_filtered(model) -> None:
@@ -640,3 +697,433 @@ async def test_each_reference_read_at_its_own_time_is_filtered(model) -> None:
     )
     assert await model.sql("ruled", read) == [(7, "Ada"), (7, "Ada v1")]
     assert await model.sql("analyst", read) == sorted([*OLD, *CURRENT])
+
+
+# --- a group's key is one value -------------------------------------------------------------------
+
+
+def _typed(model: _Model, column: str, **types: str) -> None:
+    [people] = [t for t in model.state.role_build_inputs["tables"] if t["id"] == PEOPLE]
+    [held] = [c for c in people["columns"] if c["column_name"] == column]
+    held.update(types)
+
+
+@pytest.mark.parametrize(
+    "types",
+    [
+        {"data_type": "interval"},
+        {"data_type": "double"},
+        {"data_type": "real"},
+        {"data_type": "numeric(10,2)"},
+        {"data_type": "char(4)"},
+        {"data_type": "varchar", "listed_type": "citext"},
+        {"data_type": "varchar", "native_type": "interval"},
+        {"data_type": "varchar", "listed_type": "USER-DEFINED"},
+    ],
+    ids=str,
+)
+async def test_a_key_whose_equal_values_differ_is_refused_under_the_rule(model, types) -> None:
+    """'1 month' and '30 days' are one group, of which the rule sees one."""
+    _typed(model, "region", **types)
+    with pytest.raises(PermissionError, match="people.*cannot filter view 'totals'.*region"):
+        await model.sql("region_ruled", _READS["totals"])
+
+
+@pytest.mark.parametrize("source", ["mysql", "sqlserver", "duckdb"])
+async def test_a_text_key_of_a_source_that_may_ignore_case_is_refused(model, source) -> None:
+    model.state.source_types["pg"] = source
+    with pytest.raises(PermissionError, match="people.*cannot filter view 'totals'.*region"):
+        await model.sql("region_ruled", _READS["totals"])
+
+
+# --- what a reader masked, or ruled on no column of it, is told -----------------------------------
+
+_BY_NAME = "SELECT region, COUNT(*) AS n FROM sales.people GROUP BY region, name"
+
+
+async def test_a_masked_key_no_output_shows_is_refused(model) -> None:
+    """The stored rows, one per hidden name, would tell the names apart."""
+    _define(model, "totals", _BY_NAME)
+    with pytest.raises(PermissionError, match="totals.*name.*masked"):
+        await model.sql("masked", _READS["totals"])
+    assert await model.sql("analyst", _READS["totals"]) == CURRENT_TOTALS
+
+
+async def test_a_masked_reader_of_a_call_no_one_can_trace_is_refused(model) -> None:
+    _define(model, "regional", f"{_REGIONAL_SQL}".replace("region FROM", "f(id) AS region FROM"))
+    with pytest.raises(PermissionError, match="regional.*'f'.*cannot be told"):
+        await model.sql("masked", _READS["regional"])
+
+
+# --- the rules a role is given otherwise ----------------------------------------------------------
+
+
+@pytest.fixture
+def rebuilt_with(model):
+    """The roles' surfaces built again as the model build does, under other rules."""
+
+    def build(rules: list[dict]) -> None:
+        from provisa.api import app_loaders
+        from provisa.security.row_filters import resolve_table_rules
+
+        inputs = model.state.role_build_inputs
+        keep = {
+            "relationships": inputs["relationships"],
+            "naming_rules": inputs["naming_rules"],
+            "domains": inputs["domains"],
+        }
+        roles = [
+            {
+                "id": r,
+                "description": "t",
+                "capabilities": ["usage"],
+                "domain_access": ["sales"],
+                "own_domain_access": ["sales"],
+            }
+            for r in _READERS
+        ]
+        app_loaders._build_and_register_schemas(
+            roles=roles,
+            tables=inputs["tables"],
+            col_types_converted=inputs["column_types"],
+            domain_prefix=False,
+            kafka_physical={},
+            tracked_functions=[],
+            tracked_webhooks=[],
+            gql_object_cols={},
+            rls_rules=resolve_table_rules(
+                rules, inputs["tables"], {r: [r] for r in _READERS}, [], {"sales": None}
+            ),
+            metrics=[],
+            withdrawn_tables=[],
+            withdrawn_relationships=[],
+            **keep,
+        )
+
+    return build
+
+
+def _rule(role: str, sql: str, *, table: int | None = PEOPLE, domain: str | None = None) -> dict:
+    from sqlglot import parse_one
+
+    return {
+        "id": 1,
+        "action_name": None,
+        "tag_id": None,
+        "table_id": table,
+        "domain_id": domain,
+        "role_id": role,
+        "filter_expr": parse_one(sql, read="postgres"),
+    }
+
+
+async def test_a_domain_wide_rule_filters_a_grouped_history(model, rebuilt_with) -> None:
+    """The rule is on every table of the domain, the history's own table among them."""
+    rebuilt_with([_rule("region_ruled", "region = 'east'", table=None, domain="sales")])
+    # The rule narrows the table itself: the history's answer below is not one no rule gave.
+    assert await model.sql("region_ruled", "SELECT region FROM sales.people") == [("east",)]
+    assert await model.sql("region_ruled", _READS["totals"]) == [("east", 2)]
+    assert await model.sql("analyst", _READS["totals"]) == CURRENT_TOTALS
+
+
+def _north(model: _Model) -> None:
+    con = model.engine.con
+    con.execute("INSERT INTO pg.public.people VALUES (9, 'Cy', 'north')")
+    con.execute(f"INSERT INTO pg.mv.bt_totals VALUES ('north', 1, '{NOW}')")
+
+
+def _as_both(model: _Model, *members: str) -> str:
+    from provisa.security.meta_role import ensure_meta_role
+
+    return ensure_meta_role(model.state, list(members))
+
+
+async def test_a_grouped_history_is_filtered_by_two_roles_rules_together(
+    model, rebuilt_with
+) -> None:
+    """A caller acting as two roles reads what either may, of the groups as of the rows."""
+    _north(model)
+    rebuilt_with([_rule("region_ruled", "region = 'east'"), _rule("ruled", "region = 'west'")])
+    both = _as_both(model, "region_ruled", "ruled")
+    assert await model.sql(both, "SELECT region FROM sales.people") == [("east",), ("west",)]
+    assert await model.sql(both, _READS["totals"]) == CURRENT_TOTALS
+    assert await model.sql("analyst", _READS["totals"]) == [("east", 2), ("north", 1), ("west", 2)]
+
+
+async def test_a_grouped_history_is_refused_when_one_of_two_rules_reads_no_key(model) -> None:
+    both = _as_both(model, "region_ruled", "ruled")
+    assert await model.sql(both, "SELECT region FROM sales.people WHERE id = 8") == []
+    with pytest.raises(PermissionError, match="people.*totals"):
+        await model.sql(both, _READS["totals"])
+
+
+@pytest.mark.parametrize("said", ["region = 'east'", "id = 7"], ids=["a key", "no key"])
+async def test_an_approval_hooks_filter_is_not_held_by_a_grouped_history(
+    model, monkeypatch, said
+) -> None:
+    from provisa.audit.context import audit_identity_scope
+    from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalResponse
+    from provisa.pgwire._pipeline import ApprovalDenied
+
+    hook = SimpleNamespace(evaluate=AsyncMock(return_value=ApprovalResponse(True, "ok", said)))
+    for name, value in {
+        "approval_hook": hook,
+        "approval_hook_config": ApprovalHookConfig(scope=""),
+        "table_approval_hooks": {PEOPLE: True},
+        "source_approval_hooks": {},
+    }.items():
+        monkeypatch.setattr(model.state, name, value, raising=False)
+    monkeypatch.setattr("provisa.audit.pipeline.write_denial", AsyncMock(return_value=None))
+    with audit_identity_scope("dana@x", "http"):
+        with pytest.raises(ApprovalDenied, match="stored rows"):
+            await model.sql("analyst", _READS["totals"])
+    assert hook.evaluate.await_count == 1
+
+
+# --- a history of two definitions -----------------------------------------------------------------
+
+#: Definitions of one shape: the columns of the log are the same, what they hold is not.
+_COUNTS = "SELECT region, CAST(COUNT(*) AS INT) AS n FROM sales.people GROUP BY region"
+_OVER_ALL = (
+    "SELECT region, CAST(SUM(COUNT(*)) OVER () AS INT) AS n FROM sales.people GROUP BY region"
+)
+_OTHERS = {
+    "over all": _OVER_ALL,
+    "of one name": "SELECT 'east' AS region, CAST(COUNT(*) AS INT) AS n FROM sales.people",
+    "of another": "SELECT CASE WHEN region = 'west' THEN 'east' ELSE 'other' END AS region,"
+    " CAST(SUM(id) AS INT) AS n FROM sales.people GROUP BY region",
+}
+_PLAIN = "SELECT id, name AS customer_name, region FROM sales.people"
+
+
+class _Refreshed:
+    """The views of ``model`` built by the real refresh, each as its region's record keeps it."""
+
+    def __init__(self, model: _Model, db: Any, monkeypatch, path: str) -> None:
+        self.model, self.db, self.monkeypatch, self.path = model, db, monkeypatch, path
+
+    def _mv(self, view: str) -> MVDefinition:
+        from provisa.mv.view_read import build_of
+
+        build = build_of(f"sales.{view}", self.model.state)
+        assert build is not None
+        return build
+
+    def define(self, view: str, sql: str) -> None:
+        """A save: the view is redefined, and is built again only when it is refreshed."""
+        mv = self._mv(view)
+        mv.sql = mv.semantic_sql = sql
+
+    async def build(self, view: str, at: str) -> str | None:
+        """The view built now, its versions recorded ``at``; why it was not, when it failed."""
+        from datetime import datetime
+
+        from provisa.mv import refresh
+        from provisa.mv.coordination import ensure_mv_row, record_build
+
+        mv, state = self._mv(view), self.model.state
+        stamp = datetime.fromisoformat(at)
+        if self.path == "refresh":
+            self.monkeypatch.setattr(refresh, "_now", lambda: stamp)
+            await refresh.refresh_mv(
+                self.model.engine, mv, state.mv_registry, self.db, "here", self.db
+            )
+            return mv.last_error
+        started = refresh.started_definition(mv)
+        await ensure_mv_row(self.db, self.db, mv)
+        try:
+            await refresh.apply_bitemporal_append(
+                self.model.engine,
+                mv,
+                state.mv_registry,
+                system_ts=stamp,
+                whole=mv.holds_another(started),
+                ledger=self.db,
+            )
+        except RuntimeError as failed:
+            return str(failed)
+        await record_build(self.db, mv.id, definition_version=started.version)
+        state.mv_registry.mark_refreshed(mv.id, None, started)
+        return None
+
+    async def first(self, view: str, sql: str, at: str) -> None:
+        mv = self._mv(view)
+        self.model.engine.con.execute(f"DROP TABLE pg.mv.{mv.target_table}")
+        mv.settled = mv.built = None
+        self.define(view, sql)
+        assert await self.build(view, at) is None
+
+
+@pytest.fixture(params=["refresh", "event loop"])
+def refreshed(model, control_plane, monkeypatch, request):
+    from provisa.mv import coordination
+
+    db = control_plane.org()
+    monkeypatch.setattr(coordination, "log_since", _log_since)
+    monkeypatch.setattr(coordination, "model_current", AsyncMock(return_value=True))
+    monkeypatch.setattr(model.state, "tenant_db", db, raising=False)
+    monkeypatch.setattr(model.state, "model_db", db, raising=False)
+    monkeypatch.setattr("provisa.mv.view_indexes.plan_view_indexes", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "provisa.mv.readable_inputs.require_readable_inputs", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr("provisa.mv.input_signals.gather_input_signals", AsyncMock(return_value=[]))
+    build_through_a_stand_in_pipeline(
+        monkeypatch, lambda mv: mv.sql.replace("sales.people", "pg.public.people")
+    )
+    return _Refreshed(model, db, monkeypatch, request.param)
+
+
+JAN, FEB, MAR, APR = (f"2026-0{m}-01T00:00:00" for m in (1, 2, 3, 4))
+
+
+def _as_of(at: str) -> str:
+    return parse_as_of(at).key()
+
+
+def _as_recorded(at: str) -> str:
+    from provisa.mv.bitemporal import request_as_of
+
+    key = request_as_of(None, at)
+    assert key is not None
+    return key
+
+
+@pytest.mark.parametrize("old", list(_OTHERS))
+@pytest.mark.parametrize("asked", [_as_of, _as_recorded], ids=["as of", "as recorded"])
+async def test_a_time_before_the_definition_of_now_was_built_is_refused(
+    refreshed, old, asked
+) -> None:
+    """The older rows are another definition's, their region no value the rule was written for."""
+    model, read = refreshed.model, _READS["totals"]
+    await refreshed.first("totals", _OTHERS[old], JAN)
+    refreshed.define("totals", _COUNTS)
+    assert await refreshed.build("totals", MAR) is None
+
+    for at in (JAN, FEB):
+        with pytest.raises(PermissionError, match=f"totals.*as recorded from {MAR}"):
+            await model.sql("region_ruled", read, asked(at))
+        assert await model.sql("analyst", read, asked(at))  # nothing narrows it
+    assert await model.sql("region_ruled", read) == [("east", 1)]
+    for at in (MAR, APR):
+        assert await model.sql("region_ruled", read, asked(at)) == [("east", 1)]
+
+
+async def test_a_history_of_one_definition_is_read_at_any_time(refreshed) -> None:
+    model, read = refreshed.model, _READS["totals"]
+    await refreshed.first("totals", _COUNTS, JAN)
+    model.engine.con.execute("INSERT INTO pg.public.people VALUES (9, 'Cy', 'east')")
+    assert await refreshed.build("totals", MAR) is None
+    assert await model.sql("region_ruled", read) == [("east", 2)]
+    assert await model.sql("region_ruled", read, _as_of(FEB)) == [("east", 1)]
+    assert await model.sql("region_ruled", read, _as_recorded(FEB)) == [("east", 1)]
+
+
+@pytest.mark.parametrize("role", ["ruled", "region_ruled", "masked"])
+async def test_a_redefined_history_of_plain_rows_is_refused_before_it_too(refreshed, role) -> None:
+    """A mask is read over the definition of now as a row rule is."""
+    model, read = refreshed.model, _READS["regional"]
+    old = "SELECT id, region AS customer_name, 'east' AS region FROM sales.people"
+    await refreshed.first("regional", old, JAN)
+    refreshed.define("regional", _PLAIN)
+    assert await refreshed.build("regional", MAR) is None
+    with pytest.raises(PermissionError, match=f"regional.*as recorded from {MAR}"):
+        await model.sql(role, read, _as_of(FEB))
+    name = "XXX" if role == "masked" else "Ada"
+    assert (7, name, "east") in await model.sql(role, read)
+
+
+async def test_a_reference_at_its_own_earlier_time_is_refused(refreshed) -> None:
+    """REQ-1163: the statement's other reference is read now."""
+    await refreshed.first("totals", _OVER_ALL, JAN)
+    refreshed.define("totals", _COUNTS)
+    assert await refreshed.build("totals", MAR) is None
+    earlier = f"SELECT e.region, e.n FROM sales.totals(as_of => '{FEB}') AS e"
+    both = f"{earlier} UNION ALL SELECT region, n FROM sales.totals"
+    for read in (earlier, both):
+        with pytest.raises(PermissionError, match=f"totals.*as recorded from {MAR}"):
+            await refreshed.model.sql("region_ruled", read)
+    since = earlier.replace(FEB, APR)
+    assert await refreshed.model.sql("region_ruled", since) == [("east", 1)]
+
+
+async def test_a_definition_put_back_is_not_read_through_the_one_between(refreshed) -> None:
+    model, read = refreshed.model, _READS["totals"]
+    await refreshed.first("totals", _COUNTS, JAN)
+    refreshed.define("totals", _OVER_ALL)
+    assert await refreshed.build("totals", FEB) is None
+    refreshed.define("totals", _COUNTS)
+    assert await refreshed.build("totals", MAR) is None
+    for at in (JAN, FEB):
+        with pytest.raises(PermissionError, match=f"totals.*as recorded from {MAR}"):
+            await model.sql("region_ruled", read, _as_of(at))
+    assert await model.sql("region_ruled", read, _as_of(MAR)) == [("east", 1)]
+
+
+async def test_a_build_recorded_before_the_definition_it_replaces_is_refused(refreshed) -> None:
+    """Its versions would lie under the old definition's, which a current read answers."""
+    await refreshed.first("totals", _OVER_ALL, FEB)
+    refreshed.define("totals", _COUNTS)
+    assert "definition has changed" in (await refreshed.build("totals", JAN) or "")
+    [(count,)] = refreshed.model.engine.con.execute(
+        "SELECT count(*) FROM pg.mv.bt_totals"
+    ).fetchall()
+    assert count == 2
+    assert await refreshed.build("totals", MAR) is None
+    assert await refreshed.model.sql("region_ruled", _READS["totals"]) == [("east", 1)]
+
+
+async def test_a_log_nothing_is_recorded_of_is_read_as_it_is_now_alone(refreshed) -> None:
+    """A log built before the record said when: a build since tells from when it is known."""
+    from sqlalchemy import update
+
+    from provisa.core.schema_org import mv_build_state
+
+    model, read = refreshed.model, _READS["totals"]
+    await refreshed.first("totals", _COUNTS, JAN)
+    async with refreshed.db.acquire() as conn:
+        await conn.execute_core(update(mv_build_state).values(log_since=None))
+    with pytest.raises(PermissionError, match="totals.*as it is now"):
+        await model.sql("region_ruled", read, _as_of(FEB))
+    assert await model.sql("region_ruled", read) == [("east", 1)]
+    assert await refreshed.build("totals", MAR) is None
+    assert await model.sql("region_ruled", read, _as_of(MAR)) == [("east", 1)]
+
+
+def _spec(**more: Any) -> BitemporalSpec:
+    return BitemporalSpec(key=more.pop("key", ("k", "d")), mode="delta", **more)
+
+
+@pytest.mark.parametrize(
+    ("spec", "as_of", "as_recorded", "answered"),
+    [
+        # Valid time in the key: a point chooses keys of the state now, a range older versions.
+        ({"valid_column": "d"}, JAN, None, True),
+        ({"valid_column": "d"}, f"{JAN}/{APR}", None, False),
+        ({"valid_column": "d"}, JAN, APR, True),
+        ({"valid_column": "d"}, JAN, FEB, False),
+        # Not in it: a point answers the version of a key valid then.
+        ({"valid_column": "d", "key": ("k",)}, APR, None, False),
+        # Travelled on when it was recorded.
+        ({}, f"{MAR}/{APR}", None, True),
+        ({}, f"{JAN}/{APR}", None, False),
+        # A recorded time that is the source's says nothing of when a version was built.
+        ({"valid_column": "d", "source_column": "r"}, None, APR, False),
+    ],
+)
+def test_the_times_a_history_of_two_definitions_is_read_at(
+    spec, as_of, as_recorded, answered
+) -> None:
+    from provisa.mv.bitemporal import AsOf, request_as_of
+    from provisa.mv.transform_view_rules import RowRuleUnheld, refuse_earlier_definition
+
+    key = request_as_of(as_of, as_recorded)
+    assert key is not None
+    at, history = AsOf.from_key(key), _spec(**spec)
+    refuse_earlier_definition("v", history, at, "whole")
+    refuse_earlier_definition("v", history, None, None)
+    if answered:
+        refuse_earlier_definition("v", history, at, MAR)
+    else:
+        with pytest.raises(RowRuleUnheld, match=f"'v'.*{MAR}"):
+            refuse_earlier_definition("v", history, at, MAR)

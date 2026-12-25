@@ -27,6 +27,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 from datetime import date, datetime, timezone
 
@@ -48,6 +49,8 @@ from provisa.mv.store_sql import (
     delete_all,
     drop_table,
     insert_select,
+    max_of,
+    min_of,
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
@@ -64,6 +67,90 @@ _tracer = _get_tracer(__name__)
 def _now() -> datetime:
     """The wall clock in UTC: a live refresh's system time (REQ-1162)."""
     return datetime.now(timezone.utc)
+
+
+@dataclass(frozen=True)
+class _LogBuild:
+    """One append to a view's log (REQ-1162), and what the region's record says of the log.
+    ``stamp``: the time it is recorded at. ``since``: from when the log holds the versions of the
+    definition built, as recorded before it (REQ-2131; None: not known). ``after``: the append is
+    recorded after every version the log holds, or replaces them all."""
+
+    stamp: datetime
+    since: str | None
+    after: bool
+
+
+async def _log_build(
+    engine,
+    mv: MVDefinition,
+    select: exp.Expr,
+    system_ts: datetime | None,
+    since: str | None,
+    *,
+    redefined: bool,
+    reason: str,
+) -> _LogBuild:
+    """The append a build of ``mv`` makes now. One of another definition than the log's versions are
+    of (``redefined``) recorded no later than the latest of them is refused before anything is
+    written: a read of the log now would still answer the versions it was to replace."""
+    spec = mv.bitemporal
+    assert spec is not None
+    stamp = (system_ts if system_ts is not None else _now()).replace(tzinfo=None)
+    existing = await _target_columns(engine, mv, reason)
+    if existing is None:
+        return _LogBuild(stamp, since, True)
+    _, latest = await _log_span(engine, mv, reason)
+    if latest is None or stamp > latest:
+        return _LogBuild(stamp, since, True)
+    if not redefined or since is not None:  # known: a build of this definition is held already
+        return _LogBuild(stamp, since, False)
+    managed = {name for name, _ in system_columns_ddl(spec)}
+    built = list((await run_as_system(engine, shape_probe(select), reason)).column_names)
+    if built != [name for name in existing if name not in managed]:
+        return _LogBuild(stamp, since, True)  # its log is rebuilt
+    raise RuntimeError(
+        f"MV {mv.id}: its definition has changed, and a build of it recorded at "
+        f"{stamp.isoformat()} would be earlier than the last version its history holds "
+        f"({latest.isoformat()}), which is of the definition before"
+    )
+
+
+async def _log_span(
+    engine, mv: MVDefinition, reason: str
+) -> tuple[datetime | None, datetime | None]:
+    """When the first and the last version ``mv``'s log holds were recorded; None for none."""
+    spec = mv.bitemporal
+    assert spec is not None
+    table, column = mv.stored_table(), spec.system_column
+    [[first]] = await _store_statement(engine, min_of(table, column), reason)
+    [[last]] = await _store_statement(engine, max_of(table, column), reason)
+    return _instant(first), _instant(last)
+
+
+def _instant(value: Any) -> datetime | None:
+    """A stamp as an engine answers it, in the clock it was written in (:func:`_stamp`)."""
+    if value is None:
+        return None
+    read = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return read.replace(tzinfo=None)
+
+
+async def _log_since(engine, mv: MVDefinition, build: _LogBuild, reason: str) -> str | None:
+    """From when ``mv``'s log holds the versions of the definition ``build`` built, now that it has
+    appended (REQ-2131): as recorded before it, else :data:`LOG_WHOLE` where no earlier version is
+    held, else its own time; None where its time does not tell its versions from those before."""
+    from provisa.mv.transform_view_rules import LOG_WHOLE  # noqa: PLC0415
+
+    if build.since is not None:
+        return build.since
+    if not build.after:
+        return None
+    first, last = await _log_span(engine, mv, reason)
+    if first is None or last is None or first == build.stamp:
+        return LOG_WHOLE
+    # A store may keep a coarser time than the stamp, rounded past it.
+    return max(build.stamp, last).isoformat()
 
 
 def _stamp(system_ts: datetime | None) -> exp.Expr:
@@ -358,6 +445,7 @@ async def apply_bitemporal_append(
     *,
     system_ts: datetime | None = None,
     whole: bool = False,
+    ledger=None,
 ) -> str:
     """Append one bitemporal refresh for ``mv`` and return the target ref (REQ-1162). The reusable
     entry point for BOTH refresh paths: the scheduled materializer (wall-clock stamp) and the
@@ -370,7 +458,10 @@ async def apply_bitemporal_append(
     is not the registered one is refused (:func:`_require_registered_definition`).
 
     ``whole``: the rows held are known, by the region's record, to be of another definition (the
-    event loop's start of the build asked it): a view inheriting its versions rebuilds them all."""
+    event loop's start of the build asked it): a view inheriting its versions rebuilds them all.
+
+    ``ledger``: the region's state store, on whose record of the view the event loop's build is
+    kept: from when the log holds this definition's versions is recorded there (REQ-2131)."""
     _require_registered_definition(registry, mv)
     target = _target_ref(mv)
     reason = f"mv_bitemporal_append:{mv.id}"
@@ -382,13 +473,42 @@ async def apply_bitemporal_append(
         if inherited is not None and inherited.select is not None
         else await _build_refresh_sql(mv, engine)
     )
+    if ledger is None:
+        await _append(engine, mv, target, select, system_ts, inherited, reason)
+        return target
+    from provisa.mv.coordination import begin_log, log_since, record_log_since  # noqa: PLC0415
+
+    version = started_definition(mv).version
+    known = await log_since(ledger, mv.id, version)
+    redefined = whole or mv.built_for_another
+    build = await _log_build(
+        engine, mv, select, system_ts, known, redefined=redefined, reason=reason
+    )
+    await begin_log(ledger, mv.id, version)
+    await _append(engine, mv, target, select, build.stamp, inherited, reason)
+    since = await _log_since(engine, mv, build, reason)
+    if since is not None and since != known:
+        await record_log_since(ledger, mv.id, version, since)
+    return target
+
+
+async def _append(
+    engine,
+    mv: MVDefinition,
+    target: str,
+    select: exp.Expr,
+    system_ts: datetime | None,
+    inherited: InheritedBuild | None,
+    reason: str,
+) -> None:
+    """The append of :func:`apply_bitemporal_append`, written where the view's store is."""
     broker = _mv_store_broker(engine)
     if broker is not None:
         # REQ-1901: embedded DuckDB-file store — the broker writes the append (see refresh_mv).
         _require_broker_target(mv)
         plan = _bitemporal_plan(mv, target, _stamp(system_ts), inherited)
         await _in_executor(lambda: _write_via_broker(engine, broker, mv, select, plan, reason))
-        return target
+        return
     await run_as_system(
         engine,
         _create_schema_tree(engine, mv.target_catalog, mv.target_schema),
@@ -406,7 +526,6 @@ async def apply_bitemporal_append(
         reason=reason,
         inherited=inherited,
     )
-    return target
 
 
 def _emit_column_lineage_span(
@@ -1173,6 +1292,20 @@ async def _refresh_mv(
             return
 
         refuse_moved_inputs()
+        log_build: _LogBuild | None = None
+        if mv.bitemporal is not None:
+            known = None
+            if ledger is not None:
+                from provisa.mv.coordination import forget_log, log_since  # noqa: PLC0415
+
+                if coordinated:
+                    known = await log_since(ledger, mv.id, started.version)
+                else:
+                    await forget_log(ledger, mv.id)  # this instance's own log, on no record
+            log_build = await _log_build(
+                engine, mv, select, system_ts, known, redefined=redefined, reason=reason
+            )
+            system_ts = log_build.stamp
         written = writes()
         broker = _mv_store_broker(engine)
         if broker is not None:
@@ -1307,6 +1440,7 @@ async def _refresh_mv(
             # lease (slow / crashed-then-revived) discards the result — never clobber a newer refresh.
             from provisa.mv.coordination import commit_refresh  # noqa: PLC0415
 
+            since = None if log_build is None else await _log_since(engine, mv, log_build, reason)
             committed = await commit_refresh(
                 ledger,
                 mv.id,
@@ -1315,6 +1449,7 @@ async def _refresh_mv(
                 input_version=target_token,
                 definition_version=started.version,
                 snapshot_id=None,
+                log_since=since,
             )
             if not committed:
                 log.warning("MV %s: lease lost during refresh — result discarded (fencing)", mv.id)

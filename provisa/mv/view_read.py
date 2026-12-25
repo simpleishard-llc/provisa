@@ -943,13 +943,66 @@ def answered_views(
     )
 
 
+def _said_name(reference: "exp.Table", view: str) -> str:
+    """The name a statement's time travel (``Travel.by_alias``) says ``reference``, one to
+    ``view``, by. An unaliased view goes by its table name, which its name in the catalog need not
+    be."""
+    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_table  # noqa: PLC0415
+
+    return (read_name(reference) if reference.alias else view_table(view)).lower()
+
+
+async def _refuse_earlier(
+    reference: "exp.Table", view: str, travel: Any, state: Any, tree: "exp.Expr"
+) -> tuple[str, ...]:
+    """REQ-2131: refuse a narrowed reader's ``reference`` to the history of ``view`` where the
+    time it is read at may answer versions of an earlier definition
+    (``transform_view_rules.refuse_earlier_definition``). Returns the columns of the read a reader
+    of such a history is not given: when the next version took effect is said by an earlier
+    definition's version, where the view's valid time is not part of its key."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.mv.bitemporal import SOURCE_TO, AsOf  # noqa: PLC0415
+    from provisa.mv.coordination import log_since  # noqa: PLC0415
+    from provisa.mv.time_travel import as_travel  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import (  # noqa: PLC0415
+        LOG_WHOLE,
+        RowRuleUnheld,
+        refuse_earlier_definition,
+    )
+
+    said = as_travel(travel).at(_said_name(reference, view))
+    _, spec = _bitemporal_reads(state)[view]
+    tells_next = spec.valid_column is not None and spec.valid_column not in spec.key
+    if said is None and not tells_next:
+        return ()
+    mv = build_of(view, state)
+    if mv is None:
+        raise RuntimeError(f"bitemporal view {view!r} has no build registered")
+    # A log each instance keeps for itself is on no record.
+    since = (
+        await log_since(state.tenant_db, mv.id, definition_read(mv, state).version)
+        if mv.consistency == "shared"
+        else None
+    )
+    refuse_earlier_definition(view, spec, None if said is None else AsOf.from_key(said), since)
+    if since == LOG_WHOLE or not tells_next:
+        return ()
+    if any(column.name == SOURCE_TO for column in tree.find_all(exp.Column)):
+        raise RowRuleUnheld(
+            f"[V003] Column {SOURCE_TO!r} of view {view!r} may be told by a version of an earlier "
+            "definition of it, which this role's rules cannot be applied to"
+        )
+    return (SOURCE_TO,)
+
+
 def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # REQ-1163, REQ-913
     """The statement ``tree`` with each reference to a bitemporal view that says its own time
     (``travel``'s per-alias times, REQ-1163) replaced by the view's read over its append log at
     that time, under the reference's alias, in place; the statement returned is ``tree``. A
     reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
@@ -966,8 +1019,7 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
         if view is None:
             continue
         alias = node.alias or view_table(view)
-        # An unaliased view goes by its table name, which its name in the catalog need not be.
-        at = travel.by_alias.get((read_name(node) if node.alias else alias).lower())
+        at = travel.by_alias.get(_said_name(node, view))
         if at is None:
             continue
         log, spec = reads[view]
@@ -1003,7 +1055,7 @@ def _narrows_history(
 
 
 async def read_stored_view_tree(
-    tree: "exp.Expr", state: Any, gov: "GovernanceContext"
+    tree: "exp.Expr", state: Any, gov: "GovernanceContext", travel: Any
 ) -> bool:  # REQ-913
     """REQ-2131 (amended 2026-11-16), REQ-2249: the governed statement ``tree``, changed in
     place, with each reference to a stored view -- applying a column transform or calling a code command -- read under the
@@ -1021,7 +1073,10 @@ async def read_stored_view_tree(
     (optimization answers the reference from its log at that time): its history was written
     before any reader's rules on its inputs applied. A row rule is read over the output column
     that holds its input column, and refused by name where none does (``reader_rows``'s
-    ``history``); a reader nothing narrows reads the history as before."""
+    ``history``); a reader nothing narrows reads the history as before. ``travel``: when the
+    statement reads each reference (``time_travel.as_travel``). The rules are read over the view's
+    definition of now, so a time that may answer versions of an earlier one is refused
+    (:func:`_refuse_earlier`)."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1054,7 +1109,7 @@ async def read_stored_view_tree(
             # Governance admitted the reference, so the reader's table map holds the view.
             raise RuntimeError(f"view {view!r} is read but registered for no table")
         definition = views[view]
-        history = view in histories
+        history = histories[view][1] if view in histories else None
         # A view keeping its history that names a region stays under REQ-1921: its region's copy
         # is read under its own rules.
         if history and (
@@ -1062,6 +1117,9 @@ async def read_stored_view_tree(
             or not _narrows_history(view, definitions, gov, commands)
         ):
             continue
+        withheld: tuple[str, ...] = ()
+        if history:
+            withheld = await _refuse_earlier(node, view, travel, state, tree)
         held = None
         if not history and filters_rows(definition, gov):
             # A stored view is registered with its build (app_rebuild: landed, declared or not).
@@ -1080,6 +1138,7 @@ async def read_stored_view_tree(
             commands,
             held,
             history=history,
+            without=withheld,
         )
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))

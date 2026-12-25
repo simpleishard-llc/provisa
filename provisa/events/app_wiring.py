@@ -944,13 +944,21 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         def mv_bitemporal_append(mv: Any) -> Any:
             async def _append(system_ts: datetime | None) -> None:
+                from provisa.mv.coordination import ensure_mv_row
                 from provisa.mv.refresh import apply_bitemporal_append, started_definition
                 from provisa.mv.view_rebuild import holds_another
 
                 # Rows of another definition, by this region's record too, are rebuilt whole.
                 whole = await holds_another(state, state.tenant_db, mv, started_definition(mv))
+                assert state.model_db is not None  # bound with the runtime, before its event loop
+                await ensure_mv_row(state.model_db, state.tenant_db, mv)
                 await apply_bitemporal_append(
-                    engine, mv, view_registry, system_ts=system_ts, whole=whole
+                    engine,
+                    mv,
+                    view_registry,
+                    system_ts=system_ts,
+                    whole=whole,
+                    ledger=state.tenant_db,
                 )
 
             return _append
