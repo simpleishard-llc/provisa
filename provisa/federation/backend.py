@@ -1104,14 +1104,14 @@ class EngineBackend:
             ):
                 return {}
         if self.engine.native_store == "duckdb":
-            from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+            from provisa.federation.listing_attach import listing_runtime
 
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
-            runtime = DuckDBFederationRuntime()
             try:
-                return runtime.introspect_columns(merged)
+                with listing_runtime() as runtime:
+                    return runtime.introspect_columns(merged)
             except duckdb.Error:
                 # Engine can't reach the source right now (e.g. offline extension install,
                 # source down): keep declared types. Introspection only augments — logged.
@@ -1122,8 +1122,6 @@ class EngineBackend:
                     exc_info=True,
                 )
                 return {}
-            finally:
-                runtime.close()
         if self.engine.native_store == "clickhouse":  # REQ-909 / REQ-912
             from types import SimpleNamespace
 
