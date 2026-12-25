@@ -15,13 +15,16 @@ The first three are read from the statement the pipeline governed and from what 
 enforced; the last is counted where each prompt is sent. None of it is the model's account.
 """
 
-# Requirements: REQ-2427
+# Requirements: REQ-2427, REQ-2473
 
 from __future__ import annotations
 
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provisa.nl.context_terms import QuestionContext
 
 
 @dataclass
@@ -34,6 +37,8 @@ class ModelInput:
     # Attempts whose query failed as it ran. The next prompt carried the error, whose text is the
     # engine's and can quote a value of a row.
     run_errors: int = 0
+    # REQ-2473: the terms and cited passages the question was read with; None: none was sent.
+    context: QuestionContext | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -41,6 +46,8 @@ class ModelInput:
             "tables_described": self.tables_described,
             "attempts": self.attempts,
             "run_errors": self.run_errors,
+            "terms": 0 if self.context is None else len(self.context.terms),
+            "passages": 0 if self.context is None else len(self.context.passages),
         }
 
 
@@ -59,6 +66,13 @@ def note_described(tables: int) -> None:
     sent = _model_input.get()
     if sent is not None:
         sent.tables_described = tables
+
+
+def note_context(context: QuestionContext) -> None:
+    """The prompts being sent carry ``context``'s terms and passages."""
+    sent = _model_input.get()
+    if sent is not None:
+        sent.context = context
 
 
 def note_attempts(attempts: int) -> None:
@@ -95,6 +109,10 @@ class Account:
     joins: list[dict] = field(default_factory=list)
     row_rules: bool = False
     limited: list[dict] = field(default_factory=list)
+    named: dict[int, str] = field(default_factory=dict)  # each of ``tables`` by its id
+    # REQ-2473: the columns read, as the model's SQL names them ("*": every one), each with its
+    # table's id, or None where the statement does not say whose it is.
+    columns: set[tuple[int | None, str]] = field(default_factory=set)
 
     def add(self, plan: Any, statement: Any, app_state: Any) -> None:
         """Add ``statement``, the tree ``plan`` governed, as its asker wrote it: before governance
@@ -117,6 +135,8 @@ class Account:
         # alone, is named nowhere in the account.
         names = _names([served[tid] for tid in dict.fromkeys(read) if tid in served])
         _extend(self.tables, names.values())
+        self.named.update(names)
+        self.columns |= _columns(statement, ctx, table_map)
         _extend(self.joins, _joins(statement, ctx, table_map, names))
         enforced: Any = plan.audit.enforced
         # The summary itself, or what resolves it for the audit's writer.
@@ -140,12 +160,17 @@ class Account:
             ),
         )
 
-    def to_dict(self, sent: ModelInput) -> dict:
+    def to_dict(self, sent: ModelInput, query: str) -> dict:
+        """The account of ``query``, the statement run, for which ``sent`` was sent."""
         from provisa.security.rights import members_of
 
         return {
             "tables": self.tables,
             "joins": self.joins,
+            "terms": []
+            if sent.context is None
+            else sent.context.used(self.named, self.columns, query),
+            "by_name_only": sent.context is not None and sent.context.by_name_only,
             "model_input": sent.to_dict(),
             "row_security": {
                 "roles": list(members_of(self.role)),
@@ -178,6 +203,35 @@ def _served(ctx: Any) -> dict[int, Any]:
     """Every table the role is served, by its id: its own, and those a relationship reaches."""
     metas = [*ctx.tables.values(), *(join.target for join in ctx.joins.values())]
     return {meta.table_id: meta for meta in metas}
+
+
+def _columns(statement: Any, ctx: Any, table_map: Any) -> set[tuple[int | None, str]]:
+    """The columns ``statement`` reads (:attr:`Account.columns`)."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import table_id_of
+
+    # A name two scopes give to two tables says neither's.
+    ids: dict[str, set[int | None]] = {}
+    for table in statement.find_all(exp.Table):
+        ids.setdefault(table.alias_or_name.casefold(), set()).add(table_id_of(table, table_map))
+    out: set[tuple[int | None, str]] = set()
+    for column in statement.find_all(exp.Column):
+        held = ids.get(column.table.casefold(), {None})
+        tid = next(iter(held)) if len(held) == 1 else None
+        name = "*" if isinstance(column.this, exp.Star) else column.name
+        out.add((tid, name.casefold()))
+        # Compiled from another language, the statement names the column as its source does.
+        out.update(
+            (tid, sql.casefold())
+            for (owner, physical), sql in ctx.physical_to_sql.items()
+            if physical == name and tid in (owner, None)
+        )
+    if any(
+        isinstance(e, exp.Star) for select in statement.find_all(exp.Select) for e in select.selects
+    ):
+        out.add((None, "*"))
+    return out
 
 
 def _names(metas: list[Any]) -> dict[int, str]:

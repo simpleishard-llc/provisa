@@ -124,12 +124,8 @@ def section(model_db, monkeypatch):
     APIs and one active transform map into sys_user."""
     import contextlib
 
-    from provisa.api.admin import schema
     from provisa.federation import pgwire_replica as pr
     from provisa.openapi.servicenow import InstanceApi
-
-    async def pool():
-        return model_db
 
     async def stored(source_id):
         async with model_db.acquire() as conn:
@@ -146,7 +142,6 @@ def section(model_db, monkeypatch):
     async def columns(source, schema_, table):
         return [("sys_id", "character varying"), ("u_user_name", "character varying")]
 
-    monkeypatch.setattr(schema, "_get_pool", pool)
     monkeypatch.setattr(companion, "_servicenow_source", stored)
     monkeypatch.setattr(
         "provisa.openapi.servicenow.list_instance_apis", lambda url, user, pw: published

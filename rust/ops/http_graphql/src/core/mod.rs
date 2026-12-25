@@ -13,6 +13,7 @@ pub mod record;
 pub mod replicas;
 pub mod run;
 pub mod source;
+pub mod why;
 
 pub use file::{param, CellEncoder, CellWriting, FileRead};
 pub use org::{Caller, Named, Org, Servable};
@@ -24,6 +25,7 @@ pub use source::{
     bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Short, Source, Started,
     Statements, Stopped, Thrown, Unwritten, Writing,
 };
+pub use why::{Passes, Why};
 
 #[cfg(test)]
 mod tests {

@@ -69,6 +69,16 @@
     "howSecurity": "行レベルセキュリティ",
     "howNoRules": "ここには {{role}} の行ルールは適用されていません",
     "howRules": "ここには {{role}} の行ルールが適用されています",
-    "howRulesOn": "{{tables}} には {{role}} の行ルールが適用されています"
+    "howRulesOn": "{{tables}} には {{role}} の行ルールが適用されています",
+    "howTerms": "使用した用語",
+    "howTermProposed": "提案中、未承認",
+    "howTermSame": "{{names}} と同義",
+    "howTermNarrower": "{{names}} を含む",
+    "howTermTables": "{{tables}} から読み取り",
+    "howTermsByName": "用語は名前だけで照合しました。埋め込みモデルが応答しませんでした。",
+    "howSentTerms_one": "{{count}} 個の用語の定義",
+    "howSentTerms_other": "{{count}} 個の用語の定義",
+    "howSentPassages_one": "参照ライブラリの {{count}} 個のパッセージ",
+    "howSentPassages_other": "参照ライブラリの {{count}} 個のパッセージ"
   }
 }
