@@ -308,8 +308,6 @@
       }
     },
     "detailPanel": "Details des Datenprodukts",
-    "tagFacetLabel": "Tags",
-    "tagFacetPlaceholder": "Nach Tag filtern",
     "noMatch": "Keine Datenprodukte entsprechen den Filtern",
     "colSync": "Synchronisierung",
     "syncNone": "Nicht synchronisiert",

@@ -194,7 +194,6 @@
     "groundingThroughMetrics_other": "Tramite le metriche {{metrics}}",
     "pendingOn": "Approvare {{terms}} lo ancora.",
     "filterStatus": "Stato",
-    "filterStatusHint": "Mostra solo questi stati",
     "filterGrounding": "Ancoraggio",
     "approve": "Approva",
     "approveHint": "Approva questo termine. Agenti e cataloghi trovano e citano i dati tramite termini approvati e ancorati.",

@@ -114,6 +114,9 @@ describe("glossary status and grounding filters", () => {
     window.localStorage.clear();
   });
 
+  const statusPill = (name: RegExp) =>
+    within(screen.getByTestId("glossary-counts")).getByRole("checkbox", { name });
+
   const pick = async (filter: string, option: string) => {
     fireEvent.click(screen.getByTestId(filter));
     fireEvent.click(await screen.findByRole("option", { name: option, hidden: true }));
@@ -124,7 +127,9 @@ describe("glossary status and grounding filters", () => {
     await screen.findByTestId("glossary-item-1");
     expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
     expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
-    expect(screen.getByTestId("glossary-status-filter")).toHaveValue("");
+    expect(statusPill(/All/)).toBeChecked();
+    // REQ-2277 (amended 2026-12-24): a status is chosen by its pill and nowhere else.
+    expect(screen.queryByTestId("glossary-status-filter")).toBeNull();
     expect(screen.getByTestId("glossary-grounding-filter")).toHaveValue("");
   });
 
@@ -208,47 +213,21 @@ describe("glossary status and grounding filters", () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
     const callsBefore = mockList.mock.calls.length;
-    await pick("glossary-status-filter", "Draft");
+    fireEvent.click(statusPill(/Draft/));
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
     expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
     expect(screen.queryByTestId("glossary-item-3")).not.toBeInTheDocument();
     expect(mockList.mock.calls.length).toBe(callsBefore);
   });
 
-  it("shows the terms of every status picked", async () => {
+  it("clears the status when its pill is clicked again", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    await pick("glossary-status-filter", "Draft");
-    await pick("glossary-status-filter", "Retired");
+    fireEvent.click(statusPill(/Draft/));
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
-    expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
-    expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
-  });
-
-  it("offers each status once, and shows every term when none is left picked", async () => {
-    render(<GlossaryTab />);
-    await screen.findByTestId("glossary-item-1");
-    await pick("glossary-status-filter", "Draft");
-    expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("option", { name: "Draft", hidden: true }));
+    fireEvent.click(statusPill(/Draft/));
     expect(await screen.findByTestId("glossary-item-1")).toBeInTheDocument();
     expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
-    expect(
-      screen
-        .getAllByRole("option", { hidden: true })
-        .map((option) => option.textContent)
-        .filter((name) => ["Draft", "Approved", "Deprecated", "Retired"].includes(name ?? "")),
-    ).toEqual(["Draft", "Approved", "Deprecated", "Retired"]);
-  });
-
-  it("explains the status filter in a tooltip", async () => {
-    render(<GlossaryTab />);
-    await screen.findByTestId("glossary-item-1");
-    const filter = screen
-      .getByTestId("glossary-status-filter")
-      .closest(".mantine-MultiSelect-root");
-    fireEvent.mouseEnter(filter!.parentElement!);
-    expect(await screen.findByText("Show only these statuses")).toBeInTheDocument();
   });
 
   it("narrows the list by grounding, in the words findings use", async () => {
@@ -263,21 +242,20 @@ describe("glossary status and grounding filters", () => {
     expect(within(list).queryByTestId("glossary-item-2")).not.toBeInTheDocument();
   });
 
-  it("remembers the choices in localStorage and restores them", async () => {
+  it("remembers the choice in localStorage and restores it", async () => {
     const { unmount } = render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    await pick("glossary-status-filter", "Approved");
-    await pick("glossary-status-filter", "Retired");
-    expect(window.localStorage.getItem(scopedKey("glossary.status"))).toBe("approved,retired");
+    fireEvent.click(statusPill(/Approved/));
+    expect(window.localStorage.getItem(scopedKey("glossary.status"))).toBe("approved");
     unmount();
 
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
+    expect(statusPill(/Approved/)).toBeChecked();
     expect(screen.queryByTestId("glossary-item-2")).not.toBeInTheDocument();
-    expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
   });
 
-  // REQ-2277 (amended 2026-12-20): the status strip counts each status and drives the Status filter.
+  // REQ-2277 (amended 2026-12-20): the status strip counts each status and is where one is chosen.
   it("counts every term and each status, under the other filters", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
@@ -292,7 +270,7 @@ describe("glossary status and grounding filters", () => {
     expect(within(strip).getByTestId("glossary-counts-total")).toHaveTextContent("All1");
   });
 
-  it("narrows the list to a status chip, held as the Status filter", async () => {
+  it("narrows the list to a status chip, and All shows every term again", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
     const strip = screen.getByTestId("glossary-counts");
@@ -305,14 +283,46 @@ describe("glossary status and grounding filters", () => {
     expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
   });
 
-  it("checks no chip while several statuses are picked", async () => {
+  // Several statuses are no longer chosen here, but a link or a choice kept from before may name them.
+  it.each(["kept", "linked"])("opens several statuses %s, each pill checked", async (from) => {
+    if (from === "kept")
+      window.localStorage.setItem(scopedKey("glossary.status"), "approved,retired");
+    render(<GlossaryTab />, {
+      initialEntries: [
+        from === "kept"
+          ? "/context/ontology"
+          : "/context/ontology?panel=terms&status=approved,retired",
+      ],
+    });
+    await screen.findByTestId("glossary-item-1");
+    expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-item-2")).not.toBeInTheDocument();
+    expect(statusPill(/Approved/)).toBeChecked();
+    expect(statusPill(/Retired/)).toBeChecked();
+    expect(statusPill(/All/)).not.toBeChecked();
+    fireEvent.click(statusPill(/Draft/));
+    expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
+  });
+
+  it("switches To review by its own pill, beside the status chosen", async () => {
+    mockList.mockResolvedValue([{ ...APPROVED, findings: 1 }, { ...DRAFT, findings: 2 }, RETIRED]);
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    await pick("glossary-status-filter", "Draft");
-    const strip = screen.getByTestId("glossary-counts");
-    expect(within(strip).getByRole("checkbox", { name: /Draft/ })).toBeChecked();
-    await pick("glossary-status-filter", "Retired");
-    for (const chip of within(strip).getAllByRole("checkbox")) expect(chip).not.toBeChecked();
+    const pill = () => screen.queryByTestId("glossary-counts-to-review");
+    expect(pill()).toHaveTextContent("To review2");
+    fireEvent.click(statusPill(/To review/));
+    expect(screen.queryByTestId("glossary-item-3")).not.toBeInTheDocument();
+    fireEvent.click(statusPill(/Draft/));
+    expect(pill()).toHaveTextContent("To review1");
+    expect(statusPill(/To review/)).toBeChecked();
+    expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
+    fireEvent.click(statusPill(/To review/));
+    expect(statusPill(/Draft/)).toBeChecked();
+    // No retired term is to be reviewed: no pill.
+    fireEvent.click(statusPill(/Retired/));
+    expect(pill()).toBeNull();
   });
 
   it("keeps no choice for the removed Deprecated checkbox", async () => {

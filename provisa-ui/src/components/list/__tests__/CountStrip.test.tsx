@@ -63,6 +63,48 @@ describe("CountStrip", () => {
     expect(order).toEqual(["", "active", "withdrawn"]);
   });
 
+  it("checks each of several statuses chosen; a click chooses that one alone", async () => {
+    const onSelect = vi.fn();
+    render(
+      <CountStrip
+        items={ROWS}
+        status={{
+          of: (r) => r.state,
+          values: STATUSES,
+          active: ["active", "failing"],
+          onSelect,
+        }}
+        testId="rows-counts"
+      />,
+    );
+    const checked = screen.getAllByRole("checkbox", { checked: true });
+    expect(checked.map((c) => c.getAttribute("data-status"))).toEqual(["active", "failing"]);
+    await userEvent.click(checked[0]);
+    expect(onSelect).toHaveBeenCalledWith("active");
+  });
+
+  it("draws the flag pill after the statuses, hidden at zero unless on", async () => {
+    const onChange = vi.fn();
+    const strip = (count: number, on: boolean) => (
+      <CountStrip
+        items={ROWS}
+        status={{ of: (r) => r.state, values: STATUSES, active: "", onSelect: vi.fn() }}
+        flag={{ name: "to-review", label: "To review", count, on, onChange }}
+        testId="rows-counts"
+      />
+    );
+    const { rerender } = render(strip(2, false));
+    expect(screen.getByTestId("rows-counts-to-review")).toHaveTextContent("To review2");
+    const pill = screen.getAllByRole("checkbox").at(-1)!;
+    expect(pill).toHaveAccessibleName(/To review/);
+    await userEvent.click(pill);
+    expect(onChange).toHaveBeenCalledWith(true);
+    rerender(strip(0, false));
+    expect(screen.queryByTestId("rows-counts-to-review")).toBeNull();
+    rerender(strip(0, true));
+    expect(screen.getByTestId("rows-counts-to-review")).toHaveTextContent("To review0");
+  });
+
   it("keeps the selected status's pill at zero, and brings a pill back when its count rises", () => {
     const status = { of: (r: Row) => r.state, values: STATUSES, onSelect: vi.fn() };
     const { rerender } = render(

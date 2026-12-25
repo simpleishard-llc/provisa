@@ -14,7 +14,7 @@
 // The graph's own menus are saved by graphSettings (graphSettings.test.ts).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "../test-utils/render";
+import { render, screen, fireEvent, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
@@ -109,6 +109,9 @@ const search = () =>
   screen.getByTestId("glossary-search").querySelector("input") ??
   (screen.getByTestId("glossary-search") as HTMLInputElement);
 
+const toReviewPill = () =>
+  within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox");
+
 describe("the Ontology page remembers how it was left", () => {
   beforeEach(() => {
     mockList.mockReset();
@@ -158,13 +161,13 @@ describe("the Ontology page remembers how it was left", () => {
   it("restores To review", async () => {
     const { unmount } = render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    fireEvent.click(screen.getByTestId("glossary-to-review-only"));
+    fireEvent.click(toReviewPill());
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
     unmount();
 
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-2");
-    expect(screen.getByTestId("glossary-to-review-only")).toBeChecked();
+    expect(toReviewPill()).toBeChecked();
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
   });
 

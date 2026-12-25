@@ -196,7 +196,6 @@
     "groundingThroughMetrics_other": "Через метрики {{metrics}}",
     "pendingOn": "Утверждение {{terms}} привяжет его.",
     "filterStatus": "Статус",
-    "filterStatusHint": "Показывать только эти статусы",
     "filterGrounding": "Привязка",
     "approve": "Утвердить",
     "approveHint": "Утвердить этот термин. Агенты и каталоги находят и цитируют данные через утверждённые, привязанные к данным термины.",

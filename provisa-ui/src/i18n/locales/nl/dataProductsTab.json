@@ -308,8 +308,6 @@
       }
     },
     "detailPanel": "Detail van het dataproduct",
-    "tagFacetLabel": "Tags",
-    "tagFacetPlaceholder": "Filteren op tag",
     "noMatch": "Geen dataproducten voldoen aan de filters",
     "colSync": "Synchronisatie",
     "syncNone": "Niet gesynchroniseerd",

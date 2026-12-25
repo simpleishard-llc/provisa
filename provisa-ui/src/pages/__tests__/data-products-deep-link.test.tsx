@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "../../test-utils/render";
+import { render, screen, waitFor, fireEvent, within } from "../../test-utils/render";
 import { useLocation, useNavigate } from "react-router-dom";
 
 // REQ-2127: the list and the panel core are read from the meta domain; the reads are held by
@@ -178,7 +178,9 @@ describe("the Data Products list's lifecycle", () => {
   it("narrows to the products with findings, To review", async () => {
     render(<DataProductsPage />, { initialEntries: ["/data-products"] });
     await screen.findByTestId("data-products-row-workforce_ops");
-    fireEvent.click(screen.getByTestId("data-products-to-review-only"));
+    fireEvent.click(
+      within(screen.getByTestId("data-products-counts-to-review")).getByRole("checkbox"),
+    );
     expect(screen.getByTestId("data-products-row-pet_health")).toBeInTheDocument();
     expect(screen.queryByTestId("data-products-row-workforce_ops")).toBeNull();
   });

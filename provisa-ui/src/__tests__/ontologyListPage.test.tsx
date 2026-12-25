@@ -156,6 +156,8 @@ const heads = () =>
   within(screen.getByTestId("glossary-list"))
     .getAllByRole("columnheader")
     .map((h) => h.textContent);
+const toReviewPill = () =>
+  within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox");
 const shows = (name: string) =>
   waitFor(() => expect(screen.getByTestId("term-read-view")).toHaveTextContent(name));
 
@@ -190,17 +192,19 @@ describe("the Ontology page with no term open", () => {
     expect(fetchGlossaryTerm).not.toHaveBeenCalled();
   });
 
-  it("holds every filter in one line above the list", async () => {
+  it("holds the filters that are no pill in one line above the list", async () => {
     open();
     await screen.findByTestId("glossary-item-1");
     const line = within(screen.getByTestId("glossary-filters"));
     for (const id of [
-      "glossary-status-filter",
       "glossary-grounding-filter",
-      "glossary-to-review-only",
       "glossary-agent-visible-only",
+      "glossary-related-to-only",
     ])
       expect(line.getByTestId(id)).toBeInTheDocument();
+    // A status and To review are chosen by their pills and nowhere else.
+    expect(line.queryByTestId("glossary-status-filter")).toBeNull();
+    expect(line.queryByText("To review")).toBeNull();
   });
 
   it("finds a term by every text its row shows", async () => {
@@ -213,8 +217,7 @@ describe("the Ontology page with no term open", () => {
   });
 
   it("offers the way out of a list its filters emptied", async () => {
-    open();
-    fireEvent.click(await screen.findByTestId("glossary-to-review-only"));
+    open("/context/ontology?panel=terms&toReview=1");
     expect(await screen.findByTestId("glossary-empty")).toHaveTextContent(
       "No terms match the search and filters.",
     );
@@ -277,7 +280,7 @@ describe("a term opened from the list", () => {
     all = Array.from({ length: 120 }, (_, i) => term(i + 1, { findings: i < 110 ? 1 : 0 }));
     open();
     await screen.findByTestId("glossary-item-1");
-    fireEvent.click(screen.getByTestId("glossary-to-review-only"));
+    fireEvent.click(toReviewPill());
     fireEvent.click(screen.getByTestId("glossary-terms-sort-name"));
     fireEvent.click(screen.getByTestId("glossary-terms-sort-name"));
     fireEvent.click(within(screen.getByTestId("glossary-terms-pager")).getByText("2"));
@@ -290,7 +293,7 @@ describe("a term opened from the list", () => {
     expect(heads()).toHaveLength(5);
     expect(screen.getByTestId("glossary-item-60")).toBeInTheDocument();
     expect(screen.queryByTestId("glossary-item-61")).toBeNull();
-    expect(screen.getByTestId("glossary-to-review-only")).toBeChecked();
+    expect(toReviewPill()).toBeChecked();
     expect(screen.getByTestId("address")).not.toHaveTextContent("term=");
   });
 });
