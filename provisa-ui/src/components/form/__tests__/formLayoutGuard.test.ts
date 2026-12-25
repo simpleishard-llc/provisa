@@ -93,7 +93,6 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/jsonapi/ParamsSection.tsx": "the parameter inputs of the JSON:API request builder",
   "pages/McpExplorePage.tsx": "the address bar of the MCP explorer",
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
-  "pages/DataProductsPage.tsx": "the To review filter tick above the list of data products",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
   "components/admin/TermFilterControls.tsx": "the filters above the Ontology term list",
   "pages/context/EntityMapTab.tsx":

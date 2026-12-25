@@ -164,7 +164,7 @@ export function GlossaryTab() {
     writeStored("glossary.search", value);
   };
   // REQ-2144: the list filtered by a term's status and, apart, by its grounding (REQ-1387). No
-  // status picked shows every status; the choice is remembered as a comma-separated list.
+  // status shows every status; a link or a kept choice names one or, comma-separated, several.
   const [statusFilter, setStatusFilterState] = useState<TermStatus[]>(() =>
     linked
       ? linked.status
@@ -642,7 +642,7 @@ export function GlossaryTab() {
           which move into the (...) menu when the header is too narrow for them (PageActions). */}
       <div className="page-header">
         <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
-        {/* REQ-2277: the status strip drives the Status filter (amended 2026-12-20) and sits on
+        {/* REQ-2277: the pills choose the status and To review (amended 2026-12-24) and sit on
             the filter's line (amended 2026-12-22), shown with the term list only. */}
         <FilterLine
           filter={
@@ -658,8 +658,8 @@ export function GlossaryTab() {
             !(imports && canEdit) &&
             !ontology && (
               // REQ-2277 (amended 2026-12-20, A LIST'S STATUS COUNTS): the terms under the search
-              // and every filter but Status, and a chip is the Status filter. Several statuses
-              // picked in the filter check no chip.
+              // and every filter but the status. A pill is where a status is chosen, one at a time
+              // (amended 2026-12-24); a link or a choice kept from before may name several.
               <CountStrip
                 items={searchedTerms.filter((term) =>
                   matchesTermFilters(term, { ...filters, status: [] }),
@@ -671,8 +671,17 @@ export function GlossaryTab() {
                     label: t(`glossaryTab.status_${st}`),
                     color: STATUS_COLOUR[st],
                   })),
-                  active: filters.status.join(","),
+                  active: filters.status,
                   onSelect: (status) => setStatusFilter(status ? [status as TermStatus] : []),
+                }}
+                flag={{
+                  name: "to-review",
+                  label: t("glossaryTab.toReview"),
+                  count: searchedTerms.filter((term) =>
+                    matchesTermFilters(term, { ...filters, toReview: true }),
+                  ).length,
+                  on: filters.toReview,
+                  onChange: setToReviewOnly,
                 }}
                 testId="glossary-counts"
               />
@@ -780,9 +789,7 @@ export function GlossaryTab() {
           {/* REQ-2277 (amended 2026-12-23): the filters on one line above the list and its panel. */}
           <TermFilterControls
             filters={filters}
-            onStatus={setStatusFilter}
             onGrounding={setGroundingFilter}
-            onToReview={setToReviewOnly}
             onAgentVisible={setAgentVisibleOnly}
             onRelatedTo={setRelatedToOnly}
           />
