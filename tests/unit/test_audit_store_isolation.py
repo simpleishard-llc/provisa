@@ -19,8 +19,12 @@ import asyncio
 import dataclasses
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -630,6 +634,76 @@ def test_whether_a_kept_files_org_was_deleted(control_plane, monkeypatch):
     monkeypatch.setattr(process_region, "region", lambda: "eu")
     assert ask("org_default_rg_eu", "default", "eu") is False
     assert ask("org_other_rg_eu", "other", "eu") is True
+
+
+# -- a process that never loaded the application ----------------------------------------------------
+
+
+_NO_APPLICATION = """
+import sys, time
+from pathlib import Path
+
+from provisa.audit.gap_files import GapFiles, org_is_gone
+from provisa.audit.writer import AuditWriter
+from provisa.core import process_region
+from tests.unit.test_audit_store_isolation import _Org, _denied, _exists, _insert, _insert_gaps
+
+APP = "provisa.api.app"
+assert APP not in sys.modules
+process_region.bind_launch({}, requested=None)
+org, folder = _Org("a"), Path(sys.argv[2])
+options = dict(
+    interval_s=0.01, retry_s=0.02, look_s=0.02, insert=_insert, insert_gaps=_insert_gaps, exists=_exists
+)
+
+def until(holds):
+    ends = time.monotonic() + 60
+    while not holds():
+        assert time.monotonic() < ends, "it never came to it"
+        time.sleep(0.01)
+
+if sys.argv[1] == "idle":
+    writer = AuditWriter(stay_s=0.05, **options).start()
+    writer.enqueue(org.record(0))
+    first = writer.store(org)
+    until(lambda: first.join(0))
+    assert len(org.rows) == 1
+else:
+    org.fails = ConnectionError("store unreachable")
+    first = AuditWriter(gap_files=GapFiles(folder), **options).start()
+    first.enqueue(_denied(org, 0))
+    first.close(0.1)
+    assert list(folder.glob("*.json"))
+    answers = []
+
+    async def gone(schema, left):
+        answers.append(await org_is_gone(schema, left))
+        return answers[-1]
+
+    writer = AuditWriter(gap_files=GapFiles(folder, gone=gone), **options).start()
+    until(lambda: answers)
+    assert answers[0] is None and list(folder.glob("*.json"))
+loaded = APP in sys.modules
+writer.close(1.0)
+sys.exit("a thread of the audit writer loaded the application" if loaded else 0)
+"""
+
+
+@pytest.mark.parametrize("asks", ["idle", "kept"])
+def test_the_writers_threads_load_no_application(asks, tmp_path):
+    """Whether a log is still served here, and whose a kept file is, is asked on the writer's own
+    threads: in a process without the application they answer without importing it beside whatever
+    that process does meanwhile."""
+    repo = Path(__file__).resolve().parents[2]
+    done = subprocess.run(
+        [sys.executable, "-c", _NO_APPLICATION, asks, str(tmp_path)],
+        cwd=repo,
+        env={**os.environ, "PYTHONPATH": str(repo)},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert done.returncode == 0, done.stderr
 
 
 # -- the level --------------------------------------------------------------------------------------
