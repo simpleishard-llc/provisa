@@ -568,7 +568,7 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
     _until(lambda: _state(server)["duckdb_running"] == 0)
     assert time.monotonic() - left < 5
     time.sleep(1)
-    assert _state(server)["duckdb_running"] == 0  # nor does Python run it again
+    assert _state(server)["duckdb_running"] == 0  # nor one Python began for the client gone
     assert _ask(server, _JOINED, {"n": 1}).status == 200
 
 
