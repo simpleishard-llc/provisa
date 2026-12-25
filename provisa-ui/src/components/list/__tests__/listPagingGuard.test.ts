@@ -71,3 +71,93 @@ describe("REQ-2367 every list pages through the shared list paging", () => {
     expect(own.map((s) => s.rel)).toEqual([]);
   });
 });
+
+// A LIST INSIDE A PANEL OR DIALOG PAGES TOO (REQ-2367, amended 2026-12-24). A file that draws table
+// rows from an array and has no shared pager is named here with its reason, in one of two lists.
+
+/** The number of rows does not follow the model or the data, or the list pages itself. */
+const NEEDS_NO_PAGER: Record<string, string> = {
+  "components/admin/MailTab.tsx":
+    "three fixed windows, and the 20 latest messages the server lists",
+  "components/admin/SystemHealth.tsx": "one row per protocol the product serves",
+  "components/admin/syncing/EntrySync.tsx": "one row per kind of difference",
+  "components/entitlements/PersonEntitlements.tsx": "one row per kind of entitlement list",
+  "components/sql-modeling/ResultsPanel.tsx": "a query's rows, paged by the results grid itself",
+  "components/telemetry/TraceDetailsModal.tsx": "one row per field of a span",
+  "pages/commands/CommandBindings.tsx": "one row per binding language",
+  "pages/nl/ResultTable.tsx": "the first and last few rows of an answer, never all of them",
+  "pages/security/RoleCapabilities.tsx": "one row per right the product defines",
+  "pages/sources/LogFields.tsx": "a preview of 20 rows",
+  "pages/sql/AnalyzePanes.tsx": "the operators of one query plan, read as a tree",
+  "pages/sql/ResultsGrid.tsx": "a query's rows, paged by the results grid itself",
+  "plugins/table-view.tsx": "a query's rows, paged by the request itself",
+};
+
+/** The rows follow the model or the data and every one is drawn: still to be paged. Paging one
+ *  takes it off this list; nothing is added to it. */
+const NOT_YET_PAGED: Record<string, string> = {
+  "components/PersonalAccessTokens.tsx": "a person's access tokens",
+  "components/TableMappingBuilder.tsx": "the columns mapped from a document source",
+  "components/UserProfileModal.tsx": "a person's roles and organizations",
+  "components/admin/ColumnRules.tsx": "a tag's column rules",
+  "components/admin/CommandColumnTags.tsx": "every command's output columns",
+  "components/admin/DebugTracePanel.tsx": "the roles a debug hint is offered to",
+  "components/admin/ImportTab.tsx": "what an import reported",
+  "components/admin/LocalUsersTab.tsx": "a user's role assignments",
+  "components/admin/MemberAttributes.tsx": "a member's attributes",
+  "components/admin/OntologyDriftPanel.tsx": "the terms whose grounding changed",
+  "components/admin/RedactionTab.tsx": "the redaction rules an admin wrote",
+  "components/admin/SettingField.tsx": "the entries of a list setting",
+  "components/admin/SyntheticDatasetsPanel.tsx": "a synthetic dataset's tables and report",
+  "components/admin/TermEditForm.tsx": "the columns a term is grounded on",
+  "components/admin/syncing/EntryPanel.tsx": "what a publish or an import refused",
+  "components/entitlements/ExpiryRules.tsx": "the expiry rules an admin wrote",
+  "components/graph/Inspector.tsx": "the properties of a node, one per column",
+  "components/graph/TableView.tsx": "a graph query's rows",
+  "components/sql-modeling/CandidatesPanel.tsx": "the relationships a query suggests",
+  "components/sql-modeling/HistoryPanel.tsx": "the queries run",
+  "components/sql-modeling/ProfilePanel.tsx": "a result's columns, profiled",
+  "pages/DataSciencePage.tsx": "a table a notebook cell printed",
+  "pages/commands/CommandColumns.tsx": "a command's output columns with their classifications",
+  "pages/data-products/DqRulesModal.tsx": "a product's quality rules",
+  "pages/data-products/dataProductDq.tsx": "a product's quality checks",
+  "pages/data-products/offers/AddOfferForm.tsx": "the columns a role reads",
+  "pages/jsonapi/CommandCallPanel.tsx": "a command's rows",
+  "pages/jsonapi/SummaryView.tsx": "a resource's attributes, one per column",
+  "pages/library/LibraryCollections.tsx": "the library's collections",
+  "pages/sources/SourceOperations.tsx": "a source's commands",
+  "pages/sql/ResultsPanel.tsx": "a result's columns, profiled, and the queries run",
+  "pages/tables/DataQualityPanel.tsx": "a table's quality checks",
+  "pages/tables/IdentityParameters.tsx": "a table's parameters",
+  "pages/tables/LatestProfilePanel.tsx": "a table's columns, profiled",
+  "pages/tables/ParametersPanel.tsx": "a table's parameters",
+  "pages/tables/ProfileClassificationsModal.tsx": "the columns a profile classifies",
+  "pages/tables/ProfileConstraintsModal.tsx": "the constraints a profile proposes",
+  "pages/tables/QueryPreviewRows.tsx": "the rows a query's preview returned",
+  "pages/tables/QueryTableFields.tsx": "a query's arguments",
+  "pages/tables/WikidataClassPicker.tsx": "the classes Wikidata offers",
+  "pages/tables/qualityReadFields.tsx": "a table's unique keys, checks and checkers",
+  "plugins/query-stats-panel.tsx": "the sources a query read",
+};
+
+describe("REQ-2367 a list inside a panel or dialog pages too", () => {
+  // Rows drawn from an array inside a table body.
+  const drawsRows = (text: string) =>
+    [...text.matchAll(/<(Table\.Tbody|tbody)\b[\s\S]*?<\/\1>/g)].some((m) => /\.map\(/.test(m[0]));
+  const unpaged = sources
+    .filter((s) => !LIST_PARTS.has(s.rel) && drawsRows(s.text) && !s.text.includes("<ListPager"))
+    .map((s) => s.rel);
+  const named = [...Object.keys(NEEDS_NO_PAGER), ...Object.keys(NOT_YET_PAGED)];
+
+  it("a table without the pager is named with its reason", () => {
+    expect(unpaged.filter((rel) => !named.includes(rel))).toEqual([]);
+  });
+
+  it("a file named is one that still draws a table without the pager", () => {
+    expect(named.filter((rel) => !unpaged.includes(rel))).toEqual([]);
+  });
+
+  it("no file is named twice", () => {
+    expect(named.length).toBe(new Set(named).size);
+  });
+});
