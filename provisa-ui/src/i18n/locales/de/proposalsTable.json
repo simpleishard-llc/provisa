@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Markieren Sie das erste Kästchen einer Zeile, um sie beim Anwenden zu akzeptieren, oder „Nie vorschlagen“, damit sie nie wieder vorgeschlagen wird. Zeilen, deren Bewertung mindestens den Schwellenwert erreicht, sind anfangs zum Akzeptieren markiert, außer wenn nur eine Schlüsselübereinstimmung sie bewertet oder sie wahrscheinlich ein Zufall sind. Eine Zeile ohne markiertes Kästchen bleibt unentschieden.",
+    "intro": "Markieren Sie das erste Kästchen einer Zeile, um sie beim Anwenden zu akzeptieren, oder „Nie vorschlagen“, damit sie nie wieder vorgeschlagen wird. Zeilen, deren Bewertung mindestens den Schwellenwert erreicht und deren Werte die Prüfung an den Daten bestanden haben, sind anfangs zum Akzeptieren markiert, außer wenn nur eine Schlüsselübereinstimmung sie bewertet oder sie wahrscheinlich ein Zufall sind. Eine Zeile ohne markiertes Kästchen bleibt unentschieden.",
     "colScore": "Bewertung",
     "colKeyMatch": "Schlüsselübereinstimmung",
     "colConfidence": "Konfidenz",
@@ -11,6 +11,11 @@
     "colNote": "Hinweis",
     "colNotAgain": "Nie vorschlagen",
     "notAgainAria": "{{name}} nie wieder vorschlagen",
+    "check": {
+      "passed": "Bestanden",
+      "failed": "Nicht bestanden",
+      "not_checked": "Nicht geprüft"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantisch",
@@ -62,8 +67,14 @@
         "key_names": "Zwei Namensübereinstimmungen über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Zwei deklarierte Fremdschlüssel über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Zwei Vorschläge des Modells über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Jede Zeile von {{source}} erreicht über {{table}} viele Zeilen von {{target}}."
-      }
+        "reach": "Jede Zeile von {{source}} erreicht über {{table}} viele Zeilen von {{target}}.",
+        "notChecked": "Einer der beiden Teile wurde nicht gemessen. Ein bereits registrierter Teil wird nicht erneut gemessen."
+      },
+      "notChecked": "Nicht an den Daten geprüft.",
+      "unreadable": "Lesen nicht möglich ({{reason}}).",
+      "stopped": "Der Lauf wurde vor der Messung gestoppt.",
+      "underMeasured": "Die Bewertung liegt unter dem Wert, ab dem dieser Lauf misst.",
+      "failed": "Prüfung an den Daten nicht bestanden."
     },
     "dimensionMade": "Beim Akzeptieren entsteht die gemeinsame Dimension {{name}}, mit der beide Spalten verknüpft werden.",
     "dimensionJoined": "Beim Akzeptieren werden beide Spalten mit der gemeinsamen Dimension {{name}} verknüpft.",

@@ -195,6 +195,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "replica_state",
         "session_temp_schemas",  # REQ-1926: the schemas sessions hold temporary tables in
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
+        "graph_session_statements",  # REQ-2446: the write statements that built those sessions
         "graph_projections",  # REQ-2448: the graphs projected in those sessions
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.

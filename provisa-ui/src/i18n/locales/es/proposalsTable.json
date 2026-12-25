@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
+    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral y cuyos valores superaron la comprobación con los datos empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
     "colScore": "Puntuación",
     "colKeyMatch": "Coincidencia de claves",
     "colConfidence": "Confianza",
@@ -11,6 +11,11 @@
     "colNote": "Nota",
     "colNotAgain": "No sugerir nunca",
     "notAgainAria": "No volver a sugerir {{name}} nunca",
+    "check": {
+      "passed": "Superada",
+      "failed": "No superada",
+      "not_checked": "No comprobada"
+    },
     "kind": {
       "foreign_keys": "Restricción",
       "semantics": "Semántica",
@@ -63,8 +68,14 @@
         "key_names": "Dos coincidencias de nombre a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Dos claves externas declaradas a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Dos sugerencias del modelo a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}."
-      }
+        "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}.",
+        "notChecked": "Uno de sus dos tramos no se midió. Un tramo ya registrado no se vuelve a medir."
+      },
+      "notChecked": "No comprobada con los datos.",
+      "unreadable": "No se pudo leer ({{reason}}).",
+      "stopped": "La ejecución se detuvo antes de medirla.",
+      "underMeasured": "Su puntuación está por debajo del valor desde el que mide esta ejecución.",
+      "failed": "No superó la comprobación con los datos."
     },
     "dimensionMade": "Al aceptarla se crea la dimensión compartida {{name}}, a la que se unen ambas columnas.",
     "dimensionJoined": "Al aceptarla, ambas columnas se unen a la dimensión compartida {{name}}.",

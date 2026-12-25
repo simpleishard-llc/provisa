@@ -43,6 +43,7 @@ SUBMODULES = (
     "http_graphql",
     "listener",
     "mysqlexec",
+    "sqliteexec",
     "freshness",
     "runtime",
     "trace",

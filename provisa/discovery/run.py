@@ -42,6 +42,7 @@ from provisa.discovery.columns import TableFacts
 from provisa.discovery.context import Scoring
 from provisa.discovery.key_names import key_name_proposals
 from provisa.discovery.direction import (
+    ColumnRef,
     Edge,
     Kind,
     Known,
@@ -99,16 +100,20 @@ async def while_saying_still_going(
 
 @dataclass(frozen=True)
 class KeyValueOverlap:
-    """Key value overlap's settings for a run (REQ-413, amended 2026-11-16 and 2026-11-18, each set
-    in the discover dialog): the semantic pairs whose model confidence is at ``cutoff`` or more and
-    under the run's threshold are measured, each column read for at most ``sample_size`` non-null
-    values; a pair whose source has ``contained_at`` of its values in a key target is a key
+    """How a run measures its pairs (REQ-413, amended 2026-11-16 and 2026-11-18, each set in the
+    discover dialog). ``cutoff`` None: Key value overlap is not chosen, and only the pairs that
+    would start selected are measured (amended 2026-12-23); chosen, every semantic pair scored at
+    ``cutoff`` or more is. Each column is read for at most ``sample_size`` non-null values; a pair whose source has ``contained_at`` of its values in a key target is a key
     relationship, and one where neither side is a key scores at most ``shared_ceiling``."""
 
-    cutoff: float
+    cutoff: float | None
     sample_size: int
     contained_at: float
     shared_ceiling: float
+
+    @property
+    def chosen(self) -> bool:
+        return self.cutoff is not None
 
     @property
     def scoring(self) -> Scoring:
@@ -139,11 +144,11 @@ class RunSpec:
     #: The role of the person who started the run: each proposed pair's values are read as it
     #: (:mod:`provisa.discovery.measure`).
     role: str
-    #: Key value overlap, chosen only with semantics; None: not chosen, and no pair is measured.
-    key_values: KeyValueOverlap | None
+    #: How its pairs are measured, and whether Key value overlap is chosen.
+    key_values: KeyValueOverlap
     #: The tick threshold of the person who started the run, taken when it started and recorded
-    #: with it (REQ-413, amended 2026-11-18): the model is told it, a proposal at it or above is
-    #: kept unmeasured, and the key value overlap band runs from the cutoff up to it.
+    #: with it (REQ-413, amended 2026-11-18): the model is told it, and a proposal at it or above
+    #: is measured before it can start selected (amended 2026-12-23).
     threshold: float
     #: The distinct sample values read and shown to the model of each compared column (REQ-413,
     #: amended 2026-11-18: set in the discover dialog).
@@ -386,6 +391,7 @@ def _fk_proposals(found: list[RelationshipCandidate]) -> list[Proposal]:
             1.0,
             c.reasoning,
             c.suggested_name,
+            c.key,
         )
         for c in found
     ]
@@ -471,23 +477,56 @@ async def _refiner(state: Any, tables: dict[int, TableFacts]) -> Rescore | None:
     return refine
 
 
-def _key_values(
-    state: Any, spec: RunSpec, tables: dict[int, TableFacts], known: Known
-) -> KeyValues | None:
-    """The run's key-value measure when Key value overlap is chosen: each measured pair's values read
-    as the person who started the run, at most the sample size of them per column. A pair already
+def _measurer(state: Any, spec: RunSpec, tables: dict[int, TableFacts], known: Known) -> Measurer:
+    """The run's one measurer, so no pair is read twice: each measured pair's values read as the
+    person who started the run, at most the sample size of them per column. A pair already
     registered or decided is never measured as a new one (REQ-413)."""
-    if spec.key_values is None:
-        return None
-    measurer = Measurer(
+    return Measurer(
         governed_reader(state, spec.role),
         tables,
         decided=known.existing | known.rejected,
         bound=spec.key_values.sample_size,
         scoring=spec.key_values.scoring,
     )
-    # REQ-413 (amended 2026-12-10): with no model asked, the key match is the only test.
-    return KeyValues(measurer.all, spec.key_values.cutoff, only="semantics" not in spec.kinds)
+
+
+@dataclass(frozen=True)
+class Checked:
+    """A run's declared foreign keys and key name matches after their check: how many were
+    measured, and whether Stop ended it."""
+
+    proposals: list[Proposal]
+    measured: int
+    stopped: bool
+
+
+async def checked(
+    found: list[Proposal],
+    shown: set[frozenset[ColumnRef]],
+    floor: float,
+    measurer: Measurer,
+    still_going: Callable[[], Awaitable[None]],
+    stop_asked: StopCheck,
+) -> Checked:
+    """``found``, the proposals no model made (a declared foreign key, which many engines do not
+    enforce, and a key name match), each measured on its data before it can start selected
+    (REQ-413, amended 2026-12-23). Only a pair the run shows (``shown``) and scored at ``floor`` or
+    more is read. Its measure removes none. ``still_going`` is told after each, and Stop is read
+    before each: a pair left is said to be unmeasured for it."""
+    out: list[Proposal] = []
+    measured, stopped = 0, False
+    for p in found:
+        if p.pair not in shown or p.rank < floor:
+            out.append(p)
+            continue
+        stopped = stopped or await stop_asked()
+        if stopped:
+            out.append(measurer.stopped(p))
+            continue
+        out.append(await while_saying_still_going(measurer.measured(p), still_going))
+        measured += 1
+        await still_going()
+    return Checked(out, measured, stopped)
 
 
 #: Why a pair of a run whose only test is the key match is listed: no model names a pair there,
@@ -510,7 +549,7 @@ async def key_match_only(
     ruled out. No model names a pair, so two surrogate ids whose values only coincide are marked
     a likely coincidence. ``returned`` is told after each table pair is measured; Stop is read
     before each, so the pair being measured finishes and what was found is kept."""
-    assert key_values.only
+    assert key_values.only and key_values.cutoff is not None
     pairs = table_pairs(source, target)
     tally = Tally(total=0, threshold=threshold, table_pairs=len(pairs))
     proposals: list[Proposal] = []
@@ -571,8 +610,8 @@ async def perform(
                 code_relationships=partial(code_discovery.relationships, state),  # REQ-2267
             )
     tables = prepared.tables
-    # Declared foreign keys are the first check and are never measured (REQ-413, amended
-    # 2026-11-16): only semantic pairs in the band are (:func:`provisa.discovery.runner.judged`).
+    # Declared foreign keys are the first check, and are themselves checked against the data
+    # below (REQ-413, amended 2026-12-23).
     fk = _fk_proposals([c for c in fk_found if isinstance(c, RelationshipCandidate)])
     unpaired = _unpaired_records(
         [c for c in fk_found if isinstance(c, UnpairedCandidate)],
@@ -597,18 +636,20 @@ async def perform(
         p = read.proposal
         if p is None:
             return read
-        reverse = (p.end[0], p.end[1], p.start[0], p.start[1])
-        if p.edge in known.existing or reverse in known.existing:
+        if known.registered(p):
             return replace(read, left_out="existing")
         # REQ-413 (amended 2026-11-16): a pair marked not to be recommended again keeps that
         # decision, whatever this run's answer rated it.
-        if p.edge in known.rejected or reverse in known.rejected:
+        if known.not_again(p):
             return replace(read, left_out="rejected")
         return read
 
-    async def settled(semantic: list[Proposal], unread: list[Recorded]) -> Outcome:
-        outcome = await settle(
-            [*fk, *named, *semantic],
+    #: The proposals no model made: as found, then as checked against the data.
+    ruled = Checked([*fk, *named], 0, False)
+
+    async def settling(semantic: list[Proposal]) -> Outcome:
+        return await settle(
+            [*ruled.proposals, *semantic],
             tables,
             prepared.source_ids,
             prepared.target_ids,
@@ -616,6 +657,9 @@ async def perform(
             read_sample,
             either_way=spec.either_way,
         )
+
+    async def settled(semantic: list[Proposal], unread: list[Recorded]) -> Outcome:
+        outcome = await settling(semantic)
         await publisher.publish(outcome.kept)
         await record(
             [
@@ -662,9 +706,12 @@ async def perform(
                 "found": len(named),
                 "suggested": sum(1 for p in outcome.kept if p.kind == "key_names"),
             }
+        if ruled.proposals:
+            # REQ-413 (amended 2026-12-23): the check of the pairs no model proposed.
+            out["check"] = {"measured": ruled.measured, "stopped": ruled.stopped}
         if tally is not None:
             out["semantics"] = _semantics_report(tally, outcome)
-        if spec.key_values is not None:
+        if spec.key_values.chosen:
             # REQ-413 (amended 2026-11-16): the run's summary states Key value overlap's settings.
             out["key_values"] = spec.key_values.as_dict()
         if key_match is not None:
@@ -679,22 +726,35 @@ async def perform(
             out["model"] = model.describe()
         return out
 
-    outcome = await settled([], [])
-    latest = report(
+    first = (
         Tally(
             total=len(prepared.plan.calls),
             threshold=spec.threshold,
             table_pairs=prepared.plan.table_pairs,
         )
         if prepared.plan is not None
-        else None,
-        outcome,
+        else None
     )
+    measurer = _measurer(state, spec, tables, known)
+    # REQ-413 (amended 2026-12-10): with no model asked, the key match is the only test.
+    key_values = KeyValues(measurer.all, spec.key_values.cutoff, only="semantics" not in spec.kinds)
+    # Nothing is stored before it is checked: a suggestion is stored once, with its Score.
+    outcome = await settling([])
+    latest = report(first, outcome)
+    await progress(latest)
+    ruled = await checked(
+        ruled.proposals,
+        {p.pair for p in outcome.kept},
+        spec.threshold if spec.key_values.cutoff is None else spec.key_values.cutoff,
+        measurer,
+        lambda: progress(latest),
+        stop_asked,
+    )
+    outcome = await settled([], [])
+    latest = report(first, outcome)
     await progress(latest)
     if model is None:
-        # REQ-413 (amended 2026-12-10): with no model asked, the key match is the only test.
-        only = _key_values(state, spec, tables, known)
-        if only is None:
+        if not spec.key_values.chosen:
             return report(None, outcome)
 
         async def measured(tally: Tally, proposals: list[Proposal]) -> None:
@@ -705,7 +765,7 @@ async def perform(
         tally, _ = await key_match_only(
             prepared.source,
             prepared.target,
-            only,
+            key_values,
             spec.threshold,
             measured,
             stop_asked,
@@ -738,7 +798,7 @@ async def perform(
         ask,
         _Control(),
         threshold=spec.threshold,
-        key_values=_key_values(state, spec, tables, known),
+        key_values=key_values,
         refine=await _refiner(state, tables),
         to_thread=in_flight,
     )

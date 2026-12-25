@@ -38,6 +38,7 @@ reads and Context Health lists (``runner.read_crosswalk_refusals``)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlglot import exp
@@ -75,6 +76,7 @@ __all__ = [
     "crosswalk_observations",
     "mapped_view",
     "refused_observations",
+    "rows_of_key",
 ]
 
 #: The observation role of a cross-reference row the adapter refuses: never a node, a link or a
@@ -236,6 +238,23 @@ def _keyed_rows(crosswalk: Crosswalk, mapping: CrosswalkMapping) -> exp.Select:
         ],
         table_as(crosswalk.table_ref, "x"),
         where=_matches(crosswalk, mapping),
+    )
+
+
+def rows_of_key(crosswalk: Crosswalk, mapping: CrosswalkMapping, key: Sequence[str]) -> exp.Select:
+    """REQ-2450: the cross-reference rows, each its golden id and key text, whose key text decodes
+    to ``key``: a row of ``mapping``'s table, its key columns' values as text in mapping order."""
+    held = [eq(col("decodes", "d"), lit("1"))]
+    for i, ((_column, decoding), value) in enumerate(
+        zip(mapping.columns, key, strict=True), start=1
+    ):
+        typed = num(int(value)) if decoding == "integer" else lit(value)
+        held.append(eq(col(_decoded_name(i), "d"), typed))
+    decoded = exp.Subquery(
+        this=_keyed_rows(crosswalk, mapping), alias=exp.TableAlias(this=exp.to_identifier("d"))
+    )
+    return query(
+        [col("golden_id", "d"), col("key_text", "d")], decoded, where=and_all(held), distinct=True
     )
 
 

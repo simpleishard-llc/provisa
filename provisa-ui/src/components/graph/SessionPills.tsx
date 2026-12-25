@@ -10,14 +10,18 @@
 
 // REQ-2176: the user's graph session in the Cypher page's left panel. The labels and relationship
 // types a statement created for the session (no table behind them) are listed beside the model's,
-// each with its count, drawn with a dashed outline; a click runs the same MATCH a model pill runs;
-// "Clear session" drops them all. The session is the user's, the same in every tab and client, so
+// each with its count, drawn with a dashed outline; a label's click runs the same MATCH a model pill
+// runs, a type's returns its relationships with both ends, whatever they are;
+// "Clear session" drops them all; the icon beside it saves the Cypher script that rebuilds the
+// session (REQ-2446, GET /data/cypher/session/script). The session is the user's, the same in every tab and client, so
 // it is read from the server (GET /data/cypher/session) and read again only when a statement
 // answers that it changed it.
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@mantine/core";
+import { ActionIcon, Button, Group } from "@mantine/core";
+import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { downloadBlob } from "./graph-export";
 import { labelColor } from "./graph-model";
 import { Tip } from "../Tip";
 
@@ -102,6 +106,17 @@ export function SessionPills({
     }
   };
 
+  const download = async () => {
+    try {
+      const res = await fetch("/data/cypher/session/script", { headers: headers() });
+      if (!res.ok) throw new Error(await failure(res));
+      downloadBlob(await res.blob(), "graph-session.cypher");
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
     <div className="graph-schema-section" data-testid="graph-session">
       <div className="graph-schema-heading">{t("graphSidebar.session")}</div>
@@ -158,15 +173,22 @@ export function SessionPills({
               </div>
             ))}
           </div>
-          <Button
-            size="xs"
-            variant="default"
-            className="graph-session-clear"
-            onClick={clear}
-            data-testid="graph-session-clear"
-          >
-            {t("graphSidebar.sessionClear")}
-          </Button>
+          <Group gap="xs" className="graph-session-actions">
+            <Button size="xs" variant="default" onClick={clear} data-testid="graph-session-clear">
+              {t("graphSidebar.sessionClear")}
+            </Button>
+            <Tip text={t("graphSidebar.sessionDownload")} named>
+              <ActionIcon
+                variant="subtle"
+                size={30}
+                onClick={download}
+                aria-label={t("graphSidebar.sessionDownload")}
+                data-testid="graph-session-download"
+              >
+                <Download size={14} />
+              </ActionIcon>
+            </Tip>
+          </Group>
         </>
       )}
     </div>

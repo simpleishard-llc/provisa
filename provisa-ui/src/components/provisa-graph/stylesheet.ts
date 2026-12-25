@@ -11,7 +11,7 @@
 // REQ-2239: the one stylesheet every 2D graph is drawn with (SPEC.md). Selectors read only what
 // graphElements writes: the kind of element, its type, and the marks the component sets.
 
-import { NODE_TYPES, SIZE, type GraphTokens, type NodeType } from "./tokens";
+import { NODE_TYPES, SIZE, SOURCE_TINT, tint, type GraphTokens, type NodeType } from "./tokens";
 import { GROUP_PAD, TEXT_LEFT } from "./model";
 
 type Ele = { data(k: string): unknown };
@@ -135,6 +135,32 @@ export function graphStylesheet(t: GraphTokens) {
         "background-gradient-stop-positions": (e: Ele) => `0% ${band(e)} ${band(e)} 100%`,
       },
     })),
+    // REQ-2459 (amended 2026-12-24): what feeds the entity is solid, filled with its type's colour
+    // inside a border of it; what only refers to it is an outline, with no fill and no band. The two
+    // differ in fill, border weight and band, so they are told apart without color.
+    ...types.map((type) => {
+      const { colour } = NODE_TYPES[type];
+      const fill = tint(colour, t.nodeFill, SOURCE_TINT);
+      return {
+        selector: `node[kind = "node"][standing = "source"][type = "${type}"]`,
+        style: {
+          "background-gradient-stop-colors": `${colour} ${colour} ${fill} ${fill}`,
+          "border-color": colour,
+          "border-width": 1.5,
+        },
+      };
+    }),
+    {
+      selector: 'node[kind = "node"][standing = "reference"]',
+      style: {
+        // The canvas's own colour, not no fill: a line passing behind would cross the name.
+        "background-fill": "solid",
+        "background-color": t.canvas,
+        "border-color": (e: Ele) => NODE_TYPES[e.data("type") as NodeType].colour,
+        "border-width": 1,
+        "underlay-opacity": 0,
+      },
+    },
     {
       // The one exception to the single shape (REQ-2239, A JUNCTION IS A DIAMOND): a junction is
       // Chen's relationship diamond. It keeps its band's colour (the border; the fill a tint of it),
@@ -214,6 +240,25 @@ export function graphStylesheet(t: GraphTokens) {
         padding: "0px",
         "z-index": 0,
         "z-compound-depth": "bottom",
+        events: "no",
+      },
+    },
+    {
+      // The title of a part of a lane, over its first node; it takes no pointer.
+      selector: 'node[kind = "section"]',
+      style: {
+        shape: "rectangle",
+        width: "data(w)",
+        height: "data(h)",
+        "background-opacity": 0,
+        "border-width": 0,
+        label: "data(title)",
+        "font-family": FONT,
+        "font-size": SIZE.sectionLabel,
+        "font-weight": 600,
+        color: t.text,
+        "text-valign": "center",
+        "text-halign": "center",
         events: "no",
       },
     },

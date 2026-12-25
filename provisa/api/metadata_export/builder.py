@@ -119,6 +119,10 @@ def _domain_assets(
     from provisa.core.store_config import seeded_domains
 
     system = seeded_domains()
+    tags: dict[str, list[str]] = {}  # REQ-1377
+    for assignment in config.tag_assignments:
+        if assignment.object_type == "domain" and assignment.domain_id is not None:
+            tags.setdefault(assignment.domain_id, []).append(assignment.tag_id)
     assets: list[DomainAsset] = []
     for domain in config.domains:
         # REQ-1363, REQ-2219: its stewards are people whose domain_steward rows name it or a
@@ -135,6 +139,7 @@ def _domain_assets(
                 steward=steward,
                 pending=steward is None and domain.id not in system,
                 semantic_uri=domain_uri(org_id, domain.id),
+                tags=tuple(sorted(tags.get(domain.id, []))),
             )
         )
     return assets
@@ -607,8 +612,16 @@ def _derived_model_tags(
         ref = table_ref(table)
         if ref.parts not in keep:
             continue
-        state = {"modeling_role": table.modeling_role, "dq_contract": table.dq_contract}
-        for tag_id in derived_tags_for_table(state, source_types.get(table.source_id)):
+        state = {
+            "modeling_role": table.modeling_role,
+            "dq_contract": table.dq_contract,
+            "generated_kind": config.generated_kinds.get(
+                (table.source_id, table.schema_name, table.table_name)
+            ),
+        }
+        for tag_id in derived_tags_for_table(
+            state, source_types.get(table.source_id), table.columns
+        ):
             tags.append(ModelTag(tag_id=tag_id, is_system=True, asset=ref))
     return tags
 

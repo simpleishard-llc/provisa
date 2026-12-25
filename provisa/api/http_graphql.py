@@ -38,11 +38,12 @@ Python's that take each run from the source's line (``kept_reads.Lines``); the a
 rest of the request. Those threads are the pool's size: a run waits its turn in the line within its
 deadline, as a PostgreSQL read waits for its connection."""
 
-# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
+# Requirements: REQ-2404, REQ-2444, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import json
 import logging
@@ -53,6 +54,7 @@ from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
@@ -66,6 +68,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from provisa.audit.writer import AuditRecord
+    from provisa._encoders.http_graphql import _FieldStats, _StatsPiece
     from provisa.core.connection_loop import LongLived
     from provisa.core.statement_warnings import ServerWarning
 
@@ -80,7 +83,7 @@ _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql")
+_PATHS = (_PATH, "/data/sql", "/data/cypher")
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -337,7 +340,12 @@ class _Serving:
         return _parts(own), _parts(headers_to(_ORIGIN, own))
 
     def _built(
-        self, state: Any, front: _Front, graphql: http_graphql.Answers, sql: http_graphql.Answers
+        self,
+        state: Any,
+        front: _Front,
+        graphql: http_graphql.Answers,
+        sql: http_graphql.Answers,
+        cypher: http_graphql.Answers,
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -367,6 +375,7 @@ class _Serving:
             anonymous=ANONYMOUS_USER,
             graphql=graphql,
             sql=sql,
+            cypher=cypher,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -710,7 +719,8 @@ class Observed(Begun):
         )
         with refuse_from_now(serving, self, org_id, principal):
             if self.hit is not None:
-                read, more = self._cached(serving, state), {}
+                read = self._cached(serving, state)
+                more = {"stats": _shows_stats(decided.role)}
             else:
                 read, more = self._compiled(state, request)
             self.give(
@@ -729,12 +739,19 @@ class Observed(Begun):
     def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
         """The read as statements the adapter runs."""
         assert self.decided is not None  # _keep()
-        binding = _Binding.of(request, self.decided.ctx, [f.compiled for f in self.fields])
+        first = self.fields[0].plan
+        as_sent = first.route != Route.ENGINE and kept_reads.read_from_file(
+            first.handles(state).get(first.source_id)
+        )
+        binding = _Binding.of(
+            request, self.decided.ctx, [f.compiled for f in self.fields], as_sent=as_sent
+        )
+        shows_stats = _shows_stats(self.decided.role)
         fields = [
-            _kept_field(f, n, binding, state, record)
+            _kept_field(f, n, binding, state, record, shows_stats)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
-        plan = self.fields[0].plan
+        plan = first
         if plan.route == Route.ENGINE:
             # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
             pool, source_id = state.federation_engine.lent_pool().pool_name, ""
@@ -792,7 +809,7 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
-#: The same of ``/data/sql``, whose document goes whole behind its length.
+#: The same of ``/data/sql`` and ``/data/cypher``, whose document goes whole behind its length.
 SQL_ANSWER_HEADERS = [
     (b"x-provisa-cache", b"MISS"),
     (b"content-length", LENGTH),
@@ -894,7 +911,7 @@ def _check_plan(answered: Any, state: Any) -> None:
     """Whether the field was one statement the adapter runs (``kept_reads.check_route``), whose
     values every request of the read gives."""
     plan, compiled = answered.plan, answered.compiled
-    kept_reads.check_route(plan, answered.libpq_columns, state)
+    kept_reads.check_route(plan, answered.libpq_columns, state, files=True)
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise kept_reads.Pythons("part of it is asked of an API")
 
@@ -932,7 +949,10 @@ class _Binding:
     types: dict[str, str]
 
     @classmethod
-    def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
+    def of(cls, request: Any, ctx: Any, compiled: list[Any], *, as_sent: bool) -> _Binding:
+        """``as_sent``: a value is bound only when the statement holds it exactly as it was sent.
+        SQLite compares a timestamp as text (REQ-2444), where PostgreSQL reads two spellings of it
+        alike (:func:`_spells`)."""
         from graphql import parse
 
         from provisa.compiler.params import ValueUse, recorded_uses
@@ -951,7 +971,8 @@ class _Binding:
             """The statements of ``text`` with ``variables``; None when the compiler reads the
             value ``reads`` names at any place of it, though it binds it at others, or binds it by
             a step that may refuse or change another (``ValueUse.read``): the adapter binds each as
-            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``)."""
+            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``),
+            unless ``as_sent``."""
             variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
@@ -959,7 +980,9 @@ class _Binding:
                 except (ValueError, TypeError):
                     return None
             if any(
-                reads(use) for use in uses.not_as_given() if not isinstance(use.read, TimestampText)
+                reads(use)
+                for use in uses.not_as_given()
+                if as_sent or not isinstance(use.read, TimestampText)
             ):
                 return None
             return [_statement(c) for c in fields]
@@ -983,7 +1006,7 @@ class _Binding:
             probes = _PROBES.get(type(value))
             if probes is None or not http_graphql.bindable(json.dumps(value)):
                 return
-            places = [_places(statements, value, probed(probe), probe) for probe in probes]
+            places = [_places(statements, value, probed(probe), probe, as_sent) for probe in probes]
             if places[0] is None or places[0] != places[1]:
                 return
             binding.names.append(name)
@@ -1014,9 +1037,10 @@ def _places(
     value: Any,
     probed: list[tuple[str, list[Any]]] | None,
     probe: Any,
+    as_sent: bool,
 ) -> list[tuple[int, int]] | None:
     """Where ``probe`` stands in place of ``value``: each root field's number and the value's.
-    None unless that is all that differs."""
+    None unless that is all that differs. ``as_sent``: see :meth:`_Binding.of`."""
     if probed is None or [text for text, _ in probed] != [text for text, _ in held]:
         return None
     places = []
@@ -1028,14 +1052,16 @@ def _places(
                 continue
             if not _spells(own, value) or not _spells(other, probe):
                 return None
+            if as_sent and (own != value or other != probe):
+                return None
             places.append((at, place))
     return places or None
 
 
 def _spells(bound: Any, value: Any) -> bool:
     """Whether the compiler bound ``value`` as ``bound``: itself, or a timestamp with a space for
-    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: it runs on
-    PostgreSQL, whose cast reads the two alike."""
+    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: on
+    PostgreSQL, whose cast reads the two alike (on SQLite, ``_places`` takes the first alone)."""
     from provisa.compiler.sql_where import timestamp_text
 
     if type(bound) is not type(value):
@@ -1102,10 +1128,113 @@ def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
 # -- one root field, kept -------------------------------------------------------------------------
 
 
+def _shows_stats(role: dict[str, Any]) -> bool:
+    """REQ-2155: whether ``role`` may be shown the statements the query stats name. A request for
+    them of one that may not is Python's, which refuses it."""
+    from provisa.security.rights import Capability, has_capability
+
+    return has_capability(role, Capability.QUERY_DEVELOPMENT)
+
+
+#: The values of a field's query stats that each request has of its own.
+_StatsValue = Literal["elapsed", "elapsed whole", "rows", "joined"]
+
+
+class _StandIn(str):
+    """Stands for a value of each request's own while a field's query stats are written: rounded
+    or not, it is the text that names its place."""
+
+    __slots__ = ()
+
+    def __round__(self, digits: int | None = None) -> _StandIn:
+        return self
+
+
+def _field_stats(answered: Any, state: Any) -> _FieldStats:
+    """The field's part of the query stats (REQ-1517, REQ-2441), as Python's own path writes it,
+    with the place of each value a request of the read has of its own."""
+    from provisa.api.data.endpoint import _record_field_stats
+    from provisa.api.data.endpoint_helpers import _count_rows_per_source
+    from provisa.api.json_response import dumps
+    from provisa.executor import stats as query_stats
+
+    compiled, plan, ctx = answered.compiled, answered.plan, answered.ctx
+    # No name of the model's is one of these: each holds the token of this field alone.
+    token = uuid4().hex
+    elapsed, rows = _StandIn(f"{token}elapsed;"), _StandIn(f"{token}rows;")
+    places: dict[str, tuple[_StatsValue, list[str]]] = {
+        elapsed: ("elapsed", []),
+        rows: ("rows", []),
+    }
+
+    def recorded() -> query_stats.QueryStats:
+        held = query_stats.begin()
+        _record_field_stats(
+            compiled,
+            plan,
+            plan.route,
+            None,
+            ctx,
+            state,
+            compiled.root_field,
+            elapsed,  # pyright: ignore[reportArgumentType] -- the place of the number
+            rows,  # pyright: ignore[reportArgumentType] -- the place of the number
+        )
+        return held
+
+    # In a context of its own: the request's stats, when it has any, are not these.
+    held = contextvars.copy_context().run(recorded)
+    # A source a relationship reads counts that relationship's rows, not the field's.
+    joined: dict[str, list[str]] = {}
+    if not compiled.is_aggregate:
+        root_type = ctx.tables[compiled.canonical_field].type_name
+        for name in sorted({c.nested_in.split(".")[0] for c in compiled.columns if c.nested_in}):
+            for source in _count_rows_per_source({name: 1}, ctx, root_type):
+                joined.setdefault(source, []).append(name)
+    for number, entry in enumerate(held.entries):
+        if entry.source in joined:
+            place = _StandIn(f"{token}joined{number};")
+            places[place] = ("joined", joined[entry.source])
+            entry.rows = place  # pyright: ignore[reportAttributeAccessIssue] -- as above
+    written = held.to_dict()
+    # A place that is a value of its own is a number there: its quotes go with it.
+    split = re.compile(f'("?)({token}[a-z]+[0-9]*;)("?)')
+
+    def pieces(text: str) -> list[_StatsPiece]:
+        given: list[_StatsPiece] = []
+        parts = split.split(text)
+        for at in range(0, len(parts), 4):
+            if parts[at]:
+                given.append(("text", parts[at], []))
+            if at + 1 < len(parts):
+                opened, place, closed = parts[at + 1 : at + 4]
+                kind, names = places[place]
+                if not (opened and closed):
+                    # Within a text: the diagram's.
+                    if kind == "elapsed":
+                        kind = "elapsed whole"
+                    if opened:
+                        given.append(("text", opened, []))
+                given.append((kind, "", names))
+                if closed and not opened:
+                    given.append(("text", closed, []))
+        return given
+
+    sources = ",".join(dumps(source).decode() for source in written["sources"])
+    diagram = dumps(written["mermaid"]).decode()[1:-1] if "mermaid" in written else ""
+    return pieces(sources), pieces(diagram)
+
+
 def _kept_field(
-    answered: Any, number: int, binding: _Binding, state: Any, record: AuditRecord
+    answered: Any,
+    number: int,
+    binding: _Binding,
+    state: Any,
+    record: AuditRecord,
+    shows_stats: bool,
 ) -> http_graphql.Field:
-    """The field as the adapter answers it."""
+    """The field as the adapter answers it. ``shows_stats``: its role may be shown the query
+    stats."""
     from provisa.api.json_response import dumps
     from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
@@ -1145,6 +1274,7 @@ def _kept_field(
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
     replicas = kept_reads.judged_replicas(plan)
+    stats = _field_stats(answered, state) if shows_stats else None
     handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
     driver = None if handles is None else handles.get(plan.source_id)
     if handles is not None and kept_reads.run_by_python(driver):
@@ -1168,6 +1298,25 @@ def _kept_field(
             cut_at=cut_at,
             replicas=replicas,
             record=kept_reads.owed(record),
+            stats=stats,
+        )
+    if driver is not None and kept_reads.read_from_file(driver):
+        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
+        sql, _ = written.bind(tuple(values))
+        return http_graphql.Field.of_file(
+            dumps(compiled.root_field) + b":",
+            template,
+            kept_reads.opened_file(driver, sql, values),
+            sql,
+            plan_tuples(compiled.columns, written_by(plan)),
+            kind=kind,
+            limit=compiled.result_limit,
+            alias=compiled.agg_alias if compiled.is_aggregate else None,
+            to_one=to_one,
+            cut_at=cut_at,
+            replicas=replicas,
+            record=kept_reads.owed(record),
+            stats=stats,
         )
     # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
     # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
@@ -1185,6 +1334,7 @@ def _kept_field(
         cut_at=cut_at,
         replicas=replicas,
         record=kept_reads.owed(record),
+        stats=stats,
     )
 
 
@@ -1242,8 +1392,8 @@ class _DriverRead:
                     )
                     if text and not job.send(text, read):
                         return
-                tail, rows, _joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
-                job.done(tail, read, rows, _warnings(truncated))
+                tail, rows, joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
+                job.done(tail, read, rows, _warnings(truncated), joined)
                 return
             batches = []
             while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
@@ -1257,7 +1407,7 @@ class _DriverRead:
                         row_batches(batches, kinds), self.columns, alias, self.written_by
                     )
                 )
-                job.done(body, read, 0, [])
+                job.done(body, read, 0, [], {})
                 return
             answer = kept_reads.writing(
                 lambda: graphql_field(
@@ -1265,7 +1415,7 @@ class _DriverRead:
                 )
             )
             body = kept_reads.writing(lambda: single_row_body(answer))
-            job.done(body, read, answer.rows or 0, _warnings(answer.truncated))
+            job.done(body, read, answer.rows or 0, _warnings(answer.truncated), answer.joined)
         finally:
             kept_reads.now(stream.close())
 

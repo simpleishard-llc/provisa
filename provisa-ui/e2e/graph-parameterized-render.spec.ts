@@ -12,6 +12,7 @@
 // ontology term graph, a product's graph and the Tables and Relationships ERDs each offer the
 // Include parameterized tables checkbox in their control row -- beside the hop control where the
 // graph has one -- unchecked by default, with nothing pushing the page wider than the window.
+// (Amended 2026-12-24:) an ERD with no parameterized table has no checkbox.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -82,26 +83,34 @@ for (const width of [1280, 1900]) {
       ["relationships-erd", "/relationships?view=erd"],
     ] as const) {
       test(`the ${name}`, async ({ page }) => {
+        // The tables the ERD reads, and whether any is parameterized (REQ-1986: it has a parameter
+        // column), as the server answers this caller.
+        let parameterized: number | null = null;
+        page.on("response", async (r) => {
+          const asked = r.request().postData() ?? "";
+          if (!asked.includes('"TableListQuery"')) return;
+          const { data } = (await r.json()) as {
+            data: { tables: { columns: { nativeFilterType: string | null }[] }[] };
+          };
+          parameterized = data.tables.filter((tb) =>
+            tb.columns.some((c) => c.nativeFilterType),
+          ).length;
+        });
         await page.goto(path);
         await expect(page.getByTestId("erd")).toBeVisible({ timeout: 90_000 });
+        await expect(page.getByTestId("erd-column-detail")).toBeVisible({ timeout: 60_000 });
         await expect(page.getByTestId("erd-laying-out")).toHaveCount(0, { timeout: 60_000 });
-        await besideControl(page, "erd-include-parameterized", "erd-column-detail");
-        // The tables the Tables list marks parameterized (REQ-1986) are left out, and counted.
-        const hidden = await page.getByTestId("erd-parameterized-hidden").allTextContents();
-        await page.goto("/tables");
-        const marked = page.locator(
-          '[data-testid^="tables-parameterized-"], [data-testid^="tables-needs-params-"]',
-        );
-        await expect(page.locator(".data-table")).toBeVisible({ timeout: 60_000 });
-        const count = await marked.count();
-        console.log(`ERD ${name} at ${width}: hidden=${JSON.stringify(hidden)} marked=${count}`);
-        // The list may page; any table it marks is one the ERD leaves out.
-        if (count > 0) expect(hidden).toHaveLength(1);
-        await page.goto(path);
-        await expect(page.getByTestId("erd-include-parameterized")).toBeVisible({
-          timeout: 90_000,
-        });
-        await expect(page.getByTestId("erd-laying-out")).toHaveCount(0, { timeout: 60_000 });
+        await expect.poll(() => parameterized, { timeout: 60_000 }).not.toBeNull();
+        console.log(`ERD ${name} at ${width}: parameterized=${parameterized}`);
+        if (parameterized === 0) {
+          // Amended 2026-12-24: an option with nothing to show is not drawn.
+          await expect(page.getByTestId("erd-include-parameterized")).toHaveCount(0);
+        } else {
+          await besideControl(page, "erd-include-parameterized", "erd-column-detail");
+          await expect(page.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+            /\(\d+\)$/,
+          );
+        }
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await shot(page, name, width);
       });

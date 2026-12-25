@@ -11,6 +11,7 @@ use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
 use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
 use crate::sending::Sending;
+use crate::stats::provisa_stats;
 
 /// What is written of a long answer before it is sent on.
 const CHUNK: usize = 256 * 1024;
@@ -59,13 +60,15 @@ impl Owed<'_> {
 
 impl Adapter {
     /// The answer `cached` names, when the store keeps it now. Python answers the request when it
-    /// does not, and keeps the answer again.
+    /// does not, and keeps the answer again. `shown`: the answer carries its query stats (REQ-2441).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hit<C: Client>(
         &self,
         cached: &Cached,
         served: &Served,
         caller: Caller,
         started: Instant,
+        shown: bool,
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
@@ -158,14 +161,23 @@ impl Adapter {
         let closing = sending.text.pop();
         debug_assert_eq!(closing, Some(b'}'));
         let (audit, read) = (owed.1, begun.elapsed());
-        let timings = timings(started, read.saturating_sub(audit), audit, sending.took);
-        sending.text.extend_from_slice(&[b",\"extensions\":{", timings.as_bytes(), b"}}"].concat());
+        sending.text.extend_from_slice(b",\"extensions\":{");
+        let collecting = Instant::now();
+        if shown {
+            // No statement ran: as Python's, they name none.
+            let total = started.elapsed().saturating_sub(sending.took);
+            sending.text.extend_from_slice(provisa_stats(total, &[]).as_bytes());
+            sending.text.push(b',');
+        }
+        let stats = collecting.elapsed();
+        let timings = timings(started, read.saturating_sub(audit), audit, stats, sending.took);
+        sending.text.extend_from_slice(&[timings.as_bytes(), b"}}"].concat());
         Ok(answer)
     }
 }
 
 impl Adapter {
-    /// The answer to a SQL request, as Python kept it encoded. Python's when the store does not
+    /// The answer to a SQL or a Cypher request, as Python kept it encoded. Python's when the store does not
     /// hold its entry and this form of it now, or it says something of itself.
     pub(crate) async fn encoded<C: Client>(
         &self,
@@ -184,21 +196,16 @@ impl Adapter {
         lent.give_back();
         let (meta, data) = (meta.ok_or(Short::Python)?, data.ok_or(Short::Python)?);
         let kept = json::kept(&meta).ok_or(Short::Python)?;
-        let Encoding { rows: count, parts: [rows, columns, types] } = json::encoded(&data).ok_or(Short::Python)?;
+        let (last, before) = held.around.split_last().ok_or(Short::Python)?;
+        let Encoding { rows: count, parts } = json::encoded(&data, before.len()).ok_or(Short::Python)?;
         let (read, writing) = (begun.elapsed(), Instant::now());
         let age = age(&kept);
         sending.frame.cache_age = Some(age);
-        for part in [
-            &b"{\"data\":{\"sql\":"[..],
-            rows,
-            b"},\"columns\":",
-            columns,
-            b",\"column_types\":",
-            types,
-            b"}",
-        ] {
+        for (before, part) in before.iter().zip(parts) {
+            sending.text.extend_from_slice(before);
             sending.text.extend_from_slice(part);
         }
+        sending.text.extend_from_slice(last);
         let written = writing.elapsed();
         // The statement's record is the request's, as a run statement's is (sql.rs).
         let owed = Pending {

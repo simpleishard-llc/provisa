@@ -19,7 +19,14 @@ import { kept } from "../../lib/resultWithQuery";
 
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
-  useAuth: () => ({ role: { id: "analyst" }, actingRoles: "analyst" }),
+  useAuth: () => ({
+    role: { id: "analyst" },
+    actingRoles: "analyst",
+    availableRoles: [{ id: "analyst" }],
+    selectedRole: { id: "analyst" },
+    derivedRoles: [],
+    selectedDerivedRoles: [],
+  }),
 }));
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),

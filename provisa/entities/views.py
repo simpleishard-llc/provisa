@@ -272,23 +272,30 @@ async def _role_ids(conn: "Connection") -> list[str]:
     return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
 
 
-async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
-    """The roles view ``table_id`` was granted at its last sync. Every entity view's registration
-    records them (``table_repo.record_granted_roles``), so a view without the record is a defect,
-    raised."""
+async def _granted_roles(conn: "Connection", table_id: int) -> list[str] | None:
+    """The roles view ``table_id`` was granted at its last sync, which records them
+    (``table_repo.record_granted_roles``). None for a view registered by a release before the
+    record (alpha.521 and earlier) and not synced since."""
     from provisa.core.schema_org import registered_tables as rt
 
     record = (
         await conn.execute_core(sa_select(rt.c.granted_roles).where(rt.c.id == table_id))
     ).scalar_one()
-    if record is None:
-        raise RuntimeError(f"entity view {table_id} has no record of the roles it was granted")
-    return list(record)
+    return None if record is None else list(record)
 
 
-async def _removed(conn: "Connection", table_id: int) -> set[str]:
-    """The roles a steward took off every column of view ``table_id``: granted at its last sync
-    (its record) and named by none of its columns now."""
+def _known_roles(recorded: list[str] | None, role_ids: list[str]) -> set[str]:
+    """The roles a sync does not treat as new to the org: the view's record. For a view registered
+    before the record, a role none of its columns names may be one a steward took off or one
+    created since, and nothing stored tells which. REQ-2281 (amended 2026-12-19) keeps a removed
+    role off, so every role of the org is known: that first sync grants nothing new, and records
+    the role set the next one compares with."""
+    return set(role_ids if recorded is None else recorded)
+
+
+async def _removed(conn: "Connection", table_id: int, role_ids: list[str]) -> set[str]:
+    """The roles a steward took off every column of view ``table_id``: known at its last sync
+    (:func:`_known_roles`) and named by none of its columns now."""
     from provisa.core.schema_org import table_columns
 
     rows = (
@@ -297,7 +304,7 @@ async def _removed(conn: "Connection", table_id: int) -> set[str]:
         )
     ).fetchall()
     named = {role for r in rows for role in (r.visible_to or [])}
-    return set(await _granted_roles(conn, table_id)) - named
+    return _known_roles(await _granted_roles(conn, table_id), role_ids) - named
 
 
 async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
@@ -317,15 +324,16 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
         )
     ).fetchall()
     wanted = set(role_ids)
-    recorded = set(await _granted_roles(conn, table_id))
-    new = wanted - recorded
+    recorded = await _granted_roles(conn, table_id)
+    new = wanted - _known_roles(recorded, role_ids)
     readers = {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
     grants_changed = any(readers[r.id] != sorted(r.visible_to or []) for r in rows)
     if grants_changed:
         await table_repo.set_column_readers(conn, readers)
-    if recorded != wanted:
+    record_changed = recorded is None or set(recorded) != wanted
+    if record_changed:
         await table_repo.record_granted_roles(conn, table_id, role_ids)
-    return grants_changed or recorded != wanted
+    return grants_changed or record_changed
 
 
 async def _recorded_tags(conn: "Connection", table_id: int) -> Any:
@@ -375,6 +383,29 @@ async def _technical(
     return True
 
 
+#: What each kind of entity view is recorded as generated (``core.derived_tags.GENERATED_KINDS``).
+_GENERATED_AS = {
+    HUB: "entity_hub",
+    VALUES: "entity_values",
+    LINKS: "entity_links",
+    EDGES: "entity_edges",
+}
+
+
+async def _record_generated(
+    conn: "Connection", table_id: int, view: ServedTable, recorded: str | None
+) -> bool:
+    """REQ-1443 (amended 2026-12-23): view ``table_id`` recorded as generated, by its kind, where
+    its record (``recorded``) does not say so yet. True when the record was written."""
+    from provisa.core.repositories import table as table_repo
+
+    kind = _GENERATED_AS[view.kind]
+    if recorded == kind:
+        return False
+    await table_repo.record_generated_kind(conn, table_id, kind)
+    return True
+
+
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
     """The registration of ``view``, each column granted to every role of ``role_ids``."""
     from provisa.core.models import Column, Table
@@ -402,7 +433,8 @@ def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
 
 async def registered(conn: "Connection") -> dict[str, dict]:
     """The entity views registered now, by stored name: each row's id, alias, domain, definition,
-    whether it is retired and the tags recorded as supplied for it."""
+    whether it is retired, the tags recorded as supplied for it and what it is recorded as
+    generated."""
     from provisa.core.schema_org import registered_tables as rt
 
     rows = (
@@ -417,6 +449,7 @@ async def registered(conn: "Connection") -> dict[str, dict]:
                 rt.c.view_sql,
                 rt.c.retired,
                 rt.c.source_tags,
+                rt.c.generated_kind,
             ).where(rt.c.source_id == DERIVED_SOURCE_ID, rt.c.schema_name == VIEW_SCHEMA)
         )
     ).fetchall()
@@ -461,9 +494,12 @@ async def sync(conn: "Connection") -> bool:
         ):
             changed = await _regrant(conn, row["id"], role_ids) or changed
             changed = await _technical(conn, row["id"], d.view, row["source_tags"]) or changed
+            changed = (
+                await _record_generated(conn, row["id"], d.view, row["generated_kind"]) or changed
+            )
             continue
         # A role a steward took off every column of the view stays off its new registration.
-        removed = await _removed(conn, row["id"]) if row is not None else set()
+        removed = await _removed(conn, row["id"], role_ids) if row is not None else set()
         table_id = await table_repo.upsert(
             conn, _registration(d.view, d.sql, [r for r in role_ids if r not in removed])
         )
@@ -471,6 +507,9 @@ async def sync(conn: "Connection") -> bool:
             raise RuntimeError(f"entity view {name} was not registered")
         await table_repo.record_granted_roles(conn, table_id, role_ids)
         await _technical(conn, table_id, d.view, await _recorded_tags(conn, table_id))
+        await _record_generated(
+            conn, table_id, d.view, None if row is None else row["generated_kind"]
+        )
         changed = True
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])
@@ -846,6 +885,30 @@ async def _refresh(state: Any, mv: "MVDefinition") -> bool:
             await asyncio.sleep(CLAIM_POLL_S)
 
 
+async def _refresh_on_stored_model(
+    state: Any, view: ServedTable, mv: "MVDefinition"
+) -> tuple["MVDefinition", bool]:
+    """:func:`_refresh` of ``view``, whose build ``mv`` is; again on the model as stored each time
+    it is refused for a change stored since this worker loaded its own (``mv.refresh.MODEL_BEHIND``):
+    another worker's save, or a detached write (a column's type first recorded, REQ-2320), may land
+    between any two views' builds. The build refreshed last, as that model registers it, and
+    whether it ran."""
+    from provisa.api.app import _rebuild_schemas
+    from provisa.entities.runner import EntityRefreshFailed
+    from provisa.mv.refresh import MODEL_BEHIND, refresh_failure
+
+    while True:
+        built = await _refresh(state, mv)
+        if built or refresh_failure(mv) != MODEL_BEHIND:
+            return mv, built
+        mv.last_error = None  # answered by the refresh below, whose own outcome is read next
+        await _rebuild_schemas(announce=False, if_stale=True)
+        registered_now = state.mv_registry.get(mv.id)
+        if registered_now is None:
+            raise EntityRefreshFailed(view.key, f"view {mv.id} is no longer registered")
+        mv = registered_now
+
+
 async def _claim_holder(state: Any, mv: "MVDefinition") -> str | None:
     """The writer holding a live claim to refresh ``mv`` in this region (its build row in the
     state store: refreshing, its lease not run out), or None."""
@@ -1014,7 +1077,7 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
     newly: set[str] = set()
     for view, mv in wanted:
         stood = view.kind != HUB or await store.exists(view)
-        built = await _refresh(state, mv)
+        mv, built = await _refresh_on_stored_model(state, view, mv)
         _answer(view, mv, book)
         if not built:
             # A refresh answers for its views' builds: one the machinery returned from with

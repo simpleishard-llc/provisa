@@ -219,11 +219,26 @@ Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | 列出你投影的圖形 |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | 移除一個投影的圖形 |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根據指向每個節點的關係為該節點評分 |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank 的變體：來自關係較少的節點的關係權重較低 |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | 根據其他節點之間有多少條最短路徑經過每個節點，為該節點評分 |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | 根據能到達每個節點的節點離它有多近，為該節點評分 |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | 適用於由分離部分組成的圖形的接近中心性：1 / 距離的平均值 |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | 統計每個節點的關係數 |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | 根據指向每個節點的節點的分數，為該節點評分 |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 找出弱連通分量：彼此之間沒有關係的節點組 |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | 找出強連通分量：組內每個節點都能到達其他所有節點 |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | 找出社群：內部關係多於隨機情況的節點組 |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | 像 Louvain 一樣找出社群，但不會留下連接不良的社群 |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | 把多數鄰居的標籤給予每個節點，以此找出社群 |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | 統計每個節點所屬的三角形數 |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | 傳回節點的鄰居中彼此也是鄰居的比例 |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | 傳回每個節點的核心值：使該節點屬於一個每個節點都有 k 個關係的組的最大 k |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 執行 `gds.pageRank`，並在你的圖形工作階段中把每個節點的分數設為該節點的屬性 |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 執行 `gds.wcc`，並在你的圖形工作階段中把每個節點所屬的連通分量設為該節點的屬性 |
 | `gds.util.asNode` | 傳回 `nodeId` 所代表的節點 |
 | `gds.util.asNodes` | 按清單順序傳回一組 `nodeId` 值所代表的節點 |
 
-每個演算法有三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。`gds.wcc` 也有這三種模式。不在表中的 GDS 程序會按名稱被拒絕。
+每個演算法都有以下三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。`gds.pageRank` 和 `gds.wcc` 還有第四種：`gds.pageRank.write` 和 `gds.wcc.write` 把結果設為節點本身的屬性，保存在你的[圖形工作階段](#graph-session)中。與 Neo4j 一樣，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient` 和 `gds.kcore` 只在無向關係上執行：請用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影這些關係。不在表中的 GDS 程序會按名稱被拒絕。
 
 此範例按同伴關係為示範中的寵物排名。請逐一傳送每個陳述式。首先投影圖形：
 
@@ -255,13 +270,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+要把分數保留在寵物上，請寫入分數。`writeProperty` 指定屬性名稱：
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+你的圖形工作階段中之後的每個陳述式都能透過 HTTP 和 Bolt 讀取它：
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+不會向資料來源寫入任何內容，工作階段結束時分數隨之消失。工作階段指令碼包含設定這些分數的陳述式。如果模型已為這些節點使用了 `writeProperty` 指定的名稱（例如 `name`），則會被拒絕。
+
 完成後移除該圖形：
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-投影以你的角色讀取，因此只包含你有權查看的節點和關係。它只屬於你，並與你的[圖形工作階段](#graph-session)同時結束。它保存的是圖形的結構：關係權重、種子屬性和個人化 PageRank（`sourceNodes`）會被拒絕。
+投影以你的角色讀取，因此只包含你有權查看的節點和關係。它只屬於你，並與你的[圖形工作階段](#graph-session)同時結束。它保存的是圖形的結構：關係權重、種子屬性和針對部分節點的個人化分數（`sourceNodes`）會被拒絕。
 
 ---
 

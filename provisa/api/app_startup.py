@@ -620,8 +620,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     state._temp_keeper_task = spawn_long_lived(_keep_temp_tables(state), name="temp-tables")
     # REQ-2404: and re-reads the records of the replicas it has read recently, so its replica
-    # facts follow every completion and failure, and an old copy is served only while its
-    # refresh is still asked for.
+    # facts follow every completion and failure, and asks for the refresh of each one read past
+    # its freshness: an old copy is served at once only while this runs.
     from provisa.federation.replica_state_view import keep as _keep_replica_facts
 
     state._replica_facts_task = spawn_long_lived(_keep_replica_facts(state), name="replica-facts")
@@ -1079,6 +1079,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         from provisa.core.cron import cron_trigger
         from apscheduler.triggers.interval import IntervalTrigger
 
+        from provisa.api import column_drift
         from provisa.core import source_indexes
         from provisa.scheduler.jobs import new_scheduler
 
@@ -1089,6 +1090,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         # new_scheduler: a wakeup chain that never inherits a request's trace context -- see there.
         scheduler = new_scheduler(_scheduler_holders(state))
         source_indexes.schedule(scheduler)  # REQ-2404: in every worker, the sandbox tier's too
+        column_drift.schedule(scheduler)  # REQ-2320: likewise
         from provisa.api.sandbox_tier import serves_sandboxes
 
         if serves_sandboxes():

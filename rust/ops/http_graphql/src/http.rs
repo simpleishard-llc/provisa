@@ -13,15 +13,18 @@ pub enum Surface {
     GraphQl,
     /// SQL over HTTP: one statement and the values of its placeholders.
     Sql,
+    /// Cypher over HTTP: one statement and its parameters.
+    Cypher,
 }
 
 impl Surface {
-    pub const ALL: [Self; 2] = [Self::GraphQl, Self::Sql];
+    pub const ALL: [Self; 3] = [Self::GraphQl, Self::Sql, Self::Cypher];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::GraphQl => "/data/graphql",
             Self::Sql => "/data/sql",
+            Self::Cypher => "/data/cypher",
         }
     }
 
@@ -171,13 +174,15 @@ pub struct Headers<'a> {
     pub agent: Option<&'a str>,
     /// The page of another origin the client is: the answer names it.
     pub origin: Option<&'a str>,
+    /// Whether the answer is to carry its query stats (`x-provisa-stats`), as it was sent.
+    stats: Option<&'a str>,
 }
 
 impl<'a> Headers<'a> {
     /// `headers` (names in any case), when none is one only Python knows; `accepts`: whether the
     /// front writes the answer an `Accept` asks for.
     pub fn of(headers: &[(&'a str, &'a str)], accepts: fn(&str) -> bool) -> Option<Self> {
-        let mut held = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None };
+        let mut held = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None, stats: None };
         for &(name, value) in headers {
             let name = name.to_ascii_lowercase();
             let once = |held: &mut Option<&'a str>| held.replace(value).is_none();
@@ -189,6 +194,7 @@ impl<'a> Headers<'a> {
                 "user-agent" => once(&mut held.agent),
                 "accept" => accepts(value),
                 "origin" => once(&mut held.origin),
+                "x-provisa-stats" => once(&mut held.stats),
                 // Response caching, and a client a proxy speaks for.
                 "cache-control" | "pragma" | "forwarded" => false,
                 // A trace this request is part of: its span has a parent only Python reads.
@@ -200,6 +206,11 @@ impl<'a> Headers<'a> {
             }
         }
         Some(held)
+    }
+
+    /// Whether the answer is to carry its query stats, as Python reads it.
+    pub fn stats(&self) -> bool {
+        self.stats.is_some_and(|said| said.eq_ignore_ascii_case("true"))
     }
 }
 
@@ -224,10 +235,10 @@ impl<'a> Ask<'a> {
         let headers = Headers::of(sent, plain_json)?;
         let body = match surface {
             Surface::GraphQl => json::body(body)?,
+            // The stats of these are Python's to collect.
+            Surface::Sql | Surface::Cypher if !says_json(sent) || headers.stats.is_some() => return None,
+            Surface::Cypher => json::cypher(body)?,
             Surface::Sql => {
-                if !says_json(sent) {
-                    return None;
-                }
                 let (body, role) = json::sql(body)?;
                 // The body's role is the header's, in the header's words, or Python's to judge
                 // (api/acting_role.py).
@@ -319,7 +330,8 @@ mod tests {
             ("Accept: application/graphql-response+json", false),
             ("Accept: text/csv, application/json", false),
             ("X-Provisa-Redirect: true", false),
-            ("X-Provisa-Stats: true", false),
+            ("X-Provisa-Stats: true", true),
+            ("X-Provisa-Stats: true\r\nX-Provisa-Stats: false", false),
             ("X-Provisa-Env: dev", false),
             ("X-Provisa-Anything: 1", false),
             (&format!("{FAILURE_HEADER}: 1"), false),
@@ -334,6 +346,16 @@ mod tests {
         ] {
             let given = request(&format!("{ASK}\r\n{header}"), body);
             assert_eq!(Ask::read(&given).is_some(), read, "{header}");
+        }
+    }
+
+    #[test]
+    fn query_stats_are_asked_for_in_pythons_words() {
+        let body = r#"{"query":"{ a }"}"#;
+        assert!(!Ask::read(&request(ASK, body)).unwrap().headers.stats());
+        for (said, asked) in [("true", true), ("True", true), ("false", false), ("1", false), ("", false)] {
+            let given = request(&format!("{ASK}\r\nX-Provisa-Stats: {said}"), body);
+            assert_eq!(Ask::read(&given).unwrap().headers.stats(), asked, "{said:?}");
         }
     }
 

@@ -30,7 +30,12 @@ import pyarrow as pa
 import pyarrow.flight as flight
 
 from provisa.security.rights import SQL_CATALOG_TABLES
-from provisa.core.modeling_tags import append_modeling_tag, column_comment, tags_by_object
+from provisa.core.modeling_tags import (
+    append_modeling_tag,
+    column_comment,
+    tags_by_object,
+    with_derived_tags,
+)
 from provisa.core.parameters import describe_limits
 
 log = logging.getLogger(__name__)
@@ -112,7 +117,8 @@ async def _build_catalog_tables_async(state, role_id: str | None = None) -> list
     visible = None if role_id is None else role_visibility(state, role_id)
     async with state.model_db.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id, domain_id, table_name, description, modeling_role, modeling_history "
+            "SELECT id, domain_id, table_name, description, modeling_role, modeling_history, "
+            "generated_kind "  # REQ-1443
             # REQ-1921, REQ-2248: a withdrawn (itself or through its source) or retired table is
             # in no catalog.
             "FROM registered_tables WHERE NOT withdrawn AND NOT retired "
@@ -180,14 +186,13 @@ async def _build_catalog_tables_async(state, role_id: str | None = None) -> list
         # REQ-1320: same "[fact]"/"[dimension, scd2]" suffix as GraphQL docs and
         # pg_description, so MCP/Flight callers see the star shape too.
         # REQ-1415: the table's tag ids follow the role in the same suffix.
+        registered = [dict(cr) for cr in col_rows if cr["table_id"] == table_id]
         description = append_modeling_tag(
             # REQ-1986: a table that requires parameters says so, and what it cannot give.
-            describe_limits(
-                row["description"], [dict(cr) for cr in col_rows if cr["table_id"] == table_id]
-            ),
+            describe_limits(row["description"], registered),
             row["modeling_role"],
             row["modeling_history"],
-            table_tags.get(table_id, ()),
+            with_derived_tags(table_tags.get(table_id, ()), row["generated_kind"], registered),
         )
 
         columns: list[CatalogColumn] = []

@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Vink het eerste vakje van een rij aan om die bij toepassen te accepteren, of 'Nooit voorstellen' zodat die nooit meer wordt voorgesteld. Rijen met een score van minstens de drempel beginnen aangevinkt om te accepteren, tenzij alleen een sleutelovereenkomst ze scoort of ze waarschijnlijk toeval zijn. Een rij zonder aangevinkt vakje blijft onbeslist.",
+    "intro": "Vink het eerste vakje van een rij aan om die bij toepassen te accepteren, of 'Nooit voorstellen' zodat die nooit meer wordt voorgesteld. Rijen met een score van minstens de drempel waarvan de waarden de controle op de gegevens hebben doorstaan, beginnen aangevinkt om te accepteren, tenzij alleen een sleutelovereenkomst ze scoort of ze waarschijnlijk toeval zijn. Een rij zonder aangevinkt vakje blijft onbeslist.",
     "colScore": "Score",
     "colKeyMatch": "Sleutelovereenkomst",
     "colConfidence": "Betrouwbaarheid",
@@ -11,6 +11,11 @@
     "colNote": "Opmerking",
     "colNotAgain": "Nooit voorstellen",
     "notAgainAria": "{{name}} nooit meer voorstellen",
+    "check": {
+      "passed": "Doorstaan",
+      "failed": "Niet doorstaan",
+      "not_checked": "Niet gecontroleerd"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantisch",
@@ -62,8 +67,14 @@
         "key_names": "Twee naamovereenkomsten via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Twee gedeclareerde foreign keys via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Twee voorstellen van het model via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Elke rij van {{source}} bereikt via {{table}} veel rijen van {{target}}."
-      }
+        "reach": "Elke rij van {{source}} bereikt via {{table}} veel rijen van {{target}}.",
+        "notChecked": "Een van de twee delen is niet gemeten. Een al geregistreerd deel wordt niet opnieuw gemeten."
+      },
+      "notChecked": "Niet op de gegevens gecontroleerd.",
+      "unreadable": "Lezen is niet gelukt ({{reason}}).",
+      "stopped": "De uitvoering is gestopt voordat dit paar werd gemeten.",
+      "underMeasured": "De score ligt onder de waarde vanaf waar deze uitvoering meet.",
+      "failed": "Controle op de gegevens niet doorstaan."
     },
     "dimensionMade": "Accepteren maakt de gedeelde dimensie {{name}}, waaraan beide kolommen worden gekoppeld.",
     "dimensionJoined": "Accepteren koppelt beide kolommen aan de gedeelde dimensie {{name}}.",

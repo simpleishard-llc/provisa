@@ -24,8 +24,15 @@
     },
     "properties": {
       "Ontology:Terms": ["id", "name", "term_domains"],
-      "Meta:TableColumns": ["column_key", "table_id", "column_name"],
-      "Meta:RegisteredTables": ["id", "table_name", "domain_id", "class_term_id"],
+      "Meta:TableColumns": ["column_key", "table_id", "column_name", "passes_through"],
+      "Meta:RegisteredTables": [
+        "id",
+        "table_name",
+        "domain_id",
+        "class_term_id",
+        "parameterized",
+        "passes_through"
+      ],
       "Meta:DataProducts": ["id", "name", "domain_id"],
       "Meta:Domains": ["id"]
     }
@@ -35,12 +42,19 @@
       {
         "label": "Meta:TableColumns",
         "table_id": 9,
-        "properties": ["column_key", "table_id", "column_name"]
+        "properties": ["column_key", "table_id", "column_name", "passes_through"]
       },
       {
         "label": "Meta:RegisteredTables",
         "table_id": 8,
-        "properties": ["id", "table_name", "domain_id", "class_term_id"]
+        "properties": [
+          "id",
+          "table_name",
+          "domain_id",
+          "class_term_id",
+          "parameterized",
+          "passes_through"
+        ]
       },
       {
         "label": "Meta:DataProducts",
@@ -168,7 +182,12 @@
       [5, "e"],
       [6, "f"],
       [7, "g"],
-      [8, "h"]
+      [8, "h"],
+      [9, "department"],
+      [10, "headcount"],
+      [11, "employee"],
+      [12, "shift"],
+      [13, "rota"]
     ],
     "edges": [
       [1, 2, "KIND_OF"],
@@ -177,26 +196,56 @@
       [4, 5, "KIND_OF"],
       [1, 2, "RELATED_TO"],
       [2, 1, "RELATED_TO"],
-      [7, 6, "RELATED_TO"]
+      [7, 6, "RELATED_TO"],
+      [11, 9, "RELATED_TO"],
+      [10, 9, "RELATED_TO"]
     ],
     "tables": [
-      [10, "users", "pets", null],
-      [11, "orders", "sales", 2],
-      [12, "pets", "pets", 1]
+      [10, "users", "pets", null, false, false, false],
+      [11, "orders", "sales", 2, false, false, false],
+      [12, "pets", "pets", 1, false, false, false],
+      [13, "employees", "pets", 11, false, false, false],
+      [14, "employee", "pets", 11, true, false, false],
+      [15, "roster", "pets", 11, false, true, true],
+      [16, "staffing", "pets", 11, false, false, true],
+      [17, "shift_hours", "pets", null, false, false, true],
+      [18, "shift_copy", "pets", 13, false, true, true],
+      [19, "shift_lookup", "pets", 13, true, false, false]
     ],
     "columns": [
-      [10, "email"],
-      [11, "total"],
-      [12, "name"]
+      [10, "email", false],
+      [11, "total", false],
+      [12, "name", false],
+      [13, "department", false],
+      [14, "department", false],
+      [15, "department", true],
+      [16, "department", true],
+      [16, "headcount", false],
+      [17, "shift", true],
+      [17, "hours", false],
+      [18, "shift", true],
+      [19, "shift", false]
     ],
     "refs": [
       [1, "10:email"],
       [3, "11:total"],
-      [6, "12:name"]
+      [6, "12:name"],
+      [9, "13:department"],
+      [9, "14:department"],
+      [9, "15:department"],
+      [9, "16:department"],
+      [10, "16:headcount"],
+      [12, "17:shift"],
+      [12, "18:shift"],
+      [12, "19:shift"]
     ],
     "products": [
       ["p1", "people", "pets", [10]],
-      ["p2", "sales", "sales", [11]]
+      ["p2", "sales", "sales", [11]],
+      ["p3", "staff", "pets", [13, 14, 15]],
+      ["p4", "hours", "pets", [17]],
+      ["p5", "copies", "pets", [18]],
+      ["p6", "lookups", "pets", [19]]
     ],
     "termDomains": [
       [1, "pets"],
@@ -219,7 +268,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -234,7 +288,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:1", "term:2"],
       "edges": [["term:1", "term:2"]]
@@ -251,7 +310,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -266,7 +330,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -281,7 +350,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -296,7 +370,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -311,7 +390,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -326,7 +410,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -341,7 +430,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -356,7 +450,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -371,7 +470,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -386,7 +490,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -401,7 +510,12 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       }
     },
     {
@@ -415,7 +529,12 @@
         "columns": true,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:6", "term:7", "c:12:name", "t:12"],
       "edges": [
@@ -436,7 +555,12 @@
         "columns": true,
         "products": true,
         "domains": true,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:6", "term:7", "c:12:name", "t:12", "d:pets"],
       "edges": [
@@ -458,7 +582,12 @@
         "columns": true,
         "products": true,
         "domains": true,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": [
         "term:1",
@@ -506,7 +635,12 @@
         "columns": true,
         "products": true,
         "domains": false,
-        "within": ["sales"]
+        "within": ["sales"],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:2", "term:3", "t:11", "c:11:total", "p:p2"],
       "edges": [
@@ -529,7 +663,12 @@
         "columns": true,
         "products": true,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:1", "term:3", "c:10:email", "t:10", "p:p1", "c:11:total", "t:11", "p:p2"],
       "edges": [
@@ -553,7 +692,12 @@
         "columns": true,
         "products": false,
         "domains": false,
-        "within": []
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:1", "term:6", "c:10:email", "t:10", "c:12:name", "t:12"],
       "edges": [
@@ -575,11 +719,972 @@
         "columns": false,
         "products": false,
         "domains": false,
-        "within": ["sales"]
+        "within": ["sales"],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
       },
       "nodes": ["term:2", "term:3"],
       "edges": [["term:2", "term:3"]],
       "cypher": "MATCH (t:Ontology:Terms {id: 2})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) WHERE (a.term_domains CONTAINS '|sales|' OR a.term_domains CONTAINS '|*|') OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 2})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) WHERE (b.term_domains CONTAINS '|sales|' OR b.term_domains CONTAINS '|*|') } RETURN DISTINCT a, r, b"
+    },
+    {
+      "name": "Columns without parameterized tables",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "t:13",
+        "c:13:department",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND ct.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct"
+    },
+    {
+      "name": "A class term's tables without parameterized tables",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "t:15", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["term:11", "t:15"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g"
+    },
+    {
+      "name": "Columns and Data without parameterized tables",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["p:p3", "t:15"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND ct.parameterized = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pt.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "A class term's tables and Data without parameterized tables",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "p:p3", "t:15", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["p:p3", "t:13"],
+        ["term:11", "t:15"],
+        ["p:p3", "t:15"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "All hops from department, every layer, without parameterized tables",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 1,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:10",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department",
+        "c:16:headcount"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["p:p3", "t:15"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"],
+        ["c:16:headcount", "t:16"],
+        ["term:10", "c:16:headcount"],
+        ["term:11", "t:13"],
+        ["term:11", "t:15"],
+        ["term:11", "t:16"],
+        ["term:10", "term:9"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (t:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND ct.parameterized = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pt.parameterized = false OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+    },
+    {
+      "name": "Columns without pass-through views",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:9", "t:13", "c:13:department", "t:14", "c:14:department"],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct"
+    },
+    {
+      "name": "A class term's tables without pass-through views",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "t:14", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["term:11", "t:14"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g"
+    },
+    {
+      "name": "Columns and Data without pass-through views",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:9", "t:13", "c:13:department", "p:p3", "t:14", "c:14:department"],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["p:p3", "t:14"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "A class term's tables and Data without pass-through views",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "p:p3", "t:14", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["p:p3", "t:13"],
+        ["term:11", "t:14"],
+        ["p:p3", "t:14"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "All hops from department, every layer, without pass-through views",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 1,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:10",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:14",
+        "c:14:department",
+        "t:16",
+        "c:16:headcount"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["p:p3", "t:14"],
+        ["c:16:headcount", "t:16"],
+        ["term:10", "c:16:headcount"],
+        ["term:11", "t:13"],
+        ["term:11", "t:14"],
+        ["term:11", "t:16"],
+        ["term:10", "term:9"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (t:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.passes_through = false OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.passes_through = false OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+    },
+    {
+      "name": "Columns without either",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:9", "t:13", "c:13:department"],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct"
+    },
+    {
+      "name": "A class term's tables without either",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false AND g.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g"
+    },
+    {
+      "name": "Columns and Data without either",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:9", "t:13", "c:13:department", "p:p3"],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.parameterized = false AND pt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "A class term's tables and Data without either",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "p:p3", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["p:p3", "t:13"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false AND gt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "All hops from department, every layer, without either",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 1,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:10",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:16",
+        "c:16:headcount"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:16:headcount", "t:16"],
+        ["term:10", "c:16:headcount"],
+        ["term:11", "t:13"],
+        ["term:11", "t:16"],
+        ["term:10", "term:9"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (t:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.parameterized = false AND pt.passes_through = false OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false AND gt.passes_through = false OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+    },
+    {
+      "name": "Columns with both",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "t:13",
+        "c:13:department",
+        "t:14",
+        "c:14:department",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct"
+    },
+    {
+      "name": "A class term's tables with both",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": false,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "t:14", "t:15", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["term:11", "t:14"],
+        ["term:11", "t:15"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g"
+    },
+    {
+      "name": "Columns and Data with both",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:14",
+        "c:14:department",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["p:p3", "t:14"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["p:p3", "t:15"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 9}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "A class term's tables and Data with both",
+      "writer": "walk",
+      "roots": [11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": ["term:11", "t:13", "p:p3", "t:14", "t:15", "t:16"],
+      "edges": [
+        ["term:11", "t:13"],
+        ["p:p3", "t:13"],
+        ["term:11", "t:14"],
+        ["p:p3", "t:14"],
+        ["term:11", "t:15"],
+        ["p:p3", "t:15"],
+        ["term:11", "t:16"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 11}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [11] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "All hops from department, every layer, with both",
+      "writer": "walk",
+      "roots": [9],
+      "depth": 1,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": [],
+        "include": {
+          "parameterized": true,
+          "views": true,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:10",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:14",
+        "c:14:department",
+        "t:15",
+        "c:15:department",
+        "t:16",
+        "c:16:department",
+        "c:16:headcount"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["p:p3", "t:14"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["p:p3", "t:15"],
+        ["c:16:department", "t:16"],
+        ["term:9", "c:16:department"],
+        ["c:16:headcount", "t:16"],
+        ["term:10", "c:16:headcount"],
+        ["term:11", "t:13"],
+        ["term:11", "t:14"],
+        ["term:11", "t:15"],
+        ["term:11", "t:16"],
+        ["term:10", "term:9"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (t:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 9})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+    },
+    {
+      "name": "A focus, every layer, without either",
+      "writer": "drawn",
+      "roots": [9, 10, 11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": []
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:10",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:16",
+        "c:16:headcount"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:16:headcount", "t:16"],
+        ["term:10", "c:16:headcount"],
+        ["term:11", "t:13"],
+        ["term:11", "t:16"],
+        ["term:10", "term:9"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [9, 10, 11] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.parameterized = false AND pt.passes_through = false OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false AND gt.passes_through = false OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9, 10, 11] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+    },
+    {
+      "name": "Centred on a parameterized table and a pass-through view, without either",
+      "writer": "walk",
+      "roots": [9, 11],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": {
+          "parameterized": false,
+          "views": false,
+          "centres": ["t:14", "t:15"]
+        }
+      },
+      "nodes": [
+        "term:9",
+        "term:11",
+        "t:13",
+        "c:13:department",
+        "p:p3",
+        "t:14",
+        "c:14:department",
+        "t:15",
+        "c:15:department",
+        "t:16"
+      ],
+      "edges": [
+        ["c:13:department", "t:13"],
+        ["term:9", "c:13:department"],
+        ["p:p3", "t:13"],
+        ["c:14:department", "t:14"],
+        ["term:9", "c:14:department"],
+        ["p:p3", "t:14"],
+        ["c:15:department", "t:15"],
+        ["term:9", "c:15:department"],
+        ["p:p3", "t:15"],
+        ["term:11", "t:13"],
+        ["term:11", "t:14"],
+        ["term:11", "t:15"],
+        ["term:11", "t:16"],
+        ["term:11", "term:9"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [9, 11] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT (c.passes_through = true AND NOT c.table_id IN [14, 15]) AND NOT (ct.parameterized = true AND NOT ct.id IN [14, 15]) AND NOT (ct.passes_through = true AND NOT ct.id IN [14, 15]) OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT (pc.passes_through = true AND NOT pc.table_id IN [14, 15]) AND NOT (pt.parameterized = true AND NOT pt.id IN [14, 15]) AND NOT (pt.passes_through = true AND NOT pt.id IN [14, 15]) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT (g.parameterized = true AND NOT g.id IN [14, 15]) AND NOT (g.passes_through = true AND NOT g.id IN [14, 15]) OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT (gt.parameterized = true AND NOT gt.id IN [14, 15]) AND NOT (gt.passes_through = true AND NOT gt.id IN [14, 15]) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [9, 11] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "Products of one table each, reached by its column, without parameterized tables",
+      "writer": "walk",
+      "roots": [12],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": false, "views": true, "centres": [] }
+      },
+      "nodes": ["term:12", "t:17", "c:17:shift", "p:p4", "t:18", "c:18:shift", "p:p5"],
+      "edges": [
+        ["c:17:shift", "t:17"],
+        ["term:12", "c:17:shift"],
+        ["p:p4", "t:17"],
+        ["c:18:shift", "t:18"],
+        ["term:12", "c:18:shift"],
+        ["p:p5", "t:18"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 12}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND ct.parameterized = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pt.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [12] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "Products of one table each, reached by its class term, without parameterized tables",
+      "writer": "walk",
+      "roots": [13],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": false, "views": true, "centres": [] }
+      },
+      "nodes": ["term:13", "t:18", "p:p5"],
+      "edges": [
+        ["term:13", "t:18"],
+        ["p:p5", "t:18"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 13}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [13] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "Products of one table each, reached by its column, without pass-through views",
+      "writer": "walk",
+      "roots": [12],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": true, "views": false, "centres": [] }
+      },
+      "nodes": ["term:12", "t:19", "c:19:shift", "p:p6"],
+      "edges": [
+        ["c:19:shift", "t:19"],
+        ["term:12", "c:19:shift"],
+        ["p:p6", "t:19"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 12}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [12] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "Products of one table each, reached by its class term, without pass-through views",
+      "writer": "walk",
+      "roots": [13],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": true, "views": false, "centres": [] }
+      },
+      "nodes": ["term:13", "t:19", "p:p6"],
+      "edges": [
+        ["term:13", "t:19"],
+        ["p:p6", "t:19"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 13}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [13] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "Products of one table each, reached by its column, without either",
+      "writer": "walk",
+      "roots": [12],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": false, "views": false, "centres": [] }
+      },
+      "nodes": ["term:12"],
+      "edges": [],
+      "cypher": "MATCH (a:Ontology:Terms {id: 12}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pc.passes_through = false AND pt.parameterized = false AND pt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [12] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "Products of one table each, reached by its class term, without either",
+      "writer": "walk",
+      "roots": [13],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": false, "views": false, "centres": [] }
+      },
+      "nodes": ["term:13"],
+      "edges": [],
+      "cypher": "MATCH (a:Ontology:Terms {id: 13}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.parameterized = false AND g.passes_through = false OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.parameterized = false AND gt.passes_through = false OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [13] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
+    },
+    {
+      "name": "Products of one table each, reached by its column, with both",
+      "writer": "walk",
+      "roots": [12],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": false,
+        "columns": true,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": true, "views": true, "centres": [] }
+      },
+      "nodes": [
+        "term:12",
+        "t:17",
+        "c:17:shift",
+        "p:p4",
+        "t:18",
+        "c:18:shift",
+        "p:p5",
+        "t:19",
+        "c:19:shift",
+        "p:p6"
+      ],
+      "edges": [
+        ["c:17:shift", "t:17"],
+        ["term:12", "c:17:shift"],
+        ["p:p4", "t:17"],
+        ["c:18:shift", "t:18"],
+        ["term:12", "c:18:shift"],
+        ["p:p5", "t:18"],
+        ["c:19:shift", "t:19"],
+        ["term:12", "c:19:shift"],
+        ["p:p6", "t:19"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 12}) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [12] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+    },
+    {
+      "name": "Products of one table each, reached by its class term, with both",
+      "writer": "walk",
+      "roots": [13],
+      "depth": 0,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": false,
+        "products": true,
+        "domains": false,
+        "within": [],
+        "include": { "parameterized": true, "views": true, "centres": [] }
+      },
+      "nodes": ["term:13", "t:18", "p:p5", "t:19", "p:p6"],
+      "edges": [
+        ["term:13", "t:18"],
+        ["p:p5", "t:18"],
+        ["term:13", "t:19"],
+        ["p:p6", "t:19"]
+      ],
+      "cypher": "MATCH (a:Ontology:Terms {id: 13}) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [13] RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp"
     }
   ]
 }

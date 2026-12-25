@@ -711,12 +711,13 @@ class SealedBuildRefused(ValueError):
 
 class SealedBuildNotDone(ValueError):
     """REQ-2120: a build sealed at a business day's close that appended nothing -- another
-    instance held the view's build, or nothing it reads changed since its last build -- so no
-    version is recorded at that close."""
+    instance held the view's build, nothing it reads changed since its last build, or this
+    process is stopping -- so no version is recorded at that close."""
 
     REASONS = {
         "held": "another build of it holds its claim",
         "unchanged": "nothing it reads changed since its last build",
+        "stopping": "the server is stopping",
     }
 
     def __init__(self, mv_id: str, day: date, reason: str) -> None:
@@ -809,6 +810,29 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     REQ-877, REQ-1922: ``ledger`` is the org region's STATE store, which holds the row-delta
     ledger; ``store`` is its MODEL store, which holds the view's catalog row."""
+    from provisa.core import refresh_gate  # noqa: PLC0415
+
+    with refresh_gate.refresh() as admitted:
+        if not admitted:
+            log.info("MV %s: not refreshed, this process is stopping", mv.id)
+            if window is not None:
+                raise SealedBuildNotDone(mv.id, window, "stopping")
+            return
+        await _refresh_mv(engine, mv, registry, store, writer, ledger, full=full, window=window)
+
+
+async def _refresh_mv(
+    engine,
+    mv: MVDefinition,
+    registry: MVRegistry,
+    store,
+    writer: str | None,
+    ledger,
+    *,
+    full: bool,
+    window: date | None,
+) -> None:
+    """:func:`refresh_mv`, once it is admitted."""
     from provisa.mv.input_signals import (  # noqa: PLC0415
         WatermarkReadError,
         gather_input_signals,
@@ -922,12 +946,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             if not await model_current(store):
                 # Recorded as the view's error: a rebuild waiting on it (view_rebuild) ends, and
                 # the model this worker loads next registers the view anew and builds it.
-                behind = (
-                    "its stored rows are of another definition and this worker has not loaded "
-                    "the model stored yet: it is built once it has"
-                )
-                registry.mark_refresh_failed(mv.id, behind)
-                log.info("MV %s not refreshed: %s", mv.id, behind)
+                registry.mark_refresh_failed(mv.id, MODEL_BEHIND)
+                log.info("MV %s not refreshed: %s", mv.id, MODEL_BEHIND)
                 if window is not None:
                     raise SealedBuildNotDone(mv.id, window, "held")
                 return
@@ -1333,6 +1353,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
             left_unfinished(registry, mv.id, started.version)
         log.exception("Failed to refresh MV %s", mv.id)
+
+
+#: The failure of a refresh that would replace another definition's rows on a worker behind the
+#: model as stored: a caller that loads that model may ask for the refresh again.
+MODEL_BEHIND = (
+    "its stored rows are of another definition and this worker has not loaded "
+    "the model stored yet: it is built once it has"
+)
 
 
 def refresh_failure(mv: MVDefinition) -> str | None:

@@ -544,11 +544,16 @@ class TranslatorExprContext:
                     this=_anon("element_at", exp.column(var), exp.Literal.string(name)),
                     to=exp.DataType.build("json"),
                 )
+                from provisa.gql.temporal import TEMPORAL_TYPES
+
                 typed = t._map_unwind_types.get(var, {}).get(name)
-                if typed is not None:
-                    # A key every map gives a value of one type: that value, not its text.
-                    return exp.Cast(this=cast, to=exp.DataType.build(typed))
-                return _anon("JSON_EXTRACT_SCALAR", cast, exp.Literal.string("$"))
+                text = _anon("JSON_EXTRACT_SCALAR", cast, exp.Literal.string("$"))
+                if typed is None:
+                    return text
+                # A key every map gives a value of one type: that value, not its text. JSON has no
+                # date or time: one is read from its text.
+                temporal = typed in TEMPORAL_TYPES
+                return exp.Cast(this=text if temporal else cast, to=exp.DataType.build(typed))
             # REQ-1586: an attribute of a junction-backed relationship is a column of the junction
             # row, so r.attr anchors on the junction alias — in RETURN, in expressions, and in a
             # WHERE, where it becomes a predicate on the join rather than on assembled rows.
@@ -1569,6 +1574,41 @@ class TranslatorExprContext:
             return _col(LABELS_COLUMN, alias)
         return None
 
+    def _has_labels(self, held: exp.Expression, labels: list[str]) -> exp.Expression:
+        """Whether the labels column ``held`` has every one of ``labels``. A model row's column
+        holds its type as one label, ``Domain:Table``, which the test may write as that pair, as
+        the table alone or as the domain alone: each part of ``labels`` naming model types holds
+        where the column has one of them, or the part itself as a session label."""
+        lm = self._t._lm
+
+        def has(wanted: list[str]) -> exp.Expression:
+            return exp.ArrayContainsAll(
+                this=held.copy(),
+                expression=exp.Array(
+                    value_constructor=False, expressions=[exp.Literal.string(w) for w in wanted]
+                ),
+            )
+
+        def named(part: list[str]) -> list[str]:
+            return sorted({m.label for m in lm.nodes.values() if _label_names(m, part)})
+
+        plain: list[str] = []
+        tests: list[exp.Expression] = []
+        i = 0
+        while i < len(labels):
+            pair = labels[i : i + 2]
+            part = pair if len(pair) > 1 and named(pair) else labels[i : i + 1]
+            i += len(part)
+            written = [lm.canonical_label(label) for label in part]
+            types = [t for t in named(part) if [t] != written]
+            if types:
+                tests.append(exp.paren(exp.or_(has(written), *(has([t]) for t in types))))
+            else:
+                plain += written
+        if plain:
+            tests.insert(0, has(plain))
+        return tests[0] if len(tests) == 1 else exp.paren(exp.and_(*tests))
+
     def resolve_label_predicate(self, operand: exp.Expression, labels: list[str]) -> exp.Expression:
         # Labels are Provisa's fixed types, and a variable's type is fixed by its MATCH binding, so a
         # label test is a compile-time constant: does the bound node's type match the requested label?
@@ -1592,13 +1632,7 @@ class TranslatorExprContext:
         held = self._session_labels(var, info)
         if held is not None:
             # A graph session's node has the labels its row names, every one (REQ-2176).
-            wanted = [self._t._lm.canonical_label(label) for label in labels]
-            return exp.ArrayContainsAll(
-                this=held,
-                expression=exp.Array(
-                    value_constructor=False, expressions=[exp.Literal.string(w) for w in wanted]
-                ),
-            )
+            return self._has_labels(held, labels)
         if nm is None:
             # A node of no one table: its domain's name holds of every row; any other label holds
             # where the row's own type is one it names (the label a union's row carries).

@@ -1129,6 +1129,7 @@
       "was_resumed": "L'embedding di {{column}} è stato ripreso"
     },
     "entity": {
+      "record_not_found": "Non esiste alcun record {{key}} di {{name}}, oppure non potete leggerlo.",
       "library_table_source": "La tabella {{table}} è una tabella di libreria, quindi la colonna {{column}} non può essere fonte di un'entità: non contiene record del termine.",
       "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record.",
       "bad_crosswalks": "Un adattatore di riferimenti incrociati indica la sua tabella, le colonne di ID golden, sistema di origine e chiave di origine, e almeno una mappatura.",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "Accedi per conservare i preferiti",
       "target_invalid": "Un preferito di query conserva un linguaggio e il suo testo; un preferito di vista, metrica o report indica ciò che conserva",
       "target_not_found": "Non esiste un oggetto ({{kind}}) di questo tipo che puoi leggere"
+    },
+    "model": {
+      "metric_not_compiled": "Non salvato: queste metriche non si compilano. {{reasons}}",
+      "metric_unread": "Non salvato: una metrica al di fuori delle autorizzazioni concesse usa ciò che questo salvataggio modifica."
     }
   }
 }

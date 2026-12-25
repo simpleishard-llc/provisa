@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Cochez la première case d’une ligne pour l’accepter lorsque vous appliquez, ou « Ne jamais suggérer » pour qu’elle ne soit plus jamais suggérée. Les lignes dont le score atteint au moins le seuil sont cochées pour acceptation au départ, sauf si seule une correspondance de clés les note ou si elles relèvent probablement d’une coïncidence. Une ligne sans case cochée reste indécise.",
+    "intro": "Cochez la première case d’une ligne pour l’accepter lorsque vous appliquez, ou « Ne jamais suggérer » pour qu’elle ne soit plus jamais suggérée. Les lignes dont le score atteint au moins le seuil et dont les valeurs ont réussi la vérification sur les données sont cochées pour acceptation au départ, sauf si seule une correspondance de clés les note ou si elles relèvent probablement d’une coïncidence. Une ligne sans case cochée reste indécise.",
     "colScore": "Score",
     "colKeyMatch": "Correspondance de clés",
     "colConfidence": "Confiance",
@@ -11,6 +11,11 @@
     "colNote": "Remarque",
     "colNotAgain": "Ne jamais suggérer",
     "notAgainAria": "Ne plus jamais suggérer {{name}}",
+    "check": {
+      "passed": "Réussie",
+      "failed": "Échouée",
+      "not_checked": "Non vérifiée"
+    },
     "kind": {
       "foreign_keys": "Contrainte",
       "semantics": "Sémantique",
@@ -63,8 +68,14 @@
         "key_names": "Deux correspondances de nom via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Deux clés étrangères déclarées via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Deux suggestions du modèle via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Chaque ligne de {{source}} atteint de nombreuses lignes de {{target}} via {{table}}."
-      }
+        "reach": "Chaque ligne de {{source}} atteint de nombreuses lignes de {{target}} via {{table}}.",
+        "notChecked": "L’un de ses deux segments n’a pas été mesuré. Un segment déjà enregistré n’est pas mesuré à nouveau."
+      },
+      "notChecked": "Non vérifiée sur les données.",
+      "unreadable": "Lecture impossible ({{reason}}).",
+      "stopped": "L’exécution a été arrêtée avant la mesure.",
+      "underMeasured": "Son score est inférieur à la valeur à partir de laquelle cette exécution mesure.",
+      "failed": "Échec de la vérification sur les données."
     },
     "dimensionMade": "L'accepter crée la dimension partagée {{name}}, à laquelle les deux colonnes sont jointes.",
     "dimensionJoined": "L'accepter joint les deux colonnes à la dimension partagée {{name}}.",

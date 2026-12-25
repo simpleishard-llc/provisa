@@ -157,6 +157,7 @@ function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }

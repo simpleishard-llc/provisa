@@ -674,6 +674,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
     modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
+    # REQ-1443: what the table already is, by core.derived_tags: never assigned, stored or edited.
+    derived_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1634: the products the table is a member of; read through the product_ids resolver.
     stored_product_ids: strawberry.Private[list[str] | None] = None
     # What the fields resolved below read beside the row, shared by the tables of one listing.
@@ -1137,6 +1139,8 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+    # REQ-2320: the engine that listed the column; None where the source's own driver or reader did.
+    listed_by: strawberry.Private[str | None] = None
 
     @strawberry.field
     def measured_type(self) -> str | None:
@@ -2231,6 +2235,35 @@ class DqDryRunCheckType:  # REQ-1443
 
 
 @strawberry.type
+class MetricExpressionPartType:  # REQ-1317, REQ-2259
+    """A run of a metric's expression text. ``table_id`` is the table it names, with ``column``
+    the registered column when it names one; both null for text that names neither, or names one
+    the caller is not answered."""
+
+    text: str
+    table_id: int | None = None
+    column: str | None = None
+
+
+@strawberry.type
+class MetricDimensionType:  # REQ-1319, REQ-2259
+    """A dimension of the metric by what it is a column of. ``path`` holds the foreign-key columns
+    naming a role-playing dimension's path (``order_date``), and is empty for any other."""
+
+    name: str
+    table_id: int
+    table: str
+    column: str
+    path: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class MetricViewType:  # REQ-1318, REQ-2259: a view composed from the metric
+    table_id: int
+    name: str
+
+
+@strawberry.type
 class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bound at query time)
     name: str
     expression: str
@@ -2251,6 +2284,16 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     owners: list[str] = strawberry.field(default_factory=list)
     # REQ-2319: listed in every domain, not only the domains it reads.
     public: bool = False
+    # REQ-2259: what its panel links to (api/admin/_metric_links.py), narrowed to what the caller
+    # is answered: the term's id and the fact's table id, null where it is not; the domains of
+    # ``domains`` it is listed; the expression's text cut where it names a table or column; the
+    # dimensions by table and column; the views composed from it.
+    term_id: int | None = None
+    fact_table_id: int | None = None
+    listed_domains: list[str] = strawberry.field(default_factory=list)
+    expression_parts: list[MetricExpressionPartType] = strawberry.field(default_factory=list)
+    dimension_columns: list[MetricDimensionType] = strawberry.field(default_factory=list)
+    dependent_views: list[MetricViewType] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

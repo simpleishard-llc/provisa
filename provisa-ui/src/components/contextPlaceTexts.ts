@@ -10,6 +10,8 @@
 
 import type { TFunction } from "i18next";
 import type { ContextPlace } from "../api/contextViews";
+import { placeSource } from "../lib/tagUseSummary";
+import type { ListedColumn } from "./detail/ColumnsByTable";
 
 /** A place as ContextPlaces names it: the table, or the table and its column. */
 export const placeName = (p: ContextPlace) =>
@@ -23,3 +25,23 @@ export function contextPlaceTexts(places: ContextPlace[], hidden: number, t: TFu
     hidden > 0 ? t("contextViews.hiddenPlaces", { count: hidden }) : "",
   ];
 }
+
+/** The place's table within its source: ``schema.table``. */
+export const tableInSource = (p: ContextPlace) => p.tableRef.slice(p.tableRef.indexOf(".") + 1);
+
+/** The columns among ``places``, source by source, as a panel's columns by table takes them. */
+export const listedColumns = (places: ContextPlace[]): ListedColumn[] =>
+  places
+    .flatMap((p) =>
+      p.column === null
+        ? []
+        : [
+            {
+              tableId: p.tableId,
+              table: tableInSource(p),
+              column: p.column,
+              source: placeSource(p),
+            },
+          ],
+    )
+    .sort((a, b) => a.source.localeCompare(b.source));

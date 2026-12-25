@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
+    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold and whose values passed their check against the data start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
     "colScore": "Score",
     "colKeyMatch": "Key match",
     "colConfidence": "Confidence",
@@ -11,6 +11,11 @@
     "colNote": "Note",
     "colNotAgain": "Never suggest",
     "notAgainAria": "Never suggest {{name}} again",
+    "check": {
+      "passed": "Passed",
+      "failed": "Failed",
+      "not_checked": "Not checked"
+    },
     "kind": {
       "foreign_keys": "Constraint",
       "semantics": "Semantic",
@@ -62,8 +67,14 @@
         "key_names": "Two name matches through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Two declared foreign keys through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Two model suggestions through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Each {{source}} row reaches many {{target}} rows through {{table}}."
-      }
+        "reach": "Each {{source}} row reaches many {{target}} rows through {{table}}.",
+        "notChecked": "One of its two legs was not measured. A leg already registered is not measured again."
+      },
+      "notChecked": "Not checked against the data.",
+      "unreadable": "It could not be read ({{reason}}).",
+      "stopped": "The run was stopped before it was measured.",
+      "underMeasured": "Its score is under what this run measures from.",
+      "failed": "Failed its check against the data."
     },
     "dimensionMade": "Accepting makes the shared dimension {{name}}, which both columns join.",
     "dimensionJoined": "Accepting joins both columns to the shared dimension {{name}}.",

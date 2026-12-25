@@ -12,7 +12,7 @@
 // every detail panel lays them out, an empty one as "—".
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor, within } from "../../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import type { Role } from "../../../types/auth";
 import { RoleRead } from "../RoleRead";
 
@@ -154,22 +154,44 @@ describe("a role's Reach (REQ-2365)", () => {
   it("shows its domains and the columns restricted to it or a role it inherits from together", async () => {
     render(<RoleRead role={steward} />);
     expect(effective).toHaveBeenCalledWith("data_steward");
-    await waitFor(() =>
-      expect(screen.getByTestId("role-restricted-7-margin")).toHaveTextContent(
-        "sales.orders.margin, restricted to analyst",
-      ),
-    );
-    expect(fields("role-read-reach")).toEqual([
-      ["Domain Access", "All Domains"],
-      ["Restricted columns", "sales.orders.margin, restricted to analyst"],
+    const list = await screen.findByTestId("role-restricted-data_steward");
+    const rows = () => within(list).getAllByRole("listitem");
+    // One row per table. An unrestricted column is not a restriction that names the role.
+    expect(fields("role-read-reach").map(([label]) => label)).toEqual([
+      "Domain Access",
+      "Restricted columns (1)",
     ]);
-    // An unrestricted column is not a restriction that names the role.
-    expect(screen.queryByTestId("role-restricted-7-id")).toBeNull();
-    const links = [...screen.getByTestId("role-restricted-7-margin").querySelectorAll("a")];
+    expect(rows().map((li) => li.textContent)).toEqual([
+      "sales.orders1 columnrestricted to analyst",
+    ]);
+    fireEvent.click(screen.getByTestId("role-restricted-data_steward-toggle-7"));
+    expect(rows()[1]).toHaveTextContent("margin, restricted to analyst");
+    const links = within(rows()[1]).getAllByRole("link");
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       expect.stringMatching(/^\/tables.*7.*margin/),
       expect.stringMatching(/^\/security\/roles.*analyst/),
     ]);
+  });
+
+  it("keeps the total in the label, and the search box, while a search narrows the list", async () => {
+    render(<RoleRead role={steward} />);
+    await screen.findByTestId("role-restricted-data_steward");
+    const box = screen.getByTestId("role-restricted-data_steward-search");
+    fireEvent.change(box, { target: { value: "zebra" } });
+    expect(screen.getByTestId("role-restricted-data_steward-none")).toBeInTheDocument();
+    expect(screen.getByText("Restricted columns (1)")).toBeInTheDocument();
+    expect(screen.getByTestId("role-restricted-data_steward-search")).toBe(box);
+  });
+
+  it("starts another role's list afresh", async () => {
+    const { rerender } = render(<RoleRead role={steward} />);
+    await screen.findByTestId("role-restricted-data_steward");
+    fireEvent.change(screen.getByTestId("role-restricted-data_steward-search"), {
+      target: { value: "margin" },
+    });
+    rerender(<RoleRead role={{ ...steward, id: "other" }} />);
+    expect(screen.getByTestId("role-reach-loading-other")).toBeInTheDocument();
+    expect(await screen.findByTestId("role-restricted-other-search")).toHaveValue("");
   });
 
   it("says a role no restriction names has no restricted columns, and one with no domain reaches no data", async () => {

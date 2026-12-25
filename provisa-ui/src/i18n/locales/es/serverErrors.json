@@ -1129,6 +1129,7 @@
       "was_resumed": "Se reanudó el embedding de {{column}}"
     },
     "entity": {
+      "record_not_found": "No hay ningún registro {{key}} de {{name}}, o usted no puede leerlo.",
       "library_table_source": "La tabla {{table}} es una tabla de biblioteca, por lo que la columna {{column}} no puede ser fuente de una entidad: no contiene registros del término.",
       "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros.",
       "bad_crosswalks": "Un adaptador de referencias cruzadas indica su tabla, sus columnas de ID dorado, sistema de origen y clave de origen, y al menos una asignación.",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "Inicie sesión para guardar favoritos",
       "target_invalid": "Un favorito de consulta guarda un lenguaje y su texto; uno de vista, métrica o informe nombra lo que guarda",
       "target_not_found": "No existe ningún objeto ({{kind}}) así que pueda leer"
+    },
+    "model": {
+      "metric_not_compiled": "No se guardó: estas métricas no compilan. {{reasons}}",
+      "metric_unread": "No se guardó: una métrica fuera de sus permisos usa lo que este guardado cambia."
     }
   }
 }

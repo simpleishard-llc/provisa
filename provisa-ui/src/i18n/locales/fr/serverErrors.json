@@ -1129,6 +1129,7 @@
       "was_resumed": "L'embedding de {{column}} a été repris"
     },
     "entity": {
+      "record_not_found": "Il n'existe pas d'enregistrement {{key}} de {{name}}, ou vous ne pouvez pas le lire.",
       "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
       "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements.",
       "bad_crosswalks": "Un adaptateur de références croisées indique sa table, ses colonnes d'ID de référence, de système source et de clé source, et au moins un mappage.",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "Connectez-vous pour garder des favoris",
       "target_invalid": "Un favori de requête garde un langage et son texte ; un favori de vue, de métrique ou de rapport nomme ce qu'il garde",
       "target_not_found": "Aucun objet ({{kind}}) de ce nom que vous puissiez lire"
+    },
+    "model": {
+      "metric_not_compiled": "Non enregistré : ces métriques ne se compilent pas. {{reasons}}",
+      "metric_unread": "Non enregistré : une métrique hors de vos autorisations utilise ce que cet enregistrement modifie."
     }
   }
 }

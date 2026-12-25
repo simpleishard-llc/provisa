@@ -86,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the newest green Unit Tests run
+      - name: Times from the newest finished Unit Tests runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/unit_seconds.sh unit-seconds.json
@@ -101,14 +101,14 @@ jobs:
     name: "coverage map: tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}"
     needs: coverage-map-plan
     runs-on: ubuntu-latest
-    # Per-test contexts slow a shard's twelve minutes of tests about twofold.
+    # Per-test contexts slow a shard's ten minutes of tests about twofold.
     timeout-minutes: 60
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v4
 

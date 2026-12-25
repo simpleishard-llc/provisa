@@ -125,6 +125,7 @@ def _sidecar(code, port: int) -> pgwire_sidecar.Sidecar:
         source_id="shop-src",
         source_type="python",
         content_hash="h1",
+        reads_with="account-a",
         names=name_tables(code.manifest),
         worker=lambda: code.worker,
         ports=PortPair(port, "127.0.0.1", 0),
@@ -399,11 +400,14 @@ def test_a_sidecar_that_exits_before_its_hello_is_refused_with_what_it_said(
     assert not running.alive()
 
 
-def _prepared(code, *, content_hash: str = "h1", remote: dict | None = None):
+def _prepared(
+    code, *, content_hash: str = "h1", reads_with: str = "account-a", remote: dict | None = None
+):
     return SimpleNamespace(
         org_id="acme",
         source_id="shop-src",
         content_hash=content_hash,
+        reads_with=reads_with,
         manifest=code.manifest,
         remote=remote,
         worker=lambda: code.worker,
@@ -594,6 +598,15 @@ def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(eng
         ).fetchall() == [(2,)]
     finally:
         db.close()
+
+
+def test_a_changed_credential_stops_the_sidecar_of_the_one_before(engines, code):
+    """REQ-1914: the same code reading with another credential is another sidecar."""
+    pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
+    first = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    assert pgwire_sidecar.retire_changed(_prepared(code, reads_with="account-b"))  # type: ignore[arg-type]
+    assert engines == [("acme", "shop-src")]
+    assert not first.alive()
 
 
 def test_a_sidecar_that_ended_is_started_again_keeping_the_engines_catalogs(engines, code):

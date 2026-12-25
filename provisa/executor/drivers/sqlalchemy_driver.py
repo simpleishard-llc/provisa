@@ -26,17 +26,44 @@ target dialect's own paramstyle.
 from __future__ import annotations
 
 import asyncio
+import functools
+import logging
+import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, kept_pool
 from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
+from provisa.transpiler.sqlite_direct import answered_types
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
+from provisa.executor.drivers.sqlite_file import SQLiteFile
 from provisa.executor.result import QueryResult
 from provisa.executor.statement_cancel import sqlalchemy_cancel
+from provisa.federation.file_locks import being_written
+
+if TYPE_CHECKING:
+    from provisa.transpiler.sqlite_direct import Declared
+
+
+log = logging.getLogger(__name__)
+
+
+def _open_file(path: str, dialect: Any, _record: Any, _args: Any, options: Any) -> Any:  # noqa: ANN401 -- SQLAlchemy's ``do_connect``
+    """A connection to the SQLite file at ``path`` as it is: no read creates it (REQ-1660). SQLite
+    makes an empty database at a path with nothing there, and a source whose file had gone would
+    answer that its tables are missing."""
+    from pathlib import Path
+    from urllib.parse import quote
+
+    uri = f"file:{quote(str(Path(path).resolve()))}?mode=rw"
+    try:
+        return dialect.loaded_dbapi.connect(uri, uri=True, **options)
+    except dialect.loaded_dbapi.OperationalError as failed:
+        raise type(failed)(f"{failed}: {path}") from None
 
 
 def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[str, Any]]:
@@ -61,6 +88,19 @@ _ROLL_BACK = frozenset({"sqlite", "postgresql", "redshift", "mssql", "oracle", "
 #: REQ-586: what one INSERT takes where it is less than :class:`BatchLimits` says: SQL Server's
 #: 1,000 rows and 2,100 parameters.
 _DIALECT_LIMITS = {"mssql": BatchLimits(rows=1000, values=2000)}
+
+
+#: REQ-1660: how long a read or a commit of a SQLite file waits for the other outside a request; one
+#: inside a request waits until its deadline.
+_SQLITE_WAIT_S = 30.0
+
+
+def _wait_for_file(conn: Any) -> None:  # noqa: ANN401 -- a sqlalchemy.Connection
+    """REQ-1660: what ``conn`` runs next waits for a lock on its SQLite file as long as the request
+    has. A read is locked out only while a write commits, and a commit only by reads under way."""
+    left = request_deadline.remaining()
+    wait_ms = max(0, round((_SQLITE_WAIT_S if left is None else left) * 1000))
+    conn.exec_driver_sql(f"PRAGMA busy_timeout = {wait_ms}")
 
 
 class _Unformatted(str):
@@ -88,6 +128,8 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         self._drivername = drivername
         self._engine: Any = None  # sqlalchemy.Engine (sync)
         self._shown = ""  # the database as the source names it, for messages
+        self._file: SQLiteFile | None = None  # what the compiled adapter reads it through
+        self._file_lock = threading.Lock()
 
     async def connect(
         self,
@@ -99,7 +141,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         min_pool: int = 1,
         max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
-        from sqlalchemy import create_engine
+        from sqlalchemy import create_engine, event
         from sqlalchemy.engine import URL
 
         # REQ-1997: a file database's path written with the org's tokens ({files}/...) is opened
@@ -121,7 +163,10 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         # REQ-1895: the source's own sizes, every connection kept until unused for POOL_IDLE_S.
         # Engine construction is cheap but blocking.
         pool = kept_pool(url, least=min_pool, most=max_pool)
-        self._engine = await loop.run_in_executor(None, lambda: create_engine(url, **pool))
+        engine = await loop.run_in_executor(None, lambda: create_engine(url, **pool))
+        if self._drivername == "sqlite" and database and database != ":memory:":
+            event.listen(engine, "do_connect", functools.partial(_open_file, database))
+        self._engine = engine
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
         loop = asyncio.get_running_loop()
@@ -137,7 +182,9 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
             if result.returns_rows:
                 rows = [tuple(row) for row in result.fetchall()]
                 columns = list(result.keys())
-                return QueryResult(rows=rows, column_names=columns)
+                return QueryResult(
+                    rows=rows, column_names=columns, column_types=answered_types(statement.lowered)
+                )
             # a write with no RETURNING has no result set; report the driver's DML row count instead
             rowcount = result.rowcount
             return QueryResult(
@@ -155,6 +202,8 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
                 yield conn
             return
         with engine.begin() as conn:
+            if engine.dialect.name == "sqlite":
+                _wait_for_file(conn)
             yield conn
 
     async def load(self, load: RowLoad) -> None:  # REQ-586
@@ -192,21 +241,113 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     def _sqlite_write(self, engine: Any) -> Iterator[Any]:  # noqa: ANN401 -- a sqlalchemy.Engine
         """REQ-1997, the maintainer's ruling on writes to file databases: "just error them out
         when they can't a lock on it". A SQLite file is locked by a write transaction: this one
-        does not wait for another (busy_timeout 0), and when the file is locked the write is
-        refused as that, named where the source is known (``executor.pool``)."""
+        does not wait for another (it begins with a busy_timeout of 0), and when the file is
+        locked the write is refused as that, named where the source is known (``executor.pool``).
+        REQ-1660: a read is no reason to refuse it. SQLite commits once the reads under way have
+        ended, holding off new ones meanwhile, so the commit waits for them as long as the request
+        has. REQ-2444: the compiled adapter's connections are closed meanwhile; its SQLite sees
+        none of the locks taken here."""
         from sqlalchemy import exc
 
-        from provisa.federation.file_locks import FileLocked, refuse_unprotected
+        from provisa.federation.file_locks import FileLocked, paused, refuse_unprotected
 
-        refuse_unprotected(engine.url.database or "", self._shown)
+        database = engine.url.database or ""
+        refuse_unprotected(database, self._shown)
+        if self.reads_sqlite_file and not os.path.exists(database):
+            engine.dialect.loaded_dbapi.connect(database).close()  # an empty database
         try:
-            with engine.begin() as conn:
+            with paused(database), engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
                 yield conn
+                _wait_for_file(conn)
         except exc.OperationalError as failed:
             if "database is locked" in str(failed.orig):
                 raise FileLocked(self._shown) from None
             raise
+
+    # -- REQ-2444: the file as the compiled adapter reads it ---------------------------------------
+
+    @property
+    def reads_sqlite_file(self) -> bool:
+        """Whether the source is a SQLite database file, which the compiled adapter can read."""
+        engine = self._engine
+        if engine is None or self._drivername != "sqlite":
+            return False
+        return bool(engine.url.database) and engine.url.database != ":memory:"
+
+    @property
+    def adapter_reads_file(self) -> bool:
+        return self.reads_sqlite_file
+
+    @property
+    def reads_local_file(self) -> bool:
+        """Whether the source is a SQLite database file on this server's own disk (REQ-1660),
+        rather than one at a remote location, which the engine reads (REQ-1997)."""
+        from provisa.federation.connector_duckdb import location_kind
+
+        return self.reads_sqlite_file and location_kind(self._shown) is None
+
+    async def fetch_declared(self) -> Declared:
+        """What the file declares of each of its tables and views (REQ-1660). One SQLite cannot
+        describe (a view over a table that is gone) is left out."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._declared)
+
+    def _declared(self) -> Declared:
+        from sqlalchemy import exc, text
+
+        from provisa.transpiler.sqlite_direct import (
+            ORDERED_AGGREGATES,
+            DeclaredTable,
+            collated_relations,
+            kind_of,
+        )
+
+        found: dict[str, DeclaredTable] = {}
+        with self._transaction(writes=False) as conn:
+            orders_lists = conn.dialect.dbapi.sqlite_version_info >= ORDERED_AGGREGATES
+            relations = conn.exec_driver_sql(
+                "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+            collated = collated_relations({name: sql or "" for name, sql in relations})
+            for name, _ in relations:
+                try:
+                    columns = conn.execute(
+                        text("SELECT name, type FROM pragma_table_info(:name)"), {"name": name}
+                    ).fetchall()
+                except exc.OperationalError as undescribed:
+                    log.warning("%s of %s is not described: %s", name, self._shown, undescribed)
+                    continue
+                found[name.lower()] = DeclaredTable(
+                    {column.lower(): kind_of(declared) for column, declared in columns},
+                    collated=name in collated,
+                    orders_lists=orders_lists,
+                )
+        return found
+
+    @property
+    def pool_name(self) -> str:
+        """What a kept read names the source's connections by (REQ-2404)."""
+        return self._shown
+
+    def sqlite_file(self) -> SQLiteFile | None:
+        """The file as the compiled adapter reads it, until the source is closed. None for one in
+        WAL mode, whose readers must all share one SQLite, and while a write has the file."""
+        with self._file_lock:
+            engine = self._engine
+            if self._file is not None or engine is None:
+                return self._file
+            with engine.connect() as conn:
+                if conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
+                    return None
+            path = os.path.abspath(engine.url.database)
+            opened = SQLiteFile(path)
+            if being_written(path):
+                opened.close()
+                return None
+            self._file = opened
+            return opened
 
     # -- REQ-1190: a DIRECT read a batch at a time ------------------------------------------------
 
@@ -224,14 +365,17 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
             raise RuntimeError("SQLAlchemyDriver is not connected")
         # In-thread, as every DIRECT stream is (PooledCursorStream): the request's deadline is
         # bound to this thread, and the statement's cancel is registered with it here.
-        return SqlAlchemyResultStream(engine, executable, bind)
+        return SqlAlchemyResultStream(engine, executable, bind, answered_types(statement.lowered))
 
     async def close(self) -> None:
-        engine = self._engine
+        with self._file_lock:
+            file, self._file = self._file, None
+            engine, self._engine = self._engine, None
+        if file is not None:
+            file.close()
         if engine is not None:
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, engine.dispose)
-            self._engine = None
 
     @property
     def is_connected(self) -> bool:
@@ -244,14 +388,22 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
     request's deadline has its statement cancelled through its driver, and the
     connection invalidated (its protocol state is unknown) -- never pooled again."""
 
-    def __init__(self, engine: Any, executable: Any, bind: dict[str, Any]) -> None:  # noqa: ANN401
+    def __init__(
+        self,
+        engine: Any,  # noqa: ANN401
+        executable: Any,  # noqa: ANN401
+        bind: dict[str, Any],
+        column_types: list[str] | None = None,
+    ) -> None:
         self.column_names = []
-        self.column_types = None
+        self.column_types = column_types
         self._conn: Any = engine.connect().execution_options(stream_results=True)
         self._result: Any = None
         try:
             self._cancel = sqlalchemy_cancel(self._conn)
             with request_deadline.cancel_on_deadline(self._cancel):
+                if engine.dialect.name == "sqlite":
+                    _wait_for_file(self._conn)
                 self._result = _run_on(self._conn, executable, bind)
             if not self._result.returns_rows:
                 self._release(completed=True)

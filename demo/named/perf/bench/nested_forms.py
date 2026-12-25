@@ -754,6 +754,24 @@ def alone(cell: Cell, keys: Keys, stream: str, length: int, seed: int = SEED) ->
     return [Asked(cell, kind.draw(rng, keys, cell.size, False)) for _ in range(length)]
 
 
+def sparse_zone(cell: Cell, keys: Keys, seed: int = SEED) -> Asked:
+    """``two_lists`` for a zone with fewer trips than the limit in both lists, every such zone as
+    likely as another (drawn by their trips, the least sparse would come first): at a limit of 1
+    a zone with no trips, above it one with a trip in each."""
+    if cell.kind != "two_lists":
+        raise ValueError(f"a sparse zone is of two_lists, not {cell.kind}")
+    n = max(1, cell.size // 2)
+    zones = [
+        z.id
+        for z in keys.zones
+        if max(z.pickups, z.dropoffs) < n and (n == 1 or min(z.pickups, z.dropoffs) > 0)
+    ]
+    if not zones:
+        raise ValueError(f"no zone has fewer than {n} trips in both lists")
+    rng = random.Random(f"{seed}/{cell.key}/sparse")
+    return Asked(cell, {"zone": rng.choice(zones), "n": n})
+
+
 def size_weights(sizes: Sequence[int]) -> list[float]:
     return [1 / (rank**SIZE_EXPONENT) for rank, _ in enumerate(sorted(sizes), start=1)]
 

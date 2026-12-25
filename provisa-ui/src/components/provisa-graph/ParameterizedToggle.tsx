@@ -16,11 +16,14 @@ import { IncludeToggle } from "./IncludeToggle";
 
 export function ParameterizedToggle({
   testId,
+  held,
   include,
   onChange,
   hidden,
 }: {
   testId: string;
+  /** Whether the graph has any, drawn or left out. */
+  held: boolean;
   include: boolean;
   onChange: (include: boolean) => void;
   /** How many parameterized tables the graph left out. */
@@ -31,7 +34,7 @@ export function ParameterizedToggle({
       testId={testId}
       what="parameterized"
       label="provisaGraph.includeParameterized"
-      hiddenLabel="provisaGraph.parameterizedHidden"
+      held={held}
       include={include}
       onChange={onChange}
       hidden={hidden}

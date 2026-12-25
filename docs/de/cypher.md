@@ -219,11 +219,26 @@ Graph-Algorithmen laufen über die Prozeduren der Bibliothek Neo4j Graph Data Sc
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Listet Ihre projizierten Graphen auf |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Entfernt einen projizierten Graphen |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Bewertet jeden Knoten nach den Beziehungen, die zu ihm führen |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank, bei dem Beziehungen von Knoten mit wenigen Beziehungen weniger zählen |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Bewertet jeden Knoten danach, wie viele kürzeste Pfade zwischen anderen Knoten durch ihn führen |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Bewertet jeden Knoten danach, wie nah die Knoten sind, die ihn erreichen |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Closeness für einen Graphen aus getrennten Teilen: der Durchschnitt von 1 / Entfernung |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Zählt die Beziehungen jedes Knotens |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Bewertet jeden Knoten nach den Werten der Knoten, die zu ihm führen |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Findet die schwach zusammenhängenden Komponenten: Gruppen von Knoten ohne Beziehung zwischen einer Gruppe und einer anderen |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Findet die stark zusammenhängenden Komponenten: Gruppen, in denen jeder Knoten jeden anderen erreicht |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Findet Communitys: Gruppen mit mehr Beziehungen im Inneren, als der Zufall ergäbe |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Findet Communitys wie Louvain, ohne eine schlecht verbundene übrig zu lassen |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Findet Communitys, indem jeder Knoten das Label erhält, das die meisten seiner Nachbarn haben |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Zählt die Dreiecke, zu denen jeder Knoten gehört |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Gibt den Anteil der Nachbarn eines Knotens an, die untereinander benachbart sind |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Gibt jedem Knoten seinen Core-Wert: das größte k, für das er zu einer Gruppe gehört, in der jeder Knoten k Beziehungen hat |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Führt `gds.pageRank` aus und setzt den Wert jedes Knotens als Eigenschaft auf den Knoten, in Ihrer Graph-Sitzung |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Führt `gds.wcc` aus und setzt die Komponente jedes Knotens als Eigenschaft auf den Knoten, in Ihrer Graph-Sitzung |
 | `gds.util.asNode` | Gibt den Knoten zurück, für den eine `nodeId` steht |
 | `gds.util.asNodes` | Gibt die Knoten zurück, für die eine Liste von `nodeId`-Werten steht, in der Reihenfolge der Liste |
 
-Jeder Algorithmus hat drei Modi. `gds.pageRank.stream` liefert eine Zeile pro Knoten, `gds.pageRank.stats` eine Zusammenfassung des Laufs, und `gds.pageRank.mutate` setzt das Ergebnis als Eigenschaft im projizierten Graphen. `gds.wcc` hat dieselben drei. Eine GDS-Prozedur, die nicht in der Tabelle steht, wird namentlich abgelehnt.
+Jeder Algorithmus hat diese drei Modi. `gds.pageRank.stream` liefert eine Zeile pro Knoten, `gds.pageRank.stats` eine Zusammenfassung des Laufs, und `gds.pageRank.mutate` setzt das Ergebnis als Eigenschaft im projizierten Graphen. `gds.pageRank` und `gds.wcc` haben einen vierten: `gds.pageRank.write` und `gds.wcc.write` setzen das Ergebnis als Eigenschaft auf den Knoten selbst, gehalten in Ihrer [Graph-Sitzung](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` und `gds.kcore` laufen wie in Neo4j nur über ungerichtete Beziehungen: Projizieren Sie diese mit `gds.graph.project` und `{orientation: 'UNDIRECTED'}`. Eine GDS-Prozedur, die nicht in der Tabelle steht, wird namentlich abgelehnt.
 
 Dieses Beispiel ordnet die Haustiere der Demo nach ihren Gefährten. Senden Sie jede Anweisung einzeln. Projizieren Sie zuerst den Graphen:
 
@@ -255,13 +270,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+Um die Werte an den Haustieren zu behalten, schreiben Sie sie. `writeProperty` benennt die Eigenschaft:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Jede spätere Anweisung in Ihrer Graph-Sitzung liest sie, über HTTP und Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+In die Quelle wird nichts geschrieben, und die Werte verschwinden mit dem Ende der Sitzung. Das Skript der Sitzung enthält die Anweisungen, die sie gesetzt haben. Eine `writeProperty`, die das Modell für diese Knoten bereits verwendet, etwa `name`, wird abgelehnt.
+
 Entfernen Sie den Graphen, wenn Sie fertig sind:
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-Eine Projektion wird unter Ihrer Rolle gelesen und enthält daher nur die Knoten und Beziehungen, die Sie sehen dürfen. Sie gehört nur Ihnen und besteht so lange wie Ihre [Graph-Sitzung](#graph-session). Sie enthält die Struktur des Graphen: Beziehungsgewichte, Seed-Eigenschaften und personalisierter PageRank (`sourceNodes`) werden abgelehnt.
+Eine Projektion wird unter Ihrer Rolle gelesen und enthält daher nur die Knoten und Beziehungen, die Sie sehen dürfen. Sie gehört nur Ihnen und besteht so lange wie Ihre [Graph-Sitzung](#graph-session). Sie enthält die Struktur des Graphen: Beziehungsgewichte, Seed-Eigenschaften und auf einzelne Knoten personalisierte Werte (`sourceNodes`) werden abgelehnt.
 
 ---
 

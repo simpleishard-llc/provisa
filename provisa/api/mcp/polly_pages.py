@@ -105,7 +105,13 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage("Natural Language; type the question with actions"),
+    "/nl": PollyPage(
+        "Ask your data (Natural Language): type the question into nl-question-input and press "
+        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
+        "comes first (nl-answer), as a chart or a table; under it one tab per language "
+        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
+        "generating, ready or not available, and the open one has nl-open-button-<language>"
+    ),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",
@@ -313,9 +319,28 @@ PAGES: dict[str, PollyPage] = {
         "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
         "entities-intro, entities-filter, entities-split): the list entities-table, one row "
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
-        "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>, on four "
+        "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>, on five "
         "tabs (an entity the store refuses shows its refusal in entity-detail-error-<name> in "
         "place of the panel, and a failed action in the panel shows entity-problem-<name>). "
+        "Records (entity-tab-records, entity-records), the first and the one open: "
+        "entity-records-find finds one record by name, alias or identifier; before a search, "
+        "entity-records-counts says how many records there are and how many source rows went into "
+        "them, and entity-records-review how many alias suggestions wait for review, linking to "
+        "them (entity-records-not-built: the entity has never been built; entity-records-problem: "
+        "the counts cannot be read). The record chosen opens its record view, entity-record: "
+        "entity-record-golden, the golden record, each kept value "
+        "entity-record-golden-<column> with its source column and the rule that kept it, then the "
+        "golden tables of the domains that adopted it (entity-record-adopted) or that none has "
+        "(entity-record-not-adopted), with entity-golden-adopt where the reader may adopt it; "
+        "entity-record-sources, each source row matched to it entity-record-source-<row> with its "
+        "system, table, key, values and what matched it (the match rule and score, the alias "
+        "entity-record-alias or the cross-reference row entity-record-reference); "
+        "entity-record-lineage, the graph from those rows through the hub to each golden record, "
+        "each golden column opening its column lineage; entity-record-related, the records of "
+        "other entities it is connected to, drawn as described under the Map tab; and "
+        "entity-record-details-toggle, closed until pressed, the hub row's own fields "
+        "entity-record-details. Nothing the reader's role cannot read is in it; "
+        "entity-record-problem says why a record cannot be shown. "
         "Overview (entity-tab-overview) "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
         "survivorship, closed, owner), then Defined in (entity-defined): the library sections "
@@ -385,11 +410,17 @@ PAGES: dict[str, PollyPage] = {
         "the entity model, not its records. Above it, entity-instance-entity chooses an entity "
         "whose records the reader may read (clicking an entity on the map chooses it too) and "
         "entity-instance-record finds one of its records by name, alias or identifier; the record "
-        "picked shows its instance graph (entity-instances, entity-instances-graph) in the map's "
-        "place: the record and its neighbours one hop out, entity-instances-reading while a hop is "
+        "picked opens its record view (entity-record, as on the Records tab) in the map's place. "
+        "The detail of an entity picked on the map offers the same search, entity-map-record. "
+        "The view's related records are the instance graph (entity-instances, "
+        "entity-instances-graph): the record and its neighbours one hop out, entity-instances-reading while a hop is "
         "read. Double-clicking a record expands or collapses it, and a 'More' node reads the next "
-        "neighbours. The panel entity-instances-side-panel shows the record picked "
-        "(entity-instance-row, its values entity-instance-row-facts, entity-instance-toggle to "
+        "neighbours. With none to draw, entity-instances-none says whether the entity has no "
+        "relationships (entity-instances-add opens the Relationships page) or this record no "
+        "connection. The panel entity-instances-side-panel shows the record picked "
+        "(entity-instance-row, entity-instance-open to open its own record view, its hub row's "
+        "fields entity-instance-row-facts under entity-instance-details-toggle, "
+        "entity-instance-toggle to "
         "expand or collapse it, entity-instance-on-map to show its entity on the map) or the line "
         "picked (entity-instance-edge: each edge it stands for with the table relationship it "
         "comes from, entity-instance-edge-relationship-<n>, a junction row's attributes, "
@@ -397,8 +428,7 @@ PAGES: dict[str, PollyPage] = {
         "entity-instance-edge-facts-<n>, entity-instance-edge-more for the next). "
         "entity-instance-back returns to the map. A refused read says why in "
         "entity-instances-error, entity-instance-row-error, entity-instance-edge-error or "
-        "entity-instances-unavailable; entity-instance-gone says the record the address names is "
-        "not there or not readable (entity-instance-named-loading while it is looked up). "
+        "entity-instances-unavailable. "
         "Edges are never declared here: they follow from "
         "relationship kinds and term edges. "
         "The Alias review tab (entities-tab-aliases, entity-alias-review) lists every name that "
@@ -425,7 +455,10 @@ PAGES: dict[str, PollyPage] = {
         "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
         "text-scan-save for the org's administrators",
         "query parameters: tab=<entities, map, aliases or settings>, entity=<name> (its panel), "
-        "search=<text>, focus=<an entity's term name> (the map opened on it)",
+        "section=<records, overview, sources, matching or references> (the panel's tab), "
+        "record=<hub key> (the record open on the Records tab), search=<text>, "
+        "focus=<an entity's term name> (the map opened on it), of=<entity name> and "
+        "row=<hub key> (the record open on the Map tab)",
     ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(

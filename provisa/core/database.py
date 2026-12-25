@@ -1294,14 +1294,20 @@ class Connection:
             self._registry_writes.clear()
             registry_generation.advance()
 
-    def _record_write(self, target: tuple[str, str, str | None] | None, rowcount: int) -> None:
+    def _record_write(
+        self,
+        target: tuple[str, str, str | None] | None,
+        rowcount: int,
+        updated: frozenset[str] | None = None,
+    ) -> None:
         """REQ-1524: a write that changed a row of the model is recorded for its commit
         (``provisa.core.model_change``). A rowcount the driver does not report (-1) counts as a
         change; 0 does not. A write of the registry, through whichever handle, is also noted for
-        the generation its commit moves (REQ-2403)."""
+        the generation its commit moves (REQ-2403), unless ``updated``, the columns it is known to
+        set, are none the registry carries."""
         if target is None or rowcount == 0:
             return
-        if target[1] in registry_generation.TABLES:
+        if registry_generation.carries(target[1], updated):
             self._registry_writes.add(target[1])
         if self._model_db is None:
             return
@@ -1368,11 +1374,13 @@ class Connection:
                 raise StoreSideViolation(self._handle, self._holds, foreign)
         with self._cancellable():
             result = _buffered(self._sc.execute(stmt, params))
-        from provisa.core.model_change import core_target, raw_target
+        from provisa.core.model_change import core_target, raw_target, updated_columns
 
         target = raw_target(stmt.text) if isinstance(stmt, sa.TextClause) else core_target(stmt)
         rowcount = getattr(result, "rowcount", -1)
-        self._record_write(target, -1 if rowcount is None else rowcount)
+        self._record_write(
+            target, -1 if rowcount is None else rowcount, updated_columns(stmt, params)
+        )
         return result
 
     def _run(
@@ -2022,6 +2030,29 @@ class Connection:
                 raise
             finally:
                 self._tx_depth -= 1
+
+    @asynccontextmanager
+    async def in_schema(self, schema: str) -> AsyncGenerator[None]:
+        """Within the open transaction, resolve unqualified names in ``schema`` instead of this
+        connection's own, for the block: a write into another environment is judged by the
+        readers that name no schema. An error leaves the scope to the transaction's rollback."""
+        assert self._tx_depth > 0, "the scope is the transaction's"
+        if self.capabilities.dialect == "postgresql":
+            held = await self.fetchval("SELECT current_setting('search_path')")
+            await self.fetchval("SELECT set_config('search_path', $1, true)", f'"{schema}"')
+            yield
+            await self.fetchval("SELECT set_config('search_path', $1, true)", held)
+            return
+        enter = self.capabilities.enter_org_sql(schema)
+        if enter is None:  # one schema holds the whole store
+            yield
+            return
+        assert self._search_path is not None, "an org's connection is scoped to its schema"
+        back = self.capabilities.enter_org_sql(self._search_path)
+        assert back is not None
+        self._sc.exec_driver_sql(enter)
+        yield
+        self._sc.exec_driver_sql(back)
 
     def _execute_script(self, sql: str) -> None:
         if self.capabilities.dialect == "postgresql":

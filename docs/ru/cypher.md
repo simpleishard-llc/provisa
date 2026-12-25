@@ -219,11 +219,26 @@ Cypher достигает того же управляемого конвейе�
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Перечисляет ваши спроецированные графы |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Удаляет спроецированный граф |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Оценивает каждый узел по связям, которые к нему ведут |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank, в котором меньше весят связи узлов, у которых их мало |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Оценивает каждый узел по числу кратчайших путей между другими узлами, проходящих через него |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Оценивает каждый узел по близости узлов, из которых он достижим |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Близость для графа из отдельных частей: среднее значение 1 / расстояние |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Считает связи каждого узла |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Оценивает каждый узел по оценкам узлов, которые к нему ведут |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Находит слабо связные компоненты: группы узлов, между которыми нет связей |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Находит сильно связные компоненты: группы, где каждый узел может достичь любого другого |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Находит сообщества: группы, внутри которых связей больше, чем было бы случайно |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Находит сообщества, как Louvain, не оставляя плохо связанных |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Находит сообщества, давая каждому узлу метку большинства его соседей |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Считает треугольники, в которые входит каждый узел |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Возвращает долю соседей узла, которые соседствуют друг с другом |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Возвращает для каждого узла его значение ядра: наибольшее k, при котором он входит в группу, где у каждого узла k связей |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Выполняет `gds.pageRank` и записывает оценку каждого узла как свойство узла в вашем сеансе графа |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Выполняет `gds.wcc` и записывает компоненту каждого узла как свойство узла в вашем сеансе графа |
 | `gds.util.asNode` | Возвращает узел, который обозначает `nodeId` |
 | `gds.util.asNodes` | Возвращает узлы, которые обозначает список значений `nodeId`, в порядке списка |
 
-У каждого алгоритма три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.wcc` те же три режима. Процедура GDS, которой нет в таблице, отклоняется по имени.
+У каждого алгоритма есть эти три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.pageRank` и `gds.wcc` есть четвёртый: `gds.pageRank.write` и `gds.wcc.write` записывают результат как свойство самих узлов, в вашем [сеансе графа](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` и `gds.kcore` работают только с ненаправленными связями, как в Neo4j: проецируйте их с помощью `gds.graph.project` и `{orientation: 'UNDIRECTED'}`. Процедура GDS, которой нет в таблице, отклоняется по имени.
 
 Этот пример ранжирует питомцев из демо по их компаньонам. Отправляйте каждую инструкцию отдельно. Сначала спроецируйте граф:
 
@@ -255,13 +270,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+Чтобы сохранить оценки на питомцах, запишите их. `writeProperty` задаёт имя свойства:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Его читает каждая следующая инструкция вашего сеанса графа, по HTTP и по Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+В источник ничего не записывается, а оценки исчезают с окончанием сеанса. Скрипт сеанса содержит инструкции, которые их записали. Значение `writeProperty`, которое модель уже использует для этих узлов, например `name`, отклоняется.
+
 Удалите граф, когда закончите:
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-Проекция читается под вашей ролью, поэтому содержит только те узлы и связи, которые вам разрешено видеть. Она принадлежит только вам и живёт столько же, сколько ваш [сеанс графа](#graph-session). Она хранит структуру графа: веса связей, начальные свойства и персонализированный PageRank (`sourceNodes`) отклоняются.
+Проекция читается под вашей ролью, поэтому содержит только те узлы и связи, которые вам разрешено видеть. Она принадлежит только вам и живёт столько же, сколько ваш [сеанс графа](#graph-session). Она хранит структуру графа: веса связей, начальные свойства и оценки, персонализированные для отдельных узлов (`sourceNodes`), отклоняются.
 
 ---
 

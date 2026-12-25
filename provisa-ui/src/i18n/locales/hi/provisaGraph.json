@@ -34,8 +34,10 @@
     "overCapDomains": "डोमेन चुनें",
     "overCapFilter": "फ़िल्टर",
     "includeParameterized": "पैरामीटरयुक्त टेबल शामिल करें",
-    "parameterizedHidden": "छिपी पैरामीटरयुक्त टेबल: {{n}}",
     "includeViews": "व्यू शामिल करें",
-    "viewsHidden": "छिपे व्यू: {{n}}"
+    "standing": {
+      "source": "एंटिटी का स्रोत",
+      "reference": "एंटिटी को संदर्भित करता है"
+    }
   }
 }

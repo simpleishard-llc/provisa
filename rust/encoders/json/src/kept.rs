@@ -12,9 +12,11 @@ use pyo3::prelude::*;
 
 use crate::convert::Mode;
 use crate::field::FieldWriter;
+use crate::graph;
 use crate::nest::{Batch, Col};
 use crate::pgraw::PgRead;
 use crate::pyval::Error;
+pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
 use crate::{spec_of, surfaces, ColumnTuple, Source};
 
@@ -34,6 +36,8 @@ enum Shape {
     One,
     /// An aggregate under this name.
     Aggregate(String),
+    /// A Cypher read's rows (graph.rs), with the numbers its nodes and relationships have.
+    Graph(graph::Rows, Arc<graph::Numbers>),
 }
 
 /// A root field as its plan was compiled.
@@ -71,6 +75,8 @@ pub struct KeptRows {
     pub rows: Option<u64>,
     /// The to-one paths that matched several rows, whose answer says so.
     pub truncated: Vec<String>,
+    /// How many rows of each relationship were written, by its root key (`surfaces::Written`).
+    pub joined: Vec<(String, u64)>,
 }
 
 impl KeptField {
@@ -86,6 +92,20 @@ impl KeptField {
             row_id: None,
         };
         Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None), columns: read, json: Vec::new() }
+    }
+
+    /// The rows of a Cypher read, each column by its name and what it holds; None when one is of a
+    /// type whose values are not written here.
+    pub fn of_graph(
+        columns: Vec<(String, graph::Holds)>,
+        exact: bool,
+        read: Vec<(u32, Kind)>,
+        numbers: Arc<graph::Numbers>,
+        list_limit: Option<usize>,
+    ) -> Option<Self> {
+        let json = (0..).zip(&columns).filter(|(_, (_, holds))| holds.is_json()).map(|(j, _)| j).collect();
+        let rows = graph::Rows::new(columns, exact, &read, list_limit)?;
+        Some(Self { spec: Vec::new(), shape: Shape::Graph(rows, numbers), columns: read, json })
     }
 
     /// `columns` as `graphql.encode_field` takes them, `kind` `"rows"`, `"one"` or `"aggregate"`.
@@ -114,7 +134,7 @@ impl KeptField {
 
     /// Whether the answer is a list of rows.
     pub fn is_list(&self) -> bool {
-        matches!(self.shape, Shape::Rows(_))
+        matches!(self.shape, Shape::Rows(_) | Shape::Graph(..))
     }
 
     /// Its next answer, begun. A timestamptz is read in `zone` (`Facts::zone`).
@@ -123,8 +143,9 @@ impl KeptField {
             Shape::Rows(limit) => State::Rows(Box::new(FieldWriter::open(self.spec.clone(), *limit))),
             Shape::One => State::One(Box::new(FieldWriter::open(self.spec.clone(), None)), Vec::new()),
             Shape::Aggregate(_) => State::Aggregate(Vec::new()),
+            Shape::Graph(..) => State::Graph(0),
         };
-        KeptWriter { field: self, zone: zone.map(Into::into), state }
+        KeptWriter { field: self, zone: zone.map(Into::into), state, values: Vec::new() }
     }
 }
 
@@ -134,6 +155,8 @@ enum State {
     One(Box<FieldWriter>, Vec<u8>),
     /// Computed from every row at once.
     Aggregate(Vec<Arc<RawResult>>),
+    /// How many rows are written.
+    Graph(u64),
 }
 
 /// One answer being written.
@@ -141,6 +164,8 @@ pub struct KeptWriter {
     field: Arc<KeptField>,
     zone: Option<Box<str>>,
     state: State,
+    /// An aggregate's rows given as values (`push_values`).
+    values: Vec<Vec<Vec<Plain<'static>>>>,
 }
 
 impl KeptWriter {
@@ -179,6 +204,31 @@ impl KeptWriter {
                 held.append(&mut writer.push(&batches)?);
             }
             State::Aggregate(held) => held.push(rows.clone()),
+            State::Graph(written) => {
+                let Shape::Graph(columns, numbers) = &self.field.shape else { unreachable!("a graph's state") };
+                if *written == 0 {
+                    out.push(b'[');
+                }
+                let read = self.field.raw(std::slice::from_ref(rows), self.zone.as_deref())?;
+                // The buffer some cells borrow lives as long as they are read.
+                for (cells, _borrowed) in &read.columns().map_err(|_| Unwritten::Python)? {
+                    columns.write(out, cells, count, *written > 0, numbers)?;
+                }
+                *written += count as u64;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the next rows to `out`, given as each column's values (REQ-2444: a source with no
+    /// libpq result). A field is given all its rows one way or the other.
+    pub fn push_values(&mut self, columns: Vec<Vec<Plain<'static>>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+        let batches = |columns| Source::Rows(vec![columns]).prepare(&self.field.spec);
+        match &mut self.state {
+            State::Rows(writer) => out.append(&mut writer.push(&batches(columns)?)?),
+            State::One(writer, held) => held.append(&mut writer.push(&batches(columns)?)?),
+            State::Aggregate(_) => self.values.push(columns),
+            State::Graph(..) => unreachable!("a graph is read from libpq alone"),
         }
         Ok(())
     }
@@ -189,7 +239,7 @@ impl KeptWriter {
             State::Rows(writer) => {
                 let (mut tail, written) = writer.finish()?;
                 out.append(&mut tail);
-                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated })
+                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::One(writer, held) => {
                 let (mut tail, written) = writer.finish()?;
@@ -199,13 +249,21 @@ impl KeptWriter {
                     1 => out.extend_from_slice(&held[1..held.len() - 1]),
                     n => return Err(Unwritten::Refused(format!("a primary key named {n} rows; a key names at most one"))),
                 }
-                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated })
+                Ok(KeptRows { rows: Some(written.rows as u64), truncated: written.truncated, joined: written.joined })
             }
             State::Aggregate(held) => {
                 let Shape::Aggregate(alias) = &self.field.shape else { unreachable!("an aggregate's state") };
-                let batches = self.field.read(held, self.zone.as_deref())?;
+                let batches = if held.is_empty() {
+                    Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
+                } else {
+                    self.field.read(held, self.zone.as_deref())?
+                };
                 out.append(&mut surfaces::graphql_aggregate(&batches, &self.field.spec, alias)?);
                 Ok(KeptRows::default())
+            }
+            State::Graph(written) => {
+                out.extend_from_slice(if *written == 0 { b"[]" } else { b"]" });
+                Ok(KeptRows { rows: Some(*written), ..KeptRows::default() })
             }
         }
     }
@@ -226,8 +284,11 @@ impl KeptField {
 
     /// The cells of `rows`, which hold them for as long as the batches are used.
     fn read(&self, rows: &[Arc<RawResult>], zone: Option<&str>) -> Result<Vec<Batch>, Unwritten> {
+        Ok(Source::Pg(self.raw(rows, zone)?).prepare(&self.spec)?)
+    }
+
+    fn raw(&self, rows: &[Arc<RawResult>], zone: Option<&str>) -> Result<PgRead, Unwritten> {
         let kinds = self.columns.iter().map(|(_, kind)| kind.clone()).collect();
-        let read = PgRead::of(rows.iter().map(|r| &**r), zone, kinds).map_err(|_| Unwritten::Python)?;
-        Ok(Source::Pg(read).prepare(&self.spec)?)
+        PgRead::of(rows.iter().map(|r| &**r), zone, kinds).map_err(|_| Unwritten::Python)
     }
 }

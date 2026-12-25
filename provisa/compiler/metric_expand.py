@@ -30,12 +30,18 @@ hard, named error — never a silent passthrough.
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
+from sqlglot.errors import ParseError
+
+from provisa.compiler.context import ModelNotServable
+from provisa.core.json_refusal import JsonColumnDrift
+from provisa.transpiler.pg_literals import text_span
 
 if TYPE_CHECKING:
     from provisa.core.models import Metric, ViewMetricsSpec
@@ -95,8 +101,9 @@ def metric_semantic_statement(
     (no dims → ``SELECT value FROM metrics.<name>``). Every identifier is validated
     as a bare SQL identifier (a dimension may be table.column or a role-playing dimension's
     path.table.column) so callers (Bolt CALL args, NL resolution, Flight
-    tickets) cannot inject SQL through names; ``filters`` is a raw boolean SQL
-    string governed like any user predicate by the pipeline downstream.
+    tickets) cannot inject SQL through names; ``filters`` is one boolean SQL
+    condition, governed like any user predicate by the pipeline downstream. Any other text
+    (a second statement, a set operation) is a ``ParseError``.
     """
     if not _IDENT_RE.fullmatch(name):
         raise ValueError(f"invalid metric identifier {name!r}")
@@ -107,7 +114,11 @@ def metric_semantic_statement(
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
         # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
-        query = query.where(sqlglot.parse_one(filters, read=_DIALECT))
+        condition = sqlglot.parse_one(filters, read=_DIALECT, into=exp.Condition)
+        if isinstance(condition, exp.Block):
+            raise ParseError(f"filters holds {len(condition.expressions)} conditions, not one")
+        # Not .where(): sqlglot's compiled build refuses a subquery there, which is no Condition.
+        query.set("where", exp.Where(this=condition))
     if dims:
         query = query.group_by(*(dim.copy() for dim in dims))
     return query
@@ -159,6 +170,32 @@ def metric_reference_tables(metric_name: str, expression: str) -> list[str]:  # 
     if _metric_calls(parsed) and not any(True for _ in parsed.find_all(exp.Column)):
         return []
     return _expression_tables(metric_name, parsed)
+
+
+def metric_reference_columns(metric_name: str, expression: str) -> dict[str, set[str]]:
+    """The columns a metric expression's own references name, by table
+    (:func:`metric_reference_tables`)."""
+    parsed = _parse_expression(metric_name, expression)
+    named: dict[str, set[str]] = {
+        t: set() for t in metric_reference_tables(metric_name, expression)
+    }
+    for column in parsed.find_all(exp.Column):
+        named[column.table].add(column.name)
+    return named
+
+
+def expression_references(  # REQ-1317
+    metric_name: str, expression: str
+) -> list[tuple[int, int, str, str | None]]:
+    """Where a metric expression's text names a table or a column, in text order: each as
+    ``(start, end, table, column)``, the text ``expression[start:end]`` naming ``table`` (its
+    ``column`` None) or that table's ``column``, both as the expression says them."""
+    found: list[tuple[int, int, str, str | None]] = []
+    for col in _parse_expression(metric_name, expression).find_all(exp.Column):
+        for node, column in ((col.args.get("table"), None), (col.this, col.name)):
+            if isinstance(node, exp.Identifier):
+                found.append((*text_span(node), col.table, column))
+    return sorted(found, key=lambda ref: ref[0])
 
 
 def _metric_calls(parsed: Expr) -> list[str]:
@@ -675,16 +712,23 @@ class _JoinPlan:
             self.joins[target] = (target, _equals(base, base_col, target, target_col))
         return exp.column(dim, table=target)
 
+    def _relation(self, name: str, alias: str) -> exp.Table:
+        """The table ``name``, read as ``alias``: by the name SQL serves it under, where its entry
+        states one (``served``) that is not the name the metric gives it."""
+        served = self._tables[name].get("served")
+        if served is None or served == name:
+            return exp.table_(name, alias=alias if alias != name else None)
+        return exp.table_(exp.to_identifier(served, quoted=served != served.lower()), alias=alias)
+
     def build_select(
         self,
         select_items: list[exp.Expr],
         group_items: list[exp.Expr],
         where: exp.Expr | None,
     ) -> exp.Select:
-        out = exp.select(*select_items).from_(exp.table_(self.root))
+        out = exp.select(*select_items).from_(self._relation(self.root, self.root))
         for alias, (name, on) in self.joins.items():
-            relation = exp.table_(name, alias=alias if alias != name else None)
-            out = out.join(relation, on=on, join_type="inner")
+            out = out.join(self._relation(name, alias), on=on, join_type="inner")
         if where is not None:
             out = out.where(where)
         if group_items:
@@ -713,6 +757,113 @@ def _metric_base_tables(
             if t not in base:
                 base.append(t)
     return base
+
+
+def _refuse_drifted_metric(  # REQ-2320
+    name: str, expression: Expr, tables: Mapping[str, Any]
+) -> None:
+    """Refuse metric ``name`` where its ``expression``, its references expanded, reads a column
+    whose type at its source is no longer the recorded one, naming both."""
+    for col in expression.find_all(exp.Column):
+        # A map of tables being edited or built states no drift: only the model in force's does
+        # (prepared.metric_tables_from_state). A table it lacks is refused where it is joined.
+        drift = tables.get(col.table, {}).get("drifted", {}).get(col.name.lower())
+        if drift is not None:
+            raise JsonColumnDrift(*drift, reader=("metric", name))
+
+
+def reads_metric(tree: Expr) -> bool:
+    """Whether ``tree`` reads the reserved ``metrics`` schema."""
+    return any(t.db == METRICS_SCHEMA for t in tree.find_all(exp.Table))
+
+
+class MetricNotCompiled(ModelNotServable):  # REQ-2438
+    """Metrics the model being built or saved does not compile: ``broken``, each metric's name and
+    why."""
+
+    code = "model.metric_not_compiled"
+
+    def __init__(self, broken: Mapping[str, str]) -> None:
+        self.broken = dict(broken)
+        self.params = {
+            "metrics": ", ".join(self.broken),
+            "reasons": "; ".join(f"{name}: {why}" for name, why in self.broken.items()),
+        }
+        super().__init__(
+            "; ".join(
+                f"metric {name!r} does not compile against the model: {why}"
+                for name, why in self.broken.items()
+            )
+        )
+
+
+def compile_metrics(  # REQ-2438
+    metrics: Mapping[str, "Metric"],
+    tables: Sequence[Mapping[str, Any]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> None:
+    """Compile every metric against the model's registered ``tables`` as a query of it is
+    (:func:`expand_metric_query`), and refuse, naming each, those that do not compile."""
+    broken = uncompiled_metrics(metrics, tables, relationships)
+    if broken:
+        raise MetricNotCompiled(broken)
+
+
+def uncompiled_metrics(  # REQ-2438
+    metrics: Mapping[str, "Metric"],
+    tables: Sequence[Mapping[str, Any]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> dict[str, str]:
+    """The metrics :func:`compile_metrics` refuses, by name, each with why."""
+    from provisa.compiler.metric_dimensions import table_names
+
+    named: dict[str, list[Mapping[str, Any]]] = {}
+    for table in tables:
+        for name in table_names(table):
+            named.setdefault(name, []).append(table)
+    broken: dict[str, str] = {}
+    for name, metric in metrics.items():
+        try:
+            _compile_metric(name, metric, dict(metrics), named, relationships)
+        except ValueError as exc:
+            broken[name] = str(exc)
+    return broken
+
+
+def _compile_metric(
+    name: str,
+    metric: "Metric",
+    metrics: dict[str, "Metric"],
+    named: Mapping[str, Sequence[Mapping[str, Any]]],
+    relationships: Sequence[Mapping[str, Any]],
+) -> None:
+    """Compile one metric. A name tables of several domains hold (REQ-433) is whichever of them a
+    reader is served, so the metric compiles when it does over one of them."""
+    from provisa.compiler.metric_dimensions import columns_by_name, metric_table_entries
+
+    columns = list(inlined_metric_expression(name, metric.expression, metrics).find_all(exp.Column))
+    read = _expression_tables(name, exp.Tuple(expressions=[c.copy() for c in columns]))
+    for table in read:
+        if table not in named:
+            raise ValueError(f"unknown semantic table {table!r}")
+    refused: ValueError | None = None
+    for chosen in itertools.product(*(named[table] for table in read)):
+        over = dict(zip(read, chosen))
+        try:
+            for column in columns:
+                if column.name.lower() not in columns_by_name(over[column.table]):
+                    raise ValueError(f"table {column.table!r} has no column {column.name!r}")
+            expand_metric_query(
+                metric_semantic_statement(name, []),
+                metrics,
+                metric_table_entries(over),
+                relationships,
+            )
+            return
+        except ValueError as exc:
+            refused = exc
+    assert refused is not None  # every table named is registered, so one choice was tried
+    raise refused
 
 
 def expand_metric_query(  # REQ-1317
@@ -793,6 +944,9 @@ def expand_metric_query(  # REQ-1317
                 c.set("table", None)
         where_expr = stripped
 
+    _refuse_drifted_metric(
+        metric_name, inlined_metric_expression(metric_name, metric.expression, metrics), tables
+    )
     if len(metric_facts(metric_name, metric, metrics)) > 1:
         out = _drill_across_metric_query(
             metric_name, metric, metrics, projections, where_expr, tables, relationships

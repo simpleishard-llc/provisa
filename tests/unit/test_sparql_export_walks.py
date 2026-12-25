@@ -58,7 +58,12 @@ _META = {
         "Meta_TableColumns",
         "table_columns",
         "column_key",
-        {"column_key": "VARCHAR", "table_id": "INTEGER", "column_name": "VARCHAR"},
+        {
+            "column_key": "VARCHAR",
+            "table_id": "INTEGER",
+            "column_name": "VARCHAR",
+            "passes_through": "BOOLEAN",
+        },
     ),
     "Meta:RegisteredTables": (
         "Meta_RegisteredTables",
@@ -69,6 +74,8 @@ _META = {
             "table_name": "VARCHAR",
             "domain_id": "VARCHAR",
             "class_term_id": "INTEGER",
+            "parameterized": "BOOLEAN",
+            "passes_through": "BOOLEAN",
         },
     ),
     "Meta:DataProducts": (
@@ -229,7 +236,12 @@ def con() -> duckdb.DuckDBPyConnection:
     related back to 1; 2 is a kind of 3, 3 related to 4, 4 a kind of 5: 5 is four links from 1. 7
     is related to 6; 8 has no link. Terms 1, 3 and 6 are a column each, of tables 10, 11 and 12;
     term 2 is the class of table 11 and term 1 of table 12; products p1 and p2 hold tables 10 and
-    11; terms 1 and 6 are in pets, 2 and 3 in sales."""
+    11; terms 1 and 6 are in pets, 2 and 3 in sales. Term 9 is a column of tables 13 to 16: 14 is
+    parameterized, 15 a view passing every column through, 16 a view computing the column term 10
+    is and passing term 9's through; term 11 is the class of all four, and p3 holds 13 to 15. Term 12
+    is a column of tables 17 to 19, each the one table of its product (p4 to p6): 17 a view that
+    passes the column through and computes another, 18 a view passing it through, 19 parameterized;
+    term 13 is the class of 18 and 19."""
     c = duckdb.connect()
     c.execute("ATTACH ':memory:' AS pg")
     c.execute("CREATE SCHEMA pg.ontology")
@@ -250,10 +262,14 @@ def con() -> duckdb.DuckDBPyConnection:
     for _type, table, _key, props in _META.values():
         cols = ", ".join(f"{p} {sql}" for p, sql in props.items())
         c.execute(f"CREATE TABLE pg.meta.{table} ({cols})")
-    c.executemany("INSERT INTO pg.meta.registered_tables VALUES (?, ?, ?, ?)", _DATA["tables"])
     c.executemany(
-        "INSERT INTO pg.meta.table_columns VALUES (?, ?, ?)",
-        [[f"{t}:{n}", t, n] for t, n in _DATA["columns"]],
+        "INSERT INTO pg.meta.registered_tables VALUES (?, ?, ?, ?, ?, ?)",
+        # The last field says the table is a view, which the view's own test draws by.
+        [t[:6] for t in _DATA["tables"]],
+    )
+    c.executemany(
+        "INSERT INTO pg.meta.table_columns VALUES (?, ?, ?, ?)",
+        [[f"{t}:{n}", t, n, passes] for t, n, passes in _DATA["columns"]],
     )
     c.executemany(
         "INSERT INTO pg.meta.data_products VALUES (?, ?, ?)",

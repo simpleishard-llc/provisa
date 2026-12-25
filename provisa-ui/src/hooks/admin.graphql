@@ -352,6 +352,7 @@ fragment ListedTableFields on RegisteredTableType {
   timeTravel
   apiEndpoint
   modelingRole
+  derivedTags
   registeredAt
   viewMetrics {
     metrics
@@ -510,6 +511,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     canDeployToDb
     writeOps
     modelingRole
+    derivedTags
     implicitMeasures {
       column
       aggFuncs
@@ -786,6 +788,25 @@ query MetricsQuery {
     domains
     owners
     public
+    termId
+    factTableId
+    listedDomains
+    expressionParts {
+      text
+      tableId
+      column
+    }
+    dimensionColumns {
+      name
+      tableId
+      table
+      column
+      path
+    }
+    dependentViews {
+      tableId
+      name
+    }
   }
 }
 

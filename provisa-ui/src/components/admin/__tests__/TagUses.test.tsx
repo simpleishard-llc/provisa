@@ -47,7 +47,11 @@ const tag = (id: string): Tag => ({
 
 vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../hooks/useTagQueries")>()),
-  useTags: () => ({ tags: [tag("pii"), tag("unused")], loading: false, refetch: vi.fn() }),
+  useTags: () => ({
+    tags: [tag("pii"), tag("unused"), tag("restricted")],
+    loading: false,
+    refetch: vi.fn(),
+  }),
   useTagAssignments: () => ({ tagAssignments: [], loading: false }),
 }));
 vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
@@ -75,6 +79,7 @@ const PII: ContextTagUse = {
     { tableId: 3, tableRef: "hr.core.staff", column: null },
     { tableId: 3, tableRef: "hr.core.staff", column: "phone" },
   ],
+  domains: [],
   hiddenUsages: 0,
   rowFilters: 1,
   classificationKinds: KINDS,
@@ -82,9 +87,18 @@ const PII: ContextTagUse = {
 const UNUSED: ContextTagUse = {
   id: "unused",
   usages: [],
+  domains: [],
   hiddenUsages: 0,
   rowFilters: 0,
   classificationKinds: [],
+};
+
+// REQ-1375: on two domains the viewer reads and one it does not, and on nothing else.
+const RESTRICTED: ContextTagUse = {
+  ...UNUSED,
+  id: "restricted",
+  domains: ["finance", "sales"],
+  hiddenUsages: 1,
 };
 
 beforeEach(() => {
@@ -96,7 +110,7 @@ beforeEach(() => {
     "access_config",
     "source_registration",
   ];
-  contextApi.fetchContextTags.mockResolvedValue({ tags: [PII, UNUSED] });
+  contextApi.fetchContextTags.mockResolvedValue({ tags: [PII, UNUSED, RESTRICTED] });
 });
 
 const openPii = async () => {
@@ -133,6 +147,27 @@ describe("the Tags list: one line per tag with counts", () => {
   });
 });
 
+describe("a tag on domains", () => {
+  it("counts them in the list and links each in the panel", async () => {
+    auth.capabilities = [...auth.capabilities, "org_settings"];
+    render(<TagsTab readOnly title="Tags" />);
+    expect(await screen.findByTestId("tags-where-summary-restricted")).toHaveTextContent(
+      "2 domains · 1 more you cannot read",
+    );
+    fireEvent.click(screen.getByTestId("tags-row-restricted"));
+    const where = screen.getByTestId("tags-where-restricted");
+    expect(within(where).getByTestId("tags-where-restricted-domains-toggle")).toHaveTextContent(
+      "Domains (2)",
+    );
+    const sales = within(where).getByTestId("tags-where-restricted-domain-sales");
+    expect(sales).toHaveTextContent("sales");
+    expect(sales).toHaveAttribute("href", "/admin/domains?domain=sales");
+    expect(within(where).getByTestId("tags-where-restricted-hidden")).toHaveTextContent(
+      "1 more you cannot read",
+    );
+  });
+});
+
 describe("the tag's panel: grouped, collapsible, each name a link", () => {
   it("groups where it is applied by object kind, then source", async () => {
     await openPii();
@@ -145,19 +180,30 @@ describe("the tag's panel: grouped, collapsible, each name a link", () => {
     expect(within(tables).getByTestId("tags-where-pii-tables-source-hr")).toHaveTextContent(
       "core.staff",
     );
-    const crmColumns = screen.getByTestId("tags-where-pii-columns-source-crm");
-    expect(crmColumns).toHaveTextContent("public.customers.email");
-    expect(crmColumns).toHaveTextContent("public.customers.ssn");
+    // The columns: one row per table with its source, opening to its columns.
+    const columns = screen.getByTestId("tags-where-pii-columns-list");
+    const rows = () =>
+      within(columns)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(rows()).toEqual([
+      "public.customers2 columnscrm",
+      "public.vendors1 columnerp",
+      "core.staff1 columnhr",
+    ]);
+    fireEvent.click(screen.getByTestId("tags-where-pii-columns-list-toggle-1"));
+    expect(rows().slice(1, 3)).toEqual(["email", "ssn"]);
   });
 
   it("links each source, table and column", async () => {
     await openPii();
-    const crm = screen.getByTestId("tags-where-pii-columns-source-crm");
+    fireEvent.click(screen.getByTestId("tags-where-pii-columns-list-toggle-1"));
+    const crm = screen.getByTestId("tags-where-pii-columns-list");
     expect(within(crm).getByRole("link", { name: "crm" })).toHaveAttribute(
       "href",
       "/sources?expanded=crm",
     );
-    expect(within(crm).getByRole("link", { name: "public.customers.email" })).toHaveAttribute(
+    expect(within(crm).getByRole("link", { name: "email" })).toHaveAttribute(
       "href",
       expect.stringContaining("column=email"),
     );

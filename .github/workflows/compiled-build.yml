@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
   workflow_call:
 
-# actions: the plan job reads the last green unit run's artifacts.
+# actions: the plan job reads the newest finished unit runs' artifacts.
 permissions:
   contents: read
   actions: read
@@ -88,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the newest green Unit Tests run
+      - name: Times from the newest finished Unit Tests runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/unit_seconds.sh unit-seconds.json
@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v4
 

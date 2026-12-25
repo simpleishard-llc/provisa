@@ -1129,6 +1129,7 @@
       "was_resumed": "De embedding van {{column}} is hervat"
     },
     "entity": {
+      "record_not_found": "Er is geen {{name}}-record {{key}}, of u mag het niet lezen.",
       "library_table_source": "Tabel {{table}} is een bibliotheektabel, dus kolom {{column}} kan geen entiteitsbron zijn: deze bevat geen records van de term.",
       "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat.",
       "bad_crosswalks": "Een kruisverwijzingsadapter noemt zijn tabel, zijn golden-ID-, bronsysteem- en bronsleutelkolommen en ten minste één toewijzing.",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "Meld u aan om favorieten te bewaren",
       "target_invalid": "Een favoriete query bewaart een taal en de tekst; een favoriete view, metriek of rapport noemt wat hij bewaart",
       "target_not_found": "Er is geen zodanig object ({{kind}}) dat u kunt lezen"
+    },
+    "model": {
+      "metric_not_compiled": "Niet opgeslagen: deze metrics compileren niet. {{reasons}}",
+      "metric_unread": "Niet opgeslagen: een metric buiten uw rechten gebruikt wat deze opslag wijzigt."
     }
   }
 }

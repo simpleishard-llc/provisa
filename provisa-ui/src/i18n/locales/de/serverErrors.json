@@ -1129,6 +1129,7 @@
       "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
     },
     "entity": {
+      "record_not_found": "Es gibt keinen {{name}}-Datensatz {{key}}, oder Sie dürfen ihn nicht lesen.",
       "library_table_source": "Tabelle {{table}} ist eine Bibliothekstabelle, daher kann Spalte {{column}} keine Entitätsquelle sein: Sie enthält keine Datensätze des Begriffs.",
       "library_grounding_only": "Begriff {{term}} ist nur in Bibliothekstabellen verankert ({{tables}}): Sie enthalten keine Datensätze davon, daher kann er keine Entität sein. Verankern Sie ihn zuerst in einer Tabelle, die seine Datensätze enthält.",
       "bad_crosswalks": "Ein Querverweis-Adapter nennt seine Tabelle, seine Golden-ID-, Quellsystem- und Quellschlüsselspalten und mindestens eine Zuordnung.",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "Melden Sie sich an, um Favoriten zu speichern",
       "target_invalid": "Eine Abfrage als Favorit enthält eine Sprache und ihren Text; eine View, eine Metrik oder ein Bericht als Favorit benennt, was er enthält",
       "target_not_found": "Es gibt kein solches Objekt ({{kind}}), das Sie lesen können"
+    },
+    "model": {
+      "metric_not_compiled": "Nicht gespeichert: Diese Metriken lassen sich nicht kompilieren. {{reasons}}",
+      "metric_unread": "Nicht gespeichert: Eine Metrik außerhalb Ihrer Berechtigungen verwendet, was diese Speicherung ändert."
     }
   }
 }

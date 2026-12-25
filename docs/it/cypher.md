@@ -219,11 +219,26 @@ Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data S
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Elenca i vostri grafi proiettati |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Rimuove un grafo proiettato |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Assegna a ogni nodo un punteggio in base alle relazioni che portano a esso |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank in cui contano meno le relazioni dei nodi che ne hanno poche |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Assegna a ogni nodo un punteggio in base a quanti cammini minimi tra altri nodi passano per esso |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Assegna a ogni nodo un punteggio in base a quanto sono vicini i nodi che lo raggiungono |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Closeness per un grafo in parti separate: la media di 1 / distanza |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Conta le relazioni di ogni nodo |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Assegna a ogni nodo un punteggio in base ai punteggi dei nodi che portano a esso |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trova le componenti debolmente connesse: gruppi di nodi senza relazioni tra un gruppo e l'altro |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Trova le componenti fortemente connesse: gruppi in cui ogni nodo può raggiungere tutti gli altri |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Trova comunità: gruppi con più relazioni interne di quante ne darebbe il caso |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Trova comunità come Louvain, senza lasciarne una mal connessa |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Trova comunità dando a ogni nodo l'etichetta che ha la maggior parte dei suoi vicini |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Conta i triangoli di cui fa parte ogni nodo |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Dà la quota dei vicini di un nodo che sono vicini tra loro |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Dà a ogni nodo il suo valore di core: il k più grande per cui appartiene a un gruppo in cui ogni nodo ha k relazioni |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Esegue `gds.pageRank` e imposta il punteggio di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Esegue `gds.wcc` e imposta la componente di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
 | `gds.util.asNode` | Restituisce il nodo a cui corrisponde un `nodeId` |
 | `gds.util.asNodes` | Restituisce i nodi a cui corrisponde una lista di valori `nodeId`, nell'ordine della lista |
 
-Ogni algoritmo ha tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. `gds.wcc` ha le stesse tre. Una procedura GDS che non è nella tabella viene rifiutata per nome.
+Ogni algoritmo ha queste tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. `gds.pageRank` e `gds.wcc` ne hanno una quarta: `gds.pageRank.write` e `gds.wcc.write` impostano il risultato come proprietà sui nodi stessi, nella vostra [sessione grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` e `gds.kcore` funzionano solo su relazioni non orientate, come in Neo4j: proiettatele con `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Una procedura GDS che non è nella tabella viene rifiutata per nome.
 
 Questo esempio classifica gli animali della demo in base ai loro compagni. Inviate ogni istruzione da sola. Per prima cosa proiettate il grafo:
 
@@ -255,13 +270,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+Per conservare i punteggi sugli animali, scriveteli. `writeProperty` dà il nome alla proprietà:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Ogni istruzione successiva della vostra sessione grafo la legge, via HTTP e via Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Nella sorgente non viene scritto nulla e i punteggi scompaiono al termine della sessione. Lo script della sessione contiene le istruzioni che li hanno impostati. Una `writeProperty` che il modello usa già per quei nodi, come `name`, viene rifiutata.
+
 Rimuovete il grafo quando avete finito:
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-Una proiezione viene letta con il vostro ruolo, quindi contiene solo i nodi e le relazioni che potete vedere. Appartiene solo a voi e dura quanto la vostra [sessione grafo](#graph-session). Contiene la struttura del grafo: i pesi delle relazioni, le proprietà seed e il PageRank personalizzato (`sourceNodes`) vengono rifiutati.
+Una proiezione viene letta con il vostro ruolo, quindi contiene solo i nodi e le relazioni che potete vedere. Appartiene solo a voi e dura quanto la vostra [sessione grafo](#graph-session). Contiene la struttura del grafo: i pesi delle relazioni, le proprietà seed e i punteggi personalizzati per alcuni nodi (`sourceNodes`) vengono rifiutati.
 
 ---
 

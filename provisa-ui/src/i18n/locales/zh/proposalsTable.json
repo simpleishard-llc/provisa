@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "勾选一行的第一个框即在应用时接受该行，勾选“不再建议”则以后不会再建议该行。评分不低于阈值的行默认勾选为接受，但仅凭键匹配得分或可能只是巧合的行除外。两个框都未勾选的行保持待定。",
+    "intro": "勾选一行的第一个框即在应用时接受该行，勾选“不再建议”则以后不会再建议该行。评分不低于阈值且其值通过数据检查的行默认勾选为接受，但仅凭键匹配得分或可能只是巧合的行除外。两个框都未勾选的行保持待定。",
     "colScore": "评分",
     "colKeyMatch": "键匹配",
     "colConfidence": "置信度",
@@ -11,6 +11,11 @@
     "colNote": "备注",
     "colNotAgain": "不再建议",
     "notAgainAria": "不再建议 {{name}}",
+    "check": {
+      "passed": "通过",
+      "failed": "未通过",
+      "not_checked": "未检查"
+    },
     "kind": {
       "foreign_keys": "约束",
       "semantics": "语义",
@@ -62,8 +67,14 @@
         "key_names": "经由 {{table}} 的两个名称匹配：{{sourceLeg}}，{{targetLeg}}。",
         "foreign_keys": "经由 {{table}} 的两个已声明外键：{{sourceLeg}}，{{targetLeg}}。",
         "semantics": "经由 {{table}} 的两个模型建议：{{sourceLeg}}，{{targetLeg}}。",
-        "reach": "{{source}} 的每一行经由 {{table}} 关联到 {{target}} 的多行。"
-      }
+        "reach": "{{source}} 的每一行经由 {{table}} 关联到 {{target}} 的多行。",
+        "notChecked": "其两段中有一段未测量。已注册的一段不会再次测量。"
+      },
+      "notChecked": "未经数据检查。",
+      "unreadable": "无法读取（{{reason}}）。",
+      "stopped": "运行在测量之前已停止。",
+      "underMeasured": "其评分低于本次运行的测量起点。",
+      "failed": "未通过数据检查。"
     },
     "dimensionMade": "接受后会创建共享维度 {{name}}，两列都与其关联。",
     "dimensionJoined": "接受后，两列都会关联到共享维度 {{name}}。",

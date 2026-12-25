@@ -31,6 +31,7 @@ import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.helpers import config_write_grants
+from tests.timed_answers import untimed
 
 pytestmark = [pytest.mark.integration]
 
@@ -264,7 +265,9 @@ def _grpc_typed(boot, role: str, rpc: str) -> tuple[bool, str]:
 
 def _graphql(boot, role: str, op: str, field: str) -> tuple[bool, str]:
     status, body = _http(boot, role, "/data/graphql", {"query": f"{op} {{ {field} }}"})
-    return status == 200 and '"errors"' not in body, f"{status} {body}"
+    # REQ-2441: each answer carries its own request's times, so two answers compare without them.
+    answer = untimed(json.loads(body))
+    return status == 200 and "errors" not in answer, f"{status} {json.dumps(answer)}"
 
 
 def _same_answer(a: tuple[bool, str], b: tuple[bool, str], name_a: str, name_b: str) -> None:

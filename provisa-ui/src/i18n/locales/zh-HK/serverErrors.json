@@ -1129,6 +1129,7 @@
       "was_resumed": "已恢復 {{column}} 的嵌入"
     },
     "entity": {
+      "record_not_found": "沒有 {{name}} 記錄 {{key}}，或者您無權讀取它。",
       "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
       "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。",
       "bad_crosswalks": "交叉參照轉接器需指定其表、黃金 ID 欄、來源系統欄和來源鍵欄，以及至少一個對應。",
@@ -1182,6 +1183,10 @@
       "sign_in_required": "請登入以保存我的最愛",
       "target_invalid": "查詢的我的最愛保存語言及其文字；檢視、指標或報告的我的最愛指明所保存的對象",
       "target_not_found": "沒有您可讀取的此類 {{kind}}"
+    },
+    "model": {
+      "metric_not_compiled": "未儲存：以下指標無法編譯。{{reasons}}",
+      "metric_unread": "未儲存：您權限以外的某個指標使用了此次儲存所更改的內容。"
     }
   }
 }

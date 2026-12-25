@@ -40,12 +40,13 @@ needs no new server-side session state."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
 import re
 from importlib import resources
-from collections.abc import AsyncIterator, Collection, Mapping
+from collections.abc import AsyncGenerator, Collection, Mapping
 from typing import Any
 
 from provisa.api.mcp import (
@@ -54,6 +55,7 @@ from provisa.api.mcp import (
     docs_tools,
     model_tool_specs,
     polly_files,
+    polly_lookups,
     polly_pages,
     polly_tool_ids,
     polly_usage,
@@ -2021,6 +2023,7 @@ def _in_a_demo() -> bool:
 # Every tool Polly can be given. The build is refused while one of them has no rights entry.
 _TOOL_NAMES = frozenset(t["name"] for t in [*_WEB_TOOLS, *_TOOLS, *_CLIENT_TOOLS])
 tool_groups.check_polly(set(_TOOL_NAMES))
+polly_lookups.check(set(_TOOL_NAMES))  # REQ-2470: nor while one is not said to only read or not
 
 
 @functools.cache
@@ -2233,9 +2236,9 @@ async def _run_sql(state: Any, role: str, sql: str, args: dict) -> dict:
     return result
 
 
-def _users_graph_session(state: Any, request: Any) -> Any:
-    """The graph session of the user behind the chat (REQ-2176), for one statement with no write
-    clause: the one the Cypher page and Bolt use for that principal, under the user's own
+def _users_graph_session(state: Any, request: Any, *, writes: bool = False) -> Any:
+    """The graph session of the user behind the chat (REQ-2176), for one statement (``writes``:
+    one that writes to it): the one the Cypher page and Bolt use for that principal, under the user's own
     rights. A statement Polly checks or draws runs in it, so a label the session holds is matched
     as the page matches it, and no other principal's session is reached."""
     from provisa.api import graph_session
@@ -2246,14 +2249,16 @@ def _users_graph_session(state: Any, request: Any) -> Any:
             "carries no request"
         )
     user_id, claims = graph_session.principal(state, request.state.identity)
-    return graph_session.session_for(state, user_id, claims, writes=False)
+    return graph_session.session_for(state, user_id, claims, writes=writes)
 
 
 async def _run_command(state: Any, role: str, name: str, arguments: dict, *, request: Any) -> dict:
     """The rows of the command ``name`` (call_command's names), run as ``role`` now."""
-    if name in command_tools.cypher_only(state, role):
+    called = command_tools.cypher_only(state, role).get(name)
+    if called is not None:
         # As its Cypher CALL runs: in the user's graph session, which holds its projections.
-        async with _users_graph_session(state, request):
+        writes = called["kind"] == "mutation"
+        async with _users_graph_session(state, request, writes=writes):
             ran = await command_tools.call_cypher_only(state, role, name, arguments)
     else:
         ran = await command_tools.call_served(state, role, name, arguments)
@@ -2399,6 +2404,36 @@ async def _execute_tool(
         return await _dispatch_tool(
             state, role, name, args, scope=scope, request=request, attachments=attachments
         )
+
+
+async def _outcome(
+    state: Any,
+    role: str,
+    call: dict,
+    within: contextlib.AbstractContextManager[Any],
+    *,
+    scope: Scope,
+    request: Any,
+    attachments: Mapping[str, polly_files.Attachment],
+) -> polly_lookups.Outcome:
+    """One server tool call run ``within`` its bounds (polly_lookups), a failure told as its
+    result."""
+    try:
+        with within:
+            result, artifact = _split_artifact(
+                await _execute_tool(
+                    state,
+                    role,
+                    call["name"],
+                    dict(call["input"]),
+                    scope=scope,
+                    request=request,
+                    attachments=attachments,
+                )
+            )
+            return polly_lookups.Outcome(dumps_plain(result), False, artifact)
+    except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
+        return polly_lookups.Outcome(_tool_error(exc), True, None)
 
 
 def _source_types(name: str | None) -> dict:
@@ -3351,7 +3386,7 @@ async def _run_chat_anthropic(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797."""
     from anthropic import AsyncAnthropic, omit
@@ -3381,6 +3416,9 @@ async def _run_chat_anthropic(
     # REQ-2012: the turn's token usage, summed over every call, tool round trips included.
     usage = polly_usage.Usage()
     asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
+    execute = functools.partial(
+        _outcome, state, role, scope=scope, request=request, attachments=attachments
+    )
 
     for round_no in range(max_iterations):
         ask_to_answer = False
@@ -3507,49 +3545,25 @@ async def _run_chat_anthropic(
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
         proposed, unproposed = _proposed_commands(state, role, raw_calls, scope)
-        raw_blocks, _ = _split_tool_calls(raw_calls, {*proposed, *unproposed})
+        raw_blocks, server_calls = _split_tool_calls(raw_calls, {*proposed, *unproposed})
         client_ids = {c["id"] for c in raw_blocks}
         client_blocks = [b for b in tool_use_blocks if b.id in client_ids]
-        server_blocks = [b for b in tool_use_blocks if b.id not in client_ids]
 
         tool_results = []
         # REQ-2455: a plan is shown before the work stated beside it, and is no tool of the strip.
-        for block in [b for b in server_blocks if b.name == polly_plan.SHOW_PLAN]:
-            plan, told = polly_plan.take(block.id, block.input)
+        for call in [c for c in server_calls if c["name"] == polly_plan.SHOW_PLAN]:
+            plan, told = polly_plan.take(call["id"], call["input"])
             if plan is not None:
                 yield plan
             tool_results.append(told)
-        for block in [b for b in server_blocks if b.name != polly_plan.SHOW_PLAN]:
-            yield {"type": "tool_use", "name": block.name, "input": block.input}
-            try:
-                result, artifact = _split_artifact(
-                    await _execute_tool(
-                        state,
-                        role,
-                        block.name,
-                        dict(block.input),
-                        scope=scope,
-                        request=request,
-                        attachments=attachments,
-                    )
-                )
-                content = dumps_plain(result)
-                is_error = False
-            except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-                content = _tool_error(exc)
-                is_error = True
-                artifact = None
-            if artifact is not None:
-                yield artifact
-            yield {"type": "tool_result", "name": block.name, "is_error": is_error}
-            tool_results.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": block.id,
-                    "content": content,
-                    "is_error": is_error,
-                }
-            )
+        lookups = polly_lookups.run(
+            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
+            execute,
+            tool_results,
+        )
+        async with contextlib.aclosing(lookups) as shown:
+            async for event in shown:
+                yield event
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
@@ -3716,7 +3730,7 @@ async def _run_chat_aisuite(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
     are Anthropic-proprietary (see _WEB_TOOLS); this path gets none, since each vendor's own
@@ -3777,6 +3791,9 @@ async def _run_chat_aisuite(
     usage = polly_usage.Usage()
     billed: float | None = None
     asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
+    execute = functools.partial(
+        _outcome, state, role, scope=scope, request=request, attachments=attachments
+    )
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -3872,37 +3889,14 @@ async def _run_chat_aisuite(
             if plan is not None:
                 yield plan
             tool_results.append(told)
-        for call in [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN]:
-            yield {"type": "tool_use", "name": call["name"], "input": call["input"]}
-            try:
-                result, artifact = _split_artifact(
-                    await _execute_tool(
-                        state,
-                        role,
-                        call["name"],
-                        call["input"],
-                        scope=scope,
-                        request=request,
-                        attachments=attachments,
-                    )
-                )
-                content = dumps_plain(result)
-                is_error = False
-            except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-                content = _tool_error(exc)
-                is_error = True
-                artifact = None
-            if artifact is not None:
-                yield artifact
-            yield {"type": "tool_result", "name": call["name"], "is_error": is_error}
-            tool_results.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": call["id"],
-                    "content": content,
-                    "is_error": is_error,
-                }
-            )
+        lookups = polly_lookups.run(
+            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
+            execute,
+            tool_results,
+        )
+        async with contextlib.aclosing(lookups) as shown:
+            async for event in shown:
+                yield event
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
@@ -4044,7 +4038,7 @@ async def run_chat(
     current_route: str | None = None,
     domains: list[str] | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """Drive the model's tool-use loop, yielding UI events until it stops calling tools.
 
     ``messages`` is the prior conversation ({role, content} with string content, or the richer
@@ -4133,14 +4127,16 @@ async def run_chat(
     )
     turn_log = _TurnLog(vendor, role)
     try:
-        async for event in impl:
-            if event["type"] == "round":
-                turn_log.round(event)
-                continue
-            turn_log.see(event)
-            if event["type"] == "usage":
-                await budget.debit(_event_usage(event), event["model"])
-            yield event
+        # Closed with the turn, so an answer stopped as an event is sent stops its lookups too.
+        async with contextlib.aclosing(impl) as events:
+            async for event in events:
+                if event["type"] == "round":
+                    turn_log.round(event)
+                    continue
+                turn_log.see(event)
+                if event["type"] == "usage":
+                    await budget.debit(_event_usage(event), event["model"])
+                yield event
     except BaseException as failure:
         turn_log.finish(failure)
         raise

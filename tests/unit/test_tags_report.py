@@ -63,10 +63,12 @@ APPROVED = Tag(id="approved", applies_to=["table"], requires_citation=True)
 SENSITIVITY = Tag(id="sensitivity", applies_to=["column"], param_policy="required")
 CHECKED = Tag(id="checked", applies_to=["column"], requires_citation=True)
 OWNER_REVIEWED = Tag(id="owner_reviewed", applies_to=["table"], required=True)
+CLASSED = Tag(id="classed", applies_to=["domain"], required=True)
 REVIEWED = Tag(
     id="reviewed",
     applies_to=[
         "source",
+        "domain",
         "relationship",
         "command",
         "product",
@@ -188,6 +190,8 @@ async def _model(conn) -> tuple[int, int]:
 REVIEWED_ON = [
     TagAssignment(tag_id="reviewed", object_type="source", source_id="pg"),
     TagAssignment(tag_id="reviewed", object_type="source", source_id="crm"),
+    TagAssignment(tag_id="reviewed", object_type="domain", domain_id="sales"),
+    TagAssignment(tag_id="reviewed", object_type="domain", domain_id="hr"),
     TagAssignment(tag_id="reviewed", object_type="relationship", relationship_id="r_sales"),
     TagAssignment(tag_id="reviewed", object_type="relationship", relationship_id="r_cross"),
     TagAssignment(tag_id="reviewed", object_type="command", command_name="f_sales"),
@@ -216,11 +220,14 @@ async def report(control_plane):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
         handbook, policy = await _model(conn)
-        for tag in (APPROVED, SENSITIVITY, CHECKED, REVIEWED, OWNER_REVIEWED):
+        for tag in (APPROVED, SENSITIVITY, CHECKED, REVIEWED, OWNER_REVIEWED, CLASSED):
             await tag_repo.upsert(conn, tag)
         await tag_repo.assign(conn, _on_table("approved", 1))
         await tag_repo.assign(conn, _on_table("approved", 2))
         await tag_repo.assign(conn, _on_table("owner_reviewed", 1))
+        await tag_repo.assign(
+            conn, TagAssignment(tag_id="classed", object_type="domain", domain_id="sales")
+        )
         await tag_repo.assign(conn, _on_column("sensitivity:high", "email"))
         await tag_repo.assign(
             conn, _on_column("deprecated", "total", reason="replaced", expires_on="2020-01-01")
@@ -274,6 +281,10 @@ async def test_one_row_per_tag_on_an_object(report):
         ("approved", "table:1"): "assigned",
         ("approved", "table:2"): "assigned",
         ("checked", "column:1:email"): "assigned",
+        ("classed", "domain:sales"): "assigned",
+        # required on every domain: hr does not carry it, and Provisa's own are not asked to
+        ("classed", "domain:hr"): "missing",
+        ("classed", "domain:entities"): "missing",  # a business domain every org has (REQ-2281)
         ("deprecated", "column:1:total"): "assigned",
         ("owner_reviewed", "table:1"): "assigned",
         # required on every table: table 2 does not carry it
@@ -306,6 +317,12 @@ async def test_each_row_names_its_object_and_tag(report):
     sensitivity = rows[("sensitivity:high", "column:1:email")]
     assert (sensitivity["base_tag_id"], sensitivity["parameter"]) == ("sensitivity", "high")
     assert (sensitivity["domain_id"], sensitivity["table_id"]) == ("sales", 1)
+    classed = rows[("classed", "domain:sales")]
+    assert (classed["object_kind"], classed["object_id"], classed["domain_id"]) == (
+        "domain",
+        "sales",
+        "sales",
+    )
     expired = rows[("deprecated", "column:1:total")]
     assert (expired["reason"], expired["expires_on"], expired["expired"]) == (
         "replaced",
@@ -339,6 +356,9 @@ async def test_each_row_rolls_up_to_a_status_with_its_reason(report):
             "needs attention",
             "a cited section changed since it was cited",
         ),
+        ("classed", "domain:sales"): ("clean", None),
+        ("classed", "domain:hr"): ("needs attention", "required tag missing"),
+        ("classed", "domain:entities"): ("needs attention", "required tag missing"),
         ("deprecated", "column:1:total"): ("needs attention", "the assignment expired"),
         ("owner_reviewed", "table:1"): ("clean", None),
         ("owner_reviewed", "table:2"): ("needs attention", "required tag missing"),
@@ -367,6 +387,7 @@ def _role(role_id: str, *capabilities: str) -> dict:
 def _sales_scoped(policy: str) -> set[str]:
     return {
         "source:pg",  # no allowed domains: every domain reads it; crm is hr's
+        "domain:sales",
         "relationship:r_sales",  # both its tables in sales; r_cross reaches hr
         "command:f_sales",
         "product:p_sales",
@@ -414,6 +435,8 @@ async def test_a_whole_catalog_reader_without_the_rights_reads_no_rule_role_or_m
     assert await _read(db, _role("auditor"), None) == {
         "source:pg",
         "source:crm",
+        "domain:sales",
+        "domain:hr",
         "relationship:r_sales",
         "relationship:r_cross",
         "command:f_sales",
@@ -440,6 +463,7 @@ async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     assert {tuple(r) for r in read if r[0] != "reviewed"} == {
         ("approved", "table:1"),
         ("checked", "column:1:email"),
+        ("classed", "domain:sales"),
         ("deprecated", "column:1:total"),
         ("owner_reviewed", "table:1"),
         ("sensitivity:high", "column:1:email"),

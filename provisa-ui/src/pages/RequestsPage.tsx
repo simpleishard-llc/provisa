@@ -58,6 +58,7 @@ import { RequestAccessModal } from "../components/requests/RequestAccessModal";
 import { RoleBreadth } from "../components/requests/RoleBreadth";
 import { MySuggestions } from "./requests/MySuggestions";
 import { RequestAccessButton } from "./requests/RequestAccessButton";
+import { changesTables } from "../api/servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -117,11 +118,11 @@ async function fetchRejectionReasons(): Promise<Record<string, string[]>> {
 }
 
 async function apiApprove(id: number): Promise<CreationRequest> {
-  return apiFetch(`/admin/creation-requests/${id}/approve`, { method: "POST" });
+  return changesTables(apiFetch(`/admin/creation-requests/${id}/approve`, { method: "POST" }));
 }
 
 async function apiExecute(id: number): Promise<{ status: string }> {
-  return apiFetch(`/admin/creation-requests/${id}/execute`, { method: "POST" });
+  return changesTables(apiFetch(`/admin/creation-requests/${id}/execute`, { method: "POST" }));
 }
 
 async function apiReject(id: number, reason: string): Promise<{ status: string }> {

@@ -142,14 +142,14 @@ async def test_a_view_column_passed_through_is_told_apart_from_one_it_computes(c
                 " ORDER BY table_id"
             )
             assert [tuple(r) for r in columns] == [
-                (B, "amount", None),
+                (B, "amount", False),
                 (A, "total", True),
                 (V2, "doubled", False),
             ]
             tables = await conn.fetch(
                 "SELECT id, passes_through FROM registered_tables_meta ORDER BY id"
             )
-            assert [tuple(r) for r in tables] == [(B, None), (A, True), (V2, False)]
+            assert [tuple(r) for r in tables] == [(B, False), (A, True), (V2, False)]
     finally:
         await db.close()
 
