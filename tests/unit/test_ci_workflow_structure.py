@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import fnmatch
@@ -6090,6 +6091,39 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "  set -- a\n"
     )
     assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
+
+
+@pytest.mark.parametrize(
+    ("source", "manifests", "ci", "failed"),
+    [
+        ("pub fn f() {}", "", True, ""),
+        ("pub fn f() { let unread = 1; }", "", True, "workspace module chrono-tz"),
+        ("pub fn f() {}", "warning: profiles for the non root package", True, "manifests"),
+        ("pub fn f() { let unread = 1; }", "warning: profiles for the non root", False, ""),
+    ],
+)
+def test_a_rust_warning_fails_the_ci_run_and_only_prints_in_a_local_one(
+    tmp_path, source, manifests, ci, failed
+):
+    """rust/test.sh itself, with a cargo that compiles one source file as cargo has rustc do."""
+    (tmp_path / "rust" / "encoders").mkdir(parents=True)
+    script = tmp_path / "rust" / "test.sh"
+    shutil.copy(REPO / "rust" / "test.sh", script)
+    (tmp_path / "lib.rs").write_text(source + "\n")
+    (tmp_path / "bin").mkdir()
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" != metadata ] || {{ echo "{manifests}" >&2; exit 0; }}\n'
+        f'exec rustc $RUSTFLAGS --crate-type lib --emit metadata --out-dir "{tmp_path}" "{tmp_path}/lib.rs"\n'
+    )
+    cargo.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | ({"CI": "true"} if ci else {})
+    env |= {"PATH": f"{cargo.parent}{os.pathsep}{env['PATH']}", "PYO3_PYTHON": sys.executable}
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+    assert done.returncode == (1 if failed else 0), done.stderr
+    assert ("unused variable: `unread`" in done.stderr) == ("unread" in source)
+    assert re.findall(r"^rust tests failed in: (.*)$", done.stderr, re.M) == [failed] * bool(failed)
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
