@@ -229,21 +229,20 @@ def _limit(monkeypatch, seconds: float) -> None:
 # -- one final answer: SQL and MCP ---------------------------------------------------------------
 
 
+_CALL = f"select * from provisa.search_text('{QUESTION}')"
+
+
 @pytest.fixture
-def slow_start(monkeypatch) -> None:
-    """Temporary: a process whose first dictionary read takes 5 s, as on a loaded machine."""
-    from provisa.core.inflection import word_forms
+async def searched_before(databases, state) -> None:
+    """A process that has searched once. Its first search also imports what a search runs on and
+    reads the dictionary of word forms: the process's own start, longer the busier the machine,
+    and no part of the time a search is given. A test that times a search asks for this."""
+    from provisa.pgwire.function_call import maybe_invoke_registered_function
 
-    read = threading.Event()
-
-    def slow_forms(word: str) -> tuple[str, ...]:
-        if not read.is_set():
-            read.set()
-            time.sleep(5)
-        return word_forms(word)
-
-    monkeypatch.setattr(text_search, "word_forms", slow_forms)
-    text_search._forms.cache_clear()
+    databases.answers_at_once = True
+    assert await maybe_invoke_registered_function(ClientStatement(_CALL), "analyst", state)
+    databases.answers_at_once = False
+    assert databases.none_running() and databases.cancelled == []
 
 
 _UNFINISHED = {
@@ -253,15 +252,13 @@ _UNFINISHED = {
 
 
 async def test_sql_gives_one_ranked_answer_within_the_limit(
-    databases, state, slow_start, monkeypatch
+    databases, state, searched_before, monkeypatch
 ):
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
     _limit(monkeypatch, 1)
     began = time.monotonic()
-    result = await maybe_invoke_registered_function(
-        ClientStatement(f"select * from provisa.search_text('{QUESTION}')"), "analyst", state
-    )
+    result = await maybe_invoke_registered_function(ClientStatement(_CALL), "analyst", state)
     assert time.monotonic() - began < 5
     assert result is not None
     rows = [dict(zip(result.column_names, r)) for r in result.rows]
@@ -310,7 +307,7 @@ async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):
 
 
 async def test_a_search_leaves_its_request_time_to_answer(
-    databases, state, slow_start, monkeypatch
+    databases, state, searched_before, monkeypatch
 ):
     _limit(monkeypatch, 60)
     with request_deadline.within(2) as deadline:
