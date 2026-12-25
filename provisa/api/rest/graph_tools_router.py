@@ -115,7 +115,9 @@ def _session_reads(
     for i in ids:
         carried = graph.node_keys.get(f"{store.NODE_ID_PREFIX}:{-i}") if i < 0 else None
         if carried is not None:
-            of_session.setdefault(carried[0], []).append(i)
+            # A label a model row is tagged with too names that row's table beside the node.
+            own = [label for label in carried if label not in graph.tag_types]
+            of_session.setdefault((own or carried)[0], []).append(i)
     for label, numbers in of_session.items():
         named = f":{quoted(label)}" if label else ""
         kinds.append((label, named, numbers, graph.label_anchors[label]))
@@ -125,14 +127,21 @@ def _session_reads(
         # session given or left another since is in the same anchor table.
         return key == end or bool(anchors & graph.label_anchors.get(end, set()))
 
+    # The labels each relationship held now was written between.
+    written = {
+        (rel_type, start, end)
+        for rel_type, starts, ends in graph.rel_ends.values()
+        for start in starts
+        for end in ends
+    }
     return [
         (rel_type, _among(quoted(rel_type), source, sources, target, targets))
-        for rel_type in sorted({t for t, *_ in graph.rel_ends.values()})
+        for rel_type in sorted({t for t, *_ in written})
         for a, source, sources, a_anchors in kinds
         for b, target, targets, b_anchors in kinds
         if any(
             t == rel_type and written_as(a, a_anchors, s) and written_as(b, b_anchors, e)
-            for t, s, e in graph.rel_pairs
+            for t, s, e in written
         )
     ]
 

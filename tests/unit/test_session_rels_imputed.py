@@ -191,7 +191,7 @@ async def test_the_relationship_guard_judges_each_two_kinds_of_node_apart(
     read apart from it: read at once they would be refused with it."""
     h = Session(monkeypatch, {n: (_COLUMNS, "(1, 'a'), (2, 'b')") for n in _TABLES})
     for statement in (
-        "CREATE (:A:B {name: 'x'})-[:KNOWS]->(:C {name: 'y'})",
+        "CREATE (:Starred:A {name: 'x'})-[:KNOWS]->(:C {name: 'y'})",
         "MATCH (p:Person) WHERE p.id = 1 SET p:Starred",
         "MATCH (a:A), (p:Person) WHERE p.id = 1 CREATE (a)-[:KNOWS]->(p)",
         "MATCH (p:Person), (q:Person) WHERE p.id = 1 AND q.id = 2 CREATE (p)-[:KNOWS]->(q)",
@@ -233,6 +233,14 @@ async def test_the_relationship_guard_judges_each_two_kinds_of_node_apart(
         ("Person|1", "Person|2"),
         ("Person|1", "Pet|1"),
     ]
+    # Removed, it is read for no longer; the type's others are.
+    await _made(h, "MATCH (:Person)-[r:KNOWS]->(:Pet) DELETE r")
+    token = temp_tables.bind(h.session)
+    try:
+        _, left = await graph_tools_router.imputed_reads(ids, h.model, state, "r")
+    finally:
+        temp_tables.unbind(token)
+    assert left == [read for read in own if "(b:Pet)" not in read[1]]
 
 
 async def _made(h: Session, statement: str) -> None:

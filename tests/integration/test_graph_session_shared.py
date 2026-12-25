@@ -847,7 +847,9 @@ def test_the_sessions_relationships_are_imputed_among_the_nodes_shown(server, im
             "CREATE (:Chum {name: 'x'})-[:KNOWS {since: 1}]->(:Chum {name: 'y'})",
             "CREATE ({name: 'u'})-[:KNOWS {since: 5}]->({name: 'v'})",
             "MATCH (x:Chum {name: 'x'}), (p:People {id: 1}) CREATE (x)-[:KNOWS {since: 2}]->(p)",
-            "MATCH (a:People {id: 1}), (b:People {id: 2}) CREATE (a)-[:KNOWS {since: 3}]->(b)",
+            # Two rows are found together along a relationship of the model (REQ-603).
+            "MATCH (b:People {id: 2})-[:IS_BOSS]->(a:People {id: 1}) "
+            "CREATE (a)-[:KNOWS {since: 3}]->(b)",
             # A type the model holds too.
             "MATCH (x:Chum {name: 'x'}), (p:People {id: 2}) CREATE (x)-[:IS_BOSS {since: 4}]->(p)",
         ):
