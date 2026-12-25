@@ -53,12 +53,14 @@ class DependentsReader:  # REQ-2152
 
     ``column(table_id, column)``: the caller is served that column (``None``: any column of the
     table); ``metric(row)``: the metric (its stored row) is granted to it; ``term(domains)``: a term
-    scoped to ``domains`` is readable to it; ``command(name)``: the command is assigned to it."""
+    scoped to ``domains`` is readable to it; ``command(name)``: the command is assigned to it;
+    ``agent(row)``: the agent (its stored row) is granted to it, or is its to define (REQ-2465)."""
 
     column: Callable[[int, str | None], bool]
     metric: Callable[[dict], bool]
     term: Callable[[set[str]], bool]
     command: Callable[[str], bool]
+    agent: Callable[[dict], bool]
 
 
 #: Provisa's own identity (REQ-2152's second exception: builds, fakes, checkers), which reads
@@ -68,6 +70,7 @@ SERVICE_READER = DependentsReader(
     metric=lambda row: True,
     term=lambda domains: True,
     command=lambda name: True,
+    agent=lambda row: True,
 )
 
 
@@ -76,7 +79,7 @@ def reader_for(info: Any) -> DependentsReader:
     the metrics and commands granted to it, the terms its domains read."""
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.catalog_scope import catalog_scope
-    from provisa.api.admin.schema_query import _sees_metric
+    from provisa.api.admin.schema_query import _sees_agent, _sees_metric
     from provisa.api.app import state
     from provisa.core.glossary import readable_term
     from provisa.security.meta_role import acting_roles
@@ -104,6 +107,7 @@ def reader_for(info: Any) -> DependentsReader:
         metric=lambda row: _sees_metric(info, row),
         term=lambda domains: scope.whole or readable_term(allowed, domains),
         command=_command,
+        agent=lambda row: _sees_agent(info, row),
     )
 
 
@@ -126,6 +130,7 @@ async def _tables_named(conn: "Connection", names: list[str]) -> list[int]:
 async def _readable(conn: "Connection", reader: DependentsReader, dependent: "Dependent") -> bool:
     from provisa.core.repositories.glossary import term_domains
     from provisa.core.schema_org import (
+        agents,
         materialized_views,
         metrics,
         registered_tables,
@@ -151,6 +156,9 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
     if kind == "metric":
         row = (await conn.execute_core(select(metrics).where(metrics.c.name == key))).fetchone()
         return row is not None and reader.metric(dict(row._mapping))
+    if kind == "agent":  # REQ-2465
+        row = (await conn.execute_core(select(agents).where(agents.c.name == key))).fetchone()
+        return row is not None and reader.agent(dict(row._mapping))
     if kind == "command":
         return reader.command(str(key))
     if kind == "glossary_term":
@@ -213,6 +221,8 @@ async def _tag_assignment_readable(
         return await _readable(conn, reader, _ref_dependent("row_filter", row["rls_rule_id"]))
     if row["metric_name"] is not None:
         return await _readable(conn, reader, _ref_dependent("metric", row["metric_name"]))
+    if row["agent_name"] is not None:  # REQ-2465
+        return await _readable(conn, reader, _ref_dependent("agent", row["agent_name"]))
     return row["table_id"] is None or reader.column(row["table_id"], row["column_name"])
 
 

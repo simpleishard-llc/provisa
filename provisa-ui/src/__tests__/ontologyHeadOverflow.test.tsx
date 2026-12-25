@@ -10,13 +10,14 @@
 
 // Maintainer 2026-11-28: the Ontology page's header commands (+ Term and the icons beside it) move
 // into the header's (...) menu when the window narrows, as on every other page, instead of
-// wrapping onto a line under the title. The header is the standard one: PageActions, each command
+// wrapping onto a line of their own. The header is the standard one: PageActions, each command
 // a PageCommand with its description and documentation.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "../test-utils/render";
 import i18n from "../i18n";
 import { OntologyPage } from "../pages/context/OntologyPage";
+import { RoutePageHelp } from "../components/RoutePageHelp";
 import type { ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
@@ -155,13 +156,36 @@ async function openPage(width: number) {
 }
 
 describe("the Ontology page header", () => {
-  it("is the standard header: title, filter, and the commands in one row", async () => {
+  it("is the standard header: no title, the filter, and the commands in one row", async () => {
     await openPage(1000);
     const head = document.querySelector<HTMLElement>(".page-header")!;
-    expect(within(head).getByTestId("page-title")).toBeInTheDocument();
+    // REQ-2277 (amended 2026-12-24): no Data or Context page has a title.
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(head.firstElementChild).toBe(within(head).getByTestId("filter-line"));
     expect(within(head).getByTestId("glossary-search")).toBeInTheDocument();
     expect(inRow()).toEqual(COMMANDS);
     expect(screen.queryByTestId("page-actions-more")).toBeNull();
+  });
+
+  // REQ-2277 rule 8 (amended 2026-12-24): the page's one (?) help is at the foot of the section's
+  // list, read from the registry for /context/ontology; it says what the glossary is for and when
+  // adding a term by hand is warranted. The page itself draws no title and no help.
+  it("explains what the glossary is for in the (?) help of the section's list", async () => {
+    render(
+      <>
+        <OntologyPage />
+        <RoutePageHelp placement="list" />
+      </>,
+      { initialEntries: ["/context/ontology"] },
+    );
+    await screen.findByTestId("glossary-item-1");
+    const help = screen.getByRole("button", { name: "About this page" });
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "About this page" })).toHaveLength(1);
+    fireEvent.click(help);
+    const card = await screen.findByTestId("page-help-card");
+    expect(card).toHaveTextContent(t("glossaryTab.purposeBody"));
+    expect(card).toHaveTextContent(t("glossaryTab.purposeAdd"));
   });
 
   it("moves its commands from the end into the (...) menu when narrow, and back when wide", async () => {

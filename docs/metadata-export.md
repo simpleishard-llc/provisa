@@ -402,8 +402,8 @@ a domain named `triggers`, or `sales/bases`, is refused, and the error names the
 
 The reserved words are `tables`, `sources`, `api-sources`, `kafka-sources`, `connectors`, `tags`,
 `roles`, `commands`, `terms`, `metrics`, `views`, `calendars`, `naming`, `domain`, `data-products`,
-`stores`, `regions`, `erd-layouts`, `column-rules`, `triggers` and `bases`. The wildcard `*` is
-reserved as well, because it means every domain in a role's access.
+`stores`, `regions`, `erd-layouts`, `column-rules`, `triggers`, `bases` and `agents`. The wildcard
+`*` is reserved as well, because it means every domain in a role's access.
 
 ## Data products as ODPS and ODCS
 

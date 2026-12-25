@@ -5,7 +5,6 @@
     "addTag": "Tag",
     "closeForm": "Close",
     "scope_source": "Source",
-    "scope_domain": "Domain",
     "scope_table": "Table",
     "scope_column": "Column",
     "scope_relationship": "Relationship",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Row rule",
     "scope_role": "Role",
     "scope_metric": "Metric",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Document section",
     "idLabel": "Tag ID",
@@ -72,6 +72,7 @@
     "outsideBody": "The save kept these assignments. Take the tag off an object where it no longer belongs.",
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Template",
-    "noMatch": "No tags match the filter"
+    "noMatch": "No tags match the filter",
+    "scope_domain": "Domain"
   }
 }

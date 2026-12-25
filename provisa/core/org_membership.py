@@ -619,6 +619,7 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
         local_users,
         org_invites,
         user_profiles,
+        user_sign_ins,
     )
     from provisa.core.schema_org import (
         query_audit_log,
@@ -674,6 +675,7 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
             update(org_invites).where(org_invites.c.used_by == user_id).values(used_by=tombstone)
         )
         await conn.execute_core(delete(user_profiles).where(user_profiles.c.user_id == user_id))
+        await conn.execute_core(delete(user_sign_ins).where(user_sign_ins.c.user_id == user_id))
         await conn.execute_core(delete(local_users).where(local_users.c.id == user_id))
     # REQ-1394: the verifier outlives no user. Left behind it would keep a deleted name negotiable
     # over pgwire and would collide with the next user given that username.

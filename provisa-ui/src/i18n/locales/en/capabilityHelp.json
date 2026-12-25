@@ -31,6 +31,7 @@
     "org_glossary_rw": "Edit any glossary term in the organization.",
     "data_product_read": "See data products.",
     "data_product_rw": "Create, edit and delete data products.",
+    "agent_rw": "Create, edit and delete agents.",
     "data_product_owner": "Own data products: see their consumers, approve access requests, grant read-write, change their status and hand ownership over.",
     "relationship_owner": "Own relationships: approve access requests to them, grant read-write on them and hand ownership over.",
     "domain_steward": "Steward domains: a domain serves governed data only while a role holds this on it.",

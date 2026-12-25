@@ -21,7 +21,7 @@ cross-reference tables themselves. What a match is told by may itself name a tab
 locator's column, an authoritative key's table, an alias's column, a cross-reference table. Each is
 named only to a role served it; to any other the match is told by its rung and score alone."""
 
-# Requirements: REQ-2450, REQ-2281
+# Requirements: REQ-2450, REQ-2281, REQ-2394
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from provisa.api.admin.capabilities import allowed_domains_request
 from provisa.api.admin.entities_router import _input_judge, _pool, _require_reader
 from provisa.api.admin.entity_golden_router import golden_records
 from provisa.api.errors import ApiError
-from provisa.entities import groundings, record_view, store
+from provisa.entities import groundings, hub_keys, record_view, store
 from provisa.entities.build import STEWARDS_ALIAS
 from provisa.entities.crosswalk import Crosswalk, CrosswalkMapping
 from provisa.entities.crosswalk_store import decoding_of
@@ -401,14 +401,15 @@ async def _table_rows(
     sql = record_view.source_rows_sql(SourceTable(relation, exposed, text), rows.values(), columns)
     if sql is None:
         return {}
-    out: dict[str, dict[str, str | None]] = {}
+    located: dict[str, dict[str, str | None]] = {}
     name = reader.rows[table_id]["table_name"]
     for read in await _governed(sql, reader.role):
         row = {c: None if v is None else str(v) for c, v in zip(columns, read, strict=True)}
-        held = record_view.row_key(entity, name, {k: row[k] for k in keys})
-        if held in rows:
-            out[held] = row
-    return out
+        located[record_view.row_key(entity, name, {k: row[k] for k in keys})] = row
+    pool = await _pool()
+    async with pool.acquire() as acquired:
+        held = await hub_keys.of_rows(cast("Connection", acquired), entity, located)
+    return {key: located[locator] for locator, key in held.items() if key in rows}
 
 
 def _holds_text(data_type: str | None) -> bool:

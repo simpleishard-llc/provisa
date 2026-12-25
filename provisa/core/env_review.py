@@ -48,7 +48,7 @@ Body = dict[str, Any]
 _SCOPE = PROJECTED - SEEDED_AT_CREATION
 #: The keys that name a domain, a list of domains, a table by its path, and a command by its name.
 _DOMAIN_KEYS = frozenset({"domain_id", "parent_domain_id"})
-_DOMAIN_LISTS = frozenset({"allowed_domains"})
+_DOMAIN_LISTS = frozenset({"allowed_domains", "other_domains"})
 _TABLE_KEYS = frozenset({"target", "via", "table"})
 _COMMAND_KEYS = frozenset({"target_function_name", "command_name"})
 

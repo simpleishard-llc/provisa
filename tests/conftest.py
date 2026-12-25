@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from typing import Any
 
 import asyncpg
 import pytest
@@ -1224,6 +1225,45 @@ def _grpc_client_instrumentation_ends_with_its_module():
     client = GrpcInstrumentorClient()
     if client.is_instrumented_by_opentelemetry:
         client.uninstrument()
+
+
+def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:
+    """Each trace provider that outlives a test (the installed one, and the one Provisa's setup
+    built when another was installed first), with the span processors it holds now."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa.api import otel_setup
+
+    lasting = {id(p): p for p in (trace.get_tracer_provider(), otel_setup._tracer_provider)}
+    return [
+        (p, p._active_span_processor._span_processors)
+        for p in lasting.values()
+        if isinstance(p, TracerProvider)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _span_processors_end_with_their_test():
+    """OTel accepts one trace provider per process and has no call that takes a span processor off
+    it, so one a test added was handed every later test's spans, and a later test that counts what
+    is done with a span counted those too. What a test added is taken off in its teardown; the two
+    a provider is built with by the first application (``otel_setup._process_tracer_provider``)
+    stay, whichever test built it."""
+    before = {id(processor) for _p, held in _process_span_processors() for processor in held}
+    yield
+    from provisa.api import otel_setup
+
+    for provider, held in _process_span_processors():
+        kept = tuple(
+            processor
+            for processor in held
+            if id(processor) in before
+            or processor is otel_setup._span_switch_processor
+            or isinstance(processor, otel_setup.OrgSpanProcessor)
+        )
+        if kept != held:
+            provider._active_span_processor._span_processors = kept
 
 
 @pytest.fixture(autouse=True)

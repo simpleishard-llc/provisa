@@ -9,15 +9,15 @@
 // permission from the copyright holder.
 
 // REQ-2277 rule 15: every work surface of lib/workSurfaces.ts has one header, the shared
-// WorkSurfaceHeader: the same head as every page (PageTitle: icon, name, (?) help), then the status
-// chip and the primary action at the right of that row, and no breadcrumb. This guard fails:
-// - a WorkSurfaceHeader that heads the surface without PageTitle, or draws a breadcrumb;
+// WorkSurfaceHeader: the page header every page has, with the status chip and the primary action at
+// the right, no page title (amended 2026-12-24) and no breadcrumb. This guard fails:
+// - a WorkSurfaceHeader that draws a PageTitle or a breadcrumb;
 // and it reads the app's route table and fails:
 // - a work-surface route whose page draws no WorkSurfaceHeader, or more than one, unless its page
 //   is still listed in NOT_YET_CONVERTED;
 // - a NOT_YET_CONVERTED entry that is converted already, or names no work-surface page: the list
 //   only shrinks, and each roll-out job takes its own pages off it;
-// - an object management page that draws a WorkSurfaceHeader (it keeps the standard PageTitle);
+// - an object management page that draws a WorkSurfaceHeader (it keeps the standard page header);
 // - a work-surface route the navigation cannot place.
 
 import { describe, it, expect } from "vitest";
@@ -53,10 +53,11 @@ export function headersDrawn(sources: readonly string[]): number {
   return sources.reduce((n, src) => n + (src.match(HEADER)?.length ?? 0), 0);
 }
 
-/** How a header's source breaks the one page head: no PageTitle, or a breadcrumb in its place. */
+/** How a header's source breaks the one page head: outside div.page-header, a title, a breadcrumb. */
 export function headFaults(source: string): string[] {
   const faults: string[] = [];
-  if (!/<PageTitle[\s>]/.test(source)) faults.push("no-page-title");
+  if (!/className="page-header"/.test(source)) faults.push("no-page-header");
+  if (/<(PageTitle|Title)[\s>]/.test(source)) faults.push("page-title");
   if (/<Breadcrumbs[\s/>]/.test(source)) faults.push("breadcrumb");
   return faults;
 }
@@ -76,22 +77,23 @@ const ROUTES = PAGE_ROUTES.map((r) => {
 const SURFACES = ROUTES.filter((r) => r.workSurface);
 
 describe("the work surface header is the one page head (REQ-2277 rule 15)", () => {
-  it("draws PageTitle and no breadcrumb", () => {
+  it("draws neither a page title nor a breadcrumb", () => {
     const source = readFileSync(resolve(SRC, "components/WorkSurfaceHeader.tsx"), "utf8");
     expect(headFaults(source)).toEqual([]);
   });
 
-  it("fails a header without PageTitle, or with a breadcrumb", () => {
-    expect(headFaults(`<div className="page-header"><PageTitle icon={I}>{t}</PageTitle></div>`)).toEqual(
-      [],
-    );
+  it("fails a header with a title or a breadcrumb, or that is no page header", () => {
+    expect(headFaults(`<div className="page-header"><Badge /><Group /></div>`)).toEqual([]);
+    expect(
+      headFaults(`<div className="page-header"><PageTitle icon={I}>{t}</PageTitle></div>`),
+    ).toEqual(["page-title"]);
     expect(headFaults(`<Group><Title order={2}>{t}</Title><Badge /></Group>`)).toEqual([
-      "no-page-title",
+      "no-page-header",
+      "page-title",
     ]);
     expect(
-      headFaults(`<nav><Breadcrumbs><Text>{s}</Text><Title>{t}</Title></Breadcrumbs></nav>`),
-    ).toEqual(["no-page-title", "breadcrumb"]);
-    expect(headFaults(`import { PageTitle } from "./PageTitle";`)).toEqual(["no-page-title"]);
+      headFaults(`<div className="page-header"><Breadcrumbs><Text>{s}</Text></Breadcrumbs></div>`),
+    ).toEqual(["breadcrumb"]);
   });
 });
 

@@ -34,7 +34,7 @@ import optimistic_load as ol  # noqa: E402
 from queries import Query  # noqa: E402
 from request_mix import RequestSpec  # noqa: E402
 
-from tests.integration import test_bench_features_e2e as features  # noqa: E402
+from tests.integration import bench_features as features  # noqa: E402
 
 
 def _col(name: str, **spelled: str) -> cm.Column:
