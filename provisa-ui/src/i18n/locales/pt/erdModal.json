@@ -31,7 +31,7 @@
     "downloadJpeg": "Baixar JPEG",
     "downloadJson": "Baixar o diagrama como JSON (tabelas, colunas, relacionamentos)",
     "hint": "Clique em um grupo de domínio para recolher / expandir · linhas tracejadas conectam domínios recolhidos",
-    "hintEntities": "Cada entidade é uma caixa que representa as tabelas que a contêm, e o botão da caixa a expande · uma tabela tracejada apenas faz referência a uma entidade · clique em um grupo de domínio para recolher / expandir",
+    "hintEntities": "Cada entidade é uma caixa que representa as tabelas que a contêm, e o botão da caixa a expande · uma tabela só com contorno, ligada por uma linha tracejada, apenas faz referência a uma entidade · clique em um grupo de domínio para recolher / expandir",
     "resizeHandle": "Redimensionar caixa do domínio ({{corner}})",
     "focus": "Focar",
     "addToFocus": "Adicionar ao foco",

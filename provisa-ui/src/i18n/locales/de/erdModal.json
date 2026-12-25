@@ -31,7 +31,7 @@
     "downloadJpeg": "JPEG herunterladen",
     "downloadJson": "Diagramm als JSON herunterladen (Tabellen, Spalten, Beziehungen)",
     "hint": "Klicken Sie auf eine Domänengruppe zum Ein-/Ausklappen · gestrichelte Linien verbinden eingeklappte Domänen",
-    "hintEntities": "Jede Entität ist ein Kasten für die Tabellen, die sie enthalten; die Schaltfläche am Kasten klappt sie aus · eine gestrichelte Tabelle verweist nur auf eine Entität · klicken Sie auf eine Domänengruppe zum Ein-/Ausklappen",
+    "hintEntities": "Jede Entität ist ein Kasten für die Tabellen, die sie enthalten; die Schaltfläche am Kasten klappt sie aus · eine nur umrandete Tabelle an einer gestrichelten Linie verweist nur auf eine Entität · klicken Sie auf eine Domänengruppe zum Ein-/Ausklappen",
     "resizeHandle": "Domänenrahmen skalieren ({{corner}})",
     "focus": "Fokussieren",
     "addToFocus": "Zum Fokus hinzufügen",

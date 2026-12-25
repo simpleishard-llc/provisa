@@ -31,7 +31,7 @@
     "downloadJpeg": "JPEG downloaden",
     "downloadJson": "Diagram downloaden als JSON (tabellen, kolommen, relaties)",
     "hint": "Klik op een domeingroep om samen of uit te vouwen · stippellijnen verbinden samengevouwen domeinen",
-    "hintEntities": "Elke entiteit is één vak voor de tabellen die haar bevatten, en de knop op het vak vouwt haar uit · een tabel met stippellijn verwijst alleen naar een entiteit · klik op een domeingroep om samen of uit te vouwen",
+    "hintEntities": "Elke entiteit is één vak voor de tabellen die haar bevatten, en de knop op het vak vouwt haar uit · een tabel met alleen een omtrek aan een stippellijn verwijst alleen naar een entiteit · klik op een domeingroep om samen of uit te vouwen",
     "resizeHandle": "Domeinvak vergroten/verkleinen ({{corner}})",
     "focus": "Focussen",
     "addToFocus": "Aan focus toevoegen",

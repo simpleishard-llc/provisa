@@ -31,7 +31,7 @@
     "downloadJpeg": "Scarica JPEG",
     "downloadJson": "Scarica il diagramma come JSON (tabelle, colonne, relazioni)",
     "hint": "Fare clic su un gruppo di dominio per comprimerlo / espanderlo · le linee tratteggiate collegano i domini compressi",
-    "hintEntities": "Ogni entità è un riquadro che rappresenta le tabelle che la contengono, e il pulsante del riquadro la espande · una tabella tratteggiata fa solo riferimento a un'entità · fare clic su un gruppo di dominio per comprimerlo / espanderlo",
+    "hintEntities": "Ogni entità è un riquadro che rappresenta le tabelle che la contengono, e il pulsante del riquadro la espande · una tabella con il solo contorno, unita da una linea tratteggiata, fa solo riferimento a un'entità · fare clic su un gruppo di dominio per comprimerlo / espanderlo",
     "resizeHandle": "Ridimensiona riquadro del dominio ({{corner}})",
     "focus": "Metti a fuoco",
     "addToFocus": "Aggiungi al fuoco",

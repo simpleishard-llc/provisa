@@ -31,7 +31,7 @@
     "downloadJpeg": "Télécharger le JPEG",
     "downloadJson": "Télécharger le diagramme en JSON (tables, colonnes, relations)",
     "hint": "Cliquez sur un groupe de domaine pour le réduire / développer · les pointillés relient les domaines réduits",
-    "hintEntities": "Chaque entité est une boîte représentant les tables qui la contiennent, et le bouton de la boîte la développe · une table en pointillés fait seulement référence à une entité · cliquez sur un groupe de domaine pour le réduire / développer",
+    "hintEntities": "Chaque entité est une boîte représentant les tables qui la contiennent, et le bouton de la boîte la développe · une table au simple contour, reliée par une ligne en pointillés, fait seulement référence à une entité · cliquez sur un groupe de domaine pour le réduire / développer",
     "resizeHandle": "Redimensionner le cadre du domaine ({{corner}})",
     "focus": "Cibler",
     "addToFocus": "Ajouter à la cible",

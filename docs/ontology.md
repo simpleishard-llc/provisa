@@ -217,7 +217,7 @@ However many table relationships state the same pairing, the two terms share one
 
 The entity map is the ERD in its **Entities** view. **View ERD** on the Entities page opens it, narrowed to an entity if one is open. The ERD on Tables, Relationships and Schema has the same **Tables** and **Entities** switch, and each page remembers its own choice.
 
-Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table with a dashed outline and a dashed line to the box. A table that belongs to no entity is drawn as usual.
+Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table, outlined and joined to the box by a dashed line. A table that belongs to no entity is drawn as usual.
 
 Lines are the table relationships, drawn from the box and named as the relationship is. Several of one name between the same two boxes are one line with a count. A junction table is folded into its line, and choosing the line shows the junction and its columns. A term edge alone draws no line. You see only the tables you may read.
 

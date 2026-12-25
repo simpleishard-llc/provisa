@@ -3271,7 +3271,7 @@
   "hi/erdModal.json::erdModal.gridSnapLabel": "Snap to grid",
   "hi/erdModal.json::erdModal.gridSnapNone": "No snap",
   "hi/erdModal.json::erdModal.hint": "Click a domain group to collapse / expand · dashed lines connect collapsed domains",
-  "hi/erdModal.json::erdModal.hintEntities": "Each entity is one box for the tables that hold it, and the box's button expands it to them · a dashed table only refers to an entity · click a domain group to collapse / expand",
+  "hi/erdModal.json::erdModal.hintEntities": "Each entity is one box for the tables that hold it, and the box's button expands it to them · an outlined table on a dashed line only refers to an entity · click a domain group to collapse / expand",
   "hi/erdModal.json::erdModal.lineChoiceClose": "Close the list of relationships",
   "hi/erdModal.json::erdModal.lineChoice_one": "{{count}} relationship",
   "hi/erdModal.json::erdModal.lineChoice_other": "{{count}} relationships",
