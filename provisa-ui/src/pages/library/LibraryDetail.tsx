@@ -50,6 +50,8 @@ import {
   type LibraryDocumentDetail,
 } from "../../api/referenceLibrary";
 import { scopeChange } from "../../components/admin/referenceScope";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { PanelDelete } from "../../components/list/PanelDelete";
@@ -100,6 +102,11 @@ function SectionsTab({
             opensSection(detail.passage_list, i) &&
             sectionMark(p.section || null, p.section ? null : p.page) === at,
         );
+  // REQ-2367: a long document's passages draw a page at a time, first the one the link names.
+  const page = useListPage(detail?.passage_list ?? [], "reflib-passages", {
+    of: doc.id,
+    open: at === null ? null : { key: at, index: atIndex },
+  });
   useEffect(() => {
     if (atIndex >= 0) marked.current?.scrollIntoView({ block: "center" });
   }, [atIndex]);
@@ -119,54 +126,69 @@ function SectionsTab({
   }
   return (
     <Stack gap="xs" data-testid="reflib-passages">
-      {detail.passage_list.map((p, i) => (
-        <div
-          key={p.ordinal}
-          className="reflib-passage"
-          ref={i === atIndex ? marked : undefined}
-          style={
-            i === atIndex
-              ? {
-                  borderLeft: "3px solid var(--mantine-primary-color-filled)",
-                  paddingLeft: "var(--mantine-spacing-xs)",
-                }
-              : undefined
-          }
-          data-testid={i === atIndex ? "reflib-section-at" : undefined}
-        >
-          <Group gap="xs" wrap="nowrap">
-            <Text size="xs" c="dimmed">
-              {[
-                p.heading_path,
-                p.page !== null ? t("referenceLibrary.page", { page: p.page }) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || t("referenceLibrary.noSection")}
-            </Text>
-            {/* REQ-2208: a section's tags, at the first of its passages. A section is named by its
+      {page.rows
+        .map((p, n) => ({ p, i: page.first + n }))
+        .map(({ p, i }) => (
+          <div
+            key={p.ordinal}
+            className="reflib-passage"
+            ref={i === atIndex ? marked : undefined}
+            style={
+              i === atIndex
+                ? {
+                    borderLeft: "3px solid var(--mantine-primary-color-filled)",
+                    paddingLeft: "var(--mantine-spacing-xs)",
+                  }
+                : undefined
+            }
+            data-testid={i === atIndex ? "reflib-section-at" : undefined}
+          >
+            <Group gap="xs" wrap="nowrap">
+              <Text size="xs" c="dimmed">
+                {[
+                  p.heading_path,
+                  p.page !== null ? t("referenceLibrary.page", { page: p.page }) : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || t("referenceLibrary.noSection")}
+              </Text>
+              {/* REQ-2208: a section's tags, at the first of its passages. A section is named by its
                 heading, or by its page when it has none; one with neither is the document's
                 untitled opening, tagged as the document. */}
-            {opensSection(detail.passage_list, i) && (p.section || p.page !== null) && (
-              <TagControl
-                objectType="section"
-                documentId={doc.id}
-                sectionHeading={p.section || null}
-                sectionPage={p.section ? null : p.page}
-              />
-            )}
-          </Group>
-          <Text size="sm" lineClamp={4} style={{ whiteSpace: "pre-wrap" }}>
-            {/* REQ-2389: a passage cut from inside a paragraph continues the one before it. */}
-            {p.continues ? `… ${p.text}` : p.text}
-          </Text>
-        </div>
-      ))}
+              {opensSection(detail.passage_list, i) && (p.section || p.page !== null) && (
+                <TagControl
+                  objectType="section"
+                  documentId={doc.id}
+                  sectionHeading={p.section || null}
+                  sectionPage={p.section ? null : p.page}
+                />
+              )}
+            </Group>
+            <Text size="sm" lineClamp={4} style={{ whiteSpace: "pre-wrap" }}>
+              {/* REQ-2389: a passage cut from inside a paragraph continues the one before it. */}
+              {p.continues ? `… ${p.text}` : p.text}
+            </Text>
+          </div>
+        ))}
+      <ListPager state={page.state} />
     </Stack>
   );
 }
 
 function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
   const { t } = useTranslation();
+  // REQ-2367: the citing terms are one list, and the citing tags (their definitions, then where
+  // each is put) another; each draws a page at a time.
+  const terms = useListPage(cited?.terms ?? [], "reflib-cited-by");
+  const tagged = useListPage<
+    { tag: LibraryCitedBy["tags"][number] } | { assignment: LibraryAssignmentCitedBy }
+  >(
+    [
+      ...(cited?.tags ?? []).map((tag) => ({ tag })),
+      ...(cited?.tag_assignments ?? []).map((assignment) => ({ assignment })),
+    ],
+    "reflib-cited-by-tags",
+  );
   if (cited === null) {
     return (
       <Text size="sm" c="dimmed">
@@ -215,119 +237,133 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
   return (
     <Stack gap="md">
       {cited.terms.length > 0 && (
-        <Table data-testid="reflib-cited-by">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>{t("referenceLibrary.citedByTerm")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.citedByWhere")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.citedByQuote")}</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {cited.terms.map((c) => (
-              <Table.Tr
-                key={`${c.term_id}-${c.ordinal}-${c.quote}`}
-                data-testid={`reflib-cite-${c.term_id}`}
-              >
-                <Table.Td>
-                  <Group gap={4} wrap="wrap">
-                    <Text size="sm">{c.term}</Text>
-                    {c.state === "drifted" && (
-                      <Tip text={t("referenceLibrary.citedByDriftedHelp")}>
-                        <Badge
-                          size="xs"
-                          variant="light"
-                          color="orange"
-                          data-testid="reflib-drifted"
-                        >
-                          {t("referenceLibrary.citedByDrifted")}
-                        </Badge>
-                      </Tip>
-                    )}
-                  </Group>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs" c="dimmed">
-                    {[
-                      c.heading_path,
-                      c.page !== null ? t("referenceLibrary.page", { page: c.page }) : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || t("referenceLibrary.noSection")}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" lineClamp={3}>
-                    {c.quote}
-                  </Text>
-                </Table.Td>
+        <div>
+          <Table data-testid="reflib-cited-by">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>{t("referenceLibrary.citedByTerm")}</Table.Th>
+                <Table.Th>{t("referenceLibrary.citedByWhere")}</Table.Th>
+                <Table.Th>{t("referenceLibrary.citedByQuote")}</Table.Th>
               </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+            </Table.Thead>
+            <Table.Tbody>
+              {terms.rows.map((c) => (
+                <Table.Tr
+                  key={`${c.term_id}-${c.ordinal}-${c.quote}`}
+                  data-testid={`reflib-cite-${c.term_id}`}
+                >
+                  <Table.Td>
+                    <Group gap={4} wrap="wrap">
+                      <Text size="sm">{c.term}</Text>
+                      {c.state === "drifted" && (
+                        <Tip text={t("referenceLibrary.citedByDriftedHelp")}>
+                          <Badge
+                            size="xs"
+                            variant="light"
+                            color="orange"
+                            data-testid="reflib-drifted"
+                          >
+                            {t("referenceLibrary.citedByDrifted")}
+                          </Badge>
+                        </Tip>
+                      )}
+                    </Group>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {[
+                        c.heading_path,
+                        c.page !== null ? t("referenceLibrary.page", { page: c.page }) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || t("referenceLibrary.noSection")}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" lineClamp={3}>
+                      {c.quote}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          <ListPager state={terms.state} />
+        </div>
       )}
       {(tags.length > 0 || assignments.length > 0) && (
-        <Table data-testid="reflib-cited-by-tags">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>{t("tagCitations.citedByTag")}</Table.Th>
-              <Table.Th>{t("tagCitations.citedByOn")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.citedByWhere")}</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {tags.map((c) => (
-              <Table.Tr
-                key={`def-${c.tag_id}-${c.section_heading}-${c.section_page}`}
-                data-testid={`reflib-cite-tag-${c.tag_id}`}
-              >
-                <Table.Td>
-                  <Group gap={4} wrap="wrap">
-                    <Anchor size="sm" component={Link} to={detailHref("tags", c.tag_id)}>
-                      {c.tag_id}
-                    </Anchor>
-                    {mark(c)}
-                  </Group>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs" c="dimmed">
-                    {t("tagCitations.citedByDefinition")}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs">{where(c)}</Text>
-                </Table.Td>
+        <div>
+          <Table data-testid="reflib-cited-by-tags">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>{t("tagCitations.citedByTag")}</Table.Th>
+                <Table.Th>{t("tagCitations.citedByOn")}</Table.Th>
+                <Table.Th>{t("referenceLibrary.citedByWhere")}</Table.Th>
               </Table.Tr>
-            ))}
-            {assignments.map((c) => (
-              <Table.Tr
-                key={`on-${c.tag_id}-${c.object_key}-${c.section_heading}-${c.section_page}`}
-                data-testid={`reflib-cite-assignment-${c.tag_id}-${c.object_key}`}
-              >
-                <Table.Td>
-                  <Group gap={4} wrap="wrap">
-                    <Anchor
-                      size="sm"
-                      component={Link}
-                      to={detailHref("tags", c.tag_id.split(":")[0])}
-                    >
-                      {c.tag_id}
-                    </Anchor>
-                    {mark(c)}
-                  </Group>
-                </Table.Td>
-                <Table.Td>
-                  <Anchor size="xs" component={Link} to={objectHref(c.object_type, c.object_key)}>
-                    {t(`tagsTab.scope_${c.object_type}`)} · {targetName(c)}
-                  </Anchor>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs">{where(c)}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+            </Table.Thead>
+            <Table.Tbody>
+              {tagged.rows
+                .flatMap((r) => ("tag" in r ? [r.tag] : []))
+                .map((c) => (
+                  <Table.Tr
+                    key={`def-${c.tag_id}-${c.section_heading}-${c.section_page}`}
+                    data-testid={`reflib-cite-tag-${c.tag_id}`}
+                  >
+                    <Table.Td>
+                      <Group gap={4} wrap="wrap">
+                        <Anchor size="sm" component={Link} to={detailHref("tags", c.tag_id)}>
+                          {c.tag_id}
+                        </Anchor>
+                        {mark(c)}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="xs" c="dimmed">
+                        {t("tagCitations.citedByDefinition")}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="xs">{where(c)}</Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              {tagged.rows
+                .flatMap((r) => ("assignment" in r ? [r.assignment] : []))
+                .map((c) => (
+                  <Table.Tr
+                    key={`on-${c.tag_id}-${c.object_key}-${c.section_heading}-${c.section_page}`}
+                    data-testid={`reflib-cite-assignment-${c.tag_id}-${c.object_key}`}
+                  >
+                    <Table.Td>
+                      <Group gap={4} wrap="wrap">
+                        <Anchor
+                          size="sm"
+                          component={Link}
+                          to={detailHref("tags", c.tag_id.split(":")[0])}
+                        >
+                          {c.tag_id}
+                        </Anchor>
+                        {mark(c)}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td>
+                      <Anchor
+                        size="xs"
+                        component={Link}
+                        to={objectHref(c.object_type, c.object_key)}
+                      >
+                        {t(`tagsTab.scope_${c.object_type}`)} · {targetName(c)}
+                      </Anchor>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="xs">{where(c)}</Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+            </Table.Tbody>
+          </Table>
+          <ListPager state={tagged.state} />
+        </div>
       )}
     </Stack>
   );

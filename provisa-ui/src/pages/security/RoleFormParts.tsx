@@ -24,6 +24,7 @@ const ALL_CAPABILITIES: Capability[] = [
   "glossary_read",
   "data_product_read",
   "usage",
+  "chat",
   "query_development",
   "full_results",
   "write",

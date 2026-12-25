@@ -24,6 +24,29 @@ from provisa.api.mcp.prompt_guide import CUT, about
 
 FIELDS = "visible fields"
 
+# What a section of the guidance about opening an Explore page is ``about``: open to a person who
+# holds query_development (REQ-2469). No tool or action, and never a word of the text.
+EXPLORE = "explore_pages"
+
+# The pages query_development opens, as App.tsx gates them. /explore is not one: it is a chat.
+EXPLORE_PAGES: frozenset[str] = frozenset(
+    {
+        "/query",
+        "/schema",
+        "/graph",
+        "/sparql",
+        "/sql",
+        "/nl",
+        "/grpc",
+        "/jsonapi",
+        "/odata",
+        "/openapi",
+        "/python",
+        "/notebook",
+        "/science",
+    }
+)
+
 
 class PollyPage(NamedTuple):
     """A page's row. What is said of an action only some may take is a section of its own
@@ -38,7 +61,7 @@ class PollyPage(NamedTuple):
 
 
 PAGES: dict[str, PollyPage] = {
-    "/": PollyPage("redirects to /query"),
+    "/": PollyPage("redirects to the first page the person may open"),
     "/setup": PollyPage("redirects to /"),
     "/login": PollyPage("sign in; only a signed-out visitor sees it"),
     "/register": PollyPage("register; only a signed-out visitor sees it"),
@@ -142,10 +165,12 @@ PAGES: dict[str, PollyPage] = {
     "/explore": PollyPage(
         "the MCP explorer: a separate chat, not yours, in which an agent answers with the governed "
         "MCP tools under the active role; the tool calls of its last answer are listed as badges, "
-        "and a run_sql call's badge shows its statement and its explain. To carry its statement "
+        "and a run_sql call's badge shows its statement and its explain"
+        + about(EXPLORE)
+        + ". To carry its statement "
         "to another tab, read it from the run_sql call's sql and navigate to /sql with it as "
         "state.sql, or to /python with a script that runs it (import provisa_client) as "
-        "state.code",
+        "state.code" + CUT,
         "state.mcpQuestion, a question sent to its agent at once; state.mcpConnect true opens "
         "its Connect Claude Desktop panel",
         "inputs: status (idle, running, answered or failed), error, tools (each call of the last "
@@ -315,8 +340,15 @@ PAGES: dict[str, PollyPage] = {
     "/context/entities": PollyPage(
         "entities, on four tabs: Entities, Map, Alias review and Settings (entities-tabs; each tab "
         "entities-tab-<tab>). An entity is made "
-        "from its term's panel on /context/ontology, never here; with none, entities-empty says so "
-        "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
+        "from a glossary term: from the term's panel on /context/ontology, or here with "
+        "entities-add, shown to a holder of table registration in the Entities domain (with no "
+        "entity, entities-empty-state-action does the same). It opens new-entity in the panel: "
+        "new-entity-search over new-entity-terms, the terms of the domains in view, those that can "
+        "become an entity first; new-entity-term-<term id> opens term-entity-form on it, the form "
+        "of the term's panel, and one that cannot says why in new-entity-reason-<term id> with "
+        "new-entity-fix-<term id> to what fixes it; new-entity-another-term goes back, and "
+        "new-entity-create-term opens the glossary's new-term form with the name typed. The "
+        "Entities tab (entities-page, "
         "entities-intro, entities-filter, entities-split): the list entities-table, one row "
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
         "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>, on five "
@@ -592,6 +624,9 @@ SYSTEM_SECTION = (
     "erd-layout-automatic or erd-layout-choose-<name>, saves with erd-layout-save, saves under "
     "a new name with erd-layout-save-as (fill erd-layout-name, press erd-layout-save-as-ok) and "
     "deletes with erd-layout-delete, then erd-layout-delete-confirm-confirm."
-    + "".join(f"{CUT}\n- {_row(route, page)}" for route, page in PAGES.items())
+    + "".join(
+        f"{about(EXPLORE) if route in EXPLORE_PAGES else CUT}\n- {_row(route, page)}"
+        for route, page in PAGES.items()
+    )
     + CUT
 )

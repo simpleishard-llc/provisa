@@ -26,7 +26,7 @@ vi.mock("../lib/viewDomains", async (importOriginal) => ({
 }));
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ actingRoles: "analyst" }),
+  useAuth: () => ({ capabilities: ["chat", "query_development"], actingRoles: "analyst" }),
 }));
 
 import { useMcpChat } from "../hooks/useMcpChat";

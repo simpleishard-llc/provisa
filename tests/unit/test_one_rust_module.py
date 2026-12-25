@@ -172,3 +172,25 @@ def test_the_runtime_core_cannot_take_the_gil_and_its_stub_names_what_python_rea
     served = {n for n in dir(runtime) if not n.startswith("_")}
     stub = ast.parse((REPO / "provisa" / "_encoders" / "runtime.pyi").read_text())
     assert served == {n.name for n in stub.body if isinstance(n, ast.FunctionDef)}
+
+
+def test_no_crate_but_the_runtime_starts_a_thread():
+    """Every thread is the runtime's: a crate submits a job to its pool, sends a record to its
+    recorder, or has it serve a long-lived loop. Test code may start its own."""
+    starts = re.compile(r"thread::(?:spawn|scope|Builder)|spawn_blocking|new_multi_thread")
+    found = []
+    for path in sorted(RUST.rglob("*.rs")):
+        inside = path.relative_to(RUST).parts
+        if {"target", "third_party", "tests"} & set(inside) or inside[:2] == ("ops", "runtime"):
+            continue
+        # A module declared under cfg(test) in its crate's root is test code whole.
+        root = path.with_name("lib.rs")
+        if root.exists() and f"#[cfg(test)]\nmod {path.stem};" in root.read_text():
+            continue
+        shipped = path.read_text().split("#[cfg(test)]\nmod tests {")[0]
+        found += [
+            f"{path.relative_to(RUST)}:{n}"
+            for n, line in enumerate(shipped.splitlines(), 1)
+            if starts.search(line)
+        ]
+    assert found == []

@@ -43,7 +43,8 @@ from tests.launched_server import launch_server
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import REPO, UI, Instance
 
-pytestmark = [pytest.mark.integration, pytest.mark.isolated]
+# measure: about five minutes and an npm ci, so it runs only when named (scripts/ci/run_lane.py).
+pytestmark = [pytest.mark.integration, pytest.mark.measure]
 
 CONFIG = "demo/named/perf/bench/ui_query_time.yaml"
 SERVER = ("ui_query_time_server:app", "--app-dir", "demo/named/perf/bench")
