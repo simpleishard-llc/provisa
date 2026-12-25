@@ -133,7 +133,6 @@ const VESSEL_DETAIL = {
   kinds: [],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 

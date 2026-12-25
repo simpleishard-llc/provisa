@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "קבלת קשתות מונח מוצעות",
     "bulkAcceptEdge": "קשת מונח",
     "bulkAcceptCovers": "קשרים",
-    "crosswalkTitle": "שורות הפניה צולבת שנדחו",
-    "crosswalkCount": "שורות שלא קושרו",
-    "crosswalkRow": "{{entity}} ב-{{domain}}: {{table}}, מערכת {{system}}, מפתח {{key}}",
+    "crosswalkTitle": "שורות crosswalk של MDM שלא הוחלו",
+    "crosswalkCount": "שורות שלא הוחלו",
+    "crosswalkRow": "{{entity}} ב-{{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "אין מזהה זהב",
-      "unmapped_system": "אף מיפוי אינו מציין את מערכת המקור שלה (מזהה זהב {{golden}})",
-      "undecodable_key": "טקסט המפתח שלה אינו מפוענח למפתח הטבלה (מזהה זהב {{golden}})",
-      "no_source_row": "לאף שורה בטבלה הממופה אין מפתח זה (מזהה זהב {{golden}})"
+      "no_master_id": "אין מזהה מאסטר",
+      "unknown_table": "אין טבלה בשם זה שמזינה את הישות (מזהה מאסטר {{master}})",
+      "unknown_columns": "אין בטבלה עמודות כאלה (מזהה מאסטר {{master}})",
+      "bad_keys": "לא ניתן לקרוא את המפתחות (מזהה מאסטר {{master}})",
+      "unknown_key": "אין שורה עם המפתחות האלה (מזהה מאסטר {{master}})",
+      "several_rows": "כמה שורות עם המפתחות האלה (מזהה מאסטר {{master}})",
+      "mdms_disagree": "מערכות ה-MDM חלוקות לגבי רשומה זו (מזהה מאסטר {{master}})"
     }
   }
 }

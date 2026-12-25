@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(expose _aggregate root field in GraphQL)",
     "enableGroupByLabel": "Enable Group By",
     "enableGroupByDesc": "(expose _group_by root field in GraphQL)",
+    "mdmMappingLabel": "MDM mapping",
+    "mdmMappingDesc": "Integrating an external MDM means translating its crosswalk tables into Provisa's canonical crosswalk table. Provisa uses that to build the link tables, which connect each source record to its hub record. That gives you one linked model across your sources. Provisa can help write the translation, but not always. Switch this on for the canonical MDM crosswalk table. Its columns are entity, master_id, source, table, columns and keys, and saving names any that are missing.",
     "apiEndpointLabel": "API Endpoint",
     "apiEndpointUnread": "Its source's API document could not be read",
     "changeSignalLabel": "Change Signal",

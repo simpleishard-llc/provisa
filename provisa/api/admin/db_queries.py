@@ -133,6 +133,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "arguments, "  # REQ-2061: the arguments the table fixes
         "landing_filter, "  # REQ-2062: what of the table its replica holds
         "approval_hook, "  # REQ-204, REQ-247: whether the approval hook is asked for it
+        "mdm_mapping, "  # REQ-2281: whether entity builds read it as an MDM's crosswalk
         f"{HOOKED_SOURCE} AS source_approval_hook, "  # ... and for its source's every table
         "read_wait, "  # REQ-2224: what a read does with nothing landed
         "query_template, "  # REQ-1668/1683/1980: the query a query-API or pipeline table runs

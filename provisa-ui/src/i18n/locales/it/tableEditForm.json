@@ -149,6 +149,8 @@
     "enableAggregatesDesc": "(espone il campo radice _aggregate in GraphQL)",
     "enableGroupByLabel": "Abilita Group By",
     "enableGroupByDesc": "(espone il campo radice _group_by in GraphQL)",
+    "mdmMappingLabel": "Mappatura MDM",
+    "mdmMappingDesc": "Integrare un MDM esterno significa tradurre le sue tabelle di crosswalk nella tabella di crosswalk canonica di Provisa. Provisa la usa per costruire le tabelle di collegamento, che collegano ogni record di origine al suo record dell'hub. Si ottiene così un unico modello collegato per tutte le fonti. Provisa può aiutare a scrivere la traduzione, ma non sempre. Attivare questa opzione per la tabella canonica di crosswalk MDM. Le sue colonne sono entity, master_id, source, table, columns e keys, e il salvataggio indica quelle mancanti.",
     "apiEndpointLabel": "Endpoint API",
     "apiEndpointUnread": "Impossibile leggere il documento API della sua origine",
     "changeSignalLabel": "Segnale di modifica",

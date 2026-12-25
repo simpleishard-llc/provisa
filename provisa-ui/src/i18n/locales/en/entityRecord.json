@@ -17,9 +17,6 @@
     "nameWithheld": "This record's name comes from a source you cannot read.",
     "noName": "No source gives this record a name.",
     "adoptedIn": "Adopted in",
-    "keptValue": "Value",
-    "source": "Source",
-    "whyKept": "Why kept",
     "sources": "Source records",
     "noSources": "You can read none of the source rows matched to this record.",
     "system": "System",
@@ -27,7 +24,6 @@
     "key": "Key",
     "keyUnavailable": "Key not available to you",
     "matchedBy": "Matched by",
-    "valuesOf": "Values of {{table}}, {{key}}",
     "rung": {
       "locator": "Row locator",
       "identifier": "Identifier",
@@ -39,7 +35,7 @@
     "match": "{{rule}}, score {{score}}",
     "stewardsAlias": "“{{alias}}” is a steward's alias of “{{canonical}}”",
     "alias": "“{{alias}}” is an alias of “{{canonical}}”",
-    "reference": "Golden id {{golden}}, system {{system}}, key {{key}} in",
+    "reference": "Master id {{master}}, keys {{keys}} in",
     "lineage": "Lineage",
     "columnLineage": "Column lineage of {{view}}:",
     "related": "Related records",
@@ -54,6 +50,10 @@
     "no": "No",
     "records": "Records",
     "sourceRows": "Source rows",
-    "needReview": "Aliases to review"
+    "needReview": "Aliases to review",
+    "keptValue": "Value",
+    "source": "Source",
+    "whyKept": "Why kept",
+    "valuesOf": "Values of {{table}}, {{key}}"
   }
 }
