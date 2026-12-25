@@ -988,34 +988,11 @@ def phases(boot: Any, request: tuple[str, dict, dict]) -> dict[str, float] | Non
 
 
 def build_loadgen(directory: Path) -> tuple[Any, Path]:
-    """The benchmark's load generator, which holds an answer's length to the first one's: here the
-    length before the answer's ``extensions``, whose timings change in width."""
-    bench = REPO / "demo/named/perf/bench"
-    sys.path.insert(0, str(bench))
+    """The benchmark's load generator, built in ``directory``."""
+    sys.path.insert(0, str(REPO / "demo/named/perf/bench"))
     import loadgen
 
-    source = (bench / "loadgen.rs").read_text()
-    for was, now in (
-        ("body.len() != expect)", "sized(body) != expect)"),
-        ("expect.store(body.len(),", "expect.store(sized(&body),"),
-    ):
-        if source.count(was) != 1:
-            raise RuntimeError(f"loadgen.rs no longer holds {was!r} once")
-        source = source.replace(was, now)
-    source += """
-fn sized(body: &[u8]) -> usize {
-    let mark = b",\\"extensions\\":";
-    let from = body.len().saturating_sub(SCAN);
-    body[from..].windows(mark.len()).rposition(|w| w == mark).map_or(body.len(), |at| from + at)
-}
-"""
-    (directory / "loadgen.rs").write_text(source)
-    binary = directory / "loadgen"
-    subprocess.run(
-        ["rustc", "--edition", "2021", "-O", "-o", str(binary), str(directory / "loadgen.rs")],
-        check=True,
-    )
-    return loadgen, binary
+    return loadgen, loadgen.build(directory)
 
 
 def process_cpu(pid: int) -> Callable[[], float]:
