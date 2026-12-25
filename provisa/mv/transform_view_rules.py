@@ -432,10 +432,14 @@ class _Lineage:
                     self.within.lineage |= found.everything
                 return found
             return self._grouped([query.this], [], ctes, outer)[0]
-        if isinstance(query, exp.SetOperation):
-            return self._set_operation(query, ctes, outer)
-        if isinstance(query, exp.Values):
-            return self._values(query, ctes, outer)
+        if isinstance(query, (exp.SetOperation, exp.Values)):
+            if isinstance(query, exp.Values):
+                found = self._values(query, ctes, outer)
+            else:
+                found = self._set_operation(query, ctes, outer)
+            if self.within is not None:
+                self._read_beside(query, self.within, _Scope((), outer), ctes)
+            return found
         if isinstance(query, exp.Select):
             scope = self._scope(query, ctes, outer)
             outputs: list[_Output] = []
@@ -459,12 +463,21 @@ class _Lineage:
         return _open(self._unplaced(scope).union(*held))
 
     def _read_beside(
-        self, select: exp.Select, within: _Within, scope: _Scope, ctes: Mapping[str, _Relation]
+        self,
+        query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        within: _Within,
+        scope: _Scope,
+        ctes: Mapping[str, _Relation],
     ) -> None:
-        """Read the queries ``within`` lacks of the clauses of ``select``: those of a join's ON,
-        GROUP BY, ORDER BY, LIMIT and the like, which give it no column."""
-        for node in select.walk(prune=lambda n: n is not select and _is_query(n)):
-            if node is not select and _is_query(node) and id(node) not in within.read:
+        """Read the queries ``within`` lacks of the clauses of ``query``, those written after
+        parentheses around it too, as they read the names it does: those of a join's ON, GROUP BY,
+        ORDER BY, LIMIT and the like, which give it no column."""
+        beside = list(_queries_beside(query))
+        while isinstance(around := query.parent, exp.Subquery) and not is_a_group(query):
+            beside += _queries_beside(around)
+            query = around
+        for node in beside:
+            if id(node) not in within.read:
                 self._expression(node, scope, ctes)
 
     def _with(
@@ -949,9 +962,9 @@ class _Lineage:
             columns = [self._find(r, named)[0] for s in nearer for _, r in s.items]
             if any(c is not None for c in columns):
                 # A nearer relation has a column of that name, whose fields some engines give: of
-                # either.
+                # either, and of one further out where no engine must read the nearest.
                 either = [c or _NOTHING for c in columns]
-                either += [r.everything for name, r in nearest.items if name == key]
+                either += [self._column(item, scope)]
                 either += [self._value(e.this, scope, ctes) for e in star.args.get("replace") or []]
                 return _open(_NOTHING.union(*either))
             if not nearest.sure:
@@ -994,6 +1007,27 @@ def _is_query(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsa
     if isinstance(node, exp.Subquery):
         return not is_a_group(node.this)
     return isinstance(node, exp.Query)
+
+
+def _queries_beside(query: exp.Expr) -> Iterator[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """The queries nearest inside ``query``, with those of what is joined to one of them inside
+    parentheses, which is read where that one is."""
+    of_from = {id(n) for n in _joined_to(query)}
+    pending = [n for n in query.iter_expressions() if id(n) not in of_from]
+    while pending:
+        node = pending.pop()
+        if _is_query(node):
+            yield node
+            pending += _joined_to(node)
+        else:
+            pending += node.iter_expressions()
+
+
+def _joined_to(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
+    """What a query in parentheses holds as an item of a FROM, not as a query."""
+    if not isinstance(node, exp.Subquery):
+        return []
+    return [n for k in ("joins", "laterals", "pivots") for n in node.args.get(k) or []]
 
 
 def _of_star(column: exp.Expr) -> tuple[str, str]:  # pyright: ignore[reportPrivateImportUsage]

@@ -108,6 +108,7 @@ class _View:
         outputs=("id", "a"),
         inner=None,
         computed=None,
+        inner_body=None,
     ):
         self.columns, aliases = _MODELS[model]
         self.definition, self.outputs, self.history = definition, outputs, history
@@ -115,6 +116,7 @@ class _View:
         self.ruled = _DEPT if inner is None else _INNER  # the table a row rule is on
         self.computed = computed  # a column of ``s.dept`` computed from its others
         self.inner = inner  # the aliases the columns of the plain view ``s.plain`` have
+        self.inner_body = inner_body  # its definition, where not the columns of ``s.dept``
 
     def state(self, hidden=(), masked=(), rule=None, inner_hidden=(), inner_masked=()):
         tables = [
@@ -202,7 +204,9 @@ class _View:
         if self.inner is not None:
             published = dict(st.view_context.physical_to_sql)
             p, q = (published[(_DEPT, c)] for c in self.columns)
-            st.view_sql_map["s.plain"] = f'SELECT id, "{p}" AS p, "{q}" AS q FROM s.dept'
+            st.view_sql_map["s.plain"] = (
+                self.inner_body or f'SELECT id, "{p}" AS p, "{q}" AS q FROM s.dept'
+            )
         if self.history:
             st.bitemporal_view_reads = {"s.said": (None, None)}
         else:
@@ -1611,6 +1615,41 @@ _OVER_TITLES = {
         f"SELECT o.key AS id, (WITH w AS (SELECT 1 AS k FROM {_TITLES_OF}) SELECT count(*) FROM w)"
         " AS a FROM s.other o",
         f"SELECT o.key AS id, clean((SELECT count(*)::text FROM {_TITLES_OF})) FROM s.other o",
+        *(
+            f"SELECT o.key AS id, (SELECT count(*) FROM {rows}) AS a FROM s.other o"
+            for rows in (
+                f"((SELECT x.id FROM s.dept x) LIMIT (SELECT count(*) FROM {_TITLES_OF})) y",
+                f"((SELECT x.id FROM s.dept x) OFFSET (SELECT count(*) FROM {_TITLES_OF}) - 1) y",
+                "((SELECT x.id FROM s.dept x) LIMIT (SELECT count(*) FROM (SELECT d.title FROM "
+                "s.dept d WHERE d.id = 1 INTERSECT SELECT 'raw-title') z)) y",
+                "((SELECT x.id FROM s.dept x) y JOIN s.other f ON "
+                f"f.key <= (SELECT count(*) FROM {_TITLES_OF}))",
+            )
+        ),
+        "SELECT o.key AS id, (SELECT count(*) FROM ((SELECT x.id FROM s.dept x) y JOIN s.dept f ON "
+        "(SELECT f.title) = 'raw-title')) AS a FROM s.other o",
+        "SELECT o.key AS id, ((SELECT region FROM s.dept) ORDER BY (SELECT title || w.note FROM "
+        "s.other w WHERE w.key = 1), region LIMIT 1) AS a FROM s.other o",
+    ],
+    "postgres": [
+        "SELECT o.key AS id, (SELECT count(*) FROM ((SELECT x.id FROM s.dept x UNION ALL "
+        f"SELECT x.id FROM s.dept x) LIMIT (SELECT count(*) FROM {_TITLES_OF})) y) AS a "
+        "FROM s.other o",
+        *(
+            f"SELECT o.key AS id, (SELECT count(*) FROM (SELECT x.id FROM s.dept x {rows}) y) AS a"
+            " FROM s.other o"
+            for rows in (
+                f"UNION ALL SELECT x.id FROM s.dept x LIMIT (SELECT count(*) FROM {_TITLES_OF})",
+                f"UNION ALL SELECT x.id FROM s.dept x OFFSET (SELECT count(*) FROM {_TITLES_OF})",
+                f"INTERSECT SELECT x.id FROM s.dept x LIMIT (SELECT count(*) FROM {_TITLES_OF})",
+                "EXCEPT SELECT 9 OFFSET (SELECT count(*) FROM (SELECT d.title FROM s.dept d "
+                "WHERE d.id = 1 INTERSECT SELECT 'raw-title') z)",
+            )
+        ),
+        "SELECT o.key AS id, (WITH w AS (SELECT x.id FROM s.dept x UNION ALL SELECT 9 LIMIT "
+        f"(SELECT count(*) FROM {_TITLES_OF})) SELECT count(*) FROM w) AS a FROM s.other o",
+        "SELECT o.key AS id, array_length(ARRAY(SELECT x.id FROM s.dept x UNION ALL SELECT 9 "
+        f"LIMIT (SELECT count(*) FROM {_TITLES_OF})), 1) AS a FROM s.other o",
     ],
     "duckdb": [
         "SELECT y.key AS id, y.note AS a FROM (SELECT o.* REPLACE "
@@ -1631,6 +1670,22 @@ _OVER_TITLES = {
 }
 
 
+async def _reads_alike(engine, view):
+    """That the whole of ``view`` follows ``title`` and a read it is masked for does not, and that
+    one it is hidden from is refused."""
+    whole, masked = [], []
+    for first, second in _TITLES:
+        run = engine(view.columns)
+        run.execute(f"UPDATE s.dept SET title = CASE id WHEN 1 THEN '{first}' ELSE '{second}' END")
+        stored = await view.build(run)
+        whole.append(await view.read(run, stored))
+        masked.append(await view.read(run, stored, masked=("title",)))
+        with pytest.raises(PermissionError, match="V003"):
+            await view.read(run, stored, hidden=("title",))
+    assert whole[0] and any(rows != whole[0] for rows in whole)
+    assert masked == [[("MASK",)] * len(whole[0])] * len(_TITLES)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "engine, definition",
@@ -1647,14 +1702,23 @@ async def test_a_stored_view_reads_alike_whatever_a_masked_column_holds(
     """The whole of the view follows ``title``; the read of a reader it is masked for does not, and
     one it is hidden from is refused it."""
     view = _View(monkeypatch, "no alias", definition, history="clean(" not in definition)
-    whole, masked = [], []
-    for first, second in _TITLES:
-        run = engine(view.columns)
-        run.execute(f"UPDATE s.dept SET title = CASE id WHEN 1 THEN '{first}' ELSE '{second}' END")
-        stored = await view.build(run)
-        whole.append(await view.read(run, stored))
-        masked.append(await view.read(run, stored, masked=("title",)))
-        with pytest.raises(PermissionError, match="V003"):
-            await view.read(run, stored, hidden=("title",))
-    assert whole[0] and any(rows != whole[0] for rows in whole)
-    assert masked == [[("MASK",)] * len(whole[0])] * len(_TITLES)
+    await _reads_alike(engine, view)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["postgres"], indirect=True)
+@pytest.mark.parametrize(
+    "given, value",
+    [("s.dept p", "x.title"), ("(SELECT id, title AS region FROM s.dept) p", "x.region")],
+)
+async def test_a_star_of_a_name_two_queries_hold_is_of_the_one_further_out_too(
+    engine, monkeypatch, given, value
+):
+    """PostgreSQL reads ``p.*`` past the ``p`` beside the query, which it does not show it."""
+    body = (
+        f"SELECT 1 AS id, (SELECT max({value}) FROM s.other p, "
+        f"(SELECT p.* FROM (SELECT 1 AS p) z) x) AS p, 'k' AS q FROM {given}"
+    )
+    definition = "SELECT v.id, v.p AS a FROM s.plain v"
+    view = _View(monkeypatch, "no alias", definition, history=True, inner={}, inner_body=body)
+    await _reads_alike(engine, view)
