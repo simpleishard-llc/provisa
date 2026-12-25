@@ -209,9 +209,13 @@ _BY_NAME = re.compile(
     r"|a pattern RE2 reads otherwise than PostgreSQL"
     r"|a pattern of alternatives or quantifiers RE2 matches otherwise than PostgreSQL"
     r"|a pattern that matches the empty text"
-    r"|a (?:NULL text|pattern|value) that is no literal))?"
-    r" has no form on (?:athena|clickhouse|duckdb(?: \(no crypto extension\))?|postgres|presto"
-    r"|trino))"
+    r"|a (?:NULL text|pattern|value) that is no literal"
+    r"|a first group that may take no part in the match|a length past (?:1000000|10485760)"
+    r"|a time no row reads|a year BC to the microsecond|an interval|NaN or infinity"
+    r"|arrays of different dimensions"
+    r"|an array of (?:two dimensions|more than one dimension) read by another call))?"
+    r" has no form on (?:athena|clickhouse|duckdb(?: \(no crypto extension\))?|mysql|postgres"
+    r"|presto|trino))"
 )
 
 

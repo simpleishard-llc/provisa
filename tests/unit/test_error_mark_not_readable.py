@@ -173,6 +173,10 @@ _SIZE = re.compile(r"(?<=\w)\(-?\d+(?:, ?-?\d+)?\)")
 _PLAIN = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
 
 
+#: A refusal by name (REQ-2236).
+_BY_NAME = re.compile(r"\w+(?:\(\)(?: of [\w ]+)? has no form on [a-z]+| does not read this value)")
+
+
 def _text(node: ast.AST) -> str:
     """The constant text of ``node``, a hole for what it computes."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -223,13 +227,14 @@ def test_every_sentence_provisa_raises_over_a_row_is_told():
     """A form added with a sentence of its own adds it to ``raised_sentences``."""
     missing = []
     for sqlstate, message in sorted(_raised_in_the_source()):
-        if sqlstate[:2] not in ("21", "22"):
+        if sqlstate[:2] not in ("21", "22") and not _BY_NAME.fullmatch(message):
             continue
         opened, closed = message.find('"'), message.rfind('"')
         if opened != -1:
             message = f"{message[:opened].rstrip(' :')} {message[closed + 1 :].strip()}".strip()
         message = _SIZE.sub("", message)
-        if _HOLE in message or "{" in message or not _PLAIN.fullmatch(message):
+        plain = _PLAIN.fullmatch(message) or _BY_NAME.fullmatch(message)
+        if _HOLE in message or "{" in message or not plain:
             continue
         raised = duckdb.InvalidInputException(
             f"Invalid Input Error: {raised_text(sqlstate, message)}"
@@ -265,6 +270,15 @@ def test_every_sqlstate_provisa_raises_with_is_told():
         ("22026", "cannot XOR bit strings of different sizes", None),
         ("0A000", "make_date does not read this value", None),
         ("0A000", "age() of an infinite value has no form on duckdb", None),
+        ("0A000", "bit() of a length past 1000000 has no form on clickhouse", None),
+        ("0A000", "bpchar() of a length past 10485760 has no form on clickhouse", None),
+        (
+            "0A000",
+            "substring() of a first group that may take no part in the match has no form on"
+            " clickhouse",
+            None,
+        ),
+        ("0A000", "numeric_in() of NaN or infinity has no form on trino", None),
         ("0A000", "sha256() has no form on duckdb (no crypto extension)", None),
     ],
 )  # fmt: skip
