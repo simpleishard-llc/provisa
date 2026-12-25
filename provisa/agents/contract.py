@@ -459,10 +459,21 @@ def _rows_made(value: Any) -> list[dict[str, Any]]:
 
 
 def _rows_named(rows: list[dict[str, Any]], path: str) -> Any:
-    at, _, column = path.partition(".")
-    if not re.fullmatch(r"[0-9]+", at) or int(at) >= len(rows) or column not in rows[int(at)]:
+    """By its place, ``.0.total``, which follows whatever row is there; or by a value it holds,
+    ``[region=east].total``, which follows that row wherever it stands."""
+    if by_value := re.fullmatch(r"\[([^=\]]+)=([^\]]*)\]\.(.+)", path, re.DOTALL):
+        key, wanted, column = by_value.groups()
+        found = [r for r in rows if key in r and str(r[key]) == wanted]
+        if len(found) != 1:
+            raise LookupError(f"which picks {len(found)} rows of it and must pick one")
+    elif by_place := re.fullmatch(r"\.([0-9]+)\.(.+)", path, re.DOTALL):
+        at, column = int(by_place[1]), by_place[2]
+        found = rows[at : at + 1]
+    else:
+        found, column = [], ""
+    if not found or column not in found[0]:
         raise LookupError("which is no row and column of it; rows are counted from 0")
-    return rows[int(at)][column]
+    return found[0][column]
 
 
 def _estimates_made(value: Any) -> list[dict[str, Any]]:
@@ -479,9 +490,10 @@ def _estimates_made(value: Any) -> list[dict[str, Any]]:
 
 
 def _estimates_named(estimates: list[dict[str, Any]], path: str) -> Any:
-    name, dot, field = path.partition(".")
+    start, _, rest = path.partition(".")
+    name, dot, field = rest.partition(".")
     field = field if dot else "value"
-    held = next((e for e in estimates if e["name"] == name), None)
+    held = None if start else next((e for e in estimates if e["name"] == name), None)
     if held is None or field not in ("value", "unit", "low", "high", "basis"):
         raise LookupError("which is no estimate of it, nor the unit, low, high or basis of one")
     return held[field]
@@ -506,8 +518,8 @@ RESULT_KINDS: dict[ResultType, ResultKind] = {
     "text": ResultKind("text", _text_made),
 }
 
-#: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``, or
-#: ``{{result.row.column}}`` with rows counted from 0.
+#: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``,
+#: ``{{result[column=value].column}}``, or ``{{result.row.column}}`` with rows counted from 0.
 _REFERENCE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 #: A number written out: digits that do not continue a word, as those of Q4 and CO2 do.
 _NUMBER = re.compile(r"(?<![^\W\d_])(?<!\d)\d+(?:[.,:/-]?\d+)*")
@@ -569,7 +581,8 @@ def _refuse_unnamed_numbers(name: str, text: str) -> None:
     if unnamed:
         raise AnswerRefused(
             f"the text {name!r} writes {', '.join(unnamed)} without naming the result it comes "
-            "from; write each number as {{result.estimate}} or {{result.row.column}}"
+            "from; write each number as {{result.estimate}}, {{result[column=value].column}} "
+            "or, for the row at a place whatever it is, {{result.0.column}}"
         )
 
 
@@ -577,7 +590,9 @@ def _named_value(
     text: str, reference: str, types: Mapping[str, ResultType], answer: Mapping[str, Any]
 ) -> str:
     """What ``reference`` in the text ``text`` stands for, written as the result holds it."""
-    result, _, path = reference.partition(".")
+    # The path is what follows the result's name, from its first "." or "[".
+    result = re.split(r"[.\[]", reference, maxsplit=1)[0]
+    path = reference[len(result) :]
     named = RESULT_KINDS[types[result]].named if result in types else None
     try:
         if named is None:

@@ -25,13 +25,14 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, get_args
 
 import pytest
 import yaml
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from provisa.agents import contract as parts
 from provisa.agents.contract import QUERY_LANGUAGES, WIDGETS, AgentContract, value_refusal
@@ -42,7 +43,7 @@ from provisa.core.env_deploy import deploy_tree
 from provisa.core.env_project import project
 from provisa.core.models import Agent
 from provisa.core.repositories import agent as agent_repo
-from provisa.core.schema_org import agent_setting_values
+from provisa.core.schema_org import agent_setting_values, agents
 from provisa.nl.job import NlTarget
 from provisa.security.rights import PUBLIC_ROLE
 from tests.unit import test_agents_definition as definition
@@ -240,11 +241,16 @@ def test_the_numbers_of_a_text_are_written_from_the_results_they_name():
 
 
 def test_a_text_is_written_again_when_the_result_it_names_changes():
-    kept = _made("East sold {{sales.0.total}}.")
-    again = _made(kept["summary"], sales=[{"region": "east", "total": 7}])
-    assert _filled(again)["summary"] == "East sold 7."
+    kept = _made("East sold {{sales[region=east].total}}; the first is {{sales.0.region}}.")
+    assert _filled(kept)["summary"] == "East sold 1200.5; the first is east."
+    # East is followed to where it now stands, and the first row is whichever is first.
+    again = _made(kept["summary"], sales=[ROWS[1], {"region": "east", "total": 7}])
+    assert _filled(again)["summary"] == "East sold 7; the first is west 3."
+    for rows, picked in (([ROWS[1]], 0), ([ROWS[0]] * 2, 2)):
+        with pytest.raises(parts.AnswerRefused, match=f"picks {picked} rows of it"):
+            _made(kept["summary"], sales=rows)
     with pytest.raises(parts.AnswerRefused, match=r"'sales\.0\.total'.*no row"):
-        _made(kept["summary"], sales=[])
+        _made("The first sold {{sales.0.total}}.", sales=[])
 
 
 @pytest.mark.parametrize(
@@ -271,6 +277,11 @@ def test_a_number_that_names_no_result_is_refused_and_said_so(summary, named):
         "sales",
         "sales.2.total",
         "sales.-1.total",
+        "sales[region=north].total",
+        "sales[area=east].total",
+        "sales[region=east].profit",
+        "sales[region=east]",
+        "outlook[name=next_quarter].value",
         "sales.0.profit",
         "sales.0.note",
         "outlook.next_year",
@@ -280,7 +291,7 @@ def test_a_number_that_names_no_result_is_refused_and_said_so(summary, named):
 )
 def test_a_reference_to_nothing_is_refused_by_name(reference):
     rows = [{**r, "note": None} for r in ROWS]
-    with pytest.raises(parts.AnswerRefused, match=f"names '{reference}', which"):
+    with pytest.raises(parts.AnswerRefused, match=re.escape(f"names '{reference}', which")):
         _made(f"It is {{{{{reference}}}}}.", sales=rows)
 
 
@@ -377,6 +388,15 @@ async def test_one_that_declares_nothing_takes_a_question_and_answers_in_text(or
     assert [b["widget"] for b in page["layout"]] == ["question_box", "text", "conversation"]
     # Its page may still be laid out, from the text it answers in.
     await _save("sales_steward", **_block("text", result="answer"))
+
+
+async def test_an_agent_saved_before_it_had_these_parts_still_reads(org):  # noqa: F811
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(agents).values(name="sales_desk", domain_id="sales", roles=["seller"])
+        )
+    assert (await _told())["results"] == [{"name": "answer", "type": "text"}]
+    assert (await _page())["page"] == "plain"
 
 
 async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(org):  # noqa: F811
