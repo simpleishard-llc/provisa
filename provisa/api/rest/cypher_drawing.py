@@ -23,12 +23,14 @@ from provisa.gql.translator_types import GraphVarKind
 __all__ = ["graph_columns"]
 
 #: The result columns the explorer draws: a node, a relationship, a path, or the pre-built
-#: node/relationship JSON of a union subquery. A map or a scalar is a value in a row.
+#: node/relationship JSON of a union subquery, or a UNION's column of several of these (the explorer
+#: draws each value by what it is). A map or a scalar is a value in a row.
 _DRAWN = {
     GraphVarKind.NODE: "node",
     GraphVarKind.EDGE: "edge",
     GraphVarKind.PATH: "path",
     GraphVarKind.PASSTHROUGH: "node",
+    GraphVarKind.ELEMENT: "node",
 }
 
 

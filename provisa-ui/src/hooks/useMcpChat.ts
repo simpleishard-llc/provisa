@@ -182,10 +182,19 @@ interface AssistantTurn {
 }
 
 export interface ToolEvent {
+  /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
+  id: string;
   name: string;
   input?: unknown;
   running?: boolean;
   error?: boolean;
+}
+
+/** `tools` with the running call `id` ended. */
+export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+  return tools.map((tool) =>
+    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+  );
 }
 
 export interface ChatError {
@@ -223,18 +232,8 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (name: string, isError: boolean) => {
-    setTools((prev) => {
-      const next = [...prev];
-      for (let i = next.length - 1; i >= 0; i--) {
-        if (next[i].name === name && next[i].running) {
-          next[i] = { ...next[i], running: false, error: isError };
-          break;
-        }
-      }
-      return next;
-    });
-  };
+  const markToolResolved = (id: string, isError: boolean) =>
+    setTools((prev) => withToolEnded(prev, id, isError));
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -295,9 +294,9 @@ export function useMcpChat(
         }
         else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
-          setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
+          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
         else if (ev.type === "tool_result") {
-          markToolResolved(ev.name, ev.is_error);
+          markToolResolved(ev.id, ev.is_error);
           onServerToolResult?.(ev.name, ev.is_error);
         }
         else if (ev.type === "awaiting_client_tools") awaiting = ev;
@@ -420,7 +419,7 @@ export function useMcpChat(
           if (result.success && p.confirmation) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
-          markToolResolved(p.name, !result.success);
+          markToolResolved(p.id, !result.success);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,
