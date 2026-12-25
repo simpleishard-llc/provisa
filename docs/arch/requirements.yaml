@@ -8944,7 +8944,7 @@
     Phase AC). Config includes name, url, method, domain_id, governance (requires_approval), arguments
     with name and type, returns (registered table or inline type), visible_to, and timeout_ms. Webhook
     mutations are NOT DB mutations (REQ-031/REQ-032) and require specific steward approval for use; `governance:
-    registry-required` gates them.'
+    registry-required` gates them. (Amended 2026-12-25, lead, on the maintainer''s point that a webhook is muddled since a function can call a remote service too:) A WEBHOOK IS A FUNCTION. There are two types of command, function (computed) and agent (reasoned, REQ-2478). A webhook becomes a function whose implementation is http and which changes something or reads something as it declares; everything a webhook command holds today (its address, method, time limit, arguments, inline or registered return type, approval, domain, roles) is held by the function. An http or grpc function may therefore take only plain values when it is called on its own; used once for each row of a statement it is still refused, which was the reason it had to take a dataset. The field a webhook is called by does not change on any surface. The separate list, form, table and configuration section of webhooks go; a configuration that still has the section is refused with the name of what replaces it. The word webhook stays for the approval hook''s transport (REQ-203, REQ-246), which is not a command.'
   use_case: Webhook mutations let GraphQL clients trigger external services without learning a second
     API.
   code:
