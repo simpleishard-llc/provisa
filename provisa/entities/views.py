@@ -1013,7 +1013,8 @@ async def first_builds(state: Any) -> list[str]:
 
     One run at a time per org environment in this process: a run that finds another under way
     waits for it, then builds only what still does not stand -- a view that run built is not
-    built again."""
+    built again. A view whose refresh built nothing (the machinery refused it) is not among the
+    ids, and is tried again by the next run."""
     if not _registered_builds(state):
         return []
     key = id(state.mv_registry)
@@ -1059,8 +1060,8 @@ async def _first_builds(state: Any) -> list[str]:
         again = mv.last_error is None and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
-        await _refresh(state, mv)
-        ran.append(mv.id)
+        if await _refresh(state, mv):
+            ran.append(mv.id)
     return ran
 
 

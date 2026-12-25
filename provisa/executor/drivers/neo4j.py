@@ -31,6 +31,7 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import CYPHER, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
+from provisa.neo4j.refusal import query_failed
 from provisa.neo4j.stop import cancellable
 
 
@@ -81,7 +82,7 @@ class Neo4jDriver(DirectDriver):
 
         errors = response.get("errors") or []
         if errors:
-            raise RuntimeError(f"neo4j query failed: {errors}")
+            raise RuntimeError(query_failed(errors))
 
         column_names: list[str] = []
         rows: list[tuple] = []

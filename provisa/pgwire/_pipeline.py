@@ -523,14 +523,15 @@ class _Plan:
         style = pools.bind_style(self.source_id)
         analyze = self.direct_explain
         if analyze is None:
-            return self.direct.bound(style, given or ())
+            return dataclasses.replace(self.direct.bound(style, given or ()), served=self.ctx)
         from provisa.executor.explain import explain_prefix
         from provisa.transpiler.bind_style import explained
 
         prefix = explain_prefix(self.dialect, analyze=analyze)
-        return self.direct.bound(
+        bound = self.direct.bound(
             style, given or (), wrap=lambda t: explained(t, prefix, analyze=analyze)
         )
+        return dataclasses.replace(bound, served=self.ctx)
 
     def with_physical(self, engine: Any, tree: Any) -> "_Plan":
         """This ENGINE plan with ``tree`` as its physical statement: :attr:`physical_sql` its
@@ -558,15 +559,16 @@ def engine_statement(
         given = []
     assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
     if plan.engine_explain is None:
-        return engine.bound(plan.physical_tree, given)
+        return dataclasses.replace(engine.bound(plan.physical_tree, given), served=plan.ctx)
     from provisa.executor.explain import explain_prefix
     from provisa.transpiler.bind_style import explained
 
     prefix = explain_prefix(engine.dialect, analyze=plan.engine_explain)
     analyze = plan.engine_explain
-    return engine.bound(
+    bound = engine.bound(
         plan.physical_tree, given, wrap=lambda t: explained(t, prefix, analyze=analyze)
     )
+    return dataclasses.replace(bound, served=plan.ctx)
 
 
 # --------------------------------------------------------------------------- #
@@ -8123,30 +8125,43 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
                     _span.set_attribute(_k, _v)
             _span.set_attribute("db.system", "postgres")
             _span.set_attribute("db.statement", plan.sql[:1000])
-            async with tenant_db.acquire() as _conn:
-                # Column names come from the result itself, so an empty result still has them.
-                # The statement's bound values, as the client gave them: its ANY($2) list is an
-                # array, not the control plane's jsonb. exec_params is None when it has none.
-                col_oids: list[int] | None = None
-                # REQ-2190: every client statement here runs as the role that reaches no more than
-                # a client may, whatever it reads, and any settings last as long as its transaction.
-                # The client's statement is its own text, run once: neither prepared nor JIT
-                # compiled on the control plane (database._unprepared, WITHOUT_JIT).
-                async with _conn.transaction():
-                    if plan.catalog_settings is not None:
-                        _setting, _values = set_statement(plan.catalog_settings)
-                        await _conn.fetch(_setting, *_values)
-                    await _conn.execute(WITHOUT_JIT)
-                    await _conn.execute(enter_client_role())
-                    if plan.catalog_settings is None:
-                        col_names, _rows = await _conn.fetch_with_columns(
-                            plan.sql, *(plan.exec_params or ()), bind_as_given=True, prepared=False
-                        )
-                    else:
-                        col_names, col_oids, _rows = await _conn.fetch_described(
-                            plan.sql, *(plan.exec_params or ()), bind_as_given=True, prepared=False
-                        )
-                rows = [tuple(r) for r in _rows]
+            from provisa.security.source_errors import source_errors
+            from provisa.transpiler.bind_style import BoundStatement
+
+            client_statement = BoundStatement(
+                plan.sql, (), None, lowered=plan.governed_tree, served=plan.ctx
+            )
+            with source_errors(client_statement):
+                async with tenant_db.acquire() as _conn:
+                    # Column names come from the result itself, so an empty result still has them.
+                    # The statement's bound values, as the client gave them: its ANY($2) list is an
+                    # array, not the control plane's jsonb. exec_params is None when it has none.
+                    col_oids: list[int] | None = None
+                    # REQ-2190: every client statement here runs as the role that reaches no more than
+                    # a client may, whatever it reads, and any settings last as long as its transaction.
+                    # The client's statement is its own text, run once: neither prepared nor JIT
+                    # compiled on the control plane (database._unprepared, WITHOUT_JIT).
+                    async with _conn.transaction():
+                        if plan.catalog_settings is not None:
+                            _setting, _values = set_statement(plan.catalog_settings)
+                            await _conn.fetch(_setting, *_values)
+                        await _conn.execute(WITHOUT_JIT)
+                        await _conn.execute(enter_client_role())
+                        if plan.catalog_settings is None:
+                            col_names, _rows = await _conn.fetch_with_columns(
+                                plan.sql,
+                                *(plan.exec_params or ()),
+                                bind_as_given=True,
+                                prepared=False,
+                            )
+                        else:
+                            col_names, col_oids, _rows = await _conn.fetch_described(
+                                plan.sql,
+                                *(plan.exec_params or ()),
+                                bind_as_given=True,
+                                prepared=False,
+                            )
+            rows = [tuple(r) for r in _rows]
             _span.set_attribute("db.row_count", len(rows))
         result = QueryResult(rows=rows, column_names=col_names, column_type_oids=col_oids)
     elif not state.source_pools.has(plan.source_id):

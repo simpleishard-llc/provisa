@@ -73,6 +73,18 @@
     "rowCount_two": "{{count}} שורות",
     "howSentNames_two": "השאלה שלך והשמות של {{count}} טבלאות",
     "howSentSchema_two": "העמודות והקשרים של {{count}} טבלאות",
-    "howSentErrors_two": "השגיאות של {{count}} ניסיונות קודמים"
+    "howSentErrors_two": "השגיאות של {{count}} ניסיונות קודמים",
+    "howTerms": "מונחים שנעשה בהם שימוש",
+    "howTermProposed": "מוצע, טרם אושר",
+    "howTermSame": "זהה ל: {{names}}",
+    "howTermNarrower": "כולל: {{names}}",
+    "howTermTables": "נקרא מ: {{tables}}",
+    "howTermsByName": "המונחים הותאמו לפי שם בלבד: מודל ההטמעה לא השיב.",
+    "howSentTerms_one": "ההגדרה של מונח {{count}}",
+    "howSentTerms_two": "ההגדרות של {{count}} מונחים",
+    "howSentTerms_other": "ההגדרות של {{count}} מונחים",
+    "howSentPassages_one": "קטע {{count}} מספריית העיון",
+    "howSentPassages_two": "{{count}} קטעים מספריית העיון",
+    "howSentPassages_other": "{{count}} קטעים מספריית העיון"
   }
 }

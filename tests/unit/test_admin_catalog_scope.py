@@ -94,8 +94,9 @@ _METRICS = [
 
 def _context(served: dict[int, list[str]]):
     return types.SimpleNamespace(
-        tables={f"t{i}": types.SimpleNamespace(table_id=i) for i in served},
+        tables={f"t{i}": types.SimpleNamespace(table_id=i, type_name=f"T{i}") for i in served},
         physical_to_sql={(i, c): c for i, cols in served.items() for c in cols},
+        joins={},
     )
 
 
@@ -203,7 +204,7 @@ def _model(monkeypatch):
     ):
         monkeypatch.setattr(appmod.state, name, value, raising=False)
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", _Pool(), raising=False)
     monkeypatch.setattr(schema_query, "_resolve_admin_context", lambda info: None)
 
     async def _listing(conn, rows):  # noqa: ARG001
@@ -306,10 +307,6 @@ def _model(monkeypatch):
     monkeypatch.setattr(
         appmod.state, "global_gql_naming_convention", "apollo_graphql", raising=False
     )
-
-
-async def _pool():
-    return _Pool()
 
 
 def _caller(*roles: str, acting: str | None = None, anonymous: bool = False):

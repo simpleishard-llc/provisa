@@ -828,6 +828,11 @@ def agent_view(
     return AgentView(named=named, hops=hops, edges=seen_edges)
 
 
+def agent_down(view: AgentView) -> dict[int, set[int]]:
+    """Each term ``view`` lets an agent see, to its next terms down toward data (REQ-1387)."""
+    return _down(view.seen(), view.edges)
+
+
 def agent_paths(view: AgentView, rooted: "AbstractSet[int]", start: int) -> list[list[int]]:
     """``start``'s paths down to data over the terms ``view`` lets an agent see, each ending at the
     first term holding a binding (REQ-1387). A term holding one is its own path."""
@@ -836,7 +841,7 @@ def agent_paths(view: AgentView, rooted: "AbstractSet[int]", start: int) -> list
         return []
     if start in rooted:
         return [[start]]
-    down = _down(seen, view.edges)
+    down = agent_down(view)
     paths: list[list[int]] = []
 
     def walk(path: list[int]) -> None:

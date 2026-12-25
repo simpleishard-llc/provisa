@@ -24125,7 +24125,7 @@
   since: 2026-06
   scenario: 'Given the Graph Explorer is open
 
-    When favorites have been stored in localStorage as a JSON array with id, query, label, and ts fields
+    When the user has Cypher favorites kept on the server
 
     And the user clicks the Favorites tab
 
@@ -24227,7 +24227,7 @@
 
     Then the input closes and the favorite displays the new label
 
-    And the change persists in localStorage
+    And the change is kept on the server for that user
 
     '
   e2e: true
@@ -24260,7 +24260,7 @@
 
     Then the favorite is removed from the panel immediately
 
-    And the removal persists in localStorage (empty panel shows placeholder)
+    And the removal is kept on the server for that user (empty panel shows placeholder)
 
     '
   e2e: true
@@ -50266,6 +50266,7 @@
   - provisa-ui/src/pages/tables/helpers.ts
   - provisa-ui/src/pages/data-products/DataProductFormCard.tsx
   tests:
+  - tests/unit/test_generated_view_tags.py
   - tests/unit/test_app_wiring.py
   - tests/unit/test_metadata_export_data_quality.py
   - tests/unit/test_dq_product_resolver.py
@@ -75056,6 +75057,8 @@
   - demo/named/perf/bench/request_mix.py
   - demo/named/perf/bench/request_render.py
   tests:
+  - tests/integration/test_bench_features_joins_e2e.py
+  - tests/integration/test_bench_features_governance_e2e.py
   - tests/unit/perf_bench/test_mix.py
   - tests/unit/perf_bench/test_filters_knob.py
   - tests/unit/perf_bench/test_soak.py
@@ -88072,6 +88075,8 @@ And a correlate over a result larger than mcp.stats_max_rows reports row_cap and
   status: complete
   since: 2026-10
   tests:
+  - tests/integration/test_bench_features_joins_e2e.py
+  - tests/integration/test_bench_features_governance_e2e.py
   - tests/unit/perf_bench/test_governance_knobs.py
   - tests/integration/test_bench_features_e2e.py
   group: 11. Platform, Infrastructure & Delivery
@@ -94484,6 +94489,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   status: complete
   since: 2026-10
   tests:
+  - tests/unit/test_document_terms_outcome.py
   - tests/unit/test_reference_library.py
   - tests/unit/test_reference_library_graph.py
   - tests/unit/test_reference_library_terms_embedded.py
@@ -101702,7 +101708,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: audit-query-log
   priority: MUST
   type: behavioral
-  description: 'Maintainer 2026-12-14, relayed by another session (relates to REQ-2404, REQ-1386). WHAT HAPPENS WHEN THE QUERY AUDIT LOG FAILS IS AN OPERATOR SETTING, decided by the security level an install needs. Two levels. BEST EFFORT, the default: a request hands its record over in memory and never waits; when the queue is full the record is dropped and counted and the query is answered. Records are never lost silently: the operator is alerted, the drops are counted, and on recovery a gap entry is written with its start, its end and how many records are missing. These land together with the default. GUARANTEED: nothing runs without a saved audit record. Before a statement runs, a record of who, what and when is committed to the audit store and the request waits for that commit; the statement then runs; its outcome (status, rows, duration) is added in the background. A record with no outcome means started, outcome unknown, and the log and its reports show it so. When the record cannot be committed the statement is refused at once with a clear, translated error, and requests do not pile up while the store is down. It holds for reads, writes, each statement of a request that has several, and answers from the cache, on every protocol. Saved means committed in the control database, as durable as that database is set up to be. Guaranteed with the query audit log turned off is refused by name. High security mode means Guaranteed: that is its level when none was set, and an explicit Best effort is refused by name. Changing the level is audited and is for administrators only. The setting is in the settings API and on the admin page. A failure to save usage counts never stops a query at either level. Only the query audit log''s records may be dropped; any other record that uses the same writer (denials, grant use, admin actions) is dropped only after the maintainer has decided so.'
+  description: 'Maintainer 2026-12-14, relayed by another session (relates to REQ-2404, REQ-1386). WHAT HAPPENS WHEN THE QUERY AUDIT LOG FAILS IS AN OPERATOR SETTING, decided by the security level an install needs. Two levels. BEST EFFORT, the default: a request hands its record over in memory and never waits; when the queue is full the record is dropped and counted and the query is answered. Records are never lost silently: the operator is alerted, the drops are counted, and on recovery a gap entry is written with its start, its end and how many records are missing. These land together with the default. GUARANTEED: nothing runs without a saved audit record. Before a statement runs, a record of who, what and when is committed to the audit store and the request waits for that commit; the statement then runs; its outcome (status, rows, duration) is added in the background. A record with no outcome means started, outcome unknown, and the log and its reports show it so. When the record cannot be committed the statement is refused at once with a clear, translated error, and requests do not pile up while the store is down. It holds for reads, writes, each statement of a request that has several, and answers from the cache, on every protocol. Saved means committed in the control database, as durable as that database is set up to be. Guaranteed with the query audit log turned off is refused by name. High security mode means Guaranteed: that is its level when none was set, and an explicit Best effort is refused by name. Changing the level is audited and is for administrators only. The setting is in the settings API and on the admin page. A failure to save usage counts never stops a query at either level. Only the query audit log''s records may be dropped; any other record that uses the same writer (denials, grant use, admin actions) is dropped only after the maintainer has decided so. (Amended 2026-12-25, lead:) A STOP ENDS IN TIME TO SAVE THE RECORDS. When a server is told to stop, requests still open are ended after 10 seconds on the API and 5 seconds in a sandbox child, then the waiting audit records are saved, so the process is not killed while it writes.'
   scenario: 'Given an install with the level never set and its audit store down; When queries keep arriving; Then they are answered, the operator is alerted and, once the store is back, a gap entry holds as many records as were dropped; And with the level at Guaranteed a statement is refused at once while the store is down and runs when it is back; And when the process is killed after a write is committed at its source and before its outcome is added, its record is there and shows the outcome as unknown; And an explicit Best effort is refused by name in high security mode.'
   tests:
   - tests/unit/test_audit_failure_level.py

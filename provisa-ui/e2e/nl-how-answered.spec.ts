@@ -38,7 +38,25 @@ test("an example chip is answered first, and says how", async ({ page }) => {
           right: { table: "products", column: "id" },
         },
       ],
-      model_input: { tables_named: 14, tables_described: 2, attempts: 1, run_errors: 0 },
+      terms: [
+        {
+          name: "revenue",
+          status: "approved",
+          definition: "What orders bring in, before refunds.",
+          same_as: ["turnover"],
+          narrower: [],
+          tables: ["orders"],
+        },
+      ],
+      by_name_only: false,
+      model_input: {
+        tables_named: 14,
+        tables_described: 2,
+        attempts: 1,
+        run_errors: 0,
+        terms: 1,
+        passages: 0,
+      },
       row_security: {
         roles: ["analyst"],
         applied: true,
@@ -76,6 +94,7 @@ test("an example chip is answered first, and says how", async ({ page }) => {
   await expect(card.getByTestId("nl-answer-view").getByText("Table")).toBeVisible();
 
   const how = card.getByRole("complementary", { name: "How this was answered" });
+  await expect(how).toContainText("revenue: What orders bring in, before refunds."); // REQ-2473
   await expect(how).toContainText("orders and products");
   await expect(how).toContainText("orders.product_id = products.id");
   await expect(how).toContainText("No row data");
