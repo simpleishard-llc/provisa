@@ -42,3 +42,40 @@ dn: cn=stewards,ou=groups,dc=provisa,dc=test
 objectClass: groupOfNames
 cn: stewards
 member: uid=bob,ou=people,dc=provisa,dc=test
+
+# The people and groups the lookup after token validation reads (REQ-2440), under bases of their
+# own: these people sign in with an identity provider's token and hold no password here.
+dn: ou=token-people,dc=provisa,dc=test
+objectClass: organizationalUnit
+ou: token-people
+
+dn: ou=token-groups,dc=provisa,dc=test
+objectClass: organizationalUnit
+ou: token-groups
+
+dn: uid=alice,ou=token-people,dc=provisa,dc=test
+objectClass: inetOrgPerson
+uid: alice
+cn: Alice Analyst
+sn: Analyst
+
+dn: uid=erin,ou=token-people,dc=provisa,dc=test
+objectClass: inetOrgPerson
+uid: erin
+cn: Erin Unmapped
+sn: Unmapped
+
+dn: cn=fraud-analysts,ou=token-groups,dc=provisa,dc=test
+objectClass: groupOfNames
+cn: fraud-analysts
+member: uid=alice,ou=token-people,dc=provisa,dc=test
+
+dn: cn=provisa:analyst:tables:sales.orders,ou=token-groups,dc=provisa,dc=test
+objectClass: groupOfNames
+cn: provisa:analyst:tables:sales.orders
+member: uid=alice,ou=token-people,dc=provisa,dc=test
+
+dn: cn=org_admin,ou=token-groups,dc=provisa,dc=test
+objectClass: groupOfNames
+cn: org_admin
+member: uid=erin,ou=token-people,dc=provisa,dc=test

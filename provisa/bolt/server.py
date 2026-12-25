@@ -186,7 +186,8 @@ async def _dispatch(session: BoltSession, message: BoltMessage) -> None:
     elif tag == msg.RUN:
         await session.handle_run(fields)
     elif tag == msg.PULL:
-        session.handle_pull(fields)
+        if await session.may_pull():
+            session.handle_pull(fields)
     elif tag == msg.DISCARD:
         session.handle_discard(fields)
     elif tag == msg.ROUTE:

@@ -90,6 +90,9 @@ def _state() -> Any:
         roles={},
         contexts={"analyst": object()},
         meta_qualifiers={},
+        held_entitlements={},
+        user_attributes={},
+        settings_overrides={"derived_roles": []},
     )
 
 
@@ -268,6 +271,9 @@ def test_an_airport_call_of_a_pinned_member_is_served_the_pinned_environment(mon
         roles={},
         platform_roles={},
         meta_qualifiers={},
+        held_entitlements={},
+        user_attributes={},
+        settings_overrides={"derived_roles": []},
     )
 
     async def _validated(_state, _credential, _who):

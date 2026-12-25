@@ -17,7 +17,15 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Chip, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
@@ -50,6 +58,7 @@ import {
   edgeClass,
   filterChoices,
   foldUnbound,
+  kindsHeld,
   chosenLayout,
   layoutGraph,
   openingLayout,
@@ -488,64 +497,75 @@ export function GraphExplorer({
   const params = useWithoutParameterized(data, centres, testId, options.parameterized);
   // REQ-2174 (amended 2026-12-17): views are drawn where they compute a value, all on asking.
   const views = useWithoutViews(params.graph, centres, testId, options.views);
-  const shown = useMemo(() => {
-    // The page's search, when it drives the focus: what it matches, by title or definition.
-    const items = search === undefined ? null : searchItems(search);
-    const matched =
-      items === null || items.length === 0
-        ? null
-        : data.nodes
-            .filter((n) => n.type === "term" || n.type === "product")
-            .filter((n) => matchesSearch([n.label, n.definition], items))
-            .map((n) => n.id);
-    // A search that matches nothing draws nothing.
-    if (items !== null && items.length > 0 && matched?.length === 0)
-      return { nodes: [], edges: [] };
-    // Under a query the domains, edge types and statuses are its own: ``data`` is what they keep.
-    // Tags are judged here: a column or a table carries its own.
-    // The focus the query itself states (a term's snippet's) is read as its neighbourhood: it
-    // prunes nothing more here. A product's hops are counted here too (REQ-2174, amended
-    // 2026-11-07), in 2D as in 3D, a step between terms (amended 2026-11-12).
-    const own = (f: string) => queried && stated.has(f) && !f.startsWith("p:");
-    const narrowing = {
-      ...filters,
-      focus: matched ?? filters.focus.filter((f) => !own(f)),
-      ...(queried
-        ? { domains: [], edgeTypes: [], hiddenStatuses: [], tags: narrowed.tags, sensitivities: [] }
-        : narrowed),
-    };
-    const all = visibleGraph(views.graph, on, narrowing, expanded, reachScope);
-    // Lateral term edges are drawn on asking; they never place a node.
-    const g = lateral
-      ? all
-      : {
-          ...all,
-          edges: all.edges.filter((e) => e.kind !== "term_edge" || edgeClass(e) !== "lateral"),
-        };
-    // Under a query its Orphans is its own too.
-    if (orphans || queried) return g;
-    // An orphan has no term relationship drawn, and no column it IS while Columns is on; its
-    // domain does not count.
-    const related = (e: GraphEdge) => e.kind === "term_edge" || e.kind === "term_binding";
-    const joined = new Set(g.edges.filter(related).flatMap((e) => [e.a, e.b]));
-    const nodes = g.nodes.filter((n) => n.type !== "term" || joined.has(n.id));
-    const kept = new Set(nodes.map((n) => n.id));
-    // With an orphan go the edges that only placed it (its domain).
-    return { nodes, edges: g.edges.filter((e) => kept.has(e.a) && kept.has(e.b)) };
-  }, [
-    data,
-    views.graph,
-    on,
-    filters,
-    narrowed,
-    queried,
-    stated,
-    expanded,
-    reachScope,
-    orphans,
-    search,
-    lateral,
-  ]);
+  // ``data``, or what the Include options leave of it, as the layers, the filters and the hops
+  // draw it.
+  const drawOf = useCallback(
+    (from: GraphData): GraphData => {
+      // The page's search, when it drives the focus: what it matches, by title or definition.
+      const items = search === undefined ? null : searchItems(search);
+      const matched =
+        items === null || items.length === 0
+          ? null
+          : data.nodes
+              .filter((n) => n.type === "term" || n.type === "product")
+              .filter((n) => matchesSearch([n.label, n.definition], items))
+              .map((n) => n.id);
+      // A search that matches nothing draws nothing.
+      if (items !== null && items.length > 0 && matched?.length === 0)
+        return { nodes: [], edges: [] };
+      // Under a query the domains, edge types and statuses are its own: ``data`` is what they keep.
+      // Tags are judged here: a column or a table carries its own.
+      // The focus the query itself states (a term's snippet's) is read as its neighbourhood: it
+      // prunes nothing more here. A product's hops are counted here too (REQ-2174, amended
+      // 2026-11-07), in 2D as in 3D, a step between terms (amended 2026-11-12).
+      const own = (f: string) => queried && stated.has(f) && !f.startsWith("p:");
+      const narrowing = {
+        ...filters,
+        focus: matched ?? filters.focus.filter((f) => !own(f)),
+        ...(queried
+          ? {
+              domains: [],
+              edgeTypes: [],
+              hiddenStatuses: [],
+              tags: narrowed.tags,
+              sensitivities: [],
+            }
+          : narrowed),
+      };
+      const all = visibleGraph(from, on, narrowing, expanded, reachScope);
+      // Lateral term edges are drawn on asking; they never place a node.
+      const g = lateral
+        ? all
+        : {
+            ...all,
+            edges: all.edges.filter((e) => e.kind !== "term_edge" || edgeClass(e) !== "lateral"),
+          };
+      // Under a query its Orphans is its own too.
+      if (orphans || queried) return g;
+      // An orphan has no term relationship drawn, and no column it IS while Columns is on; its
+      // domain does not count.
+      const related = (e: GraphEdge) => e.kind === "term_edge" || e.kind === "term_binding";
+      const joined = new Set(g.edges.filter(related).flatMap((e) => [e.a, e.b]));
+      const nodes = g.nodes.filter((n) => n.type !== "term" || joined.has(n.id));
+      const kept = new Set(nodes.map((n) => n.id));
+      // With an orphan go the edges that only placed it (its domain).
+      return { nodes, edges: g.edges.filter((e) => kept.has(e.a) && kept.has(e.b)) };
+    },
+    [data, on, filters, narrowed, queried, stated, expanded, reachScope, orphans, search, lateral],
+  );
+  const whole = useMemo(() => drawOf(data), [drawOf, data]);
+  const shown = useMemo(
+    () => (views.graph === data ? whole : drawOf(views.graph)),
+    [drawOf, views.graph, data, whole],
+  );
+  // REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): read off the graph
+  // with nothing left out, so an option turned on or off never takes itself away. The entity map
+  // with no focus draws entities alone.
+  const mapAlone = entityMap !== null && filters.focus.length === 0;
+  const held = useMemo(
+    () => kindsHeld(data, mapAlone ? entitiesOnly(whole) : whole),
+    [data, whole, mapAlone],
+  );
   // REQ-2136, REQ-2174: the view opens as its own Cypher in every state: the walk its read states,
   // or -- a focus drawing a neighbourhood the read does not state -- the terms drawn.
   const viewCypher = query?.cypher ?? null;
@@ -840,8 +860,8 @@ export function GraphExplorer({
       <div className="g3d-panel" data-testid={testId}>
         <Group justify="flex-end" gap="xs" className="g3d-panel-bar">
           {depthControl}
-          {params.control}
-          {views.control}
+          {params.control(held.parameterized)}
+          {views.control(held.views)}
           {relatedControl}
           <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
           {onExpand && <ExpandButton onClick={onExpand} testId={`${testId}-expand`} />}
@@ -864,8 +884,8 @@ export function GraphExplorer({
         />
         {entityMap === null && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
-        {params.control}
-        {views.control}
+        {params.control(held.parameterized)}
+        {views.control(held.views)}
         {restControl}
         {relatedControl}
         {/* A 2D graph is a lane diagram: it has one layout, no floor, never turns, and draws no
