@@ -11,11 +11,32 @@
 import type { MutableRefObject, ReactNode } from "react";
 import type { ListedTable, Relationship, Domain } from "../../../types/admin";
 import type { LayoutArrangement } from "../../../api/erdLayouts";
+import type { EntityTables } from "../../../api/entities";
+import type { ErdNarrowing } from "../erd-focus";
+import type { ErdOptions, ErdPlace } from "../useErdOptions";
 import type { ErdOpens } from "../useErdOpens";
 import type { ErdPlaces } from "../erd-saved-layout";
 import type { ShowWithdrawn } from "../../provisa-graph/GraphOptionsBar";
 
 export interface ErdPanelProps {
+  /** REQ-2459: where the diagram is shown, by which its own choices are kept. */
+  place: ErdPlace;
+  /** What its bar sets (useErdOptions), and a change the reader makes to it. */
+  options: ErdOptions;
+  onOptions: (change: Partial<ErdOptions>) => void;
+  /** REQ-2459: what each table is to the entities; null while the view is Tables and none is asked
+   * for. */
+  entities?: EntityTables | null;
+  /** REQ-2459: the entities a focus narrows the diagram to; null for none. */
+  narrowing?: ErdNarrowing | null;
+  /** REQ-2459: the entities a link asks to expand, "all" for every one; null when it asks
+   * nothing. */
+  expanded?: string | null;
+  /** Reports the expanded entities, "all" when every one is. */
+  onExpanded?: (expanded: string[] | "all") => void;
+  /** REQ-2459: the entities whose box is highlighted: the one whose detail panel is open. */
+  highlightEntities?: string[];
+  onEntityClick?: (name: string) => void;
   /** The domains a link asks to collapse, "all" for every one; null when it asks nothing. */
   collapsed?: string | null;
   /** Reports the collapsed domains, "all" when every visible one is. */
@@ -31,7 +52,6 @@ export interface ErdPanelProps {
   highlightRelationshipIds?: string[];
   // The page's filter box: what matches is marked and the rest dimmed, nothing rebuilt.
   search?: string;
-  page?: "tables" | "relationships";
   // What a click opens for this reader (useErdOpens): the diagram offers no click on the rest.
   opens: ErdOpens;
   onTableClick: (tableId: number, tableName: string) => void;

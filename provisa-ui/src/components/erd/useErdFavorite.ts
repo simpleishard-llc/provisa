@@ -20,7 +20,7 @@ import { useLocation } from "react-router-dom";
 import { fetchFavorite } from "../../api/favorites";
 import type { ErdDiagramState } from "../../api/erdLayouts";
 import { useDomainFilter } from "../../context/DomainFilterContext";
-import { useErdParameterized } from "./useErdOptions";
+import { useErdParameterized, type ErdPlace } from "./useErdOptions";
 import { useErdView } from "./useErdView";
 
 /** One opening of a favorite: the same one opened again from Favorites is another. */
@@ -30,21 +30,10 @@ interface Opening {
   pressed: number | null;
 }
 
-export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
-  /** The opening asked for; null with none. */
-  opening: Opening | null;
-  /** What it holds, once the page's settings are its own. */
-  opened: ErdDiagramState | null;
-  /** It was pressed in Favorites: what it holds replaces the page's settings. */
-  pressed: boolean;
-  /** Why it did not open. */
-  error: string | null;
-} {
-  const { t } = useTranslation();
+/** The opening the link asks for; null with none. */
+export function useFavoriteOpening(): Opening | null {
   const { favorite } = useErdView();
   const press = (useLocation().state as { favoriteOpened?: number } | null)?.favoriteOpened ?? null;
-  const { selectDomains, domainsPending } = useDomainFilter();
-  const [, includeParameterized] = useErdParameterized();
   const [opening, setOpening] = useState<Opening | null>(null);
   if (favorite === null) {
     if (opening !== null) setOpening(null);
@@ -55,6 +44,24 @@ export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
   ) {
     setOpening({ id: favorite, pressed: press });
   }
+  return opening;
+}
+
+export function useErdFavorite(
+  place: ErdPlace,
+  setWithdrawn: (shown: boolean) => void,
+): {
+  /** What it holds, once the page's settings are its own. */
+  opened: ErdDiagramState | null;
+  /** It was pressed in Favorites: what it holds replaces the page's settings. */
+  pressed: boolean;
+  /** Why it did not open. */
+  error: string | null;
+} {
+  const { t } = useTranslation();
+  const opening = useFavoriteOpening();
+  const { selectDomains, domainsPending } = useDomainFilter();
+  const [, includeParameterized] = useErdParameterized(place);
 
   const [read, setRead] = useState<{
     opening: Opening;
@@ -97,7 +104,6 @@ export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
   }, [pressed, state, applied, domainsPending, selectDomains, setWithdrawn, includeParameterized]);
 
   return {
-    opening,
     opened: !pressed || state === applied ? state : null,
     pressed,
     error: answer?.error ?? null,

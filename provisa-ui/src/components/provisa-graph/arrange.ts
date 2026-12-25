@@ -352,6 +352,79 @@ export function separateTables(cy: CyInstance, skip: Set<string>, gridSnap: numb
 }
 
 /**
+ * REQ-2459: where nodes stand in no group (an entity's box), the groups keep the places ELK gave them
+ * among those nodes, and are not packed as if they alone were drawn. What grew since (a group's grid
+ * of nodes with no lines) is cleared of the rest: top to bottom, each thing that meets one already
+ * taken moves right or down past it, whichever is less, so the pass ends. The nodes with no line are
+ * set in rows under it all.
+ */
+export function arrangeLoose(cy: CyInstance, loose: string[], isolated: Set<string>): void {
+  type BB = { x1: number; x2: number; y1: number; y2: number };
+  type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): BB };
+  const GAP = 40;
+  const boxOf = (id: string) =>
+    (cy.getElementById(id) as unknown as Placed).boundingBox({ includeLabels: true });
+  const move = (id: string, dx: number, dy: number) => {
+    const el = cy.getElementById(id);
+    const held = el.children();
+    const at = (n: unknown) => {
+      const node = n as Placed;
+      const p = node.position();
+      node.position({ x: p.x + dx, y: p.y + dy });
+    };
+    if (held.empty()) at(el);
+    else held.forEach(at);
+  };
+  const groups: string[] = [];
+  cy.nodes(".pg-group").forEach((g) => {
+    groups.push(g.id());
+  });
+  const things = [...groups, ...loose.filter((id) => !isolated.has(id))]
+    .map((id) => ({ id, bb: boxOf(id) }))
+    .sort((a, b) => a.bb.y1 - b.bb.y1 || a.bb.x1 - b.bb.x1);
+  const taken: BB[] = [];
+  for (const { id, bb } of things) {
+    const at = { ...bb };
+    for (;;) {
+      const hit = taken.find(
+        (t) => at.x1 < t.x2 + GAP && t.x1 < at.x2 + GAP && at.y1 < t.y2 + GAP && t.y1 < at.y2 + GAP,
+      );
+      if (hit === undefined) break;
+      const right = hit.x2 + GAP - at.x1;
+      const down = hit.y2 + GAP - at.y1;
+      if (right <= down) {
+        at.x1 += right;
+        at.x2 += right;
+      } else {
+        at.y1 += down;
+        at.y2 += down;
+      }
+    }
+    if (at.x1 !== bb.x1 || at.y1 !== bb.y1) move(id, at.x1 - bb.x1, at.y1 - bb.y1);
+    taken.push(at);
+  }
+  const x1 = Math.min(0, ...taken.map((t) => t.x1));
+  const x2 = Math.max(x1 + 800, ...taken.map((t) => t.x2));
+  let x = x1;
+  let y = Math.max(0, ...taken.map((t) => t.y2 + GAP));
+  let row = 0;
+  for (const id of loose.filter((l) => isolated.has(l))) {
+    const el = cy.getElementById(id) as unknown as Placed;
+    el.position({ x: 0, y: 0 });
+    const bb = boxOf(id);
+    const w = bb.x2 - bb.x1;
+    if (x > x1 && x + w > x2) {
+      x = x1;
+      y += row + GAP;
+      row = 0;
+    }
+    el.position({ x: x - bb.x1, y: y - bb.y1 });
+    x += w + GAP;
+    row = Math.max(row, bb.y2 - bb.y1);
+  }
+}
+
+/**
  * The automatic layout after ELK: snaps to the grid, places each domain's orphans in a grid below
  * its connected tables, keeps related tables apart, separates the tables of a domain, shows or
  * hides the orphans, and packs the domains to a pane of `aspectRatio` (width / height; none
@@ -495,6 +568,15 @@ export function arrangeLayered(
     if (hasConnected) freshBboxes.set((domain as { id(): string }).id(), { x1, x2, y2 });
   });
   placeIsolatedGrid(cy, isolatedIds, freshBboxes);
+  const loose: string[] = [];
+  cy.nodes(".pg-node").forEach((n) => {
+    if (n.data("parent") === undefined) loose.push(n.id());
+  });
+  // Placed while shown: a node not displayed measures as nothing.
+  if (loose.length > 0) {
+    cy.nodes(".pg-node").style("display", "element");
+    arrangeLoose(cy, loose, isolatedIds);
+  }
 
   // Apply final orphan visibility without triggering re-layout.
   if (showOrphans) {
@@ -512,11 +594,13 @@ export function arrangeLayered(
   // now that each domain's full extent — connected nodes + orphan grid — is
   // known. resolveCompoundOverlaps below is a safety net; packing already
   // separates boxes.
-  if (aspectRatio !== null) packDomains(cy, aspectRatio);
+  if (loose.length === 0) {
+    if (aspectRatio !== null) packDomains(cy, aspectRatio);
 
-  // Resolve compound overlaps AFTER orphans are shown so compound bboxes
-  // include the full orphan grid area (hidden nodes are excluded from bbox).
-  resolveCompoundOverlaps(cy);
+    // Resolve compound overlaps AFTER orphans are shown so compound bboxes
+    // include the full orphan grid area (hidden nodes are excluded from bbox).
+    resolveCompoundOverlaps(cy);
+  }
 
   return { isolatedIds, connectedBboxes: freshBboxes };
 }

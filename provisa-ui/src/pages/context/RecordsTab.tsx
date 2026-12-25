@@ -16,7 +16,7 @@ import { fetchRecordCounts, type RecordCounts } from "../../api/entityRecord";
 import { EntityPageLink } from "../../components/EntityLink";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { RowPicker } from "../../components/entities/RowPicker";
-import { entityMapHref } from "../../components/graph3d/nodeHref";
+import { entityErdHref } from "../../components/graph3d/nodeHref";
 import { PanelBody } from "../../components/list/PanelBody";
 import { detailHref } from "../../components/list/useDetailParam";
 import { RecordView } from "./RecordView";
@@ -111,7 +111,7 @@ function OpenedRecord({
         graph={graph}
         graphProblem={problem}
         hrefOf={(row) => detailHref("entities", row.entity, "records", { record: row.key })}
-        onMap={(name) => navigate(entityMapHref(name))}
+        onMap={(name) => navigate(entityErdHref(name))}
       />
     </>
   );

@@ -113,9 +113,13 @@ Quel que soit le nombre de relations de table qui expriment la même paire, les 
 
 #### Carte des entités {: #entity-map }
 
-La page Entités s'ouvre sur une carte des termes marqués comme entités, reliés par les arêtes `PART_OF` et `RELATED_TO` qui les joignent. Chaque arête affiche son alias quand il est défini. Déplier une entité permet de descendre dans ses termes ancrés, puis dans leurs colonnes et leurs tables.
+La carte des entités est l'ERD dans sa vue **Entités**. **Afficher l'ERD**, sur la page Entités, l'ouvre, limitée à l'entité ouverte s'il y en a une. L'ERD des pages Tables, Relations et Schéma possède le même sélecteur **Tables** et **Entités**, et chaque page retient son propre choix.
 
-La carte est le schéma des entités. Les enregistrements d'entité s'ouvrent depuis le panneau d'une ligne du hub ou depuis une requête Cypher sous l'étiquette `Entity`.
+Chaque entité est une boîte représentant toutes les tables dont les lignes sont cette entité, quels que soient leur source ou leur domaine. Le bouton de la boîte la développe en ses tables et la réduit à nouveau. Une table qui fait seulement référence à une entité, comme une commande portant la clé d'un client, reste une table, dessinée par son seul contour et reliée à la boîte par une ligne en pointillés. Une table qui n'appartient à aucune entité est dessinée comme d'habitude.
+
+Les lignes sont les relations entre tables, tracées depuis la boîte et nommées comme la relation. Plusieurs relations de même nom entre les deux mêmes boîtes forment une seule ligne avec leur nombre. Une table de jonction se replie dans sa ligne, et choisir la ligne montre la table de jonction et ses colonnes. Une arête entre termes ne trace à elle seule aucune ligne. Vous ne voyez que les tables que vous pouvez lire.
+
+La carte est le schéma des entités. Pour voir un enregistrement, choisissez une entité et utilisez **Rechercher un enregistrement** dans son panneau.
 
 ## Comment les termes sont dérivés {: #how-terms-are-derived }
 

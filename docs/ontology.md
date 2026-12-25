@@ -221,9 +221,13 @@ A term's **Relationships** section also lists the relationships its tables take 
 
 #### Entity map
 
-The **Map** tab of the Entities page draws the terms marked as entities, joined by the hierarchical and related table relationships between them. Each line carries its relationship's name. A term edge alone draws no line. Choosing an entity shows its grounded terms, then their columns and tables.
+The entity map is the ERD in its **Entities** view. **View ERD** on the Entities page opens it, narrowed to an entity if one is open. The ERD on Tables, Relationships and Schema has the same **Tables** and **Entities** switch, and each page remembers its own choice.
 
-The map is the entity schema. To see one record, use **Find a record** on the map or in the entity's panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
+Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table, outlined and joined to the box by a dashed line. A table that belongs to no entity is drawn as usual.
+
+Lines are the table relationships, drawn from the box and named as the relationship is. Several of one name between the same two boxes are one line with a count. A junction table is folded into its line, and choosing the line shows the junction and its columns. A term edge alone draws no line. You see only the tables you may read.
+
+The map is the entity schema. To see one record, choose an entity and use **Find a record** in its panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
 
 ## How terms are derived
 
