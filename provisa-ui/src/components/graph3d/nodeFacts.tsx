@@ -20,7 +20,7 @@ import { Anchor } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { entityHref } from "../../lib/entityHref";
 import type { GraphData, GraphNode } from "./graphModel";
-import { entityMapHref, nodeHref } from "./nodeHref";
+import { entityErdHref, nodeHref } from "./nodeHref";
 import { useIsHere } from "./useIsHere";
 import { BreakableName } from "../list/BreakableName";
 
@@ -57,15 +57,12 @@ export function NodeFacts({
   node,
   data,
   definition = false,
-  onMap = false,
   testId,
 }: {
   node: GraphNode;
   /** The whole graph read: a column's table and a product's members are found in it. */
   data: GraphData;
   definition?: boolean;
-  /** Drawn on the entity map itself: an entity leads to its own panel, not to the map. */
-  onMap?: boolean;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -94,12 +91,12 @@ export function NodeFacts({
         info.stewards.length === 0 ? t("graph3d.factNone") : info.stewards.join(", "),
       ]);
     // REQ-2281 (amended 2026-12-03): a term with an entity block names its kind, a link to the
-    // entity map opened on it; on that map (REQ-2459, amended 2026-12-24) to the entity's own panel.
+    // ERD's Entities view narrowed to it (REQ-2459).
     if (node.entity)
       rows.push([
         t("termEntity.tabEntity"),
         <Named
-          to={onMap ? entityHref("entity", node.label) : entityMapHref(node.label)}
+          to={entityErdHref(node.label)}
           name={t(`termEntity.kind_${node.entity}`)}
           testId={`${testId}-entity`}
         />,

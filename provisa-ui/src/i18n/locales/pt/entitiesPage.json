@@ -56,8 +56,7 @@
     "edit": "Editar",
     "definitionLabel": "Definição",
     "referencesTitle": "Referências",
-    "referencedByTitle": "Referenciado por",
-    "referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
+    "refersTo": "faz referência a {{table_name}}.{{column_name}}, por {{relationship}}",
     "noReferences": "Ainda não há referências.",
     "aliasesTitle": "Aliases",
     "noAliases": "Nenhum alias.",
@@ -106,10 +105,11 @@
     "tabs": "Seções da página de entidades",
     "tab": {
       "entities": "Entidades",
-      "map": "Mapa",
       "aliases": "Revisão de aliases",
       "settings": "Configurações"
     },
+    "viewErd": "Ver ERD",
+    "erdHelp": "Mostra suas entidades e os relacionamentos entre elas como um diagrama, no lugar da lista. Cada entidade é uma caixa que representa as tabelas que a contêm e se expande para elas. Uma tabela que apenas faz referência a uma entidade continua sendo uma tabela ao lado dela. Com uma entidade aberta, o diagrama mostra essa entidade e aquilo com que ela se relaciona.",
     "panelTabs": "Seções da entidade",
     "panelTab": {
       "records": "Registros",
@@ -122,7 +122,6 @@
     "closedYes": "Sim: só as fontes canônicas criam linhas do hub",
     "closedNo": "Não",
     "closedHelp": "Só as fontes canônicas criam linhas do hub; as linhas de qualquer outra fonte se vinculam a uma delas ou são listadas como sem correspondência.",
-    "groundingsTitle": "Ancoragens",
     "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
     "keySpaceOf": "espaço de chaves {{keySpace}}",
     "notASource": "Não é fonte: papel não confirmado (sugerido: {{suggested}})",
@@ -204,8 +203,6 @@
       }
     },
     "definedTitle": "Definido em",
-    "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
     "newTitle": "Nova entidade",
     "emptyReadOnly": "Um papel com o direito table_registration no domínio Entities cria entidades.",
     "pickIntro": "Uma entidade é criada a partir de um termo do glossário. Escolha o termo; suas ancoragens passam a ser as fontes da entidade.",
@@ -214,6 +211,9 @@
     "pickOpenTerm": "Abrir o termo",
     "pickNoTerm": "Nenhum termo serve? Uma entidade precisa primeiro de um termo.",
     "pickCreate": "Criar um termo no glossário",
-    "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário"
+    "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
+    "linkCount_many": "{{count}} de vínculos",
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
+    "goldenRelationships": "Relacionamentos criados com ela:"
   }
 }

@@ -50,7 +50,7 @@ const focusedBy = (data: GraphData, focus: string, depth: number) =>
   );
 
 const lanesOf = (d: ReturnType<typeof laneDiagram>) => {
-  const out: Record<string, string[]> = Object.fromEntries(d.lanes.map((l) => [l, []]));
+  const out: Record<string, string[]> = Object.fromEntries(LANES.map((l) => [l, []]));
   for (const n of d.graph.nodes) out[d.lane.get(n.id) as Lane].push(n.id);
   for (const l of Object.keys(out)) out[l].sort();
   return out;

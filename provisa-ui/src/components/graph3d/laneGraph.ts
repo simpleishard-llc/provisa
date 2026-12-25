@@ -70,7 +70,7 @@ export function laneGraph(
   const more = new Set(d.more.map((m) => m.id));
   const edges: GraphEdgeSpec[] = [
     ...d.links.map((k) => {
-      const inTerms = d.lane.get(k.from) === d.beside && d.lane.get(k.to) === d.beside;
+      const inTerms = d.lane.get(k.from) === "term" && d.lane.get(k.to) === "term";
       return inTerms
         ? { id: k.id, source: k.from, target: k.to, label: k.label ?? "", arrow: "source" as const }
         : {

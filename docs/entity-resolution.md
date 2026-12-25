@@ -10,7 +10,7 @@ You make an entity from a glossary term. The [Ontology](ontology.md#entity-setti
 
 Take an entity named `company`, fed by an `accounts` table in the `crm` domain and a `vendors` table in the `erp` domain. The `sales` domain has adopted its golden records.
 
-![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record view by the same hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
+![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record and the view adopted from it by the same hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
 
 | Table | Name | What it holds |
 | --- | --- | --- |
@@ -18,7 +18,8 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Link table, one per domain | `<domain>_entity_links`, in that domain | A row for each name, identifier or key a source record is matched on, with the `hub_key` of its record |
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
 | Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row |
-| Golden record view | The name you give it, in the domain that adopts it | One row per record in service, with a column for each identifier kind and attribute |
+| Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
+| Adopted golden records | The name you give them, in the domain that adopts them | The same rows, stored in a materialized view the domain owns |
 | Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |
 
 The hub and the golden record are different things. The hub has one row per real thing and says that it exists. The golden record is the values chosen for that thing.
@@ -35,7 +36,7 @@ JOIN "crm"."crm_entity_links" AS l
   AND l.source_ref = 'accounts.name'
   AND l.raw_value = a.name
   AND l.match IN ('exact', 'name')
-JOIN "sales"."company_golden" AS g ON g.hub_key = l.hub_key
+JOIN "entities"."company__golden" AS g ON g.hub_key = l.hub_key
 ORDER BY a.id
 ```
 
@@ -44,6 +45,25 @@ ORDER BY a.id
 The join is by value. If two accounts share a name but belong to different records, a join on the name returns both records for each account. Where a table has an identifier column that feeds the entity, join on that column instead, as Provisa's own relationship from the table to the hub does.
 
 All of these are ordinary governed tables. They follow your domain and table rights, and a value read from a source you may not see in full is withheld from you.
+
+### Relationships to the golden record
+
+Provisa relates each source table to the hub and to the golden record through the link table, and relates the hub to the golden record. Each relationship has its reverse. GraphQL, Cypher and SPARQL follow them like any other:
+
+```cypher
+MATCH (a:Crm:Accounts)-[:IS_COMPANY_GOLDEN]->(g) RETURN a.name, g.displayName
+```
+
+The SQL query opened from a source table's relationship to the hub or the golden record names its columns:
+
+- the source row's columns;
+- `rung`, `match`, `score` and `seen_at` from the link table, which say how the row matched;
+- the golden record's columns, each with the prefix `golden_`, such as `golden_email`;
+- `first_seen`, `last_seen` and `retired` from the hub.
+
+The golden columns are empty for a row whose record is retired or excluded. The hub's columns still show its dates and whether it is retired.
+
+A role sees a relationship only when it can read both ends and the link table, and it reads through the golden record only the names and values it can read in the hub and the values table.
 
 ## How records match
 
@@ -288,11 +308,11 @@ You see only the rows and columns your role may read. Each record has its own ad
 
 ### Adopt golden records
 
-The hub belongs to the Entities domain. To report on its records, a domain adopts them with **Adopt as golden records**, and Provisa builds a materialized view that the domain owns. The view's columns and the rights you need are under [Golden records](ontology.md#golden-records).
+The hub belongs to the Entities domain. To report on its records, a domain adopts them with **Adopt as golden records**, and Provisa builds a materialized view that the domain owns. It also relates the view to the entity's source tables and hub, both ways, and the entity's page names those relationships. They go when the view is removed or is no longer materialized. The view's columns and the rights you need are under [Golden records](ontology.md#golden-records).
 
 ### The entity map
 
-The **Map** tab draws your entities and the table relationships that connect them, each under its own name. Choose an entity to see the terms, columns and tables behind it. Tables that feed the entity come first, drawn solid under **Sources**. A table that only refers to it, such as an order holding a customer's key, comes after, outlined and joined by a dashed line.
+**View ERD** on the Entities page draws your entities and the relationships that connect them. Each entity is one box for the tables that feed it, and the button on the box expands it to them. A table that only refers to an entity, such as an order holding a customer's key, stays outside the box, outlined and joined by a dashed line. Choose an entity to open its records and sources beside the diagram. See [Entity map](ontology.md#entity-map).
 
 ### Entity tools for agents
 

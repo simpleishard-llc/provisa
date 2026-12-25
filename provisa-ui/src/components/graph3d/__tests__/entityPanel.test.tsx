@@ -8,10 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2459 (amended 2026-12-24): the detail panel of the entity map and of the ontology graph lists an
+// REQ-2459 (amended 2026-12-24): the detail panel of the ontology graph lists an
 // entity's columns in two groups, its sources by their role and what refers to it, never IS; and no
-// link it draws leads to the address already shown -- on the map the entity's own row leads to the
-// entity's panel, on the ontology graph to the map.
+// link it draws leads to the address already shown -- the entity's own row leads to the ERD in its
+// Entities view, narrowed to it.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocation } from "react-router-dom";
@@ -27,7 +27,7 @@ vi.mock("../LaneStage", () => ({ LaneStage: () => <div data-testid="x-lanes" /> 
 
 import { GraphExplorer } from "../GraphExplorer";
 import { ONTOLOGY_SCOPE, PRODUCT_MAP_SCOPE, type GraphNode } from "../graphModel";
-import { entityMapHref, erdHref, lineageHref, nodeHref } from "../nodeHref";
+import { entityErdHref, erdHref, lineageHref, nodeHref } from "../nodeHref";
 import { snippetLayers } from "../ontologyPresets";
 import { entityHref } from "../../../lib/entityHref";
 
@@ -36,10 +36,9 @@ const Address = () => {
   return <output data-testid="address">{pathname + search}</output>;
 };
 
-/** The graph drawn: the entity map, the Ontology page's, or a product's by the Product map's rules. */
-type Drawn = "map" | "ontology" | "product";
+/** The graph drawn: the Ontology page's, or a product's by the Product map's rules. */
+type Drawn = "ontology" | "product";
 const open = async (drawn: Drawn, selected: string, address: string, focus = "term:1") => {
-  const map = drawn === "map";
   const product = drawn === "product";
   const view = render(
     <>
@@ -52,9 +51,8 @@ const open = async (drawn: Drawn, selected: string, address: string, focus = "te
         focus={focus}
         selected={selected}
         depth={2}
-        settingsKey={{ kind: map ? "map" : "ontology", subject: null }}
+        settingsKey={{ kind: "ontology", subject: null }}
         exportName="x"
-        entityMap={map ? [] : null}
         opensFlat
         testId="x"
       />
@@ -76,10 +74,8 @@ beforeEach(() => {
   api.fetchEntities.mockReset().mockResolvedValue({ can_create: false, entities: ENTITIES });
 });
 
-describe.each([
-  ["the entity map", "map" as const, "/context/entities?tab=map&focus=pet"],
-  ["the ontology graph", "ontology" as const, "/context/ontology"],
-])("%s's panel", (_name, drawn, address) => {
+describe("the ontology graph's panel", () => {
+  const [drawn, address] = ["ontology", "/context/ontology"] as const;
   it("lists an entity's sources by role, then what refers to it, never IS", async () => {
     await open(drawn, "term:1", address);
     await waitFor(() => expect(screen.getByTestId("x-group-sources")).toBeInTheDocument());
@@ -113,7 +109,7 @@ it("says why when a table may be a source the reader is not shown, and calls it 
     can_create: false,
     entities: ENTITIES.map((e) => ({ ...e, hidden_sources: 1 })),
   });
-  await open("map", "term:1", "/context/entities?tab=map&focus=pet");
+  await open("ontology", "term:1", "/context/ontology");
   expect(await screen.findByTestId("x-sources-note")).toHaveTextContent("cannot read");
   expect(screen.getByTestId("x-group-sources")).toBeInTheDocument();
   expect(screen.queryByTestId("x-group-references")).toBeNull();
@@ -149,18 +145,6 @@ const PANELS: [Drawn, string][] = [
 ];
 
 describe("the panel's links", () => {
-  it.each(PICKED)("of %s never lead to the map from the map", async (id) => {
-    for (const at of [
-      "/context/entities?tab=map",
-      "/context/entities?tab=map&focus=pet",
-      "/context/entities?tab=map&focus=pet&of=pet",
-    ]) {
-      const links = await linksAt("map", id, at);
-      expect(links.length).toBeGreaterThan(0);
-      for (const href of links) expect(href).not.toContain("tab=map");
-    }
-  });
-
   // The graph is drawn over its own page and expanded over a term's, a table's or a product's: the
   // panel is opened at each address any of its links leads to, and none of them leads there.
   it.each(PANELS)("in the %s graph of %s never lead to the page shown", async (drawn, id) => {
@@ -183,7 +167,7 @@ describe("the panel's links", () => {
       product: entityHref("product", "9"),
       domain: entityHref("domain", "pets"),
       source: entityHref("source", "petstore"),
-      map: entityMapHref("pet"),
+      entity: entityErdHref("pet"),
       erd: erdHref(byId("t:20")),
       lineage: lineageHref("pet_store.pets"),
     };
@@ -191,15 +175,9 @@ describe("the panel's links", () => {
       expect(all.has(canonical(href)), kind).toBe(true);
   });
 
-  it("open the entity's own panel from the map", async () => {
-    await open("map", "term:1", "/context/entities?tab=map&focus=pet&of=pet");
-    fireEvent.click(screen.getByTestId("x-facts-entity"));
-    expect(screen.getByTestId("address")).toHaveTextContent("/context/entities?entity=pet");
-  });
-
-  it("open the map on the entity from the ontology graph", async () => {
+  it("open the ERD in Entities, narrowed to the entity", async () => {
     await open("ontology", "term:1", "/context/ontology");
     fireEvent.click(screen.getByTestId("x-facts-entity"));
-    expect(screen.getByTestId("address")).toHaveTextContent("/context/entities?tab=map&focus=pet");
+    expect(screen.getByTestId("address")).toHaveTextContent(entityErdHref("pet"));
   });
 });
