@@ -150,17 +150,18 @@ def _dialect_supports(i: RouteInputs) -> str | None:
         return None  # no SQL is sent to it: its access path is the API caller
     # REQ-2100: a code source runs the statement in DuckDB over its functions' rows.
     dialect = i.source_dialects.get(sid) or ""
-    construct = unsupported(
-        i.statement,
-        i.tree,
-        dialect,
-        json_path=i.json_path,
-        source_type=i.source_types.get(sid, ""),
-    )
+    # REQ-2378: first, since a construct inside a computed column is told by the column's name.
+    construct = _inexact_computed(i.statement, dialect, i.tree)
+    if construct is None:
+        construct = unsupported(
+            i.statement,
+            i.tree,
+            dialect,
+            json_path=i.json_path,
+            source_type=i.source_types.get(sid, ""),
+        )
     if construct is None:
         construct = _unwritable_function(i.statement, dialect, i.tree)  # REQ-2168
-    if construct is None:
-        construct = _inexact_computed(i.statement, dialect, i.tree)  # REQ-2378
     return None if construct is None else f"source {sid!r} cannot run {construct}"
 
 
