@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "../../test-utils/render";
 import { RelativeTime } from "../RelativeTime";
-import { exactTime, relativeTime } from "../timeWords";
+import { exactTime, minuteTime, relativeTime } from "../timeWords";
 
 const NOW = Date.parse("2026-12-19T12:00:00Z");
 const HOUR = 3_600_000;
@@ -56,6 +56,19 @@ describe("exactTime", () => {
     expect(text).toMatch(/2026/);
     expect(text).toMatch(/Dec/);
     expect(text).toMatch(/:04:05/);
+  });
+});
+
+describe("minuteTime", () => {
+  it("gives the date and the time of day to the minute", () => {
+    const text = minuteTime("2026-12-18T15:04:05Z", "en");
+    expect(text).toMatch(/Dec 18, 2026|Dec 19, 2026/);
+    expect(text).toMatch(/:04/);
+    expect(text).not.toMatch(/:05/);
+  });
+
+  it("refuses a value that is not a time", () => {
+    expect(() => minuteTime("not a time", "en")).toThrow(/not a time/);
   });
 });
 
