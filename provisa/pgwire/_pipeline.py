@@ -3604,7 +3604,7 @@ async def _govern_anew(
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    if await read_stored_view_tree(governed_statement, state, gov_ctx):
+    if await read_stored_view_tree(governed_statement, state, gov_ctx, _travel):
         _read_on_tree = True
     if _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
@@ -9379,7 +9379,7 @@ async def _govern_compiled(
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
-    await read_stored_view_tree(governed_statement, state, gov_ctx)
+    await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,
