@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 9f658dfb-03d6-4767-a367-4bcecc58a1db
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -23,7 +24,7 @@ import weakref
 import pytest
 from sqlalchemy import delete, event, insert, literal, select, union_all, update
 
-from provisa.core import env_copy
+from provisa.core import env_copy, schema_org
 from provisa.core.database import create_engine_from_url, sync_engine_from_url
 from provisa.core.schema_org import domains
 
@@ -104,3 +105,16 @@ def test_a_deleted_orgs_tables_are_let_go_with_it(engine):
         env_copy._forget_scoped_metadata(org_id)
     gc.collect()
     assert [ref() for ref in gone] == [None, None]
+
+
+def test_no_table_is_held_by_the_one_it_was_copied_from():
+    """The copy's columns share the declared ones' defaults (``default``, ``onupdate``,
+    ``server_default``), and a default names a column: one still naming the copy's held its table,
+    and with it every table of that org's schema."""
+    copies = [
+        weakref.ref(env_copy._scoped(table, "org_leaves"))
+        for table in schema_org.metadata.tables.values()
+    ]
+    env_copy._forget_scoped_metadata("leaves")
+    gc.collect()
+    assert [ref() for ref in copies if ref() is not None] == []

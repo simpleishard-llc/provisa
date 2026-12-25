@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 20b2a197-003a-4947-8487-abe7ae4c8eb3
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -40,8 +41,14 @@ def addressed(table: Table, schema: str, metadata: MetaData | None = None) -> Ta
     # The copy's columns share the declared ones' defaults, and a default names the column it was
     # given to last: the declared table would hold this one, and its schema's others with it.
     for column in table.columns:
-        if column.server_default is not None:
-            column.server_default.column = column
+        for shared in (
+            column.default,
+            column.onupdate,
+            column.server_default,
+            column.server_onupdate,
+        ):
+            if shared is not None:
+                shared.column = column
     return there
 
 

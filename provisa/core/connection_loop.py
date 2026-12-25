@@ -572,6 +572,7 @@ class _BackgroundPool:
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._started = 0  # how many there have been: the next one's number
+        self._staying = 0  # those not told to end
         self._idle = 0
         self._shut = False
 
@@ -583,13 +584,14 @@ class _BackgroundPool:
             self._queue.put((fut, fn, args))
             if self._idle > 0:
                 self._idle -= 1
-            elif len(self._threads) < self._max:
+            elif self._staying < self._max:
                 thread = threading.Thread(
                     target=self._work,
                     name=f"{self._prefix}_{self._started}",
                     daemon=True,
                 )
                 self._started += 1
+                self._staying += 1
                 self._threads.append(thread)
                 thread.start()
         return fut
@@ -622,7 +624,8 @@ class _BackgroundPool:
         """End the workers that wait for work; the next submission starts one again."""
         with self._lock:
             before = list(self._threads)
-            left = len(before) - self._idle
+            self._staying -= self._idle
+            left = self._staying
             for _ in range(self._idle):
                 self._queue.put(None)
             self._idle = 0
