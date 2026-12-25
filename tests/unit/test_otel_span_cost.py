@@ -119,15 +119,18 @@ class _Collector:
 
 @contextmanager
 def _recorder_lent(switch, exports):
-    """The process's span recorder hands on to ``switch``; what it handed on to is put back after."""
+    """The process's span recorder hands on to ``switch``; what it handed on to is put back after.
+    When nothing had started it yet, its thread, which goes on, is left ``exports``, emptied."""
     records = otel_setup._span_records
-    previous = records._exports, records._buffer
+    previous = records._exports, records._buffer, records._resource
     switch.record_spans(Resource.create({"service.name": "recorded"}))
     try:
         yield
     finally:
         switch.handed_on(10)
-        records._exports, records._buffer = previous
+        exports.clear()
+        if previous[0] is not None:
+            records.start(previous[2], previous[0], previous[1])
 
 
 @pytest.fixture
