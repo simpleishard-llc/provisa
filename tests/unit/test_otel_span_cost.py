@@ -325,15 +325,6 @@ def test_a_process_with_the_drain_running_exits_cleanly():
     assert done.returncode == 0, (done.stdout[-1500:], done.stderr[-1500:])
 
 
-@pytest.fixture
-def recorder_left_on():
-    """The recorder in use, as setup_otel leaves it for every later test in the process."""
-    sample = otel_compat._recorded_sample
-    otel_compat.use_span_recorder(1.0)
-    yield
-    otel_compat._recorded_sample = sample
-
-
 def test_a_test_reading_its_own_providers_request_spans_reads_them_with_the_recorder_left_on(
     recorder_left_on, sdk_request_spans
 ):
