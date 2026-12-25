@@ -23,20 +23,30 @@ import type { FavoriteTarget } from "../api/favorites";
 import { keepFavorite } from "../hooks/useFavorites";
 import { Tip } from "./Tip";
 
-interface FavoriteButtonProps {
+type FavoriteButtonProps = {
   /** The label the favorite is kept under. */
   label: string;
-  /** What is kept; null while there is nothing to keep (an empty editor). */
-  target: FavoriteTarget | null;
   "data-testid": string;
-}
+} & (
+  | { /** What is kept. */ target: FavoriteTarget; onMissing?: undefined }
+  | {
+      /** What is kept; null while there is nothing to keep (an empty editor). */
+      target: FavoriteTarget | null;
+      /** REQ-1968: the star is not disabled then; its press marks what is missing. */
+      onMissing: () => void;
+    }
+);
 
-export function FavoriteButton({ label, target, "data-testid": testId }: FavoriteButtonProps) {
+export function FavoriteButton({
+  label,
+  target,
+  onMissing,
+  "data-testid": testId,
+}: FavoriteButtonProps) {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
 
-  const keep = async () => {
-    if (target === null) return;
+  const keep = async (target: FavoriteTarget) => {
     setSaving(true);
     try {
       const kept = await keepFavorite(label, target);
@@ -54,12 +64,13 @@ export function FavoriteButton({ label, target, "data-testid": testId }: Favorit
         variant="subtle"
         size="sm"
         aria-label={t("favorites.add")}
-        disabled={target === null}
         loading={saving}
         onClick={(e) => {
           // Inside a clickable row or panel head, the press is the button's alone.
           e.stopPropagation();
-          void keep();
+          // A null target always comes with its onMissing (FavoriteButtonProps).
+          if (target === null) onMissing?.();
+          else void keep(target);
         }}
         data-testid={testId}
       >
