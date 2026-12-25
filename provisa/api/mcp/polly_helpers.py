@@ -16,8 +16,10 @@ lookups of one reply already run together (``polly_lookups``). A part that takes
 each needing the last, may go to a HELPER, through one tool, ``run_helpers``: a conversation of its
 own with the same model, which holds that part's task alone and hands back a short result with the
 queries behind it. That is worth its extra model calls only where a part is itself several rounds
-of work: measured on the default demo (2026-12-24, Claude Opus 4.8), helpers took 1.4 to 2 times as
-long as named lookups for parts of one statement each, and a seventh less for parts of several.
+of work. Measured on the default demo (2026-12-24, Claude Opus 4.8): for parts of one statement each,
+helpers took 1.3 to 2 times as long as named lookups. For three investigations they cost about half
+as much again; told which to use, the times overlapped (43 to 57 s against 42 to 75 s, seven runs
+each), and left to choose, Polly took 62 to 68 s with helpers and 74 to 92 s without (four each).
 
 A helper acts as the same person, role and domains. It has only the tools that read
 (:func:`helper_tools`), and a call of any other is refused as it is made (:func:`only`), whatever
