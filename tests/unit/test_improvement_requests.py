@@ -319,6 +319,30 @@ async def test_accepting_changes_nothing_and_links_the_stewards_own_change(org, 
         assert await improvements.requests_of(conn, [fixed]) == {fixed: [raised["id"]]}
 
 
+async def test_the_history_of_an_environment_names_the_request_a_change_answered(org, monkeypatch):
+    from provisa.api.admin import environments_router, orgs_router
+
+    raised = await _ask()
+    fixed = _commit(f"upsert {REVENUE}", BEN, "b")
+    await _call(BEN, queue.approve, raised["id"])
+
+    async def _env(_admin_db, _org_id, name):
+        return {"name": name} if name == "prod" else None
+
+    async def _store(_org_id):
+        return org
+
+    async with org.acquire() as conn:
+        schema = await conn.fetchval("SELECT current_schema()")
+    monkeypatch.setattr("provisa.core.environments.org_schema", lambda _org, _env: schema)
+    monkeypatch.setattr(environments_router, "_admin_pool", lambda: None)
+    monkeypatch.setattr(environments_router, "get_env", _env)
+    monkeypatch.setattr(orgs_router, "_org_model_db", _store)
+    named = environments_router._requests_of
+    assert await named("acme", "prod", [fixed]) == {fixed: [raised["id"]]}
+    assert await named("acme", fixed, [fixed]) == {}
+
+
 async def test_the_steward_says_which_change_fixed_it(org):
     raised = await _ask(object=None, kind="not_sure")
     fixed = _commit("upsert provisa://acme/terms/group", BEN, "b")

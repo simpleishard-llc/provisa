@@ -24,7 +24,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from provisa.api.mcp import chat, polly_pages, status
+from provisa.api.mcp import chat, improvement_tools, polly_pages, status
 from provisa.api.mcp import tools as mcp_tools
 from provisa.api.mcp.polly_person import person_of
 from provisa.auth.models import AuthIdentity
@@ -106,6 +106,10 @@ def test_a_role_without_chat_is_refused_by_name(monkeypatch, path):
     assert "'chat'" in answer.json()["detail"]
 
 
+async def _no_news(state, _person):
+    return improvement_tools.News(state, [])
+
+
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
     cfg = tmp_path / "provisa.yaml"
@@ -114,6 +118,8 @@ def configured(monkeypatch, tmp_path):
     )
     monkeypatch.setenv("PROVISA_CONFIG", str(cfg))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    # REQ-2467: these stand-in states hold no control plane to read a person's requests from.
+    monkeypatch.setattr(improvement_tools.News, "of", _no_news)
 
 
 def _step(*calls: tuple[str, dict]):
