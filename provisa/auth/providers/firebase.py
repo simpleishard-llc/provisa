@@ -14,14 +14,26 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from dataclasses import replace
 
 from provisa.auth.attributes import idp_attributes
-from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable, SignInAgain
+from provisa.auth.models import (
+    OWNER_LISTS_CLAIM,
+    AuthIdentity,
+    AuthProvider,
+    DirectoryUnreachable,
+    SignInAgain,
+    has_ended,
+    lists_claim,
+    readable_lists,
+    said_at_sign_in,
+)
+from provisa.auth.owner_sign_ins import SignInKept
 from provisa.auth.token_check import proven_until
 from provisa.core.secrets import resolve_secrets
-from provisa.entitlements.lists import flat_entries
+from provisa.entitlements.lists import flat_entries, parse_idp_entitlements
 
-# Requirements: REQ-120, REQ-121, REQ-2440
+# Requirements: REQ-120, REQ-121, REQ-1263, REQ-2219, REQ-2440
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +209,47 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             or name in self._mapped_claims
             or bool(flat_entries(value))
             or bool(idp_attributes({name: value}))
+        )
+
+    def sign_in_settings(self) -> dict[str, str | None]:  # REQ-1263
+        return {"issuer": self._project_id, "lists": self._entitlements_claim}
+
+    def kept_of(self, identity: AuthIdentity) -> SignInKept:  # REQ-1263
+        """What the ID token said: it may carry claims its account does not (a custom token's own,
+        a blocking function's), and the Admin SDK answers for the account alone."""
+        return said_at_sign_in(identity)
+
+    async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263, REQ-2219
+        """The Firebase user ``user_id``, asked for now, held to what their last sign-in said; None
+        when they sign in first. A role is one both name. A list the account does not have is the
+        sign-in's, until that sign-in ends. Of a list both have, the account's stands where it is
+        within the sign-in's; else what a new token would say cannot be told, as in
+        :meth:`reread`, and :class:`SignInAgain` says so."""
+        account = await self.reread(
+            AuthIdentity(user_id=user_id, email=None, display_name=None, roles=[])
+        )
+        kept = await self.last_sign_in(user_id)
+        if kept is None:
+            return None
+        lists = parse_idp_entitlements(account.raw_claims, account.entitlements_claim)
+        for role, kinds in readable_lists(kept).items():
+            for kind, said in kinds.items():
+                held = lists.setdefault(role, {}).get(kind)
+                if held is None:
+                    if has_ended(kept):
+                        return None
+                    lists[role][kind] = said
+                elif not set(held) <= set(said):
+                    raise SignInAgain(
+                        "what its owner's account holds has changed since their last sign-in; "
+                        "they sign in again"
+                    )
+        return replace(
+            account,
+            # A custom claim may be null, which names no role.
+            roles=[role for role in account.roles or () if role in kept.roles],
+            raw_claims=lists_claim(lists),
+            entitlements_claim=OWNER_LISTS_CLAIM,
         )
 
 
