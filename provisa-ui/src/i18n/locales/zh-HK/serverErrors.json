@@ -1182,7 +1182,8 @@
       "not_found": "沒有名為 {{name}} 的代理",
       "invalid": "代理無效：{{reason}}",
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
-      "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}"
+      "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
+      "setting_refused": "設定 {{setting}} 未儲存：{{reason}}"
     }
   }
 }

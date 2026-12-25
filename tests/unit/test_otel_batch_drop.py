@@ -108,9 +108,9 @@ def exporters(monkeypatch, release):
     """The held exporter of each endpoint the setup makes one for."""
     made: dict[str, _HeldExporter] = {}
 
-    def make(endpoint: str, protocol: str = "") -> _HeldExporter:  # noqa: ARG001
+    def make(endpoint: str, protocol: str = "") -> otel_setup._Reported:  # noqa: ARG001
         made[endpoint] = _HeldExporter(release)
-        return made[endpoint]
+        return otel_setup._Reported(made[endpoint], "traces", endpoint, SpanExportResult.FAILURE)
 
     monkeypatch.setattr(otel_setup, "_make_span_exporter", make)
     yield made

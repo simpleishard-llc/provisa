@@ -8,6 +8,7 @@
       "relationships": "リレーションシップ",
       "commands": "コマンド",
       "data_products": "データプロダクト",
+      "agents": "エージェント",
       "sources": "ソース",
       "environments": "環境",
       "roles": "ロール",

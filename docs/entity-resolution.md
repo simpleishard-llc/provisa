@@ -83,6 +83,8 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 
 The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an agent made over MCP.
 
+**Upgrading from 0.1.0-alpha.521 or earlier.** Those releases made `hub_key` from the record's own value. Keys are random now, so a decision saved against an old key matches no record, and Provisa deletes it when it first starts after the upgrade. You lose excluded links and records, excluded relationships between records, and decisions about where a text mentions a record. What you had excluded comes back at the next refresh. Before you upgrade, write down the exclusions on each entity's **Matching** tab, then create them again afterwards.
+
 Some things you may expect from an MDM are absent:
 
 - Matches are not approved one by one. The rules apply to every record at each refresh.
