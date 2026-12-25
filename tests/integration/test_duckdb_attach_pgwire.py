@@ -154,8 +154,9 @@ def _build_state():
 
 
 @pytest.fixture()
-def pgwire_port():
-    """Live ProvisaServer with a real catalog + stubbed data-execution seams."""
+def pgwire_port(recorder_left_on):
+    """Live ProvisaServer with a real catalog + stubbed data-execution seams, its request spans
+    recorded by the span recorder as a served process's are (REQ-2442)."""
     import provisa.pgwire.server as _srv
     from provisa.pgwire import _pipeline as _pl
     from provisa.transpiler.router import Route
