@@ -5769,7 +5769,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _read_at is None:
             return version_missing(input)  # REQ-2307
         from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
-        from provisa.api.admin._table_ops import land_transform_view
+        from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
         from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
@@ -5788,6 +5788,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
+        _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
         columns, _col_err = await _build_columns_for_input(pool, input)
         if _col_err is not None:

@@ -1234,6 +1234,7 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
     # view_sql_map / MV registration). Free-hand view_sql with metric() calls is inlined
     # the same way. Config relationships key tables by table_name, so the registry ids
     # here ARE the semantic table names.
+    from provisa.compiler import pivot
     from provisa.compiler.metric_expand import (
         expand_metric_calls_in_sql,
         generate_view_metrics_sql,
@@ -1268,6 +1269,25 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
             )
         elif tbl.view_sql is not None:
             tbl.view_sql, _ = expand_metric_calls_in_sql(tbl.view_sql, metric_registry)
+            if pivot.mentions(tbl.view_sql):  # REQ-2474
+                tbl.view_sql = pivot.plain_definition(
+                    tbl.view_sql, [_registry_row(t) for t in config.tables]
+                )
+
+
+def _registry_row(table: Table) -> dict[str, Any]:
+    """What ``pivot.registered_columns`` reads of a table's stored row, of one declared."""
+    return {
+        "table_name": table.table_name,
+        "alias": table.alias,
+        "domain_id": table.domain_id,
+        "schema_name": table.schema_name,
+        "source_id": table.source_id,
+        "columns": [
+            {"column_name": c.name, "alias": c.alias, "data_type": c.data_type}
+            for c in table.columns
+        ],
+    }
 
 
 def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471

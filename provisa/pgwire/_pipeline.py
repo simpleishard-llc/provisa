@@ -3363,6 +3363,15 @@ async def _govern_anew(
         normalized_sql = _parsed_input.sql(dialect="postgres")
         if _metric_semantic_sql is not None:
             _metric_semantic_sql = normalized_sql
+    # REQ-2474: a PIVOT or UNPIVOT is, from here on, the plain SQL it stands for, over the columns
+    # this role is served.
+    from provisa.compiler import pivot
+
+    if pivot.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
+        if pivot.rewrite(_parsed_input, pivot.served_columns(_governance())):
+            normalized_sql = _parsed_input.sql(dialect="postgres")
+            if _metric_semantic_sql is not None:
+                _metric_semantic_sql = normalized_sql
     with write_refusals_recorded(sql, role_id, _parsed_input, _governance(), state):  # REQ-1386
         # REQ-1157: view/MV-backed relations are query-only
         _reject_view_writes(_parsed_input, state, _governance())

@@ -495,6 +495,7 @@
       "view_deployed": "התצוגה (View) '{{view}}' נפרסה אל '{{source}}' בסכמה '{{schema}}'",
       "view_spans_sources": "התצוגה (View) משתרעת על פני מספר מקורות: {{sources}}",
       "view_relationships_unapproved": "התצוגה (View) '{{view}}' מצטרפת דרך קשרים שעדיין לא אושרו ({{relationships}}); אשרו אותם ואז בצעו את הבקשה הזו שוב",
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
       "webhook_approved": "ה-Webhook '{{webhook}}' אושר",
       "webhook_name_required": "webhook_name נדרש עבור טריגר webhook",
       "mask_unreachable": "הגדרת מסכה שלא ניתן להגיע אליה: {{entries}}",

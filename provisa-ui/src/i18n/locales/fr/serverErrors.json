@@ -495,6 +495,7 @@
       "view_deployed": "Vue « {{view}} » déployée sur « {{source}} », schéma « {{schema}} »",
       "view_spans_sources": "la vue s'étend sur plusieurs sources : {{sources}}",
       "view_relationships_unapproved": "La vue '{{view}}' s'appuie sur des relations pas encore approuvées ({{relationships}}) ; approuvez-les, puis exécutez à nouveau cette demande",
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
       "webhook_approved": "Webhook « {{webhook}} » approuvé",
       "webhook_name_required": "webhook_name est requis pour un déclencheur webhook",
       "mask_unreachable": "Vous avez défini un masque qui n'est pas accessible : {{entries}}",

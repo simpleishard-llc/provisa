@@ -21,6 +21,7 @@
     "releasing.md",
     "commands.md",
     "cypher.md",
+    "sql.md",
     "lineage.md",
     "modeling.md",
     "bitemporal-views.md",

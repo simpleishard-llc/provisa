@@ -900,6 +900,11 @@ def expand_metric_query(  # REQ-1317
     src = from_clause.this
     if src.db != METRICS_SCHEMA:
         return None
+    if src.args.get("pivots"):  # REQ-2474
+        raise ValueError(
+            f"metrics.{src.name}: a PIVOT or UNPIVOT reads a metric in a subquery that names its "
+            f"columns: FROM (SELECT <dimensions>, value FROM metrics.{src.name}) AS source"
+        )
 
     metric_name = src.name
     metric = metrics.get(metric_name)

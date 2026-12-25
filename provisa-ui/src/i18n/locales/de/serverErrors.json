@@ -495,6 +495,7 @@
       "view_deployed": "Sicht '{{view}}' in '{{source}}' Schema '{{schema}}' bereitgestellt",
       "view_spans_sources": "Sicht erstreckt sich über mehrere Quellen: {{sources}}",
       "view_relationships_unapproved": "Die Sicht '{{view}}' verknüpft über Beziehungen, die noch nicht genehmigt sind ({{relationships}}); genehmigen Sie diese und führen Sie diesen Antrag dann erneut aus",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
       "webhook_approved": "Webhook '{{webhook}}' genehmigt",
       "webhook_name_required": "webhook_name ist für einen Webhook-Trigger erforderlich",
       "mask_unreachable": "Sie haben eine Maske definiert, die nicht erreichbar ist: {{entries}}",

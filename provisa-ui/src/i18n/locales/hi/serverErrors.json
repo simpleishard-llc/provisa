@@ -495,6 +495,7 @@
       "view_deployed": "व्यू '{{view}}' को '{{source}}' स्कीमा '{{schema}}' पर डिप्लॉय किया गया",
       "view_spans_sources": "व्यू कई स्रोतों में फैला है: {{sources}}",
       "view_relationships_unapproved": "व्यू '{{view}}' उन संबंधों पर जुड़ता है जो अभी स्वीकृत नहीं हैं ({{relationships}}); उन्हें स्वीकृत करें, फिर इस अनुरोध को दोबारा लागू करें",
+      "view_pivot_refused": "व्यू '{{view}}' सहेजा नहीं गया। {{reason}}",
       "webhook_approved": "वेबहुक '{{webhook}}' अनुमोदित किया गया",
       "webhook_name_required": "वेबहुक ट्रिगर के लिए webhook_name आवश्यक है",
       "mask_unreachable": "आपने ऐसा मास्क परिभाषित किया है जिस तक पहुँचा नहीं जा सकता: {{entries}}",

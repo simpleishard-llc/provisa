@@ -497,6 +497,32 @@ async def column_field_refusal(pool, input, columns: list) -> "MutationResult | 
     return None
 
 
+async def write_out_pivots(pool, input) -> "MutationResult | None":  # REQ-2474
+    """A view's definition is stored with each PIVOT and UNPIVOT in it as the SQL it stands for, as
+    one with a ``metric()`` call is (REQ-1318), so every step that reads it reads plain SQL. The
+    refusal when one names no plain SQL. ``input`` is a registration or an edit."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.admin.types import MutationResult
+    from provisa.compiler import pivot
+    from provisa.core.repositories import table as table_repo
+
+    if not input.view_sql or not pivot.mentions(input.view_sql):
+        return None
+    async with pool.acquire() as conn:
+        tables = await table_repo.list_all(conn)
+    try:
+        input.view_sql = pivot.plain_definition(input.view_sql, tables)
+    except (pivot.PivotRefused, SqlglotError) as refused:
+        return MutationResult(
+            success=False,
+            message=f"View {input.table_name!r} was not saved. {refused}",
+            code="schema.view_pivot_refused",
+            params={"view": input.table_name, "reason": str(refused)},
+        )
+    return None
+
+
 def land_transform_view(input) -> None:  # REQ-2131
     """A view that applies a column transform is landed, declared or not: its outputs are computed
     by Provisa when the view is built, through the build every materialized view has (read its

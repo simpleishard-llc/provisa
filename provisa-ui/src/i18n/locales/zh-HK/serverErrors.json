@@ -495,6 +495,7 @@
       "view_deployed": "檢視「{{view}}」已部署至「{{source}}」的結構描述「{{schema}}」",
       "view_spans_sources": "檢視橫跨多個數據來源：{{sources}}",
       "view_relationships_unapproved": "檢視「{{view}}」透過尚未核准的關係進行連接（{{relationships}}）；請先核准這些關係，然後再次執行此請求",
+      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}",
       "webhook_approved": "已批准 Webhook「{{webhook}}」",
       "webhook_name_required": "Webhook 觸發程序必須提供 webhook_name",
       "mask_unreachable": "您定義了不可到達的遮罩：{{entries}}",

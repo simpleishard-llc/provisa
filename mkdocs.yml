@@ -128,6 +128,7 @@ nav:
       - The Hosted Demo Sandbox: hosted-sandbox.md
   - Query & Interfaces:
       - API Reference: api-reference.md
+      - SQL: sql.md
       - Cypher: cypher.md
       - Subscriptions: subscriptions.md
       - Integrations (JDBC, BI, Flight): integrations.md

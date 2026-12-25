@@ -65,6 +65,17 @@ GROUP_BY_GUIDANCE = (
     "  FROM customers"
 )
 
+#: REQ-2474: the one form of PIVOT and UNPIVOT semantic SQL has.
+PIVOT_GUIDANCE = (
+    "To turn the values of a column into columns, or columns into rows, write PIVOT or UNPIVOT on "
+    "an item of FROM, in this form only: "
+    'FROM source PIVOT (MAX(value) FOR kind IN ("email", "phone")) AS name, and '
+    'FROM source UNPIVOT (value FOR kind IN ("email", "phone")) AS name. The source is a table, or '
+    "(SELECT ...) AS source; PIVOT groups by every column of the source it does not name, so "
+    "select only the ones wanted. List each value, in double quotes, with no AS; one aggregate; "
+    "AS name is required. Do not write GROUP BY for it."
+)
+
 
 def check_group_by_semantics(stmt) -> str | None:  # REQ-464
     """Return an error message if a SELECT's raw column list disagrees with its GROUP BY.

@@ -4717,12 +4717,14 @@ def govern(
     """:func:`apply_governance` on a statement already a tree: the governed statement, as a tree.
     ``tree`` is governed in place; the statement returned may be a new root (a ceiling put round
     a LIMIT it cannot lower)."""
+    from provisa.compiler import pivot
     from provisa.compiler.name_binding import bind_written_columns
     from provisa.compiler.relation_columns import model_columns
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
+    pivot.refuse_left(tree)  # REQ-2474: rewritten before here, or refused; never dropped
     flatten_leftmost_join_groups(tree)
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:

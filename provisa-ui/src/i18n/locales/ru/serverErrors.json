@@ -495,6 +495,7 @@
       "view_deployed": "Представление '{{view}}' развернуто в '{{source}}', схема '{{schema}}'",
       "view_spans_sources": "представление охватывает несколько источников: {{sources}}",
       "view_relationships_unapproved": "Представление '{{view}}' соединяется по связям, которые ещё не одобрены ({{relationships}}); одобрите их, затем выполните этот запрос снова",
+      "view_pivot_refused": "Представление '{{view}}' не сохранено. {{reason}}",
       "webhook_approved": "Вебхук '{{webhook}}' одобрен",
       "webhook_name_required": "для триггера-вебхука требуется webhook_name",
       "mask_unreachable": "Вы определили недостижимую маску: {{entries}}",

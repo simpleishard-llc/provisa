@@ -495,6 +495,7 @@
       "view_deployed": "Vista '{{view}}' implementada en '{{source}}', esquema '{{schema}}'",
       "view_spans_sources": "la vista abarca varios orígenes: {{sources}}",
       "view_relationships_unapproved": "La vista '{{view}}' se une mediante relaciones aún no aprobadas ({{relationships}}); apruébelas y vuelva a ejecutar esta solicitud",
+      "view_pivot_refused": "La vista '{{view}}' no se guardó. {{reason}}",
       "webhook_approved": "Webhook '{{webhook}}' aprobado",
       "webhook_name_required": "webhook_name es obligatorio para un desencadenador de webhook",
       "mask_unreachable": "Ha definido una máscara que no es alcanzable: {{entries}}",

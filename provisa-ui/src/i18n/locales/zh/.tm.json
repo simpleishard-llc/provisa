@@ -9068,6 +9068,7 @@
   "zh/serverErrors.json::serverErrors.schema.view_deploy_unsupported_type": "source '{{source}}' is of type '{{type}}', which cannot host a deployed view; supported types: {{supported}}",
   "zh/serverErrors.json::serverErrors.schema.view_deployed": "View '{{view}}' deployed to '{{source}}' schema '{{schema}}'",
   "zh/serverErrors.json::serverErrors.schema.view_relationships_unapproved": "View '{{view}}' joins over relationships not yet approved ({{relationships}}); approve them, then carry out this request again",
+  "zh/serverErrors.json::serverErrors.schema.view_pivot_refused": "View '{{view}}' was not saved. {{reason}}",
   "zh/serverErrors.json::serverErrors.schema.view_spans_sources": "view spans multiple sources: {{sources}}",
   "zh/serverErrors.json::serverErrors.schema.webhook_approved": "Approved webhook '{{webhook}}'",
   "zh/serverErrors.json::serverErrors.schema.webhook_name_required": "webhook_name is required for a webhook trigger",

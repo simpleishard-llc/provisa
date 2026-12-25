@@ -495,6 +495,7 @@
       "view_deployed": "View '{{view}}' geïmplementeerd naar '{{source}}' schema '{{schema}}'",
       "view_spans_sources": "view omvat meerdere bronnen: {{sources}}",
       "view_relationships_unapproved": "View '{{view}}' koppelt via relaties die nog niet zijn goedgekeurd ({{relationships}}); keur ze goed en voer dit verzoek daarna opnieuw uit",
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
       "webhook_approved": "Webhook '{{webhook}}' goedgekeurd",
       "webhook_name_required": "webhook_name is vereist voor een webhooktrigger",
       "mask_unreachable": "U hebt een masker gedefinieerd dat niet bereikbaar is: {{entries}}",

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from provisa.nl.sql_group_by import GROUP_BY_GUIDANCE
+from provisa.nl.sql_group_by import GROUP_BY_GUIDANCE, PIVOT_GUIDANCE
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -103,6 +103,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "SQL can express everything GraphQL and Cypher can and more (GROUP BY, aggregates, joins, "
         "window functions) — always generate a SQL query. Never respond NOT_APPLICABLE.\n"
         f"{GROUP_BY_GUIDANCE}\n"
+        f"{PIVOT_GUIDANCE}\n"
         "Return only the SQL statement — no explanation, no markdown fences."
     ),
 }

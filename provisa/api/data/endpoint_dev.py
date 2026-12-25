@@ -1113,8 +1113,10 @@ async def _run_sql_generation_loop(
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
     from provisa.nl.prompt import BEST_EFFORT_RETRY
+    from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
+        PIVOT_GUIDANCE,
         check_distinct_json_agg,
         check_group_by_semantics,
     )
@@ -1148,7 +1150,8 @@ async def _run_sql_generation_loop(
         "Never return the bare column when the question asks for one of these — wrap it in the "
         "matching aggregate function.\n"
         f"8. {GROUP_BY_GUIDANCE}\n"
-        "9. Output only the SQL statement — no explanation, no markdown fences."
+        f"9. {PIVOT_GUIDANCE} Its source's alias and its name are the only aliases allowed.\n"
+        "10. Output only the SQL statement — no explanation, no markdown fences."
     )
 
     _sql_gen = ProvisaLLMClient("sql_generation", config=config, api_keys=api_keys)
@@ -1185,6 +1188,13 @@ async def _run_sql_generation_loop(
         try:
             tree = sqlglot.parse_one(last_sql, read="postgres")
         except Exception as exc:
+            last_error = str(exc)
+            continue
+
+        try:
+            # REQ-2474: judged as the plain SQL a PIVOT stands for; the statement keeps it.
+            pivot.rewrite(tree, pivot.served_columns(gov_ctx))
+        except pivot.PivotRefused as exc:
             last_error = str(exc)
             continue
 

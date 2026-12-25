@@ -495,6 +495,7 @@
       "view_deployed": "ビュー「{{view}}」を「{{source}}」のスキーマ「{{schema}}」にデプロイしました",
       "view_spans_sources": "ビューが複数のソースにまたがっています：{{sources}}",
       "view_relationships_unapproved": "ビュー '{{view}}' は、まだ承認されていないリレーションシップ ({{relationships}}) で結合しています。それらを承認してから、このリクエストを再度実行してください",
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
       "webhook_approved": "Webhook「{{webhook}}」を承認しました",
       "webhook_name_required": "Webhook トリガーには webhook_name が必要です",
       "mask_unreachable": "到達できないマスクが定義されています: {{entries}}",

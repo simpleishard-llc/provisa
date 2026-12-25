@@ -102,6 +102,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     # A relationship's condition, compiled as the row's key IN its related rows' keys
     # (sql_where.RelationshipConditions.exists), is the EXISTS it states.
     tree = cast(exp.Select, tree.transform(_relationship_exists))
+    if tree.find(exp.Pivot) is not None:
+        return None  # REQ-2474: no form in the MATCH this writes; dropping it answers other rows
     if tree.args.get("having") is not None:
         # REQ-2377: a group's condition has no form in the RETURN this writes; dropping it would
         # return every group, so the statement has no Cypher form.

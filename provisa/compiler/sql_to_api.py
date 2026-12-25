@@ -284,6 +284,10 @@ def _refuse_shape(tree: exp.Expr) -> exp.Select:
     for clause in ("qualify", "windows", "prewhere", "connect", "match", "sample"):
         if tree.args.get(clause):
             raise NoEquivalent(clause.upper(), "no root field has this clause")
+    pivot = tree.find(exp.Pivot)
+    if pivot is not None:  # REQ-2474
+        word = "UNPIVOT" if pivot.args.get("unpivot") else "PIVOT"
+        raise NoEquivalent(word, "no root field turns rows into columns, or columns into rows")
     window = tree.find(exp.Window)
     if window is not None:
         raise NoEquivalent(_text(window), "a window function has no form")

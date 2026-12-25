@@ -49,7 +49,11 @@ def _make_anonymous_sql(base: type) -> Any:
 
 
 class ProvisaPostgresGenerator(_Postgres.Generator):  # type: ignore[name-defined,misc]
-    """PostgreSQL's generator, a quoted call's name kept as written (pg_syntax.quoted_call_sql)."""
+    """PostgreSQL's generator, a quoted call's name kept as written (pg_syntax.quoted_call_sql), and
+    a PIVOT, which semantic SQL has and PostgreSQL has not (REQ-2474, compiler/pivot.py): sqlglot's
+    leaves one out of the text, and the statement read again would answer without it."""
+
+    TRANSFORMS = {k: v for k, v in _Postgres.Generator.TRANSFORMS.items() if k is not exp.Pivot}
 
     anonymous_sql = _make_anonymous_sql(_Postgres.Generator)
 

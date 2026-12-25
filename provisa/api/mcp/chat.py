@@ -82,6 +82,7 @@ from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
+from provisa.nl.sql_group_by import PIVOT_GUIDANCE
 from provisa.core.org_secrets import (
     NO_KEY,
     AiKeyRequired,
@@ -1921,7 +1922,9 @@ _GUIDANCE = (
     "page does and hands back a ready query per surface. Only fall back to the per-table lookups "
     "below for a plain single-table browse with no aggregation.\n"
     "- SQL: your existing schema/table/column names (from list_tables/describe_table) ARE the "
-    "real SQL-plane names already — no extra lookup needed. Give a query a name when the surface "
+    "real SQL-plane names already — no extra lookup needed. "
+    + PIVOT_GUIDANCE
+    + " Give a query a name when the surface "
     "supports it (GraphQL: `query Name { ... }` instead of an anonymous `{ ... }`) — good practice, "
     "and it makes the request traceable in logs.\n"
     "- GraphQL: call graphql_field_names for the table first (its SQL-plane name is usually "

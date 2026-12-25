@@ -495,6 +495,7 @@
       "view_deployed": "Exibição '{{view}}' implantada em '{{source}}' esquema '{{schema}}'",
       "view_spans_sources": "a exibição abrange várias fontes: {{sources}}",
       "view_relationships_unapproved": "A exibição '{{view}}' faz junções por relacionamentos ainda não aprovados ({{relationships}}); aprove-os e execute esta solicitação novamente",
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
       "webhook_approved": "Webhook '{{webhook}}' aprovado",
       "webhook_name_required": "webhook_name é obrigatório para um gatilho de webhook",
       "mask_unreachable": "Você definiu uma máscara que não é alcançável: {{entries}}",

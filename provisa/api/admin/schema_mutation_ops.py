@@ -461,13 +461,16 @@ async def register_table(
         input.domain_id,
     )
     from provisa.api.admin._left_out import null_setting, register_left_out
-    from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
     from provisa.api.admin._table_settings import null_refused
 
     _null = null_setting(input)
     if _null is not None:
         return null_refused(_null)
     register_left_out(input)
+    _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
+    if _pivot_refused is not None:
+        return _pivot_refused
     land_transform_view(input)  # REQ-2131
     _stated_refusal = stated_tags_refusal(input)  # REQ-2282
     if _stated_refusal is not None:

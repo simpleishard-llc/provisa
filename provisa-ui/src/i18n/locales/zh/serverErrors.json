@@ -495,6 +495,7 @@
       "view_deployed": "视图 '{{view}}' 已部署到 '{{source}}' 的架构 '{{schema}}'",
       "view_spans_sources": "视图跨越多个数据源：{{sources}}",
       "view_relationships_unapproved": "视图“{{view}}”通过尚未批准的关系进行连接（{{relationships}}）；请先批准这些关系，然后再次执行此请求",
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
       "webhook_approved": "已批准 Webhook '{{webhook}}'",
       "webhook_name_required": "Webhook 触发器需要 webhook_name",
       "mask_unreachable": "您定义了不可到达的脱敏规则：{{entries}}",
