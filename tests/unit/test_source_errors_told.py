@@ -1049,6 +1049,33 @@ def test_an_embedded_clickhouses_error_holds_no_value():
     assert "Int32" in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("sql", "of_a_role", "told"),
+    [
+        # A character of two bytes before it: ClickHouse counts bytes.
+        ("SELECT 'é', groupConcat(',')(x ORDER BY x)", False, "position 33 (ORDER)"),
+        ("SELECT 'é', groupConcat(',')(x ORDER BY x)", True, None),
+        # The value formatQuery parses, and not the statement, has the word there.
+        ("SELECT formatQuery(x) FROM (SELECT 'SELECT a ORDER BY y hidden q' AS x)", False, None),
+    ],
+)
+def test_clickhouses_parser_is_told_of_provisas_own_statement_alone(sql, of_a_role, told):
+    pytest.importorskip("chdb")
+    from provisa.federation.clickhouse_runtime import ChdbRefused, _EmbeddedBackend
+
+    backend = _EmbeddedBackend()
+    try:
+        with pytest.raises(ChdbRefused) as raised:
+            with source_errors(BoundStatement(sql, (), None), of_a_role=of_a_role):
+                backend.query(sql)
+    finally:
+        backend.close()
+    said = "the source refused the statement"
+    if told is not None:
+        said = f"Syntax error: failed at {told}"
+    assert str(raised.value) == said
+
+
 def test_a_statement_evaluated_over_rows_held_here_is_refused_with_no_value():
     from provisa.federation.duckdb_backend import LocalEvaluationFailed, evaluate_over_arrow
 

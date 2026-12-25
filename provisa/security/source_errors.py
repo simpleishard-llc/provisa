@@ -154,6 +154,9 @@ _ORACLE = ("oracledb", "cx_Oracle")
 _CONNECTION_STATES = re.compile(r"08\w{3}|HYT0\d|HY008")
 #: ClickHouse's code of what throwIf raises.
 _THROWN = re.compile(r"\bCode: 395\b")
+#: Where ClickHouse's parser stopped, and the word it stopped at. A function that parses a value
+#: (``formatQuery``) says the same of the value: see :func:`_misplaced`.
+_MISPLACED = re.compile(r"Syntax error: failed at position (?P<at>\d+) \((?P<word>[A-Za-z_]\w*)\)")
 #: What DuckDB says of a file it opens before it reads a row: the lock on it (``file_locks``), and
 #: that there is none.
 _FILE_SAID = re.compile(r"IO Error: (?:Could not set lock on file |No files found that match )")
@@ -637,8 +640,23 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     failed = None if _of_the_client(exc, text) else _failed(text, sqlstate)
     if failed is not None:
         return _said(_served(failed, names))
-    first = _SAID_FIRST.match(text)
+    first = _SAID_FIRST.match(text) or _misplaced(text, names)
     return _condition(exc, sqlstate) if first is None else first.group(0)
+
+
+def _misplaced(text: str, names: _Names) -> re.Match[str] | None:
+    """Where ClickHouse could not parse a statement of Provisa's own, when the statement has that
+    word at that place: what is told is then the statement's, whatever raised it. A role's
+    statement is told nothing of it: a role could try its guesses of a value there."""
+    statement = names.statement
+    if names.of_a_role or statement is None or statement.served is not None:
+        return None
+    placed = _MISPLACED.search(text)
+    if placed is None:
+        return None
+    start = int(placed["at"]) - 1  # counted in bytes, from one
+    written = statement.text.encode()[start : start + len(placed["word"])]
+    return placed if written == placed["word"].encode() else None
 
 
 def _of_the_client(exc: Exception, text: str) -> bool:
