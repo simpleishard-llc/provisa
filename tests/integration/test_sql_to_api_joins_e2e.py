@@ -159,12 +159,6 @@ _STATEMENTS = {
         "JOIN pet_store.vets v ON s.vet_id = v.id) ON s.pet_id = p.id",
         False,
     ),
-    "a_condition_of_two_tables": (
-        "SELECT p.id, b.species AS breed_species FROM pet_store.pets p "
-        "LEFT JOIN shelter.animal_breeds b ON p.breed_name = b.name "
-        "WHERE p.id = 1 OR b.species IS NULL OR NOT b.species = 'dog'",
-        False,
-    ),
     # Rows alike in every column selected of the root table: each is a row still.
     "no_root_column": (
         "SELECT b.species FROM pet_store.pets p "
@@ -198,6 +192,30 @@ def test_a_joins_graphql_equivalent_answers_its_rows(instance, name):
     if not ordered:
         stated, answered = sorted(stated), sorted(answered)
     assert answered == stated, converted["query"]
+
+
+def test_a_condition_of_two_tables_answers_the_rows_of_each_alternative(instance):
+    """``/data/sql`` refuses a condition of two tables that is no equality of their columns (V002),
+    so the rows stated are those each alternative alone answers, a pet once."""
+    sql = (
+        "SELECT p.id, b.species AS breed_species FROM pet_store.pets p "
+        "LEFT JOIN shelter.animal_breeds b ON p.breed_name = b.name WHERE "
+    )
+    alternatives = ("p.id = 1", "b.species IS NULL", "NOT b.species = 'dog'")
+    each = [
+        {
+            (r["id"], r["breed_species"])
+            for r in _post(instance, "/data/sql", {"sql": sql + a})["data"]["sql"]
+        }
+        for a in alternatives
+    ]
+    stated = set().union(*each)
+    assert stated
+    converted = _post(instance, "/data/sql/convert", {"sql": sql + " OR ".join(alternatives)})
+    query = converted["graphql"]["query"]
+    assert query is not None, converted["graphql"]
+    answered = _values(_graphql_rows(instance, query))
+    assert sorted(answered) == sorted(sorted(map(repr, row)) for row in stated)
 
 
 def test_an_aggregate_over_a_left_join_answers_its_rows(instance):

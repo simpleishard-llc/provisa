@@ -1402,6 +1402,24 @@ def test_cypher_has_no_form_for_having(model):
     )
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a_natural_join",
+        "a_natural_left_join",
+        "a_join_within_parentheses",
+        "a_left_join_of_a_join_within_parentheses",
+        "a_right_join",
+        "a_right_join_that_is_not_first",
+        "parentheses_first",
+    ],
+)
+def test_cypher_has_no_form_for_a_join_it_has_no_pattern_for(joined, name):
+    """None, not a MATCH without the join: its RETURN read a variable nothing bound."""
+    lm = CypherLabelMap.from_schema(joined.ctx, domain_access=["*"])
+    assert semantic_sql_to_cypher(_JOINS[name][0], lm, joined.ctx) is None
+
+
 def test_sparql_from_the_cypher(model):
     cypher = _cypher(
         model, "select id, region from sales.orders where region = 'US' order by id limit 5"
