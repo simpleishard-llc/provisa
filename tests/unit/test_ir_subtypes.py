@@ -16,7 +16,7 @@ money of numeric. Registration always records the subtype when a source's native
 its base type carrying the subtype, so every surface that needs only the base type reads the base;
 pgwire and its catalog report the subtype's PostgreSQL type."""
 
-# Requirements: REQ-2171
+# Requirements: REQ-1965, REQ-2171
 
 from __future__ import annotations
 
@@ -26,13 +26,16 @@ import ipaddress
 import struct
 from types import SimpleNamespace
 
+import pyarrow as pa
 import pytest
 from sqlalchemy import insert, select
 
 from buenavista.postgres import BVTYPE_TO_OID
 from tests.unit.pgwire import wire_cells as wire
+from tests.unit.pgwire_encoder.python_ref import query_result, wired_encode
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.introspect import ColumnMetadata, introspect_tables
+from provisa.compiler.result_shape import registered_type
 from tests.sql_text import derive_result_shape
 from provisa.core import secrets_store
 from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, column_typing, to_ir, to_physical
@@ -418,6 +421,42 @@ def test_an_undescribed_statements_subtyped_columns_are_sent_as_their_postgresql
         ProvisaQueryResult(
             engine, ClientStatement("SELECT id, ip FROM net.hosts"), read_shape=_SHAPE[:1]
         )
+
+
+@pytest.mark.parametrize(
+    ("declared", "served", "oid"),
+    [
+        (registered_type("json", None), "varchar", 114),
+        (registered_type("json", "jsonb"), "VARCHAR", 114),
+        (registered_type("json", None), "JSON", 114),
+        # A source's own jsonb keeps its type, whose binary form is not json's.
+        (registered_type("json", None), "jsonb", 3802),
+        # A computed column's type is an annotation: what the engine returned describes it.
+        ("json", "varchar", 25),
+    ],
+)
+def test_an_undescribed_statements_json_column_is_sent_as_json(declared, served, oid):
+    """REQ-1965: JSON is the type every wire lists for a JSON column, whatever reads it. DuckDB
+    reads a PostgreSQL source's jsonb as varchar, and a copy of the table as JSON."""
+    text = '{"a": 1.50, "b": [1, null]}'
+    schema = pa.schema([("prefs", pa.string())])
+    batch = pa.RecordBatch.from_arrays([pa.array([text, None])], schema=schema)
+    sql, shape = "SELECT prefs FROM net.hosts", [("prefs", declared)]
+    result = query_result(schema, [], [served], None, sql=sql, read_shape=shape)
+    assert (result.column_type_oid(0) or BVTYPE_TO_OID[result.column(0)[1]]) == oid
+    sent, _, _ = wired_encode(schema, [batch], [served], None, sql=sql, read_shape=shape)
+    assert text.encode() in sent
+
+
+def test_a_statement_reading_a_json_column_derives_its_shape_for_the_wire():
+    from provisa.pgwire._pipeline import _typed_by_model
+
+    def column(data_type: str) -> ColumnMetadata:
+        return ColumnMetadata(column_name="c", data_type=data_type, is_nullable=True)
+
+    assert _typed_by_model(column("json"))
+    assert not _typed_by_model(column("integer"))
+    assert not _typed_by_model(column("text"))
 
 
 _SHAPE = [("id", "integer"), ("ip", "inet")]

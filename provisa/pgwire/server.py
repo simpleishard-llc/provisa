@@ -1514,6 +1514,20 @@ def _describe_typed_array(
     types[i], oids[i] = described, None
 
 
+def _describe_json(
+    i: int, declared: str, types: list[BVType], oids: list[int | None]
+) -> None:  # REQ-1965
+    """A result column that is a registered JSON column is described as JSON where the engine
+    returned its text (DuckDB reads a PostgreSQL source's jsonb as varchar), as Describe says it
+    and as a copy that holds it as JSON is. One returned as jsonb stays jsonb."""
+    from provisa.compiler.result_shape import RegisteredType
+
+    if not isinstance(declared, RegisteredType) or types[i] is not BVType.TEXT:
+        return
+    if _sql_type_to_bvtype(declared) is BVType.JSON:
+        types[i], oids[i] = BVType.JSON, None
+
+
 def _duckdb_inet(value: Any) -> Any:  # REQ-2167
     """DuckDB's INET value (its ip_type, address and mask) as the address it is; an IPv6 address
     is held with its top bit flipped, so it orders as a signed integer."""
@@ -1755,6 +1769,7 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
                 if declared in SUBTYPES:
                     self._types[i] = _sql_type_to_bvtype(declared)
                 _describe_typed_array(i, declared, self._types, self._type_oids, self._coerce)
+                _describe_json(i, declared, self._types, self._type_oids)
                 if declared == "xml":  # REQ-2171: held as its text, sent as xml_out writes it
                     self._coerce.append((i, xml_out))
             _describe_registered(
