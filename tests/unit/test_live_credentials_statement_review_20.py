@@ -16,13 +16,11 @@ contains a credential word, the literal read as the dialect reads it)."""
 
 from __future__ import annotations
 
-import gc
-import time
-
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
 
 DIGITS = "73914826"
 VALUE = "Zq7plainVal9"
@@ -119,27 +117,6 @@ def test_a_prose_value_in_another_clause_stays():
     assert "3 times" in redaction.redact("password for bob is expired; retried 3 times", "acme")
 
 
-def _timed(texts: list[str]) -> list[float]:
-    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
-    counts the time other workers and processes on a loaded runner take from it (review 15's
-    doubling check failed in Unit run 50422645674 on a load spike). A first, short text compiles
-    the patterns, so the first measured text pays no setup."""
-    took = []
-    redaction.redact_statement(texts[0][:1_000], "acme", "sql")
-    redaction.redact(texts[0][:1_000], "acme")
-    gc.collect()
-    gc.freeze()
-    try:
-        for text in texts:
-            start = time.thread_time()
-            redaction.redact_statement(text, "acme", "sql")
-            redaction.redact(text, "acme")
-            took.append(time.thread_time() - start)
-    finally:
-        gc.unfreeze()
-    return took
-
-
 @pytest.mark.parametrize(
     "build",
     [
@@ -150,6 +127,10 @@ def _timed(texts: list[str]) -> list[float]:
     ],
     ids=["calls", "one_long_name", "continued_literals", "prose_clause"],
 )
-def test_credential_calls_continued_literals_and_prose_cost_time_in_proportion(build):
-    took = _timed([build(10_000), build(20_000)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+def test_credential_calls_continued_literals_and_prose_cost_time_in_proportion(monkeypatch, build):
+    def hide(n: int) -> None:
+        text = build(n)
+        redaction.redact_statement(text, "acme", "sql")
+        redaction.redact(text, "acme")
+
+    assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, 10_000)
