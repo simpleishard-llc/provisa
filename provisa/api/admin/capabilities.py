@@ -308,7 +308,10 @@ def require_domain(info: "strawberry.types.Info", domain_id: str) -> None:  # RE
     """
     from provisa.api.app import state
     from provisa.core import domain_policy
+    from provisa.security.selected_domains import refuse_object
 
+    # REQ-2253, REQ-2465: an AI-assisted call acts within its domains, whoever makes it.
+    refuse_object("What this changes", {domain_id})
     identity = _identity_from_info(info)
     if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
         return
