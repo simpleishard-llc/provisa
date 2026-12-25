@@ -878,7 +878,40 @@ export const DERIVED_SOURCE_ID = "__derived__";
 
 // REQ-1317: a registered semantic metric. `fromFact` names the source fact when the
 // metric was auto-derived from a fact registration (REQ-1320); null for hand-authored.
-export interface Metric {
+/** A run of a metric's expression text: the table it names, and the column when it names one of its
+ * columns; both null for any other text, and for a table or column the caller is not answered. */
+export interface MetricExpressionPart {
+  text: string;
+  tableId: number | null;
+  column: string | null;
+}
+
+/** REQ-1319: a dimension by what it is a column of; `path` the foreign keys naming a role-playing
+ * dimension's path, empty for any other. */
+export interface MetricDimension {
+  name: string;
+  tableId: number;
+  table: string;
+  column: string;
+  path: string[];
+}
+
+/** REQ-2259: what a metric's panel links to, by the server's ids: each narrowed to what the caller
+ * is answered. */
+export interface MetricLinks {
+  termId: number | null;
+  factTableId: number | null;
+  /** Those of the metric's domains the caller is listed. */
+  listedDomains: string[];
+  /** The whole expression, in order. */
+  expressionParts: MetricExpressionPart[];
+  /** `dimensions`, each by its table and column. */
+  dimensionColumns: MetricDimension[];
+  /** REQ-1318: the views composed from the metric. */
+  dependentViews: { tableId: number; name: string }[];
+}
+
+export interface Metric extends MetricLinks {
   name: string;
   expression: string;
   datatype: string | null;

@@ -10,6 +10,7 @@
 
 // REQ-1322: role-aware schema browser groups + metric-driven canvas semantic SQL.
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -159,6 +160,7 @@ const revenueMetric: Metric = {
   domains: ["sales"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 
 describe("groupModelingTables", () => {

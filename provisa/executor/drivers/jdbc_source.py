@@ -63,6 +63,10 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         return self.settings.sql_dialect
 
     @property
+    def adapter_reads_file(self) -> bool:
+        return False  # a SQLite file named by URL is read by Python (REQ-2444)
+
+    @property
     def is_jdbc(self) -> bool:
         from provisa.jdbc_source.jdbc import is_jdbc
 
