@@ -4713,8 +4713,7 @@
   "zh-HK/logsFields.json::logsFields.group.microsoft": "Microsoft",
   "zh-HK/logsFields.json::logsFields.group.security": "Network security monitoring",
   "zh-HK/logsFields.json::logsFields.group.web": "Web servers and proxies",
-  "zh-HK/logsFields.json::logsFields.heldLink": "Sources",
-  "zh-HK/logsFields.json::logsFields.heldNote": "The log of a registered source is switched on from that source:",
+  "zh-HK/logsFields.json::logsFields.heldNote": "A log source is mainly for a log that belongs to no registered source. A registered source can reach its own log once that is configured on it.",
   "zh-HK/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read <at/>",
   "zh-HK/logsFields.json::logsFields.linePrefix": "Line prefix",
   "zh-HK/logsFields.json::logsFields.linePrefixHelp": "The server's log_line_prefix, for its plain log files; leave empty for PostgreSQL's default.",
@@ -4732,8 +4731,6 @@
   "zh-HK/logsFields.json::logsFields.pattern": "Pattern",
   "zh-HK/logsFields.json::logsFields.patternHint": "A regular expression; each named group, such as (?P<level>…), is a column.",
   "zh-HK/logsFields.json::logsFields.preset": "Log",
-  "zh-HK/logsFields.json::logsFields.presetHelp": "A log Provisa knows: its format or table, and which of its columns say what ran, when and by whom. Choose the first entry for any other log.",
-  "zh-HK/logsFields.json::logsFields.presets.none": "Other: choose its format",
   "zh-HK/logsFields.json::logsFields.presets.postgresql": "PostgreSQL statement log",
   "zh-HK/logsFields.json::logsFields.preview": "Preview",
   "zh-HK/logsFields.json::logsFields.recordStart": "Record start",
@@ -13088,5 +13085,7 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/logsFields.json::logsFields.databaseNote": "This is the log of a database: it is switched on at the source of that database. Saved here, it is a plain table of its records.",
+  "zh-HK/logsFields.json::logsFields.newDatabaseSource": "New {{type}} source"
 }

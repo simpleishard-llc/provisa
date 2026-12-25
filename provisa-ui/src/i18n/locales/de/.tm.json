@@ -4713,8 +4713,7 @@
   "de/logsFields.json::logsFields.group.microsoft": "Microsoft",
   "de/logsFields.json::logsFields.group.security": "Network security monitoring",
   "de/logsFields.json::logsFields.group.web": "Web servers and proxies",
-  "de/logsFields.json::logsFields.heldLink": "Sources",
-  "de/logsFields.json::logsFields.heldNote": "The log of a registered source is switched on from that source:",
+  "de/logsFields.json::logsFields.heldNote": "A log source is mainly for a log that belongs to no registered source. A registered source can reach its own log once that is configured on it.",
   "de/logsFields.json::logsFields.lastRead": "{{table}}: {{rows}} rows, last read <at/>",
   "de/logsFields.json::logsFields.linePrefix": "Line prefix",
   "de/logsFields.json::logsFields.linePrefixHelp": "The server's log_line_prefix, for its plain log files; leave empty for PostgreSQL's default.",
@@ -4732,8 +4731,6 @@
   "de/logsFields.json::logsFields.pattern": "Pattern",
   "de/logsFields.json::logsFields.patternHint": "A regular expression; each named group, such as (?P<level>…), is a column.",
   "de/logsFields.json::logsFields.preset": "Log",
-  "de/logsFields.json::logsFields.presetHelp": "A log Provisa knows: its format or table, and which of its columns say what ran, when and by whom. Choose the first entry for any other log.",
-  "de/logsFields.json::logsFields.presets.none": "Other: choose its format",
   "de/logsFields.json::logsFields.presets.postgresql": "PostgreSQL statement log",
   "de/logsFields.json::logsFields.preview": "Preview",
   "de/logsFields.json::logsFields.recordStart": "Record start",
@@ -13088,5 +13085,7 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data"
+  "de/yourData.json::yourData.title": "Your data",
+  "de/logsFields.json::logsFields.databaseNote": "This is the log of a database: it is switched on at the source of that database. Saved here, it is a plain table of its records.",
+  "de/logsFields.json::logsFields.newDatabaseSource": "New {{type}} source"
 }

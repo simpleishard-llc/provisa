@@ -9,8 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2451: the two places a log is set up, laid out at 1280 and 1900 wide: a Logs source of one log
-// in files, which points to the registered sources that hold their own, and the log section of a
-// PostgreSQL and a Snowflake source.
+// in files, which points to the registered sources that hold their own (and has no link where there
+// is none), one kept with a preset, and the log section of a PostgreSQL and a Snowflake source.
 
 import { test, expect } from "./coverage";
 import { clickHeadAction } from "./source-to-query-helpers";
@@ -57,6 +57,13 @@ const SOURCES = [
   { id: "billing-pg", type: "postgresql", log: null },
   { id: "warehouse", type: "snowflake", log: { on: true, credential: LOGIN } },
 ];
+/** A log source from a configuration file, for a database nobody registered. */
+const KEPT = {
+  preset: "postgresql",
+  glob: "/var/log/ledger/*.log",
+  describes: "ledger",
+  line_prefix: "%m [%p] %u@%d ",
+};
 
 for (const width of [1280, 1900]) {
   test(`a log is set up from files and from its source at ${width}px`, async ({
@@ -84,12 +91,18 @@ for (const width of [1280, 1900]) {
       wide.push(...outside.map((m) => `${name}: ${m}`));
     };
     await page.setViewportSize({ width, height: 1000 });
+    let holders = false;
     // No PostgreSQL or Snowflake runs here: a registered source of the instance is listed as each.
     await page.route("**/admin/graphql", async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as { data?: { sources?: { id: string }[] } };
       const base = body.data?.sources?.find((s) => s.id === "pet-store-sqlite");
       if (base)
+        body.data!.sources!.push({
+          ...base,
+          ...{ id: "ledger-files", type: "logs", path: null, mappingJson: JSON.stringify(KEPT) },
+        } as { id: string });
+      if (base && holders)
         for (const { id, type, log } of SOURCES)
           body.data!.sources!.push({
             ...base,
@@ -111,17 +124,34 @@ for (const width of [1280, 1900]) {
       return route.fulfill({ json: HELD[id] });
     });
 
+    const postgresqlFormat = async () => {
+      await page.getByTestId("logs-glob").fill("/var/log/billing/*.log");
+      await page.getByTestId("logs-format").click();
+      await page.getByRole("option", { name: "PostgreSQL log (stderr)" }).click();
+      await expect(page.getByTestId("logs-database-note")).toBeVisible();
+    };
+
+    // No registered source can read its own log: the note stands alone.
+    await page.goto("/sources?new=logs");
+    await expect(page.getByTestId("logs-held-note")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByTestId("logs-held-note").getByRole("link")).toHaveCount(0);
+    await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
+    await shot("files-add-no-holder");
+    await postgresqlFormat();
+    await shot("files-postgresql-no-holder");
+    await page.getByRole("link", { name: "New PostgreSQL source" }).click();
+    await expect(page.getByTestId("sources-type-select")).toHaveValue("postgresql");
+    await expect(page).toHaveURL(/new=postgresql/);
+
+    holders = true;
     await page.goto("/sources?new=logs");
     await expect(page.getByTestId("logs-held-note")).toBeVisible({ timeout: 90_000 });
     await expect(page.getByTestId("logs-held-note").getByRole("link")).toHaveCount(3);
-    await expect(page.getByTestId("logs-preset")).toBeVisible();
     await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
     await shot("files-add");
-    await page.getByTestId("logs-preset").click();
-    await page.getByRole("option", { name: "PostgreSQL statement log" }).click();
-    await page.getByTestId("logs-glob").fill("/var/log/billing/*.log");
-    await page.getByTestId("logs-describes").fill("billing");
-    await shot("files-preset");
+    await postgresqlFormat();
+    await expect(page.getByTestId("logs-database-note").getByRole("link")).toHaveCount(3);
+    await shot("files-postgresql");
 
     // The note's link opens the source at the section that holds its log.
     await page.getByTestId("logs-held-note").getByRole("link", { name: "orders-pg" }).click();
@@ -132,6 +162,14 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("held-log-glob")).toBeVisible();
     await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
     await shot("held-edit-postgresql");
+
+    await page.goto("/sources?expanded=ledger-files");
+    await expect(page.getByTestId("logs-kept")).toBeVisible({ timeout: 90_000 });
+    await shot("kept-read");
+    await clickHeadAction(page.getByTestId("source-detail-edit"));
+    await expect(page.getByTestId("logs-glob")).toHaveValue(KEPT.glob);
+    await expect(page.getByPlaceholder("Loading formats…")).toHaveCount(0);
+    await shot("kept-edit");
 
     await page.goto("/sources?expanded=billing-pg&section=settings");
     await expect(page.getByTestId("held-log-offer")).toBeVisible({ timeout: 90_000 });

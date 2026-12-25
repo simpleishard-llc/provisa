@@ -86,11 +86,11 @@
     },
     "formatByName": "By the file's name",
     "preset": "Log",
-    "presetHelp": "A log Provisa knows: its format or table, and which of its columns say what ran, when and by whom. Choose the first entry for any other log.",
     "describes": "Describes",
     "describesHelp": "The id of the database the log is of. When a source is registered under this id, the log is offered to it, with its rows.",
-    "heldNote": "The log of a registered source is switched on from that source:",
-    "heldLink": "Sources",
+    "heldNote": "A log source is mainly for a log that belongs to no registered source. A registered source can reach its own log once that is configured on it.",
+    "databaseNote": "This is the log of a database: it is switched on at the source of that database. Saved here, it is a plain table of its records.",
+    "newDatabaseSource": "New {{type}} source",
     "ownLog": "Read this source's statement log",
     "ownLogHelp": "What ran on this source, when and by whom, as a table of its own. When it is switched off, the rows read so far stay.",
     "ownLogTable": "Log table",
@@ -108,7 +108,6 @@
     "warehouse": "Warehouse",
     "role": "Role",
     "presets": {
-      "none": "Other: choose its format",
       "postgresql": "PostgreSQL statement log"
     }
   }

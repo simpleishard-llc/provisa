@@ -7,9 +7,17 @@
 // their format, a pattern when the format is the source's own, and shows what the files hold
 // before the source is saved.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { fireEvent, renderInForm, screen, waitFor, within } from "../../../test-utils/render";
+import {
+  fireEvent,
+  render,
+  renderInForm,
+  screen,
+  waitFor,
+  within,
+} from "../../../test-utils/render";
+import { FormRead } from "../../../components/form/FormLayout";
 import { LogsFields } from "../LogsFields";
 import { SOURCE_TYPES } from "../constants";
 import { logsFieldsFromMapping, logsMapping, logsMissing, type LogFieldsOf } from "../logs";
@@ -19,6 +27,8 @@ import type { Source } from "../../../types/admin";
 const FORMATS = [
   { name: "rfc3164", label: "BSD syslog (RFC 3164)", group: "core", pattern: false },
   { name: "jsonl", label: "JSON lines", group: "core", pattern: false },
+  { name: "postgresql_stderr", group: "databases", pattern: false },
+  { name: "postgresql_csvlog", group: "databases", pattern: false },
   { name: "regex", label: "Regular expression", group: "custom", pattern: true },
 ];
 
@@ -40,18 +50,25 @@ const PRESETS = [
 ];
 const CATALOG = { formats: FORMATS, presets: PRESETS };
 
+const REGISTERED = [
+  { id: "orders-pg", type: "postgresql" },
+  { id: "warehouse", type: "snowflake" },
+  { id: "tickets", type: "mysql" },
+  { id: "provisa-admin", type: "postgresql", isSystem: true },
+];
+let sources: object[];
 vi.mock("../../../hooks/useAdminQueries", async (original) => ({
   ...(await original<object>()),
-  useSources: () => ({
-    sources: [
-      { id: "orders-pg", type: "postgresql" },
-      { id: "warehouse", type: "snowflake" },
-      { id: "provisa-admin", type: "postgresql", isSystem: true },
-    ],
-  }),
+  useSources: () => ({ sources }),
 }));
 
 const onOpenHolder = vi.fn();
+const onNewSource = vi.fn();
+beforeEach(() => {
+  sources = REGISTERED;
+  onOpenHolder.mockReset();
+  onNewSource.mockReset();
+});
 
 const PREVIEW = {
   files: [{ path: "/var/log/system.log", bytes: 120, modified: "2026-10-12T12:00:00+00:00" }],
@@ -156,7 +173,7 @@ describe("LogsFields", () => {
       <LogsFields
         fields={{ logs_format: "jsonl" }}
         setFields={vi.fn()}
-        onOpenHolder={onOpenHolder}
+        {...{ onOpenHolder, onNewSource }}
       />,
     );
     expect(screen.getByTestId("logs-glob")).toBeInTheDocument();
@@ -165,7 +182,7 @@ describe("LogsFields", () => {
       <LogsFields
         fields={{ logs_format: "regex" }}
         setFields={vi.fn()}
-        onOpenHolder={onOpenHolder}
+        {...{ onOpenHolder, onNewSource }}
       />,
     );
     expect(screen.getByTestId("logs-pattern")).toBeInTheDocument();
@@ -179,7 +196,7 @@ describe("LogsFields", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderInForm(
       <LogsFields
-        onOpenHolder={onOpenHolder}
+        {...{ onOpenHolder, onNewSource }}
         fields={{ logs_glob: "/var/log/system.log*", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -219,7 +236,7 @@ describe("LogsFields", () => {
     );
     renderInForm(
       <LogsFields
-        onOpenHolder={onOpenHolder}
+        {...{ onOpenHolder, onNewSource }}
         fields={{ logs_glob: "/etc/*.log", logs_format: "rfc3164" }}
         setFields={vi.fn()}
       />,
@@ -241,7 +258,7 @@ describe("LogsFields", () => {
       <LogsFields
         fields={{ logs_glob: "/var/log/x" }}
         setFields={vi.fn()}
-        onOpenHolder={onOpenHolder}
+        {...{ onOpenHolder, onNewSource }}
       />,
     );
     expect(screen.getByTestId("logs-preview")).toBeDisabled();
@@ -260,7 +277,7 @@ describe("a Logs source's one log (REQ-2451)", () => {
   function Form({ mapping }: { mapping: object }) {
     const [fields, setFields] = useState(logsFieldsFromMapping(JSON.stringify(mapping)));
     saved = fields;
-    return <LogsFields fields={fields} setFields={setFields} onOpenHolder={onOpenHolder} />;
+    return <LogsFields fields={fields} setFields={setFields} {...{ onOpenHolder, onNewSource }} />;
   }
   const open = async (mapping: object) => {
     vi.stubGlobal(
@@ -268,9 +285,16 @@ describe("a Logs source's one log (REQ-2451)", () => {
       vi.fn(() => answer(CATALOG)),
     );
     renderInForm(<Form mapping={mapping} />);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await screen.findByTestId("logs-preset");
+    await waitFor(() => expect(screen.queryByPlaceholderText("Loading formats…")).toBeNull());
   };
+  const chooseFormat = async (name: string) => {
+    fireEvent.click(screen.getByTestId("logs-format"));
+    fireEvent.click(await screen.findByRole("option", { name, hidden: true }));
+  };
+  const linksOf = (testId: string) =>
+    within(screen.getByTestId(testId))
+      .queryAllByRole("link")
+      .map((a) => [a.textContent, a.getAttribute("href")]);
 
   it("is saved as it was opened, with what the form has no field for", () => {
     for (const mapping of [
@@ -281,39 +305,97 @@ describe("a Logs source's one log (REQ-2451)", () => {
       expect(logsMapping(logsFieldsFromMapping(JSON.stringify(mapping)))).toEqual(mapping);
   });
 
-  it("offers no list and no other source to read through", async () => {
-    await open({ glob: "/var/log/x", format: "jsonl" });
-    expect(screen.queryByTestId("logs-add")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("logs-name")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("logs-via")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("logs-preset"));
-    expect(await screen.findByText("PostgreSQL statement log")).toBeInTheDocument();
-    expect(screen.queryByText(/Snowflake/)).not.toBeInTheDocument();
+  it("asks for the files and their format, and for no database", async () => {
+    await open({ glob: "/var/log/x", format: "postgresql_stderr" });
+    for (const gone of ["add", "name", "via", "preset", "describes", "line-prefix"])
+      expect(screen.queryByTestId(`logs-${gone}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId("logs-format")).toHaveValue("PostgreSQL log (stderr)");
   });
 
-  it("says where the log of a registered source is switched on, and links there", async () => {
+  it("says what a log source is for, and links to each source that can read its own log", async () => {
     await open({ glob: "/var/log/x", format: "jsonl" });
-    const note = screen.getByTestId("logs-held-note");
-    expect(note).toHaveTextContent(
-      "The log of a registered source is switched on from that source",
+    expect(screen.getByTestId("logs-held-note")).toHaveTextContent(
+      "A log source is mainly for a log that belongs to no registered source. A registered source can reach its own log once that is configured on it. orders-pg, warehouse",
     );
-    const links = within(note).getAllByRole("link");
-    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    expect(linksOf("logs-held-note")).toEqual([
       ["orders-pg", "/sources?expanded=orders-pg&section=settings"],
       ["warehouse", "/sources?expanded=warehouse&section=settings"],
     ]);
-    fireEvent.click(links[1]);
+    fireEvent.click(screen.getByRole("link", { name: "warehouse" }));
     expect(onOpenHolder).toHaveBeenCalledExactlyOnceWith("warehouse");
   });
 
-  it("describes a database that is not registered, by the id it will have", async () => {
+  it("has no link where no registered source can read its own log", async () => {
+    sources = REGISTERED.slice(2);
+    await open({ glob: "/var/log/x", format: "jsonl" });
+    expect(screen.getByTestId("logs-held-note")).toHaveTextContent(/configured on it\.$/);
+    expect(linksOf("logs-held-note")).toEqual([]);
+  });
+
+  it("points a PostgreSQL format to the source of its database, and still saves it", async () => {
+    await open({ glob: "/var/log/pg/*.csv", format: "jsonl" });
+    expect(screen.queryByTestId("logs-database-note")).not.toBeInTheDocument();
+    await chooseFormat("PostgreSQL csvlog");
+    expect(screen.getByTestId("logs-database-note")).toHaveTextContent(
+      "This is the log of a database: it is switched on at the source of that database.",
+    );
+    // A Snowflake source holds no PostgreSQL log.
+    expect(linksOf("logs-database-note")).toEqual([
+      ["orders-pg", "/sources?expanded=orders-pg&section=settings"],
+      ["New PostgreSQL source", "/sources?new=postgresql"],
+    ]);
+    fireEvent.click(screen.getByRole("link", { name: "New PostgreSQL source" }));
+    expect(onNewSource).toHaveBeenCalledExactlyOnceWith("postgresql");
+    fireEvent.click(
+      within(screen.getByTestId("logs-database-note")).getByRole("link", { name: "orders-pg" }),
+    );
+    expect(onOpenHolder).toHaveBeenCalledExactlyOnceWith("orders-pg");
+    expect(screen.getByTestId("logs-preview")).toBeEnabled();
+    expect(logsMapping(saved)).toEqual({ glob: "/var/log/pg/*.csv", format: "postgresql_csvlog" });
+  });
+
+  it("offers a new PostgreSQL source alone where none is registered", async () => {
+    sources = REGISTERED.slice(1);
+    await open({ glob: "/var/log/pg/*.log", format: "postgresql_stderr" });
+    expect(linksOf("logs-database-note")).toEqual([
+      ["New PostgreSQL source", "/sources?new=postgresql"],
+    ]);
+  });
+
+  it("shows what a log kept with a preset is, and saves it unchanged", async () => {
     await open(BILLING);
-    expect(screen.getByTestId("logs-describes")).toHaveValue("billing");
-    expect(screen.getByTestId("logs-line-prefix")).toHaveValue("%m [%p] %u@%d ");
-    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "" } });
-    expect(screen.getByTestId("logs-preview")).toBeDisabled();
-    fireEvent.change(screen.getByTestId("logs-describes"), { target: { value: "ledger" } });
-    expect(logsMapping(saved)).toEqual({ ...BILLING, describes: "ledger" });
+    const what = screen.getByTestId("logs-kept");
+    expect(what).toHaveTextContent("PostgreSQL statement log");
+    expect(screen.getByTestId("logs-kept-describes")).toHaveTextContent("billing");
+    expect(screen.getByTestId("logs-kept-line-prefix")).toHaveTextContent("%m [%p] %u@%d");
+    expect(screen.queryByRole("textbox", { name: /Describes|Line prefix/ })).toBeNull();
+    expect(screen.queryByTestId("logs-database-note")).not.toBeInTheDocument();
+    expect(screen.getByTestId("logs-preview")).toBeEnabled();
+    expect(logsMapping(saved)).toEqual(BILLING);
+  });
+
+  it("shows it where the source is read", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => answer(CATALOG)),
+    );
+    render(
+      <FormRead testId="read">
+        <Form mapping={BILLING} />
+      </FormRead>,
+    );
+    const row = screen.getByText("PostgreSQL statement log").closest(".form-field");
+    expect(row?.parentElement).toBe(screen.getByTestId("read"));
+    expect(screen.getByText("billing").closest(".form-field")?.parentElement).toBe(
+      screen.getByTestId("read"),
+    );
+  });
+
+  it("drops a line prefix with the plain format it belongs to", async () => {
+    await open(BILLING);
+    await chooseFormat("PostgreSQL csvlog");
+    const { line_prefix: _dropped, ...rest } = BILLING;
+    expect(logsMapping(saved)).toEqual({ ...rest, format: "postgresql_csvlog" });
   });
 
   it("shows no log what another's preview found", async () => {

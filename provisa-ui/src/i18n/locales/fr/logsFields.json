@@ -86,11 +86,11 @@
     },
     "formatByName": "D'après le nom du fichier",
     "preset": "Journal",
-    "presetHelp": "Un journal que Provisa connaît : son format ou sa table, et les colonnes qui disent ce qui a été exécuté, quand et par qui. Choisissez la première entrée pour tout autre journal.",
     "describes": "Décrit",
     "describesHelp": "L'identifiant de la base de données dont c'est le journal. Quand une source est enregistrée sous cet identifiant, le journal lui est proposé avec ses lignes.",
-    "heldNote": "Le journal d'une source enregistrée s'active depuis cette source :",
-    "heldLink": "Sources",
+    "heldNote": "Une source de journal sert principalement à un journal qui n'appartient à aucune source enregistrée. Une source enregistrée peut accéder à son propre journal une fois que cela est configuré sur elle.",
+    "databaseNote": "Ceci est le journal d'une base de données : il s'active sur la source de cette base de données. Enregistré ici, c'est une simple table de ses entrées.",
+    "newDatabaseSource": "Nouvelle source {{type}}",
     "ownLog": "Lire le journal des requêtes de cette source",
     "ownLogHelp": "Ce qui a été exécuté sur cette source, quand et par qui, dans une table à part. Une fois désactivé, les lignes déjà lues restent.",
     "ownLogTable": "Table du journal",
@@ -108,7 +108,6 @@
     "warehouse": "Warehouse",
     "role": "Rôle",
     "presets": {
-      "none": "Autre : choisir son format",
       "postgresql": "Journal des instructions PostgreSQL"
     }
   }

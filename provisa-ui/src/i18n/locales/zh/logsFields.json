@@ -86,11 +86,11 @@
     },
     "formatByName": "按文件名判断",
     "preset": "日志",
-    "presetHelp": "Provisa 已知的日志：它的格式或表，以及哪些列说明运行了什么、何时、由谁运行。其他日志请选择第一项。",
     "describes": "描述对象",
     "describesHelp": "该日志所属数据库的 ID。当以此 ID 注册数据源时，会将日志连同其行提供给该数据源。",
-    "heldNote": "已注册数据源的日志在该数据源中开启：",
-    "heldLink": "数据源",
+    "heldNote": "日志数据源主要用于不属于任何已注册数据源的日志。已注册数据源在其上完成配置后，即可访问自己的日志。",
+    "databaseNote": "这是数据库的日志：应在该数据库的数据源中开启。在此保存时，它只是一张包含其记录的普通表。",
+    "newDatabaseSource": "新建 {{type}} 数据源",
     "ownLog": "读取此数据源的语句日志",
     "ownLogHelp": "在此数据源上运行了什么、何时运行、由谁运行，存为单独的表。关闭后，已读取的行会保留。",
     "ownLogTable": "日志表",
@@ -108,7 +108,6 @@
     "warehouse": "仓库",
     "role": "角色",
     "presets": {
-      "none": "其他：选择格式",
       "postgresql": "PostgreSQL 语句日志"
     }
   }
