@@ -2853,6 +2853,7 @@
   "nl/entitlements.json::entitlements.grants.pendingHeading": "Waiting for sign-in",
   "nl/entitlements.json::entitlements.grants.saved": "Access saved for role {{role}}.",
   "nl/entitlements.json::entitlements.grants.savedPending": "Saved. The grant waits for {{email}} to sign in.",
+  "nl/entitlements.json::entitlements.kind.agents": "Agents",
   "nl/entitlements.json::entitlements.kind.columns": "Columns",
   "nl/entitlements.json::entitlements.kind.commands": "Commands",
   "nl/entitlements.json::entitlements.kind.data_products": "Data products",

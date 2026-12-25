@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import types
+from contextvars import ContextVar
 from typing import Any
 
 import pytest
@@ -51,6 +52,7 @@ from provisa.core.repositories import integrity
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.integrity import ObjectRef
 from provisa.core.schema_org import agents, domains, roles, tag_assignments, tags, tracked_webhooks
+from provisa.entitlements import runtime as runtime_of_entitlements
 from provisa.security.rights import PUBLIC_ROLE
 from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
@@ -106,6 +108,14 @@ def _command(name: str, domain_id: str) -> dict[str, Any]:
     return {"name": name, "domain_id": domain_id, "visible_to": ["seller", "outsider"]}
 
 
+def _bind_person(monkeypatch) -> None:
+    """Every request here is one person's, whose sign-in carries no entitlement list: the auth
+    middleware binds them for each call."""
+    person = runtime_of_entitlements.EntitlementRequest("u1", {}, "")
+    bound = ContextVar("bound", default=person)
+    monkeypatch.setattr(runtime_of_entitlements, "_current", bound)
+
+
 def _serve_roles(monkeypatch) -> None:
     held = {k: {"id": k, **v, "own_domain_access": v["domain_access"]} for k, v in ROLES.items()}
     monkeypatch.setattr(appmod.state, "roles", held, raising=False)
@@ -118,7 +128,13 @@ async def org(plane, monkeypatch):  # noqa: F811
     async def _refresh() -> None:
         return None
 
+    async def _rebuild(*, if_stale: bool) -> bool:
+        assert if_stale  # a change of an agent's text alone builds nothing
+        return False
+
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
+    monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
+    _bind_person(monkeypatch)
     _serve_roles(monkeypatch)
     monkeypatch.setattr(
         appmod.state,

@@ -14,10 +14,13 @@ The index is the names table seen through one role's schema: the role is the cei
 schema does not hold has no entry and no list can reach it. An identifier is the client-facing
 SQL name, segment by segment, ignoring case (REQ-2214). It selects the object it names and,
 naming a node of the hierarchy, everything beneath it: domain contains tables, relationships,
-commands and data products; a table contains columns and metrics.
+commands, data products and agents; a table contains columns and metrics.
+
+An agent (REQ-2465) is named ``domain.agent``. The roles it is granted to are its ceiling, so a
+role's index holds only the agents granted to it.
 """
 
-# Requirements: REQ-2219, REQ-194, REQ-2214
+# Requirements: REQ-2219, REQ-194, REQ-2214, REQ-2465
 
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ METRIC = "metric"
 RELATIONSHIP = "relationship"
 COMMAND = "command"
 DATA_PRODUCT = "data_product"
+AGENT = "agent"
 
 #: Each object kind, and the list that selects it.
 LIST_OF: dict[str, str] = {
@@ -50,6 +54,7 @@ LIST_OF: dict[str, str] = {
     RELATIONSHIP: "relationships",
     COMMAND: "commands",
     DATA_PRODUCT: "data_products",
+    AGENT: "agents",
 }
 
 #: The lists of the semantic hierarchy, the domain's own among them. Their identifiers name
@@ -84,13 +89,14 @@ _READ_BY: dict[str, frozenset[str]] = {
 }
 
 #: The capabilities of the data plane, each scoped to one kind (REQ-2219, THE ENTITLEMENT MODEL:
-#: read to columns, traverse to relationships, execute to commands, consume to data products), and
-#: the objects of the mask each reaches. A role with a schema holds them; an expiry names them.
+#: read to columns, traverse to relationships, execute to commands, consume to data products, use to
+#: agents), and the objects of the mask each reaches. A role with a schema holds them; an expiry names them.
 DATA_PLANE_CAPABILITIES: dict[str, tuple[str, frozenset[str]]] = {
     "read": (LIST_OF[COLUMN], frozenset({TABLE, COLUMN, METRIC})),
     "traverse": (LIST_OF[RELATIONSHIP], frozenset({RELATIONSHIP})),
     "execute": (LIST_OF[COMMAND], frozenset({COMMAND})),
     "consume": (LIST_OF[DATA_PRODUCT], frozenset({DATA_PRODUCT})),
+    "use": (LIST_OF[AGENT], frozenset({AGENT})),
 }
 
 #: Capabilities scoped by a semantic kind through a Provisa-held row of their own: a product's
@@ -262,10 +268,14 @@ class ObjectIndex:
 
 
 def build_index(
-    names: NamesTable, ctx: Any, products: Iterable[tuple[str, str]] = ()
+    names: NamesTable,
+    ctx: Any,
+    products: Iterable[tuple[str, str]] = (),
+    agents: Iterable[tuple[str, str]] = (),
 ) -> ObjectIndex:
     """``names`` through the schema of the role whose compilation context is ``ctx`` (None: the
-    whole model, which only the checks read). ``products`` are (product id, domain id)."""
+    whole model, which only the checks read). ``products`` are (product id, domain id); ``agents``
+    are (name, domain id), those granted to the role (every one, for the whole model)."""
     held = None if ctx is None else {tm.table_id for tm in ctx.tables.values()}
     # Each table's (domain, name) as the model spells them; lower-cased, they are its path.
     tables: dict[int, tuple[str, str]] = {}
@@ -293,6 +303,7 @@ def build_index(
         add(row.object_kind, row.object_id, (*tables[tid], row.name), table_id=tid)
     joins = _add_relationships(names, ctx, tables, held, out)
     _add_flat_objects(names, products, out)
+    _add_agents(agents, out)
     return ObjectIndex(out, joins)
 
 
@@ -368,6 +379,22 @@ def _add_flat_objects(
         out.append(IndexedObject(len(out), DATA_PRODUCT, product_id, (path,), spelled, path[0]))
 
 
+def _add_agents(agents: Iterable[tuple[str, str]], out: list[IndexedObject]) -> None:
+    """Each agent, (name, domain id), under its domain."""
+    for name, domain_id in sorted(agents):
+        spelled = (naming.domain_to_sql_name(domain_id), name)
+        path = _lowered(spelled)
+        out.append(IndexedObject(len(out), AGENT, name, (path,), spelled, path[0]))
+
+
+def agent_index(name: str, domain_id: str) -> ObjectIndex:
+    """The one agent alone: what a person's lists are read against when they ask for it, whatever
+    schema their role has (an agent may be granted to a role that reads no data)."""
+    out: list[IndexedObject] = []
+    _add_agents([(name, domain_id)], out)
+    return ObjectIndex(out, {})
+
+
 def check_lists(
     role_id: str,
     role: Mapping[str, Any],
@@ -386,7 +413,10 @@ def check_lists(
     for kind in sorted(lists):
         listed = lists[kind]
         used = (
-            has_data_plane
+            # REQ-2465: an agent may be granted to any role, one that reads no data included.
+            True
+            if kind == LIST_OF[AGENT]
+            else has_data_plane
             if kind in _DATA_PLANE
             else bool(_READ_BY.get(kind, frozenset()) & capabilities)
         )

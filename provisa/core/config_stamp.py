@@ -230,11 +230,10 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "status_at",
         "successor_id",
     ),
-    # REQ-2465: an agent is read from the store when it is listed or opened; no build reads one.
+    # REQ-2465: the build reads an agent's name, domain and roles (the entitlement refs, REQ-2219);
+    # the rest is read from the store when it is listed or opened.
     "agents": (
-        "domain_id",
         "other_domains",
-        "roles",
         "commands",
         "instructions",
         "skills",

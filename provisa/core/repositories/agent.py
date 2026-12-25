@@ -112,6 +112,15 @@ async def get(conn: "Connection", name: str) -> dict | None:
     return dict(row._mapping) if row is not None else None
 
 
+async def refs(conn: "Connection") -> tuple[tuple[str, str, tuple[str, ...]], ...]:  # REQ-2219
+    """(name, domain id, the roles granted it) of every agent: what an entitlement list can name,
+    and the ceiling it selects within."""
+    result = await conn.execute_core(
+        select(agents.c.name, agents.c.domain_id, agents.c.roles).order_by(agents.c.name)
+    )
+    return tuple((r.name, r.domain_id, tuple(r.roles)) for r in result.fetchall())
+
+
 async def list_all(conn: "Connection") -> list[dict]:
     result = await conn.execute_core(select(agents).order_by(agents.c.name))
     return [dict(r._mapping) for r in result.fetchall()]

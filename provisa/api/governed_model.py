@@ -225,6 +225,8 @@ class GovernedModel:
     idp_entitlements: dict[str, dict[str, dict[str, tuple[str, ...]]]] = field(default_factory=dict)
     # REQ-2219: the data products (id, domain id) a list can name.
     data_product_refs: tuple[tuple[str, str], ...] = ()
+    # REQ-2465: (name, domain id, the roles granted it) of every agent, which an agents list can name.
+    agent_refs: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     # REQ-2219, OWNER KINDS: (name, domain ids) of every glossary term and the id of every
     # judgment basis, which a term_owner or judgment_basis_owner list can name.
     glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()

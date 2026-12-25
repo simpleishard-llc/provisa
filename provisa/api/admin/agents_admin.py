@@ -12,9 +12,14 @@
 
 What a person may use:
 
-* ``GET /admin/agents`` -- the agents granted to the acting role, each as it is offered to them.
-* ``GET /admin/agents/{name}`` -- one of them. An agent that does not exist and one not granted to
-  the caller are refused alike.
+* ``GET /admin/agents`` -- the agents they are entitled to, each as it is offered to them.
+* ``GET /admin/agents/{name}`` -- one of them. An agent that does not exist and one the caller is
+  not entitled to are refused alike.
+
+The roles an agent is granted to are the ceiling, and a person's ``agents`` list selects within
+them (REQ-2219). Every way to an agent asks here: :func:`agent_to_use`, the entitlement alone, for
+its MCP address; :func:`agent_to_chat_with`, the entitlement and the chat right (REQ-2469), for its
+chat page.
 
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
@@ -26,12 +31,12 @@ What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
 visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
 
-A grant to use an agent gives no right to data, and the right to define one gives no use of it.
+An entitlement to an agent gives no right to data, and the right to define one gives no use of it.
 An environment deploy, merge or undo that changes an agent asks for ``agent_rw`` too
 (:func:`agent_change_right`).
 """
 
-# Requirements: REQ-2465
+# Requirements: REQ-2465, REQ-2219, REQ-2469
 
 from __future__ import annotations
 
@@ -104,7 +109,8 @@ def _answer(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
 def _reach(request: Request) -> Reach:
     """What the caller may use, by the rules every other surface asks (REQ-870, REQ-1591)."""
     from provisa.api.app import state
-    from provisa.security.meta_role import acting_roles, reader_chain
+    from provisa.entitlements.runtime import reaches_agent
+    from provisa.security.meta_role import acting_roles
     from provisa.security.mutation_authz import command_reachable
 
     role = acting_role_of_request(request)
@@ -119,7 +125,7 @@ def _reach(request: Request) -> Reach:
         )
 
     return Reach(
-        tuple(reader_chain(state, role)),
+        lambda agent: reaches_agent(state, role, agent),
         lambda domain_id: domains is None or domain_id in domains,
         _command,
     )
@@ -129,6 +135,29 @@ def _require_user(request: Request) -> None:
     """An agent is offered to a person. ``anonymous`` is the one caller of a deployment with no
     sign-in; the auth middleware binds it nowhere else."""
     require_person(request, "auth.required", "Authentication required", unsecured="anonymous")
+
+
+async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
+    """The agent ``name`` as it is stored, for the bound person acting as ``role_id``, who must be
+    entitled to it: what its MCP address asks. Refused by name; one that does not exist is refused
+    alike."""
+    from provisa.api.app import state
+    from provisa.core.repositories import agent as agent_repo
+    from provisa.entitlements.runtime import reaches_agent
+
+    async with _db().acquire() as conn:
+        held = await agent_repo.get(conn, name)
+    if held is None or not reaches_agent(state, role_id, held):
+        raise _not_found(name)
+    return held
+
+
+async def agent_to_chat_with(request: Request, name: str) -> dict[str, Any]:
+    """The agent ``name`` as it is stored, for a caller who chats with it: the chat right and the
+    entitlement, each refused by name."""
+    _require_user(request)
+    require_capability_request(request, Capability.CHAT.value)
+    return await agent_to_use(acting_role_of_request(request), name)
 
 
 @router.get("/agents")
@@ -144,14 +173,10 @@ async def list_agents(request: Request) -> dict:
 
 @router.get("/agents/{name}")
 async def get_agent(request: Request, name: str) -> dict:
-    from provisa.core.repositories import agent as agent_repo
-
     _require_user(request)
-    async with _db().acquire() as conn:
-        held = await agent_repo.get(conn, name)
-    offer = None if held is None else offered(held, _reach(request))
-    if offer is None:
-        raise _not_found(name)
+    held = await agent_to_use(acting_role_of_request(request), name)
+    offer = offered(held, _reach(request))
+    assert offer is not None  # agent_to_use refused whoever is not entitled to it
     return _answer(request, offer)
 
 
@@ -209,6 +234,7 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                     kind=exc.kind,
                     names=", ".join(exc.unknown),
                 ) from exc
+    await _serve_agents_as_stored()
     return _answer(request, agent.model_dump())
 
 
@@ -224,7 +250,17 @@ async def delete_definition(request: Request, name: str) -> dict:
                 raise _not_found(name)
             require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
             await agent_repo.delete(conn, name)
+    await _serve_agents_as_stored()
     return {"deleted": name}
+
+
+async def _serve_agents_as_stored() -> None:
+    """Build the model again where what it holds of the agents changed: each one's name, domain and
+    roles, which the entitlement lists are read against (REQ-2219). A change of the rest (its text,
+    say) builds nothing (config_stamp.NOT_READ_BY_THE_BUILD)."""
+    from provisa.api.app import _rebuild_schemas
+
+    await _rebuild_schemas(if_stale=True)
 
 
 async def require_agents_importable(
