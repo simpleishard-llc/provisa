@@ -19,6 +19,11 @@ import { renderWithProviders } from "../../test-utils/render";
 import { QueryIt } from "../QueryIt";
 import type { QuerySurface } from "../relationships/relationshipQueries";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 const row = { width: 0 };
 const observers: ResizeObserverCallback[] = [];
 

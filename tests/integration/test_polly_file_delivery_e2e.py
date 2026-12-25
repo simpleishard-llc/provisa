@@ -15,7 +15,7 @@ chat, and none ever appeared. A real server (DuckDB engine, SQLite source, simpl
 store) with the real chat endpoint and the real run_sql; only the model is scripted, as an
 OpenAI-compatible endpoint on the loopback that also keeps what it was told."""
 
-# Requirements: REQ-1192, REQ-1194
+# Requirements: REQ-1192, REQ-1194, REQ-2469
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 _REPO = Path(__file__).resolve().parents[2]
 _ORG = "polly_file_delivery_e2e"
 _ROWS = 37
+_BUILDER = "builder"  # develops queries and holds no chat
 _MODEL = "anthropic/claude-haiku-5.5"  # priced in polly.model_prices' defaults
 _SQL = "SELECT id, name FROM store.items"
 
@@ -131,9 +132,16 @@ def server(tmp_path_factory, model):
             {
                 "id": _ROLE,
                 "description": "Test role.",
-                "capabilities": ["query_development", "full_results"],
+                # REQ-2469: who only asks questions: chat, and no query_development.
+                "capabilities": ["chat", "usage", "full_results"],
                 "domain_access": ["store"],
-            }
+            },
+            {
+                "id": _BUILDER,
+                "description": "Writes queries, without chat.",
+                "capabilities": ["query_development", "usage", "full_results"],
+                "domain_access": ["store"],
+            },
         ],
         "sources": [{"id": "items-sqlite", "type": "sqlite", "path": str(db)}],
         "domains": [{"id": "store", "description": "polly file delivery e2e"}],
@@ -164,7 +172,7 @@ def server(tmp_path_factory, model):
             "allow_simple_auth": True,
             "jwt_secret": "polly-file-delivery-e2e-signing-secret-0123456789",
             "default_role": _ROLE,
-            "simple": {"users": [_user("ada")]},
+            "simple": {"users": [_user("ada"), {**_user("bob"), "roles": [_BUILDER]}]},
         },
         env={
             "PROVISA_DATA_DIR": str(work / "data"),
@@ -181,15 +189,19 @@ def server(tmp_path_factory, model):
         srv.stop_process()
 
 
-@pytest.fixture(scope="module")
-def headers(server) -> dict[str, str]:
+def _signed_in(server, username: str) -> dict[str, str]:
     resp = httpx.post(
         f"{server.base_url}/auth/login",
-        json={"username": "ada", "password": _PASSWORD},
+        json={"username": username, "password": _PASSWORD},
         timeout=60,
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.fixture(scope="module")
+def headers(server) -> dict[str, str]:
+    return _signed_in(server, "ada")
 
 
 def _turn(server, headers: dict[str, str], model, script: list[dict], asked: str) -> list[dict]:
@@ -269,3 +281,34 @@ def test_a_turn_that_delivered_no_file_tells_the_model_so(server, headers, model
     told = _told(model)
     assert "redirect" not in told and "shown" not in told
     assert "No file was delivered" in told["file"], told
+
+
+def test_chat_alone_answers_from_its_rows_and_is_told_of_no_explore_page(server, headers, model):
+    """REQ-2469: a role with usage and chat, and without query_development."""
+    events = _turn(
+        server,
+        headers,
+        model,
+        [_called("run_sql", {"sql": _SQL}), _said("There are 37 items.")],
+        "how many items are there?",
+    )
+    assert _told(model)["row_count"] == _ROWS
+    assert "There are 37 items." in "".join(e["text"] for e in events if e["type"] == "text")
+    prompt = json.dumps(model.received[0]["messages"][0])
+    assert "THIS PERSON CANNOT OPEN EXPLORE" in prompt
+    assert "- /sql: " not in prompt
+
+
+@pytest.mark.parametrize("route", ["chat", "search-catalog", "call-command"])
+def test_query_development_opens_no_chat(server, model, route):
+    """REQ-2469: a role without chat is refused by name, before any model is asked."""
+    model.received.clear()
+    resp = httpx.post(
+        f"{server.base_url}/admin/mcp/{route}",
+        json={"messages": [{"role": "user", "content": "hi"}]},
+        headers=_signed_in(server, "bob"),
+        timeout=60,
+    )
+    assert resp.status_code == 403, resp.text
+    assert "'chat'" in resp.text
+    assert not model.received
