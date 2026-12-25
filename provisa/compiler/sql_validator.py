@@ -44,6 +44,7 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -626,13 +627,108 @@ def client_table_function(tbl: exp.Table, table_functions: Collection[str]) -> b
     Explode, not by its name: it is PostgreSQL's unnest all the same (REQ-2204). Only that Explode
     -- in :data:`READ`, ``explode`` and its kin are read by their own names, so an Explode was
     written ``unnest``; a subclass (``Posexplode``) is another function."""
-    if tbl.catalog or tbl.db not in ("", "pg_catalog"):
+    if not _postgres_own(tbl):
         return False
-    target = tbl.this
+    return _client_call(tbl.this, table_functions)
+
+
+def _postgres_own(tbl: exp.Table) -> bool:
+    """Whether the function FROM item ``tbl`` calls is written unqualified or in pg_catalog."""
+    return not tbl.catalog and tbl.db in ("", "pg_catalog")
+
+
+def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
+    """Whether the call ``target`` is, by its name, one of ``table_functions``."""
     if isinstance(target, exp.Anonymous):
         return target.name.lower() in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
     return written is not None and written in table_functions
+
+
+#: PostgreSQL's functions that give the rows of the JSON they are passed, and read nothing else.
+#: Its ``json_populate_record`` and kin are not among them: their row type names a table.
+_JSON_ROWS = frozenset(
+    f"{kind}_{gives}"
+    for kind in ("json", "jsonb")
+    for gives in (
+        "array_elements",
+        "array_elements_text",
+        "each",
+        "each_text",
+        "object_keys",
+        "to_record",
+        "to_recordset",
+    )
+) | {"jsonb_path_query", "jsonb_path_query_tz"}
+
+
+@functools.cache
+def _postgres_functions() -> frozenset[str]:
+    """The name of every function PostgreSQL ships."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
+
+    return frozenset(proc[1] for proc in PROCS)
+
+
+def _lateral_violation(  # REQ-001, REQ-266
+    lateral: exp.Lateral, table_functions: Collection[str]
+) -> ValidationViolation | None:
+    """V006 for what ``lateral`` reads -- LATERAL, APPLY, LATERAL VIEW -- unless it is a subquery
+    or VALUES, whose own relations are judged where they stand, or a call, unqualified or in
+    pg_catalog, that FROM admits: a row generator, unnest, a client table function, or a function
+    of the JSON it is passed (:data:`_JSON_ROWS`).
+
+    A registered command is not admitted here: its call is run, and its table arguments judged,
+    only where it stands as a table (``command_localize``, :func:`view_command_reads`). So a name
+    of ``table_functions`` is admitted only where it is PostgreSQL's own."""
+    target = lateral.this
+    if isinstance(target, (exp.Subquery, exp.Values)):
+        return None
+    *qualifiers, call = target.flatten() if isinstance(target, exp.Dot) else [target]
+    # A qualifier is a name: ``f(x).y`` reads a member of what a call gives.
+    schema = [q.name if isinstance(q, exp.Identifier) else None for q in qualifiers]
+    if schema in ([], ["pg_catalog"]) and (
+        isinstance(call, (*_ROW_GENERATORS, exp.Unnest))
+        or _client_call(call, _JSON_ROWS | {"unnest"})
+        or (
+            isinstance(call, exp.Func)
+            and _client_call(call, table_functions)
+            and pg_call_name(call) in _postgres_functions()
+        )
+    ):
+        return None
+    return _not_governed(call)
+
+
+def _not_governed(call: exp.Expr) -> ValidationViolation:
+    fn = pg_call_name(call).upper() if isinstance(call, exp.Func) else "?"
+    return ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
+
+
+def _unknown_relations(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-001, REQ-266
+    """V006 for each item standing where a statement reads a relation -- FROM, a join, USING, a
+    parenthesised item -- that is of no kind the relation checks judge (:data:`_RELATIONS`, or a
+    query in parentheses), or that a write names as its target and is no table. Refused by
+    default: a kind not listed is never passed."""
+    items: list[exp.Expr] = []
+    unknown: list[exp.Expr] = []
+    for node in tree.find_all(exp.Insert, exp.Update, exp.Delete, exp.Merge):
+        if isinstance(node.parent, exp.When):
+            continue  # a MERGE's action, on the MERGE's own target
+        target = node.this.this if isinstance(node.this, exp.Schema) else node.this
+        if not isinstance(target, exp.Table):
+            unknown.append(target)
+    for node in tree.find_all(exp.From, exp.Join, exp.Merge, exp.Delete, exp.Subquery):
+        if isinstance(node, (exp.Merge, exp.Delete)):
+            using = node.args.get("using") or []
+            items += using if isinstance(using, list) else [using]
+        elif not (isinstance(node, exp.Subquery) and isinstance(node.this, exp.Query)):
+            items.append(node.this)
+    unknown += [item for item in items if not isinstance(item, _RELATIONS)]
+    return [
+        ValidationViolation("V006", f"{type(item).__name__.upper()} is not a governed relation")
+        for item in unknown
+    ]
 
 
 def view_command(tbl: exp.Table, view_commands: Mapping[str, dict]) -> dict | None:
@@ -773,27 +869,31 @@ def _check_registered_relations(  # REQ-001, REQ-266
     table_functions: frozenset[str] = frozenset(),
     view_commands: Mapping[str, dict] | None = None,
 ) -> list[ValidationViolation]:
-    """Every relation the statement reads is a registered table, a CTE, or a row generator.
+    """Every relation the statement reads is a registered table, a CTE, or a row generator,
+    wherever it stands: what follows LATERAL is judged as what stands without it
+    (:func:`_lateral_violation`), and an item of any other kind is refused
+    (:func:`_unknown_relations`).
 
     Checked for EVERY role: ``domain_access: ["*"]`` widens which DOMAINS a role reads, never
     what counts as governed data. Anything else is engine internals or the engine host —
     ``duckdb_secrets()`` prints http-secret headers (a ClickHouse X-ClickHouse-Key) in clear text,
     ``duckdb_databases()`` attached DSNs, ``read_csv('/etc/passwd')`` and a quoted
     ``"/path/x.csv"`` (DuckDB's replacement scan) read host files."""
-    violations: list[ValidationViolation] = []
+    violations = _unknown_relations(tree)
+    for lateral in tree.find_all(exp.Lateral):
+        refused = _lateral_violation(lateral, table_functions)
+        if refused is not None:
+            violations.append(refused)
     for tbl in tree.find_all(exp.Table):
         target = tbl.this
-        if isinstance(target, _ROW_GENERATORS):
+        if isinstance(target, _ROW_GENERATORS) and _postgres_own(tbl):
             continue
         if client_table_function(tbl, table_functions):
             continue  # REQ-2190: a statement of the catalog, on the role that runs client SQL
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            fn = pg_call_name(target).upper() if isinstance(target, exp.Func) else "?"
-            violations.append(
-                ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
-            )
+            violations.append(_not_governed(target))
             continue
         if names_a_cte_in_scope(tbl):
             continue  # a CTE, the statement's own or an embedded statement's (EXISTS, COLLECT)
