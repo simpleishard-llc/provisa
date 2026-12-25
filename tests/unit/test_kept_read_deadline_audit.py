@@ -112,9 +112,13 @@ def _leaves(
             + body
         )
         _until(lambda: begun() == before + 1)
-    # The request is recorded after its reads are over, its own record last.
-    _until(lambda: len(records.rest()) >= 2)
-    return begun() - before, [row["status_code"] for row in records.rest()]
+
+    def statuses() -> list[int]:
+        return [row["status_code"] for row in records.rest()]
+
+    # The request's own record is its last, written once its reads are over.
+    _until(lambda: 504 in statuses())
+    return begun() - before, statuses()
 
 
 def test_a_source_is_not_read_again_for_a_client_that_left(server, postgres):  # noqa: F811
@@ -148,7 +152,7 @@ def test_the_engine_does_not_run_the_read_again_for_a_client_that_left(duckdb_se
 def test_a_client_that_left_ends_the_whole_request():
     """The error a read meets inside a budget of its own is the request's: its client left, which
     its transport ends without a word (``client_left``), and nothing is left to time out."""
-    with request_deadline.request("http") as request, request_deadline.within(1.0) as tighter:
+    with request_deadline.request("graphql") as request, request_deadline.within(1.0) as tighter:
         assert request_deadline.current() is tighter is not request
         said = tighter.left()
         assert request.client_left and tighter.client_left

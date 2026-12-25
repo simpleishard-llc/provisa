@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_bind::{Inputs, Value};
+use ops_pgexec::Failure;
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source, Why};
+use crate::core::{bind, judged, pending, record, Client, Fault, Judged, Limits, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -107,7 +108,12 @@ impl Adapter {
                 started,
             }),
             Err(Short::Python(why)) => self.pass(why),
-            Err(Short::Failed(field, failure)) => Outcome::Failed(self.fail(field, failure)),
+            Err(Short::Failed(field, failure)) => {
+                if matches!(failure, Fault::Statement(Failure::ClientGone)) {
+                    self.passes.count(Why::Left);
+                }
+                Outcome::Failed(self.fail(field, failure))
+            }
         }
     }
 
