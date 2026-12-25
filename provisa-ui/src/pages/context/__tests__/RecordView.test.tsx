@@ -21,7 +21,9 @@ import type { ColumnPlace, EntityRecord } from "../../../api/entityRecord";
 import { useDetailParam } from "../../../components/list/useDetailParam";
 
 vi.mock("../../../context/AuthContext", () => ({
-  useAuth: () => ({ capabilities: ["glossary_read", "create_relationship", "view_governance"] }),
+  useAuth: () => ({
+    capabilities: ["glossary_read", "create_relationship", "view_governance", "table_registration"],
+  }),
 }));
 
 const api = vi.hoisted(() => ({ fetchEntityRecord: vi.fn(), fetchRecordCounts: vi.fn() }));
@@ -308,7 +310,10 @@ describe("the golden record", () => {
     ]);
     const city = screen.getByTestId("entity-record-golden-city");
     expect(cellsOf(city)).toEqual(["city", "Austin", "sales.users.city", "The value dated last"]);
-    expect(within(city).getByRole("link", { name: "sales.users.city" })).toBeInTheDocument();
+    expect(within(city).getByRole("link", { name: "sales.users.city" })).toHaveAttribute(
+      "href",
+      "/tables?table=1&section=columns&column=city",
+    );
     expect(screen.getByTestId("entity-record-adopted")).toHaveTextContent("sales.golden_customer");
     expect(screen.queryByTestId("entity-record-not-adopted")).toBeNull();
   });
