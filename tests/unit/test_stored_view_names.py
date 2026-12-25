@@ -40,7 +40,7 @@ from provisa.fakes import digest
 from provisa.mv import governed_build, transform_view_rules
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.transform_view_rules import UNPLACED, output_lineage
+from provisa.mv.transform_view_rules import UNPLACED, output_lineage, rows_chosen_by
 from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler import transpile as T
@@ -710,9 +710,9 @@ class _NewForm(exp.Expression):
     """An expression no release of the parser gives."""
 
 
-def _lineage(definition, views=None):
+def _lineage(definition, views=None, of=output_lineage, **how):
     columns = {1: ("id", "title"), 2: ("key", "note")}
-    return output_lineage(
+    return of(
         definition,
         {"s.dept": 1, "s.other": 2},
         lambda table_id: {c: c for c in columns[table_id]},
@@ -720,6 +720,7 @@ def _lineage(definition, views=None):
         views or {},
         {},
         {},
+        **how,
     )
 
 
@@ -1538,6 +1539,12 @@ _BY_TITLE = {
         "(SELECT p.t FROM (SELECT title AS t FROM s.dept) p)",
         "SELECT p.id, count(*) AS a FROM (SELECT id, title AS t FROM s.dept) p "
         "GROUP BY p.id HAVING max(p.t) LIKE 'raw%'",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "(SELECT d.title FROM s.dept d INTERSECT SELECT 'raw-title')",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "((SELECT DISTINCT d.title FROM s.dept d) EXCEPT SELECT 'raw-title')",
+        "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE EXISTS "
+        "(SELECT DISTINCT d.title FROM s.dept d OFFSET 1)",
     ],
     "duckdb": [
         "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
@@ -1569,6 +1576,22 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
     await view.read(run, stored, masked=("region",))
     with pytest.raises(PermissionError, match="V005"):
         await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT ((VALUES (1), (2)) LIMIT 1 OFFSET {}) AS a FROM s.other",
+        "SELECT (SELECT x.region FROM s.dept x ORDER BY x.id LIMIT 1 OFFSET {}) AS a FROM s.other",
+        "SELECT (SELECT count(*) FROM s.other e JOIN s.other f ON f.key <= {}) AS a FROM s.other",
+        "SELECT note AS a FROM s.other LIMIT {}",
+        "SELECT o.note AS a FROM s.other o JOIN s.other f ON f.key <= {}",
+    ],
+)
+def test_a_condition_in_a_clause_is_one_the_rows_are_chosen_by(definition):
+    counted = "(SELECT count(*) FROM s.dept d WHERE d.title = 'raw-title')"
+    found = _lineage(definition.format(counted), of=rows_chosen_by, joined_by=lambda _column: False)
+    assert found == {(1, "title")}
 
 
 @pytest.mark.asyncio
@@ -1725,6 +1748,8 @@ _OVER_TITLES = {
                 "(SELECT x.region FROM s.dept x ORDER BY x.title, x.region LIMIT 1)",
                 "(SELECT count(*) FROM s.other y JOIN s.dept x ON x.title = 'raw-title')",
                 "(SELECT count(*) FROM (SELECT min(x.id) FROM s.dept x GROUP BY x.title) z)",
+                "(SELECT count(*) FROM s.other y JOIN s.other f ON EXISTS "
+                "(SELECT d.title FROM s.dept d WHERE d.id = 1 INTERSECT SELECT 'raw-title'))",
                 "(SELECT count(*) FROM s.dept x JOIN (SELECT 'raw-title' AS title) z USING (title))",
             )
         ),

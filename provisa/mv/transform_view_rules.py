@@ -557,8 +557,11 @@ class _Lineage:
         ctes: Mapping[str, _Relation],
     ) -> None:
         """Read what stands beside the columns of a query and gives them nothing. Inside a value
-        it does: the value tells of the rows it is of."""
+        it does: the value tells of the rows it is of. A condition of a query in it is one of the
+        definition's wherever it stands."""
         if self.within is None:
+            if not self.of_values:
+                self._tested(node, scope, ctes)
             self._account(node)
         else:
             tested = self._tested(node, scope, ctes)
@@ -828,6 +831,9 @@ class _Lineage:
             if next(argument.find_all(exp.Column, exp.Query), None) is not None:
                 inputs |= self._expression(argument, before, ctes)
         if not self.given:
+            if not self.of_values:  # for the conditions of the queries it is given
+                for query in call.this.find_all(exp.Query):
+                    self._expression(query, before, ctes)
             self._account(call.this)
         columns = command.get("output_columns") or []
         return _Relation(tuple(_Output(c["name"], frozenset(inputs)) for c in columns))
@@ -997,7 +1003,8 @@ class _Lineage:
     ) -> Lineage:
         """What the values ``node`` of a condition tests derive from: those it names, or a query
         in it gives. The key of a registered relationship is none (``joined_by``), nor is what an
-        EXISTS selects; the conditions inside that one are found with its own query."""
+        EXISTS selects, where what is selected does not choose the rows (:func:`_chooses_rows`);
+        the conditions inside that one are found with its own query."""
         if isinstance(node, exp.Star) and isinstance(node.parent, exp.Count):
             self._account_star(node)
         if isinstance(node, exp.Column):
@@ -1008,7 +1015,8 @@ class _Lineage:
             return self._unplaced(scope)
         if isinstance(node, (exp.Query, exp.Table, exp.Values)):
             read = self._expression(node, scope, ctes)
-            return _NOTHING if isinstance(node.parent, exp.Exists) else read
+            unseen = isinstance(node.parent, exp.Exists) and not _chooses_rows(node)
+            return _NOTHING if unseen else read
         return _NOTHING.union(*(self._tested(e, scope, ctes) for e in node.iter_expressions()))
 
     def _item(
@@ -1115,6 +1123,16 @@ def _in_parentheses(body: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImp
     ):
         return _in_parentheses(body.this)
     return not is_a_group(body)
+
+
+def _chooses_rows(query: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether what ``query`` selects decides whether it has a row: compared by INTERSECT and its
+    like, or made distinct and then skipped."""
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if isinstance(query, exp.Select):
+        return bool(query.args.get("distinct") and query.args.get("offset"))
+    return isinstance(query, exp.SetOperation)
 
 
 def _named_in(tree: exp.Expr, names: Collection[str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
