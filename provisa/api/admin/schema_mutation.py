@@ -7857,8 +7857,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 },
             )
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
-        # the next read routes under the new setting instead of a cached decision.
-        await _rebuild_schemas()
+        # the next read routes under the new setting instead of a cached decision. A save of
+        # the setting the source already has changes no routing and builds nothing (REQ-1914).
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"load protection set for source {source_id!r}",
@@ -8089,7 +8090,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             state.source_allowed_domains[source_id] = list(allowed_domains)
         else:
             state.source_allowed_domains.pop(source_id, None)
-        await _rebuild_schemas()
+        # REQ-1914: a register route's source form sends the domains the source was just stored
+        # and built with; a save that changed nothing the build reads builds nothing.
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"Allowed domains updated for source {source_id!r}",

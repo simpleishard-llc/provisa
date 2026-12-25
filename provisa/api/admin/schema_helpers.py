@@ -171,13 +171,14 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
 
 
 @passes_on
-def _rebuild_schemas() -> Coroutine[Any, Any, bool]:
+def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     """The schema build (``app._rebuild_schemas``), for the mutations that import it from here.
     The build's recorded cause is the mutation calling this, not this pass-through (REQ-1914): a
-    plain function, so the caller's frame is under it when the build is called."""
+    plain function, so the caller's frame is under it when the build is called. ``if_stale`` is
+    the build's own: a model already built at the stored ``build`` stamp is not built again."""
     from provisa.api.app import _rebuild_schemas as rebuild
 
-    return rebuild()
+    return rebuild(if_stale=if_stale)
 
 
 def _compute_can_deploy_to_db(

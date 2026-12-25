@@ -81,23 +81,25 @@ function provisionExtraSources(cmd: "up" | "down"): void {
   }
 }
 
-// The demo sources this file reads, up for it alone: started before its first test unless the run
-// holds them up already (global-setup.ts, PROVISA_E2E_RUN_DEMO_SOURCES), removed after its last.
+// The demo sources the first describe reads, up for it alone: started before its first test unless the
+// run holds them up already (global-setup.ts, PROVISA_E2E_RUN_DEMO_SOURCES), removed after its last.
+// They are that describe's hooks, not the file's: a failed test ends its worker, and the file's hooks
+// would start all of them again beside the mysql and trino cases, which read none (run 51781708663).
 const RUN_DEMO_SOURCES = (process.env.PROVISA_E2E_RUN_DEMO_SOURCES ?? "").split(",");
 const OWN_DEMO_SOURCES = sourceToQueryNeeds().filter((s) => !RUN_DEMO_SOURCES.includes(s));
 
-test.beforeAll(() => {
-  // Splunk's first start is the slowest of the set: about three minutes to a healthy container.
-  test.setTimeout(900000);
-  startDemoSources(OWN_DEMO_SOURCES);
-});
-
-test.afterAll(() => {
-  test.setTimeout(300000);
-  removeDemoSources(OWN_DEMO_SOURCES);
-});
-
 test.describe("source to query through the UI (REQ-1671)", () => {
+  test.beforeAll(() => {
+    // Splunk's first start is the slowest of the set: about three minutes to a healthy container.
+    test.setTimeout(900000);
+    startDemoSources(OWN_DEMO_SOURCES);
+  });
+
+  test.afterAll(() => {
+    test.setTimeout(300000);
+    removeDemoSources(OWN_DEMO_SOURCES);
+  });
+
   // Each test's tables are retired when the test ends, also after a failure, and its source is
   // kept (REQ-2248): left to the next describe's afterAll, all of this block's were handled
   // inside that one hook's budget.
