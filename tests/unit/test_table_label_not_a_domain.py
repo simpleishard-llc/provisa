@@ -152,10 +152,7 @@ async def test_saving_a_domain_again_is_not_a_clash(org_plane):
 
 
 async def test_creating_a_domain_through_the_admin_api_is_refused_by_name(org_plane, monkeypatch):
-    async def _pool():
-        return org_plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", org_plane)
     from provisa.api.admin import capabilities
 
     monkeypatch.setattr(capabilities, "require_capability", lambda _info, _cap: None)

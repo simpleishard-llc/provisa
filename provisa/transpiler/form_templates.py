@@ -26,7 +26,7 @@ import functools
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.core.pg_error import MARK
+from provisa.core.pg_error import END, MARK
 
 #: What a hole takes: a node, a number (its literal) or a name; a list of them where the hole is
 #: an item of a list (a call's arguments, an array's elements, an IN list), each an item there.
@@ -103,7 +103,9 @@ def raised(sqlstate: str, *message: exp.Expr, dialect: str = "postgres") -> exp.
     ``sqlstate`` with the text ``message`` (its parts joined), usable where any type is."""
     mark = exp.Literal.string(f"{MARK} {sqlstate}: ")
     return fill(
-        "error(__message)", message=concat(mark, *message, dialect=dialect), dialect=dialect
+        "error(__message)",
+        message=concat(mark, *message, exp.Literal.string(END), dialect=dialect),
+        dialect=dialect,
     )
 
 

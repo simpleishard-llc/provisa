@@ -119,6 +119,7 @@ from provisa.gql.translator_types import (
     CALL_MARKER,
     CALL_NODE,
     CUT_COLUMN,
+    PART_KINDS,
     CypherCrossSourceError as CypherCrossSourceError,  # re-exported for bolt/flight/neo4j error paths
     CypherTranslateError,
     GivenNode,
@@ -138,12 +139,17 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
     ast: CypherAST,
     label_map: CypherLabelMap,
     params: dict[str, Any],
+    *,
+    one_shape: bool = False,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind]]:
-    """Translate CypherAST to SQLGlot Select.
+    """Translate CypherAST to SQLGlot Select. ``one_shape``: ``ast`` is a part of a distinct UNION
+    (_Translator._one_shape).
 
     Returns (sql_ast, ordered_param_names, graph_vars).
     """
-    sql_ast, ordered, graph_vars, _left_out = translate_cypher(ast, label_map, params)
+    sql_ast, ordered, graph_vars, _left_out = translate_cypher(
+        ast, label_map, params, one_shape=one_shape
+    )
     return sql_ast, ordered, graph_vars
 
 
@@ -151,6 +157,8 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     ast: CypherAST,
     label_map: CypherLabelMap,
     params: dict[str, Any],
+    *,
+    one_shape: bool = False,
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
     """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
     kept translation records them, server-side."""
@@ -163,6 +171,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
 
     ast = reordered(ast, label_map)
     translator = _Translator(ast, label_map, params)
+    translator._one_shape = one_shape or any(not is_all for _, is_all in ast.union_parts)
     sql_ast, ordered, graph_vars = translator.translate()
     return quote_keywords(sql_ast), ordered, graph_vars, left_out
 
@@ -851,20 +860,71 @@ def _in_subquery(query: "exp.Select | exp.Union", alias: str) -> exp.Select:
     )
 
 
-def _cut_across_union(union: "exp.Select | exp.Union") -> exp.Select:
-    """A UNION that removes duplicates, with the cut column made the same on every row: each part
-    carries its own, and two rows that differ only in it are one row (REQ-2135)."""
-    columns = [
-        exp.column(name, table="_cutu", quoted=True)
-        for name in union.named_selects
-        if name != CUT_COLUMN
-    ]
-    cut = exp.Window(this=exp.Max(this=exp.column(CUT_COLUMN, table="_cutu", quoted=True)))
+def _each_row_once(union: "exp.Select | exp.Union") -> exp.Select:
+    """The rows of a UNION that removes duplicates, each once: a SELECT DISTINCT, whose graph
+    values are compared as every engine can (graph_rewriter._distinct_below_json). The cut column
+    is made the same on every row: each part carries its own, and two rows that differ only in it
+    are one row (REQ-2135)."""
+    names = _answered_names(union)
+    columns: list[exp.Expr] = []
+    for name in names:
+        if name.name == CUT_COLUMN:
+            continue
+        column = exp.column(name.copy(), table="_parts")
+        # Each part has built its graph values.
+        column.meta[ELEMENTS_BUILT] = True
+        columns.append(column)
+    if len(columns) < len(names):
+        cut = exp.Window(this=exp.Max(this=exp.column(CUT_COLUMN, table="_parts", quoted=True)))
+        columns.append(exp.alias_(cut, alias=CUT_COLUMN))
     return (
-        exp.select(*columns, exp.alias_(cut, alias=CUT_COLUMN))
+        exp.select(*columns)
         .distinct()
-        .from_(exp.alias_(exp.Subquery(this=union), alias="_cutu", table=True))
+        .from_(exp.alias_(exp.Subquery(this=union), alias="_parts", table=True))
     )
+
+
+def _answered_names(query: exp.Expression) -> list[exp.Identifier]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The name of each column ``query`` answers, as the SELECT that names it writes it: a part
+    with modifiers of its own is a SELECT * over one that does (_as_union_part)."""
+    while isinstance(query, (exp.Union, exp.Subquery)):
+        query = query.this
+    names: list[exp.Identifier] = []
+    for item in query.expressions:
+        if isinstance(item, exp.Star):
+            names += _answered_names(query.args["from_"].this)
+        else:
+            names.append(_projected_name(item))
+    return names
+
+
+#: What a returned node, relationship or path is.
+_ELEMENTS = frozenset(
+    {
+        GraphVarKind.NODE,
+        GraphVarKind.EDGE,
+        GraphVarKind.PATH,
+        GraphVarKind.PASSTHROUGH,
+        GraphVarKind.ELEMENT,
+    }
+)
+
+
+def _merge_kinds(held: dict[str, GraphVarKind], part: dict[str, GraphVarKind]) -> None:
+    """Add to ``held``, the kinds of a UNION's columns so far, those of its next ``part``: a column
+    of nodes in one and relationships in another holds either (PASSTHROUGH), one of paths and
+    another kind an ELEMENT; each value is what its JSON says."""
+    names = {name.lower(): name for name in held}
+    for name, kind in part.items():
+        name = names.get(name.lower(), name)
+        before = held.get(name, kind)
+        both = {before, kind}
+        if len(both) == 1 or not both <= _ELEMENTS:
+            held[name] = kind
+        elif both <= _ELEMENTS - {GraphVarKind.PATH, GraphVarKind.ELEMENT}:
+            held[name] = GraphVarKind.PASSTHROUGH
+        else:
+            held[name] = GraphVarKind.ELEMENT
 
 
 def _timestamp_literal(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1048,6 +1108,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     ) -> None:
         self._ast = ast
         self._lm = label_map
+        # Whether each node, relationship and path returned has one JSON form, however the pattern
+        # reads it (by its label, or as one of several): the parts of a UNION that removes
+        # duplicates are compared by it.
+        self._one_shape = False
         self._params = params
         # variable_name → (alias, NodeMapping | None)
         self._var_table: dict[str, tuple[str, NodeMapping | None]] = {}
@@ -1709,7 +1773,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """Fold UNION / UNION ALL parts into result. A part that carries the cut column and one
         that does not are made to match: the one without it is never cut (REQ-2135)."""
         for i, (sub_ast, is_all) in enumerate(self._ast.union_parts):
-            sub_sql, sub_params, sub_graph_vars = cypher_to_sql(sub_ast, self._lm, self._params)
+            sub_sql, sub_params, sub_graph_vars = cypher_to_sql(
+                sub_ast, self._lm, self._params, one_shape=self._one_shape
+            )
             for p in sub_params:
                 if p not in self._param_seen:
                     self._param_order.append(p)
@@ -1723,16 +1789,20 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 result = _with_uncut_column(result)
             elif head_cut and CUT_COLUMN not in sub_graph_vars:
                 sub_sql = _with_uncut_column(sub_sql)
-            self._graph_vars.update(sub_graph_vars)
+            sub_sql.meta[PART_KINDS] = sub_graph_vars
+            _merge_kinds(self._graph_vars, sub_graph_vars)
             if sub_sql.args.get("with_") is not None:
                 # A part with its own WITH (a walk's recursive CTE) is wrapped too: SQL writes a
                 # WITH only at the head of a statement or a subquery, never after UNION.
                 sub_sql = _in_subquery(sub_sql, f"_ub{i}")
             else:
                 sub_sql = _as_union_part(sub_sql, f"_ub{i}")
-            result = exp.Union(this=result, expression=sub_sql, distinct=not is_all)
-        if CUT_COLUMN in self._graph_vars and not all(a for _, a in self._ast.union_parts):
-            result = _cut_across_union(result)
+            # PostgreSQL's UNION compares no JSON: the rows of parts that return graph values are
+            # put together whole, and each kept once by the SELECT over them (_each_row_once).
+            distinct = not is_all and not self._graph_vars
+            result = exp.Union(this=result, expression=sub_sql, distinct=distinct)
+        if self._graph_vars and not all(a for _, a in self._ast.union_parts):
+            result = _each_row_once(result)
         return result
 
     def _order_across_readings(self, select_exprs: list["exp.Expr"]) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1932,7 +2002,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         refuse_unserved_ends(self._ast, self._lm)
         refuse_unregistered_relationship_types(self._ast, self._lm)
         result, order_exprs = self._every_reading()
-        read = result
+        self._mark_json_maps(result)
+        if self._ast.union_parts:
+            result.meta[PART_KINDS] = dict(self._graph_vars)
 
         if self._ast.modifiers_of_whole:
             result = self._apply_order_limit(self._fold_union_parts(result), order_exprs)
@@ -1944,7 +2016,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
 
         result = self._reconcile_params_with_placeholders(result)
-        self._mark_json_maps(read)
         return result, self._param_order, self._graph_vars
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:

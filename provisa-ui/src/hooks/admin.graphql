@@ -864,6 +864,7 @@ query RelationshipsQuery {
     }
     codeResolver
     withdrawn
+    generated
   }
 }
 
@@ -932,6 +933,7 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     shape
     properties
     withdrawn
+    generated
     parameters {
       parameter
       sourceColumn

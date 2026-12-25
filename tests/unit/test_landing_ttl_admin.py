@@ -41,14 +41,6 @@ def _served(monkeypatch):
     serve_every_column(monkeypatch)
 
 
-class _Pool:
-    def __init__(self, db: Database) -> None:
-        self._db = db
-
-    def acquire(self):
-        return self._db.acquire()
-
-
 @asynccontextmanager
 async def _db(
     control_plane,
@@ -132,9 +124,7 @@ def _info(monkeypatch):
 def _mutation(db: Database):
     from provisa.api.admin.schema_mutation import Mutation
 
-    return Mutation(), patch(
-        "provisa.api.admin.schema_mutation._get_pool", new=AsyncMock(return_value=_Pool(db))
-    )
+    return Mutation(), _saved_alone(db)
 
 
 # --- the shared check -----------------------------------------------------------------------
@@ -358,11 +348,21 @@ def _model_store(db: Database):
         state.model_db = held
 
 
+@contextmanager
+def _saved_alone(db: Database):
+    """The model store, with no schema build after the save: what is tested is what is saved."""
+    with (
+        _model_store(db),
+        patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
+    ):
+        yield
+
+
 def _table_patches(db: Database):
     from provisa.core.models import Column
 
     return (
-        patch("provisa.api.admin.schema_mutation._get_pool", new=AsyncMock(return_value=_Pool(db))),
+        _model_store(db),
         patch("provisa.api.admin.capabilities.require_capability", return_value=None),
         # The caller holds every right: the paired right-in-domain check (REQ-1944) too.
         patch("provisa.api.admin.capabilities.right_domain_refusal", return_value=None),
@@ -381,9 +381,6 @@ def _table_patches(db: Database):
         ),
         patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
         patch("provisa.api.admin.schema_mutation._remove_view_mv"),
-        # The org's model store, as the mutation's other readers of it (the checker reschedule)
-        # find it: the same store _get_pool hands out.
-        _model_store(db),
     )
 
 
@@ -432,7 +429,7 @@ async def test_register_table_refuses_inheriting_a_ttl_signal_with_no_cache_ttl(
 
     async with _db(control_plane, source_signal="ttl", table_ttl=60, source_replicate=0) as db:
         with (
-            patch.object(ops, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
+            _model_store(db),
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch.object(
                 ops,
@@ -465,7 +462,7 @@ async def test_register_table_takes_the_cache_ttl_the_registration_states(contro
             return MutationResult(success=False, message="stop here", code="test.stop")
 
         with (
-            patch.object(ops, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
+            _model_store(db),
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch.object(
                 ops,
@@ -632,13 +629,16 @@ def _replicate_mutation(db: Database):
     rebuild = AsyncMock()
     # A bound engine that reads PostgreSQL in place: only the operator's settings land a table.
     state = SimpleNamespace(
-        config=None, tables=[], federation_engine=build_engine("trino"), org_registry={}
+        config=None,
+        tables=[],
+        federation_engine=build_engine("trino"),
+        org_registry={},
+        model_db=db,
     )
     return (
         schema_mutation.Mutation(),
         rebuild,
         (
-            patch.object(schema_mutation, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
             patch.object(schema_mutation, "_rebuild_schemas", new=rebuild),
             patch("provisa.api.app.state", state),
         ),
@@ -662,7 +662,7 @@ async def test_update_table_replicate_refuses_a_ttl_table_with_no_cache_ttl(
     async with _db(control_plane, source_signal="ttl", table_replicate=None) as db:
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_table_replicate(
                 _granted(monkeypatch, state), table_id=table_id, replicate=value
             )
@@ -679,7 +679,7 @@ async def test_update_table_replicate_saves_and_rebuilds_so_the_value_routes(
     async with _db(control_plane, source_signal="ttl", table_ttl=60, table_replicate=None) as db:
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_table_replicate(
                 _granted(monkeypatch, state), table_id=table_id, replicate=0
             )
@@ -694,7 +694,7 @@ async def test_update_source_replicate_refuses_a_ttl_table_it_would_replicate_wi
 ):
     async with _db(control_plane, source_signal="ttl", table_replicate=None) as db:
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=0
             )
@@ -713,7 +713,7 @@ async def test_never_is_refused_on_a_load_protected_source(control_plane, monkey
             )
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             info = _granted(monkeypatch, state)
             on_source = await m.update_source_replicate(info, source_id="s", replicate=-1)
             on_table = await m.update_table_replicate(info, table_id=table_id, replicate=-1)
@@ -735,7 +735,7 @@ async def test_load_protection_is_refused_on_a_source_set_to_never(control_plane
         source_replicate=-1,
     ) as db:
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_load_protection(
                 _granted(monkeypatch, state), source_id="s", load_protected=True
             )
@@ -749,7 +749,7 @@ async def test_load_protection_is_refused_on_a_source_set_to_never(control_plane
 async def test_a_value_the_setting_does_not_have_is_refused(control_plane, monkeypatch, value):
     async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
         m, _rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=value
             )
@@ -762,7 +762,7 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
     """Any threshold above 0 is a legal value, not only the drop-down's standard ones."""
     async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
         m, _rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=750
             )

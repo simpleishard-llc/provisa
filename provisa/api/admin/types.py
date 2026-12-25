@@ -1168,8 +1168,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     target_function_name: str | None
     function_arg: str | None
     # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
-    # relation_kind_confirmed says a steward confirmed or changed it.
-    relation_kind: str
+    # relation_kind_confirmed says a steward confirmed or changed it. A generated entity
+    # relationship carries none.
+    relation_kind: str | None
     relation_kind_confirmed: bool
     # REQ-1531, REQ-020: the stored edge waits for a review: it reaches a domain that has not
     # reviewed it, or a column it joins on changed since it was last saved.
@@ -1205,6 +1206,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     # REQ-1921: withdrawn while an end (or its junction) is withdrawn or retired -- derived, in no
     # compiled graph. Listed only when asked for, to a caller who may preview those ends.
     withdrawn: bool = False
+    # REQ-2281: made by the schema build from the entities' groundings, stored nowhere: read here,
+    # never edited or deleted.
+    generated: bool = False
 
     @strawberry.field
     def auto_suggested(self) -> bool:

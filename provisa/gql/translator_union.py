@@ -29,6 +29,7 @@ from provisa.gql.select_builder import (
     node_identity,
     node_key,
     node_key_text,
+    path_edge_json,
 )
 from provisa.gql.translator_helpers import (
     _const_literal,
@@ -190,7 +191,7 @@ def _same_row(left: str, right: str, nm: "NodeMapping") -> exp.Expression:  # py
     return same
 
 
-def _labels_pair(nm: "NodeMapping", alias: str | None = None) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def labels_pair(nm: "NodeMapping", alias: str | None = None) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The key and value by which the node JSON of ``nm``'s row (read as ``alias``) names its every
     label, a graph session's node's (REQ-2176), which labels() of a node held as a value reads;
     none for a model node, whose label is its type's."""
@@ -202,8 +203,9 @@ def _labels_pair(nm: "NodeMapping", alias: str | None = None) -> list[exp.Expres
     return [exp.Literal.string("labels"), exp.Anonymous(this="to_json", expressions=[held])]
 
 
-def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """``nm``'s row as the node JSON value a domain union's arm carries (NODE_COLUMN)."""
+def _node_value(nm: "NodeMapping", one_shape: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``nm``'s row as the node JSON value a domain union's arm carries (NODE_COLUMN). ``one_shape``:
+    as a node read by its label is (graph_rewriter._build_row_cast), key for key."""
     kv: list[exp.Expression] = [  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         exp.JSONKeyValue(
             this=exp.Literal.string("id"),
@@ -211,10 +213,17 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
         ),
         exp.JSONKeyValue(this=exp.Literal.string("label"), expression=exp.Literal.string(nm.label)),
     ]
+    if one_shape:
+        kv.append(
+            exp.JSONKeyValue(
+                this=exp.Literal.string("tableLabel"),
+                expression=exp.Literal.string(nm.table_label),
+            )
+        )
     # In name order, as the union's property columns were; every column under its own name, ``id``
     # and ``label`` included, held apart from the node's own keys.
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    for prop in sorted(nm.properties):
+    for prop in nm.properties if one_shape else sorted(nm.properties):
         # Its column as the column holds it, a list a list and a number a number (each arm's
         # value is JSON, so the arms need no one type); null with none.
         value = (
@@ -223,13 +232,19 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
             else exp.null()
         )
         props.append(exp.JSONKeyValue(this=exp.Literal.string(prop), expression=value))
+    if one_shape:
+        props.append(
+            exp.JSONKeyValue(
+                this=exp.Literal.string(NODE_KEY_PROPERTY), expression=node_key(None, nm)
+            )
+        )
     kv.append(
         exp.JSONKeyValue(
             this=exp.Literal.string("properties"),
             expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
-    labels = _labels_pair(nm)
+    labels = labels_pair(nm)
     if labels:
         kv.append(exp.JSONKeyValue(this=labels[0], expression=labels[1]))
     return exp.JSONObject(return_type=False, encoding=False, expressions=kv)
@@ -251,6 +266,7 @@ class _UnionMixin:  # mixin for _Translator
         _union_arms: dict[str, list[NodeMapping]]
         _graph_id_unions: set[str]
         _labels_unions: set[str]
+        _one_shape: bool
         _ast: Any
 
         def _reads_value(self, var: str | None) -> bool: ...
@@ -347,6 +363,8 @@ class _UnionMixin:  # mixin for _Translator
         # values for a session's label (label_map.read_as), they have it still.
         in_parts = {*self._lm.read_as, *self._lm.parts}
         keyed = rel_type is not None and not in_parts.isdisjoint({src_type, tgt_type})
+        # A distinct UNION's part gives each end the ``_id`` a node read by its label has.
+        with_key = keyed or self._one_shape
         for rm, reverse, src_nm, tgt_nm in self._rels_read(
             src_type,
             tgt_type,
@@ -384,7 +402,7 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                     ]
                 )
-            if keyed and (s_wanted is None or NODE_KEY_PROPERTY in s_wanted):
+            if with_key and (s_wanted is None or NODE_KEY_PROPERTY in s_wanted):
                 src_props_exprs += [
                     exp.Literal.string(NODE_KEY_PROPERTY),
                     self._end_own_id(sa, src_nm),
@@ -400,7 +418,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string(src_nm.table_label),
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=src_props_exprs),
-                    *_labels_pair(src_nm, sa),
+                    *labels_pair(src_nm, sa),
                 ],
             )
             tgt_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -416,7 +434,7 @@ class _UnionMixin:  # mixin for _Translator
                         ),
                     ]
                 )
-            if keyed and (t_wanted is None or NODE_KEY_PROPERTY in t_wanted):
+            if with_key and (t_wanted is None or NODE_KEY_PROPERTY in t_wanted):
                 tgt_props_exprs += [
                     exp.Literal.string(NODE_KEY_PROPERTY),
                     self._end_own_id(ta, tgt_nm),
@@ -432,7 +450,7 @@ class _UnionMixin:  # mixin for _Translator
                     exp.Literal.string(tgt_nm.table_label),
                     exp.Literal.string("properties"),
                     exp.Anonymous(this="JSON_OBJECT", expressions=tgt_props_exprs),
-                    *_labels_pair(tgt_nm, ta),
+                    *labels_pair(tgt_nm, ta),
                 ],
             )
             edge_id: exp.Expression = exp.DPipe(
@@ -456,7 +474,7 @@ class _UnionMixin:  # mixin for _Translator
                 for prop_name, col in rm.via.attributes.items():
                     edge_props.append(exp.Literal.string(prop_name))
                     edge_props.append(via_column(via_alias, rm.via.read_as(col)))
-            edge_json = exp.JSONObject(
+            edge_json: exp.Expression = exp.JSONObject(  # pyright: ignore[reportPrivateImportUsage]
                 return_type=False,
                 encoding=False,
                 expressions=[
@@ -485,6 +503,12 @@ class _UnionMixin:  # mixin for _Translator
                     ),
                 ],
             )
+
+            if self._one_shape:
+                via = None if via_alias is None or rm.via is None else (via_alias, rm.via)
+                edge_json = path_edge_json(
+                    rm.rel_type, sa, src_nm, ta, tgt_nm, via=via, with_id=True
+                )
 
             branch = exp.select(
                 exp.alias_(tgt_json if reverse else src_json, src_col),
@@ -835,7 +859,7 @@ class _UnionMixin:  # mixin for _Translator
                 exp.alias_(node_identity(None, nm), alias="__id"),
             ]
             if as_one_value:
-                select_items.append(exp.alias_(_node_value(nm), alias=NODE_COLUMN))
+                select_items.append(exp.alias_(_node_value(nm, self._one_shape), alias=NODE_COLUMN))
             for prop in props:
                 value = (
                     exp.Column(this=exp.Identifier(this=nm.properties[prop], quoted=True))

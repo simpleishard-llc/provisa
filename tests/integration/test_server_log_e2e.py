@@ -37,7 +37,9 @@ def server():
     work = tempfile.TemporaryDirectory()
     directory = Path(work.name)
     config_path = directory / "config.yaml"
-    config_path.write_text(yaml.safe_dump(_config(_sqlite_source(directory), "default")))
+    # A CLOB column keeps the statement on the DuckDB engine: SQLite reads a TEXT one itself
+    # (REQ-1660), and compares an integer to 'seven' without refusing it.
+    config_path.write_text(yaml.safe_dump(_config(_sqlite_source(directory, "CLOB"), "default")))
     srv = IsolatedServer(
         "server_log_e2e",
         engine="duckdb",

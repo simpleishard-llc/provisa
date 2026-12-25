@@ -17,13 +17,18 @@ Each target language gets a distinct system prompt with:
   - Prior compiler error for self-correction on retry
 """
 
-# Requirements: REQ-355, REQ-356, REQ-358
+# Requirements: REQ-355, REQ-356, REQ-358, REQ-2473
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from provisa.nl.sql_group_by import GROUP_BY_GUIDANCE
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from provisa.nl.context_terms import QuestionContext, ReadTerm, TermTable
 
 NlTarget = Literal["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
 
@@ -136,6 +141,68 @@ def format_entities(entities: list, table_roles: dict[str, str] | None = None) -
             desc = f" — {m.description}" if m.description else ""
             lines.append(f"  metric: {m.exact_name}{desc}")
     return "\n".join(lines)
+
+
+#: The most tables named for a term, and the most columns of each: a common word can be held by many.
+_TERM_TABLES = 6
+_TERM_COLUMNS = 6
+
+_TERMS_HEADING = (
+    "BUSINESS TERMS (what this organization means by the question's words). Where the question "
+    "uses a term, apply its definition and read the data that carries it. A governed metric that "
+    "answers the question is used before any of them. The tables of one term are alternatives: "
+    "read only those the question needs. Ignore a term the question does not mean."
+)
+
+
+def format_context(
+    context: QuestionContext, target: str, types: Collection[str] | None = None
+) -> str:  # REQ-2473
+    """The terms and cited passages a question is read with, naming tables as ``target`` writes
+    them; empty when there are none. ``types``: the tables (type names) the prompt's schema lists,
+    the only ones named; None names every one."""
+
+    def tables(held: Collection[TermTable]) -> str:
+        shown = [t for t in held if target in t.names and (types is None or t.type_name in types)]
+        named = []
+        for t in shown[:_TERM_TABLES]:
+            columns = t.columns[target][:_TERM_COLUMNS]
+            named.append(t.names[target] + (f" ({', '.join(columns)})" if columns else ""))
+        return ", ".join(named)
+
+    def lines(term: ReadTerm, indent: str) -> list[str]:
+        mark = "" if term.status == "approved" else " [proposed, not yet approved]"
+        meaning = f": {term.definition}" if term.definition else ""
+        out = [f"{indent}- {term.name}{mark}{meaning}"]
+        for name, definition in term.synonyms:
+            out.append(f"{indent}  same as {name}" + (f": {definition}" if definition else ""))
+        if golden := tables(term.golden):
+            out.append(f"{indent}  golden record table, one row for each: {golden}")
+        if carried := tables(term.tables):
+            out.append(f"{indent}  {'its sources' if golden else 'data'}: {carried}")
+        if term.metrics:
+            out.append(f"{indent}  governed metric: {', '.join(term.metrics)}")
+        if term.narrower:
+            out.append(f"{indent}  kinds of it:")
+            for narrower in term.narrower:
+                out.extend(lines(narrower, indent + "    "))
+        return out
+
+    parts = []
+    if context.terms:
+        parts.append(
+            "\n".join([_TERMS_HEADING, *(ln for t in context.terms for ln in lines(t, "  "))])
+        )
+    if context.passages:
+        parts.append(
+            "\n".join(
+                [
+                    "RULES THESE TERMS CITE (reference library; the question may depend on them):",
+                    *(f"  - {p.term}, {p.path}: {p.text}" for p in context.passages),
+                ]
+            )
+        )
+    return "\n\n".join(parts)
 
 
 #: A best-effort retry's second sentence (non-strict NL): only an error saying part of the question

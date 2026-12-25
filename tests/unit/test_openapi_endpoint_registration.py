@@ -670,7 +670,7 @@ async def test_a_parameter_the_spec_types_as_a_list_or_object_is_offered_with_an
     pool = MagicMock()
     pool.acquire.return_value.__aenter__ = AsyncMock(return_value=conn)
     pool.acquire.return_value.__aexit__ = AsyncMock(return_value=False)
-    monkeypatch.setattr(schema_query, "_get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("provisa.api.app.state.model_db", pool)
     offered = await schema_query.resolve_available_columns_metadata(
         "petstore", "openapi", "listPets"
     )

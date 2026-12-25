@@ -35,7 +35,9 @@
     "chart": "Grafiek",
     "table": "Tabel",
     "chartOf": "{{measure}} per {{category}}",
-    "chartNeeds": "Een grafiek heeft één categoriekolom en één numerieke kolom nodig",
+    "chartMeasure": "Getal",
+    "chartCategory": "Per",
+    "chartNeeds": "Geen grafiek: er is een numerieke kolom nodig die geen sleutel is, en een andere kolom om die tegen uit te zetten",
     "answering": "Wordt beantwoord…",
     "noAnswer": "Geen antwoord: er is geen query gegenereerd voor deze vraag",
     "routeDirect": "direct",
@@ -67,6 +69,16 @@
     "howSecurity": "Beveiliging op rijniveau",
     "howNoRules": "Hier geldt geen rijregel voor {{role}}",
     "howRules": "Hier gelden rijregels voor {{role}}",
-    "howRulesOn": "Rijregels voor {{role}} gelden voor {{tables}}"
+    "howRulesOn": "Rijregels voor {{role}} gelden voor {{tables}}",
+    "howTerms": "Gebruikte termen",
+    "howTermProposed": "voorgesteld, nog niet goedgekeurd",
+    "howTermSame": "Hetzelfde als {{names}}",
+    "howTermNarrower": "Omvat {{names}}",
+    "howTermTables": "Gelezen uit {{tables}}",
+    "howTermsByName": "Termen zijn alleen op naam gezocht: het embeddingmodel gaf geen antwoord.",
+    "howSentTerms_one": "De definitie van {{count}} term",
+    "howSentTerms_other": "De definities van {{count}} termen",
+    "howSentPassages_one": "{{count}} passage uit de referentiebibliotheek",
+    "howSentPassages_other": "{{count}} passages uit de referentiebibliotheek"
   }
 }
