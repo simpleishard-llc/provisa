@@ -11,7 +11,7 @@
 """REQ-2371 (amended 2026-12-24, DISCOVERY SUGGESTS THE VIEW INTO THE CANONICAL MDM TABLE), on one
 real server: an external MDM's crosswalk table registered beside two tables of companies is found
 by a discovery run, its suggested view is counted, accepted and marked in one save, and the entity's
-next build joins two records whose names share nothing, by it alone. Orders beside it get no
+next build joins two records whose names share nothing, by it alone. Purchases beside it get no
 suggestion, and SQL that reads a table nobody registered is refused.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
@@ -47,11 +47,12 @@ _COMPANIES = [
     ("Umbrella", "Umbrella"),
     ("Vandelay", "Kramerica"),
 ]
+#: Beside the `orders` table WorkerBoot.create_database makes in the same schema.
 _TABLES = {
     "accounts": (("id", "bigint"), ("name", "varchar")),
     "desk_customers": (("code", "varchar"), ("name", "varchar")),
     "customer_xref": (("golden_id", "varchar"), ("system", "varchar"), ("system_key", "varchar")),
-    "orders": (("order_no", "bigint"), ("account_id", "bigint"), ("desk_code", "varchar")),
+    "purchases": (("order_no", "bigint"), ("account_id", "bigint"), ("desk_code", "varchar")),
 }
 
 
@@ -136,7 +137,7 @@ def server():
                 conn.execute(sa.text(insert), used)
         for n in range(20):
             conn.execute(
-                sa.text("INSERT INTO public.orders VALUES (:n, :a, :d)"),
+                sa.text("INSERT INTO public.purchases VALUES (:n, :a, :d)"),
                 {"n": 9000 + n, "a": 501 + n % 5, "d": f"C-{(n * 3) % 5:03d}"},
             )
     own.dispose()
@@ -210,7 +211,7 @@ def _suggestions(boot) -> list[dict]:
 def test_a_suggested_mapping_is_counted_accepted_and_read_by_the_next_build(server):
     assert len(_hub(server)) == len(_COMPANIES) + 1  # the last company is two
 
-    # The orders name both tables' keys too, and are not suggested.
+    # The purchases name both tables' keys too, and are not suggested.
     [found] = _suggestions(server)
     assert found["table"] == f"{_DOMAIN}.customer_xref"
     assert found["mapping"]["entity"] == "company"
