@@ -88,6 +88,8 @@ SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
 WARM_ROUNDS = 8
+# How much of an answer a warm-up keeps, to show two that differ: every request's first is held.
+WARM_KEEP_BYTES = 256 * 1024
 SLOW_DRAW_MS = 2_000.0
 LONGEST_WINDOW_S = 40.0
 # How long a request that fails is sampled.
@@ -609,13 +611,31 @@ class Player:
             {},
             limit_s=self.limit_s,
             grace_s=self.grace_s,
+            keep_bytes=WARM_KEEP_BYTES,
         )
         if not row["errors"]:
             return row["requests"], None
         first = sent[0].request.partition(b"\r\n\r\n")[2][:200].decode()
         counts = {k: row[k] for k in ("requests", "errors", "error_samples")}
         said = {"product": self.product, "setup": self.how.name, "first": first} | counts
-        return row["requests"], said
+        return row["requests"], said | self._kept_answers(row["differing"])
+
+    def _kept_answers(self, differing: Sequence[loadgen.Differing]) -> dict[str, Any]:
+        """Both answers of each pair in a file of its own among the run's results, and where they
+        part: nothing for a round that failed of something else."""
+        if not differing:
+            return {}
+        held = self.stack.out / "warm-up-answers"
+        held.mkdir(exist_ok=True)
+        files = []
+        for pair in differing:
+            nth = sum(1 for _ in held.iterdir()) // 2  # two files a pair
+            name = f"{nth}-{self.how.name}-{self.product}-{pair.request}"
+            for which, body in (("checked", pair.checked), ("answered", pair.answered)):
+                path = held / f"{name}.{which}.json"
+                path.write_bytes(body)
+                files.append(path.name)
+        return {"differing": [pair.told() for pair in differing], "answers": files}
 
     def step(
         self,

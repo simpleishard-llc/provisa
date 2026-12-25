@@ -24,7 +24,7 @@ import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlsplit
 
 SOURCE = Path(__file__).resolve().parent / "loadgen.rs"
@@ -75,6 +75,7 @@ def spec_bytes(
     samples: bool,
     limit_s: float = LIMIT_S,
     grace_s: float = LIMIT_S,
+    keep_bytes: int = 0,
 ) -> bytes:
     head = (
         f"address {urlsplit(url).netloc}\n"
@@ -84,6 +85,7 @@ def spec_bytes(
         f"limit_ms {round(limit_s * 1000)}\n"
         f"grace_ms {round(grace_s * 1000)}\n"
         f"samples {int(samples)}\n"
+        f"keep_bytes {keep_bytes}\n"
         f"requests {len(requests)}\n"
     ).encode()
     return head + b"".join(
@@ -111,6 +113,47 @@ def step(
     return row
 
 
+@dataclass(frozen=True)
+class Differing:
+    """Two answers to one request whose lengths differ, each up to its first ``keep_bytes``: the
+    checked one (empty where the caller stated its length and no answer had it) and the other."""
+
+    request: int
+    checked: bytes
+    answered: bytes
+
+    def told(self) -> str:
+        """Where the two part, with what stands around it, and whether they say the same."""
+        at = next(
+            (i for i, (a, b) in enumerate(zip(self.checked, self.answered)) if a != b),
+            min(len(self.checked), len(self.answered)),
+        )
+        around = slice(max(0, at - 40), at + 40)
+        try:
+            same = json.loads(self.checked) == json.loads(self.answered)
+        except ValueError:
+            alike = "not both whole JSON"
+        else:
+            alike = "the same JSON value" if same else "different JSON values"
+        checked, answered = (
+            b[around].decode(errors="replace") for b in (self.checked, self.answered)
+        )
+        return f"request {self.request}, {alike}, from byte {at}: {checked!r} and {answered!r}"
+
+
+def _differing(out: IO[bytes], count: int) -> list[Differing]:
+    def number(name: str) -> int:
+        said, value = out.readline().decode().split()
+        if said != name:
+            raise RuntimeError(f"the load generator said {said!r}, not {name!r}")
+        return int(value)
+
+    return [
+        Differing(number("request"), out.read(number("checked")), out.read(number("answered")))
+        for _ in range(count)
+    ]
+
+
 # One answer of a window: the request's number in the sequence, its milliseconds, bytes and rows.
 Sample = tuple[int, float, int, int]
 
@@ -127,17 +170,30 @@ def play(
     samples: bool = False,
     limit_s: float = LIMIT_S,
     grace_s: float = LIMIT_S,
+    keep_bytes: int = 0,
 ) -> tuple[dict[str, Any], list[Sample]]:
     """``requests`` in order, over and over, shared by ``connections`` connections: the
     generator's figures, requests a second, and each of ``cpu``'s seconds over the window and
     milliseconds a request, and with ``samples`` every answer of the window. ``during`` is read as
     the window ends, the connections still open. A request with no whole answer ``limit_s`` after it
     was sent has timed out: it is counted in ``timeouts``, and its connection closed. One sent in the
-    window and still open at its end counts as nothing, and is given up ``grace_s`` later."""
+    window and still open at its end counts as nothing, and is given up ``grace_s`` later. With ``keep_bytes``, the
+    row's ``differing`` holds a few answers of another length than their request's checked one, each
+    with that one (``Differing``); not for a timed window, whose answers it copies."""
     proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     assert proc.stdin is not None and proc.stdout is not None
     proc.stdin.write(
-        spec_bytes(url, requests, connections, warmup_s, window_s, samples, limit_s, grace_s)
+        spec_bytes(
+            url,
+            requests,
+            connections,
+            warmup_s,
+            window_s,
+            samples,
+            limit_s,
+            grace_s,
+            keep_bytes,
+        )
     )
     proc.stdin.close()
 
@@ -153,6 +209,9 @@ def play(
     after = {name: read() for name, read in cpu.items()}
     seen = during() if during is not None else None
     figures = json.loads(proc.stdout.readline())
+    figures["differing"] = _differing(proc.stdout, figures["differing"])
+    if not keep_bytes:
+        del figures["differing"]
     answers = [
         (int(number), int(ns) / 1e6, int(size), int(rows))
         for number, ns, size, rows in (line.split() for line in proc.stdout)
