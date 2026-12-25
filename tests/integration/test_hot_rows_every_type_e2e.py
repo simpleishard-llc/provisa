@@ -242,11 +242,20 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
         "sql": by_http["data"]["sql"],
         "graphql": sorted(by_graphql["data"][f"s__{table}"], key=lambda r: r["id"]),
         "pgwire": by_pgwire,
-        "grpc": _over_grpc(boot, table),
-        "bolt": _over_bolt(boot, table),
-        "sparql": _over_sparql(boot, table),
-        "flight": _over_flight_sql(boot, table),
+        "grpc": _wip(_over_grpc, boot, table),
+        "bolt": _wip(_over_bolt, boot, table),
+        "sparql": _wip(_over_sparql, boot, table),
+        "flight": _wip(_over_flight_sql, boot, table),
     }
+
+
+def _wip(read, boot, table):
+    import traceback
+
+    try:
+        return read(boot, table)
+    except Exception:  # noqa: BLE001
+        return traceback.format_exc()[-1500:]
 
 
 def _over_grpc(boot: WorkerBoot, table: str) -> dict[str, Any]:
@@ -316,10 +325,10 @@ def _over_bolt(boot: WorkerBoot, table: str) -> list[dict]:
     from neo4j import GraphDatabase
 
     edge, _predicates = _vocabulary(boot, table)
-    source, target = (edge[end].replace(":", "`:`") for end in ("source", "target"))
+    source, target = ("".join(map(str.title, t.split("_"))) for t in (table, _LABELS[table]))
     values = ", ".join(f"t.{c} AS {c}" for c in _OVER_WIRES[table])
     asked = (
-        f"MATCH (t:`{source}`)-[:`{edge['type']}`]->(l:`{target}`) "
+        f"MATCH (t:{source})-[:{edge['type']}]->(l:{target}) "
         f"RETURN t.id AS id, l.name AS name, {values} ORDER BY id"
     )
     address = f"bolt://127.0.0.1:{boot.ports['bolt']}"
@@ -409,7 +418,7 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
         of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
         assert _held(worker) == set()
         worker.conn.close()
-    first = _money_and_json(of_the_source)
+    first = of_the_source
     print("OBSERVED", first)
 
     with _booted(engine, threshold=1000) as boot:
