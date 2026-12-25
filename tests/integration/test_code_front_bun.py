@@ -31,6 +31,7 @@ from provisa.core import request_deadline
 from provisa.node.install import code_command
 from provisa.node.worker import HOST
 from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver
+from tests.launched_server import launch_server
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
@@ -55,7 +56,7 @@ def started(tmp_path):
     bun = CodeRuntimeResolver(cache_root=tmp_path / "runtime-deps").resolve("bun")
     env = {**os.environ, "PROVISA_CODE_HASH": "h1", "GOMAXPROCS": "2"}
     env.pop("UV_THREADPOOL_SIZE", None)  # as an image starts: nothing has set it
-    process = subprocess.Popen(  # noqa: S603 -- the pinned Bun and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,

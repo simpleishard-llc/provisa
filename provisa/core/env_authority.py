@@ -76,7 +76,11 @@ if TYPE_CHECKING:
 #: ``dq_read`` is a data right too (REQ-2155): reading quality results is reading data, and
 #: developer holds it through analyst.
 _DATA_RIGHTS: frozenset[str] = frozenset({"write", "full_results", "usage", "dq_read"})
-ENVIRONMENT_OWNER_CAPABILITIES: frozenset[str] = STANDARD_ROLE_RIGHTS["developer"] - _DATA_RIGHTS
+#: Nor ``chat`` (REQ-2469): who may spend the organization's AI model is an administrator's to
+#: give or withhold, and creating an environment is not a way round that.
+ENVIRONMENT_OWNER_CAPABILITIES: frozenset[str] = (
+    STANDARD_ROLE_RIGHTS["developer"] - _DATA_RIGHTS - {"chat"}
+)
 
 #: The domain_access value meaning "every domain" — the state of every seeded role, and therefore
 #: what makes a developer unlimited until an org_admin narrows it (REQ-1530).

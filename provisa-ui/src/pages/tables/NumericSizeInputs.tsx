@@ -4,6 +4,7 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
+import type { HeldSizeDraft } from "./numericSizeDrafts";
 import { useState } from "react";
 import { Checkbox, Group, NumberInput, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,8 @@ import { NUMERIC_MAX_PRECISION, isNumericSize, numericSize, numericType } from "
  * `inKey`: the column is part of a key, which needs its size (REQ-826).
  * `measured`: the size was measured from the data and not declared (REQ-826); the checkbox
  * declares it as it stands.
+ * `draft`: a size typed in part, held by the list the column is in, so it is there again when its
+ * row leaves the page shown and comes back (REQ-2367).
  */
 export function NumericSizeInputs({
   dataType,
@@ -23,6 +26,7 @@ export function NumericSizeInputs({
   disabled = false,
   inKey = false,
   measured,
+  draft,
   testId,
 }: {
   dataType: string;
@@ -30,16 +34,24 @@ export function NumericSizeInputs({
   disabled?: boolean;
   inKey?: boolean;
   measured?: { declared: boolean; onDeclare: (declared: boolean) => void };
+  draft?: HeldSizeDraft;
   testId?: string;
 }) {
   const { t } = useTranslation();
   const declared = numericSize(dataType);
-  const [precision, setPrecision] = useState<number | "">(declared ? declared.precision : "");
-  const [scale, setScale] = useState<number | "">(declared ? declared.scale : "");
+  const held = draft?.held;
+  const [precision, setPrecision] = useState<number | "">(
+    held ? held.precision : declared ? declared.precision : "",
+  );
+  const [scale, setScale] = useState<number | "">(
+    held ? held.scale : declared ? declared.scale : "",
+  );
 
   const settle = (p: number | "", s: number | "") => {
     setPrecision(p);
     setScale(s);
+    const whole = (p === "" && s === "") || (p !== "" && s !== "" && isNumericSize(p, s));
+    draft?.hold(whole ? null : { precision: p, scale: s });
     if (p === "" && s === "") onChange(numericType(null));
     else if (p !== "" && s !== "" && isNumericSize(p, s))
       onChange(numericType({ precision: p, scale: s }));
