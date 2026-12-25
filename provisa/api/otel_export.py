@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+from importlib.resources import files
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -37,6 +38,7 @@ class _NotCarried(Exception):
 
 #: What gRPC takes a proxy from (its core reads these names, in lower case).
 _GRPC_PROXIES = ("grpc_proxy", "https_proxy", "http_proxy")
+_GRPC_COMPRESSION = {"NoCompression": "none", "Deflate": "deflate", "Gzip": "gzip"}
 #: The SDK's exporters' credential providers, by entry point: each returns an object of Python's.
 _CREDENTIAL_PROVIDERS = {
     "grpc": ("OTEL_PYTHON_EXPORTER_OTLP_GRPC_CREDENTIAL_PROVIDER",),
@@ -57,8 +59,6 @@ def _file(path: str) -> bytes:
 
 def _grpc_settings(exporter: Any, secure: bool) -> dict[str, Any]:
     """The settings of the SDK's gRPC exporter."""
-    import grpc
-
     if any(os.environ.get(name) for name in _GRPC_PROXIES):
         raise _NotCarried("a proxy")
     authorities = client = None
@@ -81,7 +81,7 @@ def _grpc_settings(exporter: Any, secure: bool) -> dict[str, Any]:
         else:
             authorities = _file(
                 os.environ.get("GRPC_DEFAULT_SSL_ROOTS_FILE_PATH")
-                or os.path.join(os.path.dirname(grpc.__file__), "_cython/_credentials/roots.pem")
+                or str(files("grpc") / "_cython/_credentials/roots.pem")
             )
     return {
         "headers": [
@@ -89,9 +89,7 @@ def _grpc_settings(exporter: Any, secure: bool) -> dict[str, Any]:
             ("user-agent", dict(exporter._channel_options)["grpc.primary_user_agent"]),
         ],
         "timeout_s": exporter._timeout,
-        "compression": "none"
-        if exporter._compression is grpc.Compression.NoCompression
-        else exporter._compression.name.lower(),
+        "compression": _GRPC_COMPRESSION[exporter._compression.name],
         "authorities": authorities,
         "client": client,
         "retried": [code.value[0] for code in exporter._retryable_error_codes],
@@ -137,10 +135,16 @@ def _settings(exporter: Any, endpoint: str, protocol: str) -> dict[str, Any]:
     if "@" in url.netloc:
         raise _NotCarried("a login in the endpoint")
     secure = url.scheme == "https"
-    if protocol == "grpc":
-        return {"endpoint": endpoint, **_grpc_settings(exporter, secure)}
-    traces = exporter._endpoint
-    return {"endpoint": traces, **_http_settings(exporter, traces, secure)}
+    try:
+        if protocol == "grpc":
+            return {"endpoint": endpoint, **_grpc_settings(exporter, secure)}
+        traces = exporter._endpoint
+        return {"endpoint": traces, **_http_settings(exporter, traces, secure)}
+    except AttributeError as e:
+        # The exporter keeps its settings to itself, and pyproject.toml bounds its release from
+        # below alone: under one that names them otherwise, the collector is still exported to, by
+        # that exporter (REQ-549). tests/unit/test_otel_rust_export.py fails on the locked release.
+        raise _NotCarried(f"this release of it does not say its settings ({e})") from e
 
 
 class RecordedExport:

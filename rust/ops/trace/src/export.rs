@@ -493,7 +493,8 @@ impl Sending {
                 .unwrap_or_else(|| Duration::from_secs(1 << tried).mul_f64(jitter()));
             tried += 1;
             let closing = self.shared.closing.load(Ordering::Acquire);
-            if !refused.again || tried == TRIES || closing || Instant::now() + wait > deadline {
+            if !refused.again || tried == TRIES || closing || wait > deadline.saturating_duration_since(Instant::now())
+            {
                 return Err(refused.why);
             }
             tokio::select! {
@@ -684,6 +685,10 @@ mod tests {
             assert_eq!(retry_info(encoded.as_bytes()), Some(Duration::from_millis(2500)));
         }
         assert_eq!(retry_info(b"not base64!"), None);
+        // One below no time at all (seconds: -1) is longer than any deadline leaves.
+        let negative = [10, 11, 8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(negative);
+        assert_eq!(retry_info(encoded.as_bytes()), Some(Duration::from_secs(u64::MAX)));
         assert_eq!(retry_after(" 1.5 "), Some(Duration::from_millis(1500)));
         assert_eq!(retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), Some(Duration::ZERO));
         assert_eq!(retry_after("soon"), None);

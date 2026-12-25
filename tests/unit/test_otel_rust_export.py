@@ -609,3 +609,17 @@ def test_a_collector_only_the_sdks_exporter_reaches_is_left_to_it(
     _record("through the sdk")
     assert switch.handed_on(10)
     assert ended == ["through the sdk"]
+
+
+@pytest.mark.parametrize("protocol", ["grpc", "http/protobuf"])
+def test_an_https_collector_is_trusted_as_the_sdks_exporter_trusts_one_by_default(
+    switch, clean_env, protocol
+):
+    """With no certificate named: gRPC's own authorities, and requests'."""
+    endpoint = "https://collector.test:4317"
+    exporter = otel_setup._make_span_exporter(endpoint, protocol)
+    options = {"delay_ms": 50, "redact_sql": False, "dropped": []}
+    export = otel_export.recorded_export(exporter, endpoint, protocol, **options)
+    exporter.shutdown()
+    assert export is not None
+    assert export._settings["authorities"].count(b"BEGIN CERTIFICATE") > 50
