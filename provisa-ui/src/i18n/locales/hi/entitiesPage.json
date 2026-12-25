@@ -175,6 +175,7 @@
     "goldenName": "व्यू का नाम",
     "goldenNameHint": "अक्षर, अंक और अंडरस्कोर।",
     "goldenRefresh": "रीफ़्रेश अंतराल (से.)",
+    "goldenRelationships": "इसके साथ बनाए गए संबंध:",
     "goldenAdopted": "गोल्डन रिकॉर्ड अपनाए गए।",
     "aliasReview": {
       "title": "सुझाए गए उपनाम",

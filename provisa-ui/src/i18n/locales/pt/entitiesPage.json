@@ -175,6 +175,7 @@
     "goldenName": "Nome da visão",
     "goldenNameHint": "Letras, dígitos e sublinhados.",
     "goldenRefresh": "Intervalo de atualização (s)",
+    "goldenRelationships": "Relacionamentos criados com ela:",
     "goldenAdopted": "Registros mestres adotados.",
     "aliasReview": {
       "title": "Aliases sugeridos",

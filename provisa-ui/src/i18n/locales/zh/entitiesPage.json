@@ -175,6 +175,7 @@
     "goldenName": "视图名称",
     "goldenNameHint": "字母、数字和下划线。",
     "goldenRefresh": "刷新间隔（秒）",
+    "goldenRelationships": "随之创建的关系：",
     "goldenAdopted": "已采用黄金记录。",
     "aliasReview": {
       "title": "建议的别名",

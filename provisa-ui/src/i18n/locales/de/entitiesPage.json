@@ -175,6 +175,7 @@
     "goldenName": "Name der Sicht",
     "goldenNameHint": "Buchstaben, Ziffern und Unterstriche.",
     "goldenRefresh": "Aktualisierungsintervall (s)",
+    "goldenRelationships": "Damit erstellte Beziehungen:",
     "goldenAdopted": "Golden Records übernommen.",
     "aliasReview": {
       "title": "Vorgeschlagene Aliasse",

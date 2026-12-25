@@ -11,8 +11,9 @@
 """REQ-2281 HUB AND LINKS (amended 2026-12-01): each entity's hub and values table and each
 domain's link and entity edge table is a registered materialized view.
 
-* :func:`sync` -- the registrations, a set declared from the model: a hub and a values view for
-  each entity in service (and each built-in text entity holding a name), a link view for each
+* :func:`sync` -- the registrations, a set declared from the model: a hub, a values view and a
+  golden record for each entity in service (and each built-in text entity holding a name), a link
+  view for each
   domain grounding an entity or holding a scanned text column, an edge view for each domain
   stating an entity relationship or holding an entity's document texts. A view the model no
   longer declares is removed; a changed definition registers the view again. Each is a
@@ -24,7 +25,8 @@ domain's link and entity edge table is a registered materialized view.
   over its grounded tables (and its scanned text columns); a hub's reads its entity's link views,
   a values view its hub, an edge view its domain's edge observation SELECT. The materialized view
   machinery reads its inputs (signals, the event graph's edges, the readable-input check) from it
-  and never runs it: its build is :func:`build` (``mv.refresh.refresh_mv`` and the event loop's
+  and never runs it (but a golden record's, a plain view over its hub and values view that is
+  never built: amended 2026-12-25): its build is :func:`build` (``mv.refresh.refresh_mv`` and the event loop's
   generate handler both hand a view whose build names an entity view to it).
 * :func:`build` -- one view's build: a link view rebuilds its domain's observations of each entity
   it grounds, where its inputs moved; a hub view resolves its entity from every feeding domain's
@@ -46,7 +48,7 @@ import concurrent.futures
 import logging
 import threading
 import traceback
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,13 +61,16 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.failures import failure_text, holds_driver_text
 from provisa.entities.served import (
     EDGES,
+    GOLDEN,
     HUB,
+    KINDS,
     LINKS,
     VALUES,
     VIEW_SCHEMA,
     ServedTable,
     edge_table,
     entity_view,
+    golden_table,
     hub_table,
     link_table,
     registered_type,
@@ -229,8 +234,26 @@ def _sql(tree: exp.Query) -> str:
     return tree.sql(dialect="postgres")
 
 
+def golden_declared(name: str, sources: Iterable[Mapping[str, Any]]) -> Declared | None:
+    """REQ-2281 (amended 2026-12-25, THE GOLDEN RECORD IS SERVED): entity ``name``'s golden record,
+    its columns those its ``sources`` give it now. None for an entity two of whose values would
+    take one column, reported by name: it is refused where a domain adopts it, and no other view
+    of the org waits on it."""
+    from provisa.entities.golden import column_names, record_columns, record_sql
+    from provisa.entities.model import EntityRefused
+
+    try:
+        columns = record_columns(name, sources)
+    except EntityRefused as taken:
+        log.error("entity %r is served no golden record: %s", name, taken)
+        return None
+    view = golden_table(name, tuple((c, "TEXT") for c in column_names(columns)))
+    return Declared(view, record_sql(name, columns))
+
+
 async def declared(conn: "Connection") -> list[Declared]:
     """Every entity view the model declares now (see :func:`sync`)."""
+    from provisa.entities.groundings import entity_sources
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.reading import one_reading
     from provisa.entities.text.scope import load_targets
@@ -239,6 +262,7 @@ async def declared(conn: "Connection") -> list[Declared]:
         plans = await load_plans(conn, semantic_node)
         targets = await load_targets(conn)
         edge_plan = await load_edge_plan(conn, semantic_node)
+        sources = await entity_sources(conn)
     text = [
         (
             t,
@@ -257,6 +281,9 @@ async def declared(conn: "Connection") -> list[Declared]:
         name = plan.entity.name
         out.append(Declared(hub_table(name), _sql(hub_definition(plan))))
         out.append(Declared(values_table(name), _sql(values_definition(name))))
+        golden = golden_declared(name, [s for s in sources if s["entity"] == name])
+        if golden is not None:
+            out.append(golden)
     domains = {d for p in plans for d in p.domains} | {t.domain_id for t in targets}
     for domain_id in sorted(domains):
         mine = [p for p in plans if domain_id in p.domains]
@@ -366,7 +393,7 @@ async def _technical(
     from provisa.entities.served import technical_columns
 
     held = recorded(source_tags)
-    wanted = technical_columns(view)
+    wanted = technical_columns(name for name, _ in view.columns)
     missing = {
         column: tags
         for column, tags in wanted.columns.items()
@@ -395,6 +422,7 @@ _GENERATED_AS = {
     VALUES: "entity_values",
     LINKS: "entity_links",
     EDGES: "entity_edges",
+    GOLDEN: "entity_golden",
 }
 
 
@@ -433,7 +461,7 @@ def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
             for name, kind in view.columns
         ],
         view_sql=sql,
-        materialize=True,
+        materialize=view.stored,
     )
 
 
@@ -475,6 +503,12 @@ async def generated(conn: "Connection", refs: Iterable["ObjectRef"]) -> set["Obj
     return {ref for ref in refs if (ref.kind, ref.id) in ids}
 
 
+def _order(table_name: str) -> tuple[int, str]:
+    """A view's place among the registrations: after the views it reads."""
+    kind = next(i for i, k in enumerate(KINDS) if table_name.startswith(f"entity_{k}__"))
+    return kind, table_name
+
+
 async def sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
     view registered with the same definition, alias and domain keeps its registration, its grants
@@ -486,7 +520,7 @@ async def sync(conn: "Connection") -> bool:
     held = await registered(conn)
     role_ids = await _role_ids(conn)
     changed = False
-    for name in sorted(wanted):
+    for name in sorted(wanted, key=_order):
         d = wanted[name]
         row = held.get(name)
         if row is not None and row["retired"]:
@@ -517,7 +551,7 @@ async def sync(conn: "Connection") -> bool:
             conn, table_id, d.view, None if row is None else row["generated_kind"]
         )
         changed = True
-    for name in sorted(set(held) - set(wanted)):
+    for name in sorted(set(held) - set(wanted), key=_order, reverse=True):
         await table_repo.discard(conn, held[name]["id"])
         changed = True
     # REQ-2281 (amended 2026-12-14): the columns each reads values from, recorded with its views: a

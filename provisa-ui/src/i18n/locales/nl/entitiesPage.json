@@ -175,6 +175,7 @@
     "goldenName": "Naam van de view",
     "goldenNameHint": "Letters, cijfers en underscores.",
     "goldenRefresh": "Vernieuwingsinterval (s)",
+    "goldenRelationships": "Relaties die ermee zijn gemaakt:",
     "goldenAdopted": "Golden records overgenomen.",
     "aliasReview": {
       "title": "Voorgestelde aliassen",

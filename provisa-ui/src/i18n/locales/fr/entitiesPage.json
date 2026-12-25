@@ -175,6 +175,7 @@
     "goldenName": "Nom de la vue",
     "goldenNameHint": "Lettres, chiffres et traits de soulignement.",
     "goldenRefresh": "Intervalle d'actualisation (s)",
+    "goldenRelationships": "Relations créées avec elle :",
     "goldenAdopted": "Golden records adoptés.",
     "aliasReview": {
       "title": "Alias suggérés",

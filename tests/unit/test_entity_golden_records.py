@@ -165,6 +165,10 @@ async def adopting(plane, monkeypatch):  # noqa: F811
 
     async def _register(_info, given, **kw):
         registered.append((given, kw))
+        async with appmod.state.model_db.acquire() as conn:
+            await table_repo.upsert(
+                conn, _view(table_name=given.table_name, golden_record=kw["golden_record"])
+            )
         return types.SimpleNamespace(success=True, code=None, message="", params=None)
 
     monkeypatch.setattr(schema_mutation_ops, "register_table", _register)
@@ -180,6 +184,7 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
         "entity": "party",
         "domain_id": "crm",
         "table_name": "golden_party",
+        "relationships": [],  # the registration here builds no schema
     }
     [(given, kw)] = adopting
     assert (given.source_id, given.domain_id, given.table_name) == (
@@ -282,6 +287,7 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
                 "made_by": "ann",
                 "made_at": "2026-12-12T10:00:00+00:00",
                 "refresh_interval": 900,
+                "relationships": [],
             }
         ],
         "hidden_count": 0,

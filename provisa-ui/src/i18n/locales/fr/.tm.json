@@ -2706,6 +2706,7 @@
   "fr/entitiesPage.json::entitiesPage.fuzzyThresholdNone": "None",
   "fr/entitiesPage.json::entitiesPage.goldenAdopt": "Adopt as golden records",
   "fr/entitiesPage.json::entitiesPage.goldenAdoptTitle": "Adopt {{entity}} as golden records",
+  "fr/entitiesPage.json::entitiesPage.goldenRelationships": "Relationships made with it:",
   "fr/entitiesPage.json::entitiesPage.goldenAdopted": "Golden records adopted.",
   "fr/entitiesPage.json::entitiesPage.goldenBy": "by {{by}}",
   "fr/entitiesPage.json::entitiesPage.goldenDomain": "Adopting domain",

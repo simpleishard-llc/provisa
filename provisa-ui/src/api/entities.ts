@@ -422,6 +422,16 @@ export interface GoldenRecordView {
   made_at: string | null;
   /** Seconds between rebuilds. */
   refresh_interval: number;
+  /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
+  relationships: GoldenRelationship[];
+}
+
+/** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
+export interface GoldenRelationship {
+  id: string;
+  name: string;
+  source: string;
+  target: string;
 }
 
 /** An entity's golden records: the views the caller reaches, the rest a count, and the domains the
@@ -440,11 +450,12 @@ export const adoptGoldenRecords = (
   body: { domain_id: string; table_name: string; refresh_interval: number },
 ) =>
   changesTables(
-    call<{ entity: string; domain_id: string; table_name: string }>(
-      "adoptGoldenRecords",
-      `/admin/entities/${encodeURIComponent(name)}/golden`,
-      json(body),
-    ),
+    call<{
+      entity: string;
+      domain_id: string;
+      table_name: string;
+      relationships: GoldenRelationship[];
+    }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 
 export const fetchEntityReferences = (name: string) =>

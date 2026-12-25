@@ -120,7 +120,15 @@ VALUES = "entity-values:party"
 CUSTOMERS, CUSTOMERS_BACK = "entity:party:customers", "entity-source:party:crm:customers"
 ACCOUNTS, ACCOUNTS_BACK = "entity:party:accounts", "entity-source:party:billing:accounts"
 PARENT = "entity-edge:CHILD_OF:party:party:crm"
-EVERY = {VALUES, CUSTOMERS, CUSTOMERS_BACK, ACCOUNTS, ACCOUNTS_BACK, PARENT}
+#: REQ-2281 (amended 2026-12-25): the same source tables, and the hub, to the golden record.
+_GOLDEN = "party:entity_golden__party"
+GOLDEN, GOLDEN_BACK = f"entity-golden:{_GOLDEN}", f"entity-golden-source:{_GOLDEN}"
+HUB_ENDS = {GOLDEN, GOLDEN_BACK}
+CUSTOMERS_GOLDEN = {f"{GOLDEN}:crm:customers", f"{GOLDEN_BACK}:crm:customers"}
+ACCOUNTS_GOLDEN = {f"{GOLDEN}:billing:accounts", f"{GOLDEN_BACK}:billing:accounts"}
+OF_CUSTOMERS = {CUSTOMERS, CUSTOMERS_BACK, *CUSTOMERS_GOLDEN}
+OF_ACCOUNTS = {ACCOUNTS, ACCOUNTS_BACK, *ACCOUNTS_GOLDEN}
+EVERY = {VALUES, PARENT, *HUB_ENDS, *OF_CUSTOMERS, *OF_ACCOUNTS}
 
 
 @pytest.mark.parametrize("field", ["relationships", "all_relationships"])
@@ -131,6 +139,7 @@ async def test_each_kind_of_generated_relationship_is_listed_as_generated(
     rows = await _generated(field)
     assert set(rows) == EVERY
     hub = model.views[(served.HUB, "party")]
+    golden = model.views[(served.GOLDEN, "party")]
     ends = {k: (r.source_table_id, r.via_table_id, r.target_table_id) for k, r in rows.items()}
     assert ends == {
         VALUES: (model.views[(served.VALUES, "party")], None, hub),
@@ -139,6 +148,24 @@ async def test_each_kind_of_generated_relationship_is_listed_as_generated(
         ACCOUNTS: (model.accounts, model.views[(served.LINKS, "billing")], hub),
         ACCOUNTS_BACK: (hub, model.views[(served.LINKS, "billing")], model.accounts),
         PARENT: (hub, model.views[(served.EDGES, "crm")], hub),
+        GOLDEN: (hub, None, golden),
+        GOLDEN_BACK: (golden, None, hub),
+        f"{GOLDEN}:crm:customers": (model.customers, model.views[(served.LINKS, "crm")], golden),
+        f"{GOLDEN_BACK}:crm:customers": (
+            golden,
+            model.views[(served.LINKS, "crm")],
+            model.customers,
+        ),
+        f"{GOLDEN}:billing:accounts": (
+            model.accounts,
+            model.views[(served.LINKS, "billing")],
+            golden,
+        ),
+        f"{GOLDEN_BACK}:billing:accounts": (
+            golden,
+            model.views[(served.LINKS, "billing")],
+            model.accounts,
+        ),
     }
     # The tables by the names they are served under, none by a stored one.
     forward = rows[CUSTOMERS]
@@ -173,12 +200,13 @@ async def test_a_stored_relationship_is_listed_beside_them_and_is_not_generated(
 @pytest.mark.parametrize(
     ("unread", "column", "left"),
     [
-        ((served.HUB, "party"), None, set()),
+        ((served.HUB, "party"), None, CUSTOMERS_GOLDEN | ACCOUNTS_GOLDEN),
+        ((served.GOLDEN, "party"), None, EVERY - HUB_ENDS - CUSTOMERS_GOLDEN - ACCOUNTS_GOLDEN),
         ((served.VALUES, "party"), None, EVERY - {VALUES}),
-        ((served.LINKS, "billing"), None, EVERY - {ACCOUNTS, ACCOUNTS_BACK}),
+        ((served.LINKS, "billing"), None, EVERY - OF_ACCOUNTS),
         ((served.EDGES, "crm"), None, EVERY - {PARENT}),
-        ("accounts", None, EVERY - {ACCOUNTS, ACCOUNTS_BACK}),
-        ("customers", "name", EVERY - {CUSTOMERS, CUSTOMERS_BACK}),
+        ("accounts", None, EVERY - OF_ACCOUNTS),
+        ("customers", "name", EVERY - OF_CUSTOMERS),
     ],
 )
 async def test_one_with_an_end_the_reader_is_not_served_is_not_listed(
@@ -194,7 +222,7 @@ async def test_a_source_table_outside_the_build_is_joined_by_nothing(model, monk
         appmod.state, "tables", [t for t in model.tables if t["id"] != model.accounts]
     )
     _reads(monkeypatch, model)
-    assert set(await _generated()) == EVERY - {ACCOUNTS, ACCOUNTS_BACK}
+    assert set(await _generated()) == EVERY - OF_ACCOUNTS
 
 
 async def test_a_model_with_no_entity_lists_none(model, monkeypatch):

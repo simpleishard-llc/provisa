@@ -175,6 +175,7 @@
     "goldenName": "檢視名稱",
     "goldenNameHint": "字母、數字和底線。",
     "goldenRefresh": "重新整理間隔（秒）",
+    "goldenRelationships": "隨之建立的關聯：",
     "goldenAdopted": "已採用黃金記錄。",
     "aliasReview": {
       "title": "建議的別名",

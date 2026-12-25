@@ -175,6 +175,7 @@
     "goldenName": "ビュー名",
     "goldenNameHint": "英字、数字、アンダースコア。",
     "goldenRefresh": "更新間隔 (秒)",
+    "goldenRelationships": "同時に作成されたリレーションシップ:",
     "goldenAdopted": "ゴールデンレコードを採用しました。",
     "aliasReview": {
       "title": "提案された別名",

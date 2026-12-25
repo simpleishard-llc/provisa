@@ -373,7 +373,17 @@ def test_a_domain_adopts_the_partys_records_as_golden_records(party):
         "/admin/entities/party/golden",
         {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
     )
+    related = made.pop("relationships")
     assert made == {"entity": "party", "domain_id": "crm", "table_name": "golden_party"}
+    # REQ-2281 (amended 2026-12-25): the relationships made with it, there as the request returns.
+    assert {(r["source"], r["name"], r["target"]) for r in related} == {
+        ("customers", "IS_GOLDEN_PARTY", "golden_party"),
+        ("gleif", "IS_GOLDEN_PARTY", "golden_party"),
+        ("golden_party", "GOLDEN_PARTY_HAS_CUSTOMER", "customers"),
+        ("golden_party", "GOLDEN_PARTY_HAS_GLEIF", "gleif"),
+        ("party", "HAS_GOLDEN_PARTY", "golden_party"),
+        ("golden_party", "GOLDEN_PARTY_OF", "party"),
+    }
     rows = _sql(
         party, "SELECT display_name, aliases, lei FROM crm.golden_party ORDER BY display_name"
     )
@@ -388,6 +398,7 @@ def test_a_domain_adopts_the_partys_records_as_golden_records(party):
         900,
     )
     assert view["made_by"] and view["made_at"]
+    assert {r["id"] for r in view["relationships"]} == {r["id"] for r in related}
     # A name already taken is refused, never replaced.
     with pytest.raises(AssertionError, match="golden_name_taken"):
         _steward(
@@ -600,3 +611,70 @@ def test_a_reader_of_the_crm_alone_reaches_the_customers_and_not_gleif(party):
     edges = _sparql_edges(party, "carla")
     assert "HAS_CUSTOMER" in edges
     assert "HAS_GLEIF" not in edges
+
+
+# -- THE GOLDEN RECORD IS SERVED (REQ-2281, amended 2026-12-25) ----------------------------------
+
+_TO_GOLDEN = (
+    "SELECT c.name, j.rung, g.display_name, g.lei FROM crm.customers AS c "
+    "JOIN crm.crm_entity_links AS j ON c.name = j.raw_value AND j.source_ref = 'customers.name' "
+    "LEFT JOIN entities.party__golden AS g ON j.hub_key = g.hub_key "
+    "LEFT JOIN entities.party AS h ON j.hub_key = h.hub_key ORDER BY c.name"
+)
+
+
+def test_a_customer_reaches_its_golden_record_in_sql(party):
+    rows = _sql(party, _TO_GOLDEN)
+    assert [(r["name"], r["display_name"], r["lei"]) for r in rows] == [
+        ("Alphabet Inc.", "ALPHABET INC", _ALPHABET_LEI),
+        ("Google LLC", "GOOGLE LLC", _GOOGLE_LEI),
+    ]
+    assert all(r["rung"] for r in rows)
+
+
+def test_cypher_and_sparql_follow_the_golden_records_relationships(party):
+    for walk in (
+        "(c)-[:IS_PARTY_GOLDEN]->(g:Entities:PartyGolden)",
+        "(g:Entities:PartyGolden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c)",
+    ):
+        query = (
+            f"MATCH {walk} WHERE c.sub IS NOT NULL RETURN g.display_name AS golden, c.name AS name"
+        )
+        out = _read(party, "steward", "POST", "/data/cypher", json.dumps({"query": query}).encode())
+        assert sorted((r["golden"], r["name"]) for r in out["rows"]) == [
+            ("ALPHABET INC", "Alphabet Inc."),
+            ("GOOGLE LLC", "Google LLC"),
+        ]
+    edges = _sparql_edges(party, "steward")
+    for edge in ("HAS_PARTY_GOLDEN", "PARTY_GOLDEN_OF", "PARTY_GOLDEN_HAS_GLEIF"):
+        out = _read(
+            party,
+            "steward",
+            "POST",
+            "/data/sparql",
+            urllib.parse.urlencode(
+                {"query": f"SELECT ?a ?b WHERE {{ ?a <{edges[edge]}> ?b }}"}
+            ).encode(),
+            "application/x-www-form-urlencoded",
+        )
+        assert len(out["results"]["bindings"]) == 2, edge
+
+
+def test_graphql_follows_the_golden_record_from_the_hub(party):
+    hub, _customers, _gleif = _reverse_fields(party, "steward")
+    rows = _graphql(party, "steward", f"{{ {hub} {{ party_golden {{ display_name lei }} }} }}")[hub]
+    assert {(r["party_golden"]["display_name"], r["party_golden"]["lei"]) for r in rows} == {
+        ("ALPHABET INC", _ALPHABET_LEI),
+        ("GOOGLE LLC", _GOOGLE_LEI),
+    }
+
+
+def test_a_reader_of_the_crm_alone_reads_no_gleif_value_through_the_golden_record(party):
+    query = "MATCH (g:Entities:PartyGolden) RETURN g.display_name AS golden, g.aliases AS aliases"
+    out = _read(party, "carla", "POST", "/data/cypher", json.dumps({"query": query}).encode())
+    # Each party's name and LEI are GLEIF's; the names crm.customers states are the reader's.
+    assert [r["golden"] for r in out["rows"]] == [None, None]
+    assert sorted(r["aliases"] for r in out["rows"]) == ["alphabet", "google"]
+    edges = _sparql_edges(party, "carla")
+    assert "IS_PARTY_GOLDEN" in edges
+    assert "PARTY_GOLDEN_HAS_GLEIF" not in edges

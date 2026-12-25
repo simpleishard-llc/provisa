@@ -175,6 +175,7 @@
     "goldenName": "Имя представления",
     "goldenNameHint": "Буквы, цифры и знаки подчёркивания.",
     "goldenRefresh": "Интервал обновления (с)",
+    "goldenRelationships": "Созданные вместе с ним связи:",
     "goldenAdopted": "Золотые записи приняты.",
     "aliasReview": {
       "title": "Предложенные псевдонимы",
