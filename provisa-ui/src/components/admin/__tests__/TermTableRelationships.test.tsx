@@ -20,7 +20,7 @@ import type { GlossaryTermDetail, TableRelationship } from "../../../api/glossar
 import { GlossaryRelationships } from "../GlossaryRelationships";
 
 vi.mock("../../../context/AuthContext", () => ({
-  useAuth: () => ({ capabilities: ["table_registration"] }),
+  useAuth: () => ({ capabilities: ["create_relationship", "table_registration"] }),
 }));
 
 const table = (table_id: number, table_name: string) => ({

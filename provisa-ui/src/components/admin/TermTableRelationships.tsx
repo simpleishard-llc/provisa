@@ -59,7 +59,7 @@ export function TermTableRelationships({
   };
 
   return (
-    <Stack gap={4} mt="xs" data-testid="glossary-table-relationships">
+    <Stack gap={4} mt="md" data-testid="glossary-table-relationships">
       <Group gap="xs">
         <Badge size="sm" variant="light" color="gray">
           {t("glossaryTab.tableRelationshipsTitle")}
@@ -73,16 +73,16 @@ export function TermTableRelationships({
         withRowBorders={false}
         verticalSpacing={4}
         horizontalSpacing="xs"
-        style={{ width: "fit-content" }}
+        style={{ width: "fit-content", maxWidth: "100%", overflowWrap: "anywhere" }}
       >
         <Table.Tbody>
           {page.rows.map((r) => (
             <Table.Tr key={r.id} data-testid={`glossary-table-relationship-${r.id}`}>
-              <Table.Td style={{ width: 180, whiteSpace: "nowrap" }}>
+              <Table.Td>
                 <Text size="sm">{endName(r.source)}</Text>
               </Table.Td>
               <Table.Td>
-                <Text size="sm" miw={190}>
+                <Text size="sm">
                   <EntityLink kind="relationship" id={r.id}>
                     {r.name}
                   </EntityLink>
