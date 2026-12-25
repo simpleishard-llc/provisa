@@ -91,6 +91,9 @@ class BranchResult:
     # route it was answered by (``executor.BranchRun.route``). None: it was not run.
     elapsed_ms: int | None = None
     route: str | None = None
+    # REQ-2427 (5): how the answer was reached (``answered.Account.to_dict``). None: the query did
+    # not run, or its language is written from another branch's query.
+    how: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -99,6 +102,7 @@ class BranchResult:
             "error": self.error,
             "elapsed_ms": self.elapsed_ms,
             "route": self.route,
+            "how": self.how,
         }
 
 
@@ -142,6 +146,7 @@ class NlJob:  # REQ-354
                 error=v.get("error"),
                 elapsed_ms=v.get("elapsed_ms"),
                 route=v.get("route"),
+                how=v.get("how"),
             )
         return job
 

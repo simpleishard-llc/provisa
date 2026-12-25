@@ -62,9 +62,13 @@ class NlRequest(BaseModel):
 @router.post("/query/nl")
 async def submit_nl_query(
     body: NlRequest, request: Request
-) -> JSONResponse:  # REQ-354, REQ-355, REQ-356, REQ-369, REQ-370
+) -> JSONResponse:  # REQ-354, REQ-355, REQ-356, REQ-369, REQ-370, REQ-2469
     """Submit an NL query. Returns job_id immediately; processing is async."""
+    from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.app import state
+
+    # REQ-2469: the right the Ask your data page asks for, before anything is spent on the question.
+    require_capability_request(request, "query_development")
 
     # REQ-370: NL rate limit (requests/min/role), enforced before any LLM call.
     limiter = getattr(state, "rate_limiter", None)

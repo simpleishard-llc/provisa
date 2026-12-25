@@ -26,7 +26,7 @@ from sqlglot import exp
 
 from provisa.entities import served
 from tests.unit._entity_view_rows import view_row
-from provisa.entities.build import MAX_ROUNDS, BuildTargets, Resolution, transpiled
+from provisa.entities.build import BuildTargets, Resolution, transpiled
 from provisa.entities.model import ENTITIES_DOMAIN_ID
 from provisa.entities.normalize import normalize_expr
 from provisa.entities.text import patterns as pl
@@ -39,10 +39,11 @@ from provisa.entities.text.ner import (
     REVIEW,
     TypeSetting,
     added_mentions,
+    added_names,
     parse_settings,
 )
 from provisa.entities.text.scope import ScanTarget
-from tests.helpers import finishing
+from tests.helpers import hub_key_of, resolve_in_duckdb
 
 _TEXT = "Ada Lovelace met Acme Corp. in London about the Widget Pro, in French, on Jan 5."
 _SPANS = [
@@ -64,6 +65,8 @@ TARGETS = BuildTargets(
     values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
     weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
     blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
+    hub_keys_table=lambda entity: exp.table_(f"hub_keys_{entity}", quoted=True),
+    row_keys_table=lambda entity: exp.table_(f"row_keys_{entity}", quoted=True),
 )
 
 
@@ -94,21 +97,7 @@ def _build_hub(con, entity: str, found: list[tuple[str, str]]) -> list[tuple]:
     resolution = Resolution(
         BY_ENTITY[entity].as_entity(), [], [], TARGETS, [], now="2026-12-02 10:00:00", found=found
     )
-    statements = resolution.setup()
-    while statements is not None:
-        for sql in transpiled(statements, "duckdb"):
-            con.execute(sql)
-        for _ in range(MAX_ROUNDS):
-            for sql in transpiled(resolution.step(), "duckdb"):
-                con.execute(sql)
-            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
-            for sql in transpiled(resolution.advance(), "duckdb"):
-                con.execute(sql)
-            if int(moved) == 0:
-                break
-        statements = resolution.next_stage()
-    for sql in transpiled(finishing(resolution), "duckdb"):
-        con.execute(sql)
+    resolve_in_duckdb(con, resolution)
     return con.execute(
         f'SELECT hub_key, display_name, norm_name FROM "hub_{entity}" ORDER BY norm_name'
     ).fetchall()
@@ -120,7 +109,12 @@ def _scan(con, settings):
     normalized = {
         (p.entity, p.surface): _normalize(con, p.entity, p.surface) for p in scanned.proposals
     }
-    mentions = [*scanned.mentions, *added_mentions(scanned.proposals, normalized)]
+    keys = {
+        (entity, name): hub_key_of(entity, f"n||{name}")
+        for entity, names in added_names(scanned.proposals, normalized).items()
+        for name in names
+    }
+    mentions = [*scanned.mentions, *added_mentions(scanned.proposals, normalized, keys)]
     rows = link_rows(_TARGET, [(TextRow(_TEXT, "ck-1"), mentions)], now="2026-12-02 10:00:00")
     return scanned, normalized, rows
 
@@ -158,7 +152,7 @@ def test_equal_names_found_twice_merge_into_one_hub_row(con):
         [("acme", "Acme Corp."), ("acme", "ACME Corp"), ("globex", "Globex")],
     )
     assert [norm for _k, _d, norm in hub] == ["acme", "globex"]
-    assert hub[0][0] == pl.hub_key("text_organization", "acme")
+    assert hub[0][0] == hub_key_of("text_organization", "n||acme")
 
 
 def test_an_ignored_type_keeps_no_mention_and_review_links_none_until_approved(con):

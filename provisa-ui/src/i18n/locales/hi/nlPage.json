@@ -49,6 +49,24 @@
     "jobFailed": "प्रश्न का उत्तर नहीं दिया जा सका",
     "noRole": "अभी कोई भूमिका चुनी नहीं गई है। आपकी भूमिकाएँ लोड होने के बाद फिर से पूछें।",
     "rowCount_one": "{{count}} पंक्ति",
-    "rowCount_other": "{{count}} पंक्तियाँ"
+    "rowCount_other": "{{count}} पंक्तियाँ",
+    "howTitle": "यह उत्तर कैसे मिला",
+    "howTables": "उपयोग की गई तालिकाएँ",
+    "howJoins": "उपयोग किए गए जॉइन",
+    "howNone": "कोई नहीं",
+    "howJoinOther": "{{left}} और {{right}}, समान कॉलम के अलावा किसी अन्य शर्त से",
+    "howSent": "मॉडल को भेजा गया",
+    "howSentNames_one": "आपका प्रश्न और {{count}} तालिका का नाम",
+    "howSentNames_other": "आपका प्रश्न और {{count}} तालिकाओं के नाम",
+    "howSentSchema_one": "{{count}} तालिका के कॉलम और संबंध",
+    "howSentSchema_other": "{{count}} तालिकाओं के कॉलम और संबंध",
+    "howSentErrors_one": "{{count}} पिछले प्रयास की त्रुटि",
+    "howSentErrors_other": "{{count}} पिछले प्रयासों की त्रुटियाँ",
+    "howSentNoRows": "कोई पंक्ति डेटा नहीं",
+    "howSentRunError": "पिछला एक प्रयास चलते समय विफल हुआ। उसकी त्रुटि में आपके डेटा का कोई मान हो सकता है।",
+    "howSecurity": "पंक्ति-स्तरीय सुरक्षा",
+    "howNoRules": "यहाँ {{role}} के लिए कोई पंक्ति नियम लागू नहीं है",
+    "howRules": "यहाँ {{role}} के लिए पंक्ति नियम लागू हैं",
+    "howRulesOn": "{{tables}} पर {{role}} के लिए पंक्ति नियम लागू हैं"
   }
 }
