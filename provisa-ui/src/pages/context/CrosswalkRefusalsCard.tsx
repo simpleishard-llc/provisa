@@ -9,9 +9,9 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Group, Stack, Text } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
 import { fetchCrosswalkRefusals } from "../../api/entities";
-import { Body, HealthCard } from "./ContextHealthCards";
+import { Body, CountLine, HealthCard } from "./HealthCard";
 import { useViewRead } from "./healthReads";
 
 /** REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): each cross-reference row an
@@ -26,12 +26,11 @@ export function CrosswalkRefusalsCard() {
       <Body read={read} testId="health-crosswalk">
         {({ refusals, hidden_count }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.crosswalkCount")}</Text>
-              <Text size="sm" fw={600} data-testid="health-crosswalk-total">
-                {refusals.length + hidden_count}
-              </Text>
-            </Group>
+            <CountLine
+              label={t("contextHealth.crosswalkCount")}
+              count={refusals.length + hidden_count}
+              testId="health-crosswalk-total"
+            />
             {refusals.map((row, i) => (
               <Stack key={i} gap={0} data-testid={`health-crosswalk-row-${i}`}>
                 <Text size="sm" fw={500}>
