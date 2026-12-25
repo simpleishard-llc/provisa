@@ -40,22 +40,22 @@ _HOT_WITHIN_S = 30.0
 
 #: Each column of ``typed``: its PostgreSQL type, its registered type and its value.
 _TYPED = {
-    "c_uuid": ("uuid", "uuid", "0d6f3b8a-71c4-4e25-9a5e-c2b84f1e7d93"),
-    "c_bytea": ("bytea", "bytea", "\\x00ff27615c"),
-    "c_time": ("time", "time", "01:02:03.000456"),
-    "c_date": ("date", "date", "2026-12-24"),
-    "c_timestamp": ("timestamp", "timestamp", "2026-12-24 01:02:03.000456"),
-    "c_timestamptz": ("timestamptz", "timestamptz", "2026-12-24 01:02:03+02"),
-    "c_numeric": ("numeric(20,5)", "numeric(20,5)", "1234567890.12345"),
-    "c_jsonb": ("jsonb", "json", '{"a": 1.50, "b": [1, null]}'),
+    "cuuid": ("uuid", "uuid", "0d6f3b8a-71c4-4e25-9a5e-c2b84f1e7d93"),
+    "cbytea": ("bytea", "bytea", "\\x00ff27615c"),
+    "ctime": ("time", "time", "01:02:03.000456"),
+    "cdate": ("date", "date", "2026-12-24"),
+    "ctimestamp": ("timestamp", "timestamp", "2026-12-24 01:02:03.000456"),
+    "ctimestamptz": ("timestamptz", "timestamptz", "2026-12-24 01:02:03+02"),
+    "cnumeric": ("numeric(20,5)", "numeric(20,5)", "1234567890.12345"),
+    "cjsonb": ("jsonb", "json", '{"a": 1.50, "b": [1, null]}'),
 }
 #: ``spans``: held, and read of its source on DuckDB, which holds neither PostgreSQL's interval nor
 #: its money (REQ-2171).
 _SPANS = {
-    "c_interval": ("interval", "interval", "14 mons 3 days 04:05:06.5"),
-    "c_money": ("money", "numeric(21,4)", "12.34"),
-    "c_timetz": ("timetz", "text", "01:02:03.000456+02"),
-    "c_json": ("json", "json", '{"b": 1.50, "a": null}'),
+    "cinterval": ("interval", "interval", "14 mons 3 days 04:05:06.5"),
+    "cmoney": ("money", "numeric(21,4)", "12.34"),
+    "ctimetz": ("timetz", "text", "01:02:03.000456+02"),
+    "cjson": ("json", "json", '{"b": 1.50, "a": null}'),
 }
 _TABLES = {"typed": _TYPED, "spans": _SPANS}
 #: The tables a statement is answered from the rows held of, by engine.
@@ -99,13 +99,11 @@ def engine(request) -> Iterator[tuple[str, str, int]]:
 @contextmanager
 def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot]:
     name, host, port = engine
-    store = f"postgresql://provisa:provisa@{host}:{port}/provisa"
     boot = WorkerBoot(
         1,
         pg_host=host,
         pg_port=port,
         engine=name,
-        env={"PROVISA_MATERIALIZE_URL": store} if name == "pg" else {},
         extra_config={
             "hot_tables": {"auto_threshold": threshold},
             "tables": [
@@ -139,6 +137,10 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
             ],
         },
     )
+    if name == "pg":  # it lands its replicas in the database it runs in
+        boot._extra_env["PROVISA_MATERIALIZE_URL"] = (
+            f"postgresql://provisa:provisa@{host}:{port}/{boot.database}"
+        )
     path = os.path.join(boot.data_dir, "labels.db")
     with sqlite3.connect(path) as conn:
         conn.execute("CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT)")
