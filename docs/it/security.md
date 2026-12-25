@@ -1041,7 +1041,9 @@ Due rifiuti, entrambi 403:
 
 ### Approvazioni ricordate {: #remembered-approvals }
 
-Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, oppure impostate `remember_s` nel blocco dell'hook. Attivato dalla pagina, parte da 5 secondi; si può impostare da 1 a 60. L'impostazione ha effetto dopo un riavvio.
+Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, dove parte da 5 secondi.
+
+Il tempo è l'impostazione `auth.approval_hook.remember_s`, in secondi interi. A 0 è disattivato; si può impostare da 1 a 60. Si trova anche nella scheda Sicurezza della pagina delle impostazioni. Per una distribuzione senza un valore salvato, impostate la variabile d'ambiente `PROVISA_APPROVAL_HOOK_REMEMBER_S` o inserite `remember_s` nel blocco dell'hook. Un valore salvato prevale sulla variabile d'ambiente, che prevale sul file di configurazione.
 
 ```yaml
 auth:
@@ -1050,6 +1052,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Una modifica salvata non richiede un riavvio. Il processo server che la salva la usa dalla query successiva, e gli altri la recepiscono entro pochi secondi.
 
 Con questa opzione attiva, il vostro servizio di approvazione non vede più ogni query, e una modifica apportata al servizio impiega fino a `remember_s` secondi per avere effetto. La pagina lo indica accanto all'impostazione.
 
@@ -1060,7 +1064,7 @@ Che cosa viene ricordato, e per cosa:
 - Un diniego viene ricordato per lo stesso tempo di un'approvazione.
 - Il `additional_filter` di un'approvazione viene ricordato con essa e applicato ogni volta che l'approvazione viene usata.
 - Una risposta che il servizio non ha dato non viene mai ricordata: la risposta di `fallback` per un servizio non raggiungibile, troppo lento o dietro un circuit breaker aperto vale solo per quella richiesta.
-- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate.
+- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate, e così una modifica a `remember_s`.
 
 Il log di audit delle query indica quando un'istruzione è stata lasciata passare, o rifiutata, in base a una risposta ricordata: la sua colonna `enforced` contiene `"approval": "remembered"`.
 

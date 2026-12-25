@@ -680,6 +680,8 @@ _CREATE_ONLY = {
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
     ),
+    "entity_hub_keys": "entity identity hub_key tenant_id",
+    "entity_row_keys": "entity locator row_key tenant_id",
     "entity_text_edges": (
         "id source_domain source_table_id source_table source_column section_id "
         "target_kind target_key entity score mentions origin reason decided_by decided_at "

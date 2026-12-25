@@ -40,6 +40,20 @@
   min-width: 0;
 }
 
+/* Beside the answer, and under it where the two do not fit in a row. */
+.nl-how {
+  flex: 1 1 17rem;
+  max-width: 22rem;
+  align-self: flex-start;
+  background: var(--bg);
+}
+.nl-how__fact {
+  overflow-wrap: anywhere;
+}
+.nl-how__rule {
+  white-space: pre-wrap;
+}
+
 .nl-chart {
   list-style: none;
 }

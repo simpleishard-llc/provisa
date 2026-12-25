@@ -124,6 +124,7 @@ LINKS = {
     "company": [_t("link_crm"), _t("link_aaa")],
     "person": [_t("link_crm")],
 }
+ROW_KEYS = {name: _t(f"row_keys_{name}") for name in LINKS}
 ALL = [GLEIF, CUSTOMERS, PARTNERS, STAFF]
 
 
@@ -134,7 +135,13 @@ def _built() -> dict[str, list[exp.Expr]]:
             domain,
             edge_table=_t(f"edge_{domain}"),
             obs_table=_t(f"eobs_{domain}"),
-            **{"link_tables": LINKS, "entities": ENTITIES, "alias_tables": {}, **kw},
+            **{
+                "link_tables": LINKS,
+                "row_keys": ROW_KEYS,
+                "entities": ENTITIES,
+                "alias_tables": {},
+                **kw,
+            },
         )
 
     gleif_obs = edge_observation_select([GLEIF, CUSTOMERS], ENTITIES, "gleif")

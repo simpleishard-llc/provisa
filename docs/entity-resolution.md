@@ -84,7 +84,7 @@ Some things you may expect from an MDM are absent:
 
 - Matches are not approved one by one. The rules apply to every record at each refresh.
 - Nobody writes a master record by hand. Every golden value is read from a source and chosen by a rule.
-- `hub_key` is not a master id with a merge history. Provisa derives it from the record's own names and identifiers, so it can change when records merge or a record gains a value. Join on it, but don't store it in another system as a permanent id. When two records become one, the hub row that is no longer used is marked `retired`.
+- `hub_key` is not a master id with a merge history. It is a random value that Provisa makes for the record and keeps across refreshes. A record can still get a different key when it merges with another or gains a value. Join on it, but don't store it in another system as a permanent id. When two records become one, the hub row that is no longer used is marked `retired`.
 - Nothing is written back to your source systems.
 
 If you need those, run an MDM and let Provisa read it.
@@ -142,7 +142,7 @@ glossary_terms:
         columns: [country, vendor_no]
 ```
 
-This query lists each source record with its key, shortened here to eight characters:
+This query lists each source record with its key, shortened here to eight characters. Hub keys are random, so the ones shown below are examples and yours will differ:
 
 ```sql
 SELECT l.source_ref, l.raw_value AS name, l.rung,

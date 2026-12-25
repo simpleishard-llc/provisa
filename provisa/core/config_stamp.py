@@ -19,6 +19,11 @@ The stamp is used strictly for reloading. It is never what an update is checked 
 object has a version of its own for that (``provisa/core/object_version.py``, REQ-2307), which the
 same trigger function keeps.
 
+Every statement writing a ``model`` table takes the plane's ``model`` row before it locks anything
+else (:func:`hold_function_ddl`), and a transaction that locks a row of one before writing takes it
+itself (:func:`hold_model`): of two writers the second waits holding nothing the first still needs.
+Taken after the written row, the stamp had two writers each hold what the other waited for.
+
 Kinds, and where their row lives:
 
 * ``model`` — the tenant plane (one per org and environment): the governed model and its rules.
@@ -55,7 +60,7 @@ from __future__ import annotations
 import zlib
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 
 from provisa.core import database, object_version
 
@@ -146,6 +151,8 @@ PLATFORM_TABLES: dict[str, str] = {
     "deployment_settings": SETTINGS,
     "user_org_memberships": ACCESS,
     "user_profiles": ACCESS,
+    # REQ-1263: the lists a personal access token's owner last signed in with.
+    "user_sign_ins": ACCESS,
     "local_users": ACCESS,
     "simple_user_ids": ACCESS,
     "superadmin_bootstrap": ACCESS,
@@ -167,6 +174,7 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
     "user_org_memberships": ("acknowledged_at",),
     "user_profiles": ("last_seen",),
     "personal_access_tokens": ("last_used_at",),
+    "user_sign_ins": ("issued_at",),  # which sign-in is the last; what it said is the rest
     # What an environment holds and where it stands in its history: none decides who is served
     # it, until when, or what owning it confers (org_id, name, created_by, expires_at,
     # idle_ttl_seconds).
@@ -192,7 +200,8 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
 # environment's expiry renewed by its idle TTL (REQ-1600) on every half-TTL of use ends nothing,
 # and a session reads the environment's row at each statement anyway. Moved earlier, or set where
 # there was none, it advances the stamp.
-LATER_ONLY: dict[str, str] = {"environments": "expires_at"}
+# So is the end of a person's last sign-in: the next one, saying the same, only moves it on.
+LATER_ONLY: dict[str, str] = {"environments": "expires_at", "user_sign_ins": "ends_at"}
 
 # The columns of a ``model`` table that nothing a schema build makes depends on: an update of these
 # alone advances ``model`` and not ``build``. A column is named here only once every reader of it
@@ -249,6 +258,7 @@ FIRST_RECORDED: dict[str, tuple[str, ...]] = {"table_columns": ("listed_type", "
 _INSTALL_LOCK_KEY = 0x50524F5649534134
 
 _PG_FUNCTION = "advance_config_stamp"
+_PG_HOLD_FUNCTION = "hold_config_stamp"
 
 
 def _install_lock_key(schema: str) -> int:
@@ -347,6 +357,19 @@ def function_ddl(schema: str) -> str:
     )
 
 
+def hold_function_ddl(schema: str) -> str:
+    """The statement creating ``schema``'s function that takes the plane's ``model`` stamp ahead of
+    a statement writing a ``model`` table. ``build`` and ``access`` are then only ever taken by a
+    transaction that holds ``model``, and so is a row of such a table."""
+    return (
+        f'CREATE OR REPLACE FUNCTION "{schema}".{_PG_HOLD_FUNCTION}() RETURNS trigger '
+        "LANGUAGE plpgsql AS $fn$ BEGIN "
+        "EXECUTE format('SELECT 1 FROM %I.config_stamp "
+        f"WHERE kind = ''{MODEL}'' FOR NO KEY UPDATE', TG_TABLE_SCHEMA); "
+        "RETURN NULL; END $fn$"
+    )
+
+
 def trigger_ddl(
     schema: str, tables: dict[str, str], uncomparable: set[str]
 ) -> dict[tuple[str, str], str]:
@@ -365,6 +388,11 @@ def trigger_ddl(
             "config_stamp_update": (f"AFTER UPDATE ON {target} FOR EACH ROW {changed}{call}"),
             "config_stamp_truncate": f"AFTER TRUNCATE ON {target} FOR EACH STATEMENT {call}",
         }
+        if kind == MODEL:
+            wanted["config_stamp_hold"] = (
+                f"BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON {target} FOR EACH STATEMENT "
+                f'EXECUTE FUNCTION "{schema}".{_PG_HOLD_FUNCTION}()'
+            )
         for name, definition in wanted.items():
             statements[(table, name)] = f"CREATE TRIGGER {name} {definition};"
     return statements
@@ -376,6 +404,7 @@ def org_schema_ddl() -> list[str]:
     schema = "org"
     return [
         function_ddl(schema),
+        hold_function_ddl(schema),
         *trigger_ddl(schema, TENANT_TABLES, set()).values(),
         "INSERT INTO config_stamp (kind, stamp) VALUES "
         + ", ".join(
@@ -399,6 +428,8 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
     kinds = set(tables.values())
     _seed(conn, stamp, kinds | {BUILD} if MODEL in kinds else kinds)
     conn.execute(text(function_ddl(schema)))
+    if MODEL in kinds:
+        conn.execute(text(hold_function_ddl(schema)))
     existing = {
         (row[0], row[1])
         for row in conn.execute(
@@ -454,6 +485,16 @@ def install(
     if schema is None:
         schema = conn.execute(text("SELECT current_schema()")).scalar_one()
     _seed(conn, f'"{schema}".config_stamp', set(advanced))
+
+
+async def hold_model(conn: "Connection") -> None:
+    """Take the ``model`` stamp of ``conn``'s plane, for a transaction that locks a row of a
+    ``model`` table before it writes one: called first in it."""
+    from provisa.core.schema_org import config_stamp as stamps
+
+    await conn.execute_core(
+        select(stamps.c.stamp).where(stamps.c.kind == MODEL).with_for_update(key_share=True)
+    )
 
 
 async def advance(conn: "Connection", kind: str) -> None:

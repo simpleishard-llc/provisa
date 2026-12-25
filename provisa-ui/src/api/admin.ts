@@ -3256,6 +3256,27 @@ export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }
   return res.json();
 }
 
+/** REQ-2427 (5): how an NL answer was reached, as its job recorded it. */
+export interface NlHowAnswered {
+  tables: string[];
+  /** The two columns each join equates; null columns where it relates them by another condition. */
+  joins: Record<"left" | "right", { table: string; column: string | null }>[];
+  model_input: {
+    tables_named: number;
+    tables_described: number;
+    attempts: number;
+    /** Attempts whose error, from running their query, was sent with the next one. */
+    run_errors: number;
+  };
+  row_security: {
+    /** The role asked as; several when the reader asked as all of theirs. */
+    roles: string[];
+    applied: boolean;
+    /** The tables limited; the rule's text only for a role that administers rules. */
+    tables: { table: string; rule: string | null }[];
+  };
+}
+
 export interface NlBranchEvent {
   target: "sql" | "graphql" | "cypher" | "grpc" | "jsonapi" | "openapi";
   query: string | null;
@@ -3265,6 +3286,7 @@ export interface NlBranchEvent {
    *  "cache", comma-separated when it took several. Null when it did not run. */
   elapsed_ms: number | null;
   route: string | null;
+  how: NlHowAnswered | null;
 }
 
 export function streamNlResult(

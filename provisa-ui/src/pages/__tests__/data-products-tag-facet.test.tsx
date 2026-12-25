@@ -9,15 +9,16 @@
 // permission from the copyright holder.
 
 /**
- * REQ-2180 (THE PRODUCT PAGE IS SUMMARY ROWS): the products list is faceted by the products' tags,
- * parameterized ones included (residency:eu, risk:high), with the list's standard filter controls:
- * a multi-select of every tag a listed product carries. Each tag chosen narrows the list to the
- * products carrying it.
+ * REQ-2180, REQ-2277 (amended 2026-12-24, ONE FILTER, THEN PILLS): the products list's one filter
+ * matches the products' tags, parameterized ones included (residency:eu, risk:high), as it matches
+ * every other text of the row; To review is a pill beside the status pills.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../test-utils/render";
+import i18n from "../../i18n";
+import { setStored } from "../../lib/browserStorage";
 
 // REQ-2127: the list and the panel core are read from the meta domain; the reads are held by
 // their own tests (productCore.test.ts).
@@ -187,45 +188,85 @@ const listed = () =>
     (id) => screen.queryByTestId(`data-products-row-${id}`) !== null,
   );
 
-/** The facet's input, named as the list's tag filter. */
-const facet = () => screen.getByRole("combobox", { name: "Tags" });
+const filterBy = (text: string) =>
+  fireEvent.change(screen.getByPlaceholderText(i18n.t("dataProductsTab.filterPlaceholder")), {
+    target: { value: text },
+  });
 
-/** The options of the dropdown ``input`` controls; each facet keeps its own list. */
-const optionsOf = (input: HTMLElement) => {
-  const list = document.getElementById(input.getAttribute("aria-controls") ?? "");
-  expect(list).not.toBeNull();
-  return within(list as HTMLElement)
-    .getAllByRole("option", { hidden: true })
-    .map((o) => o.textContent);
-};
-
-/** Picks ``tag`` in the list's tag facet. */
-async function pick(tag: string) {
-  await userEvent.click(facet());
-  await userEvent.click(await screen.findByRole("option", { name: tag, hidden: true }));
-}
-
-describe("the Data Products list's tag facet", () => {
+describe("the Data Products list's filter", () => {
   beforeEach(() => {
     localStorage.clear();
     metaRead.unreadable = false;
   });
 
-  it("offers every tag a product carries, parameterized ones included, and no other", async () => {
+  it("matches a product's tags, a parameterized one with its value", async () => {
     render(<DataProductsPage />, { initialEntries: ["/data-products"] });
     await waitFor(() => expect(listed()).toHaveLength(3));
-    await userEvent.click(facet());
-    await screen.findByRole("option", { name: "risk:high", hidden: true });
-    expect(optionsOf(facet())).toEqual(["residency:eu", "risk:high"]);
+    filterBy("risk:high");
+    expect(listed()).toEqual(["eu_customers", "pet_health"]);
+    filterBy("risk:high residency:eu");
+    expect(listed()).toEqual(["eu_customers"]);
+    // A table's tag is no product's.
+    filterBy("pii");
+    expect(listed()).toEqual([]);
   });
 
-  it("narrows the list to the products carrying each tag chosen", async () => {
+  it("is the only filter box: no tag box, no second row", async () => {
     render(<DataProductsPage />, { initialEntries: ["/data-products"] });
     await waitFor(() => expect(listed()).toHaveLength(3));
-    await pick("risk:high");
-    expect(listed()).toEqual(["eu_customers", "pet_health"]);
-    await pick("residency:eu");
-    expect(listed()).toEqual(["eu_customers"]);
+    expect(screen.queryByTestId("data-products-tag-facet")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Tags" })).toBeNull();
+    expect(
+      within(screen.getByTestId("filter-line")).getByTestId("data-products-counts-to-review"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the Data Products list's To review pill", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    metaRead.unreadable = false;
+  });
+  const pill = () =>
+    within(screen.getByTestId("data-products-counts-to-review")).getByRole("checkbox");
+
+  it("counts the products to review, last of the pills, and narrows to them", async () => {
+    render(<DataProductsPage />, { initialEntries: ["/data-products"] });
+    await waitFor(() => expect(listed()).toHaveLength(3));
+    expect(screen.getByTestId("data-products-counts-to-review")).toHaveTextContent("To review1");
+    const pills = within(screen.getByTestId("data-products-counts")).getAllByRole("checkbox");
+    expect(pills.at(-1)).toBe(pill());
+    await userEvent.click(pill());
+    expect(pill()).toBeChecked();
+    expect(listed()).toEqual(["pet_health"]);
+    await userEvent.click(pill());
+    expect(listed()).toHaveLength(3);
+  });
+
+  it("is switched by itself and combines with the status chosen", async () => {
+    render(<DataProductsPage />, { initialEntries: ["/data-products?status=live"] });
+    await waitFor(() => expect(listed()).toEqual(["eu_customers", "pet_health"]));
+    await userEvent.click(pill());
+    expect(listed()).toEqual(["pet_health"]);
+    const strip = within(screen.getByTestId("data-products-counts"));
+    expect(strip.getByRole("checkbox", { name: /Live/ })).toBeChecked();
+    await userEvent.click(strip.getByRole("checkbox", { name: /All/ }));
+    expect(pill()).toBeChecked();
+    expect(listed()).toEqual(["pet_health"]);
+  });
+
+  it("is not drawn when nothing is to be reviewed, unless it is on", async () => {
+    render(<DataProductsPage />, { initialEntries: ["/data-products?status=draft"] });
+    await waitFor(() => expect(listed()).toEqual(["workforce_ops"]));
+    expect(screen.queryByTestId("data-products-counts-to-review")).toBeNull();
+  });
+
+  it("reopens on when it was left on, shown at zero", async () => {
+    setStored("provisa.data_products.toReview", "true");
+    render(<DataProductsPage />, { initialEntries: ["/data-products?status=draft"] });
+    await waitFor(() => expect(pill()).toBeChecked());
+    expect(screen.getByTestId("data-products-counts-to-review")).toHaveTextContent("To review0");
+    expect(listed()).toEqual([]);
   });
 });
 
