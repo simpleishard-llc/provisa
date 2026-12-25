@@ -24,7 +24,10 @@ import pytest
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
-from provisa.ephemeral import store, write
+from provisa.cypher.write_translator import CypherWriteParseError
+from provisa.ephemeral import seam, store, write
+from provisa.gql.label_map import RelationshipMapping
+from tests.unit.ephemeral_harness import Session
 from tests.unit.test_ephemeral_classify import _model
 
 pytestmark = pytest.mark.unit
@@ -175,13 +178,46 @@ def test_a_model_relationship_of_a_split_goes_to_the_governed_path(written):
     ]
 
 
+@pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
+def test_a_model_type_from_a_matched_node_of_the_sessions_is_read_beside_the_models(
+    monkeypatch, verb
+):
+    people = {
+        "Person": (
+            {"id": "integer", "name": "text", "boss_id": "integer"},
+            "(1, 'ann', NULL), (2, 'bo', 1)",
+        )
+    }
+    boss = RelationshipMapping("IS_BOSS", "Person", "Person", "boss_id", "id", "boss")
+    s = Session(monkeypatch, people, relationships=[boss])
+    s.run("CREATE (:Chum {name: 'x'})")
+    for _ in range(2 if verb == "MERGE" else 1):
+        s.run(
+            f"MATCH (x:Chum {{name: 'x'}}), (p:Person {{id: 2}}) "
+            f"{verb} (x)-[:IS_BOSS {{since: 4}}]->(p)"
+        )
+    assert s.sent == []
+    own = s.run(
+        "MATCH (a:Chum)-[r:IS_BOSS]->(b:Person) RETURN a.name AS a, b.name AS b, r.since AS n"
+    )
+    assert own == [{"a": "x", "b": "bo", "n": 4}]
+    models = s.run("MATCH (a:Person)-[r:IS_BOSS]->(b:Person) RETURN a.name AS a, b.name AS b")
+    assert models == [{"a": "bo", "b": "ann"}]
+    # Between two model rows it is still the governed path's, which refuses a foreign key's.
+    between = f"MATCH (a:Person {{id: 1}}), (b:Person {{id: 2}}) {verb} (a)-[:IS_BOSS]->(b)"
+    done = seam.write(between, {}, s.model, s.session, s.state, s.read, s.write)
+    assert asyncio.run(done) is None
+    with pytest.raises(CypherWriteParseError, match="derived from a foreign key"):
+        asyncio.run(s.write(between, {}))
+
+
 def test_an_ephemeral_create_ends_its_statement(written):
     with pytest.raises(CypherParseError, match="followed by RETURN"):
         _run("CREATE (n:Temp {k: 1}) RETURN n", [])
 
 
 def test_a_definition_is_refused_in_the_governed_paths_own_words(written):
-    from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
+    from provisa.cypher.write_translator import parse_cypher_write
 
     statement = "CREATE INDEX FOR (n:Temp) ON (n.k)"
     with pytest.raises(Exception) as governed:
