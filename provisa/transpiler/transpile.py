@@ -2936,6 +2936,10 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
+        from provisa.transpiler import clickhouse_string_agg
+
+        # REQ-2167: an ordered string_agg, for its groupConcat takes no order.
+        tree = clickhouse_string_agg.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):

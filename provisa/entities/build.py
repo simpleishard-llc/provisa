@@ -1912,9 +1912,12 @@ class Resolution:
 
     # -- after the labels settle -----------------------------------------------------------------
 
-    def _conflicts(self, a: exp.Expr, b: exp.Expr) -> exp.Expr:
-        """REQ-2373: whether rows ``a`` and ``b`` (row key columns) conflict: of one domain,
-        holding values of one identifier kind and sharing none of them."""
+    def _unconflicted(self, table: str, row: str) -> exp.Expr:
+        """``NOT EXISTS`` a row ``m`` of stage table ``table`` with candidate ``c``'s hub row
+        (``row``: the column naming it) that conflicts with the candidate's row (REQ-2373): of one
+        domain, holding values of one identifier kind (``x`` the candidate's, ``y`` the row's) and
+        sharing none of them. Each subquery names only the query right around it: ClickHouse plans
+        none that reaches past it (NOT_FOUND_COLUMN_IN_BLOCK)."""
         sharing = exists(
             query(
                 [num(1)],
@@ -1925,48 +1928,32 @@ class Resolution:
                         _by(("y2.key_space", "x2.key_space"), ("y2.norm_value", "x2.norm_value")),
                     )
                 ],
-                where=and_all(
-                    [
-                        eq(c("x2.row_key"), a.copy()),
-                        eq(c("y2.row_key"), b.copy()),
-                        eq(c("x2.key_space"), c("x.key_space")),
-                    ]
+                where=_by(
+                    ("x2.row_key", "x.row_key"),
+                    ("y2.row_key", "y.row_key"),
+                    ("x2.key_space", "x.key_space"),
                 ),
             )
         )
-        return exists(
-            query(
-                [num(1)],
-                self._t("ids", "x"),
-                joins=[
-                    join(
-                        self._t("ids", "y"),
-                        _by(("y.domain_id", "x.domain_id"), ("y.key_space", "x.key_space")),
-                    )
-                ],
-                where=and_all(
-                    [eq(c("x.row_key"), a.copy()), eq(c("y.row_key"), b.copy()), not_(sharing)]
+        conflicting = query(
+            [num(1)],
+            self._t(table, "m"),
+            joins=[
+                join(self._t("ids", "y"), _by(("y.row_key", "m.row_key"))),
+                join(
+                    self._t("ids", "x"),
+                    _by(("x.domain_id", "y.domain_id"), ("x.key_space", "y.key_space")),
                 ),
-            )
+            ],
+            where=and_all(
+                [
+                    eq(c(f"m.{row}"), c(f"c.{row}")),
+                    eq(c("x.row_key"), c("c.row_key")),
+                    not_(sharing),
+                ]
+            ),
         )
-
-    def _unconflicted(self, table: str, row: str) -> exp.Expr:
-        """``NOT EXISTS`` a row ``m`` of stage table ``table`` with candidate ``c``'s hub row
-        (``row``: the column naming it) that conflicts with the candidate's row (REQ-2373)."""
-        return not_(
-            exists(
-                query(
-                    [num(1)],
-                    self._t(table, "m"),
-                    where=and_all(
-                        [
-                            eq(c(f"m.{row}"), c(f"c.{row}")),
-                            self._conflicts(c("c.row_key"), c("m.row_key")),
-                        ]
-                    ),
-                )
-            )
-        )
+        return not_(exists(conflicting))
 
     def _rows(self) -> exp.Query:
         """Each resolved row's hub key, score and match."""
@@ -2782,7 +2769,9 @@ class Resolution:
                 # display_source names; what it is matched as is the stage's alone.
                 _as(c("own_norm"), "norm_name"),
                 _as(c("norm_value"), "match_name"),
-                _as(reason, "display_reason"),
+                # Cast: a case of literals is never NULL to ClickHouse, whose left join below then
+                # reads a hub row of no name as an empty reason.
+                _as(cast(reason, "TEXT"), "display_reason"),
                 _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(e.survivorship)]), "rn"),
             ],
             self._t("link"),

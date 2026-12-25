@@ -310,7 +310,7 @@ class ClickHouseStoreTarget:
 
     def _swap(self) -> None:
         from provisa.federation.clickhouse_quoting import ch_ident
-        from provisa.federation.clickhouse_store import drop_table_ddl
+        from provisa.federation.clickhouse_store import drop_table_ddl, exchange_tables_ddl
 
         build = ch_ident(self._database, self._build)
         replica = ch_ident(self._database, self._table)
@@ -318,9 +318,10 @@ class ClickHouseStoreTarget:
             # REQ-913: writer, SQLGlot reads RENAME TABLE only as a command; names are ch_ident.
             self._backend.command("RENAME TABLE " + build + " TO " + replica)
             return
-        # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
-        exchange = "EXCHANGE TABLES " + build + " AND " + replica
-        self._backend.command(exchange)
+        exchanged = exchange_tables_ddl(
+            (self._database, self._build), (self._database, self._table)
+        )
+        self._backend.command(exchanged)
         self._backend.command(drop_table_ddl((self._database, self._build)))  # the previous rows
 
     async def swap(self) -> None:

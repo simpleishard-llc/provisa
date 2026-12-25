@@ -185,8 +185,16 @@ async def test_an_entity_is_built_end_to_end(server):
         await refresh_plan(plan, store, book=book, now=moment, signals=_no_signal)
         status = book.status("party")
         assert (status.state, status.error) == ("built", None)
-        hubs = [k for (k,) in server.rows(f"SELECT hub_key FROM {stored(hub_table('party'))}")]
+        # Each refresh updates the hub's standing rows: first seen at the first, last at this one.
+        hub = server.rows(
+            "SELECT hub_key, display_reason, retired, toString(first_seen), toString(last_seen) "
+            f"FROM {stored(hub_table('party'))}"
+        )
+        hubs = [row[0] for row in hub]
         assert len(hubs) == len(set(hubs)) == 2
+        assert {row[1:] for row in hub} == {
+            ("no_name", False, "2026-12-24 10:00:00.000000", f"{moment}.000000")
+        }
         links = {
             domain: dict(
                 server.rows(f"SELECT raw_value, hub_key FROM {stored(link_table(domain))}")

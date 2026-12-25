@@ -70,7 +70,14 @@ from provisa.federation.clickhouse_answer_types import (
     typed_table,
 )
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
-from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
+from provisa.federation.clickhouse_store import (
+    drop_table_ddl,
+    exchange_tables_ddl,
+    existing_columns,
+    system_rows,
+    table_like_ddl,
+    updated_rows,
+)
 from provisa.federation.execution_auth import kept_write, write_held
 from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
@@ -334,7 +341,10 @@ class _ServerBackend:
     # Values travel as the server's typed query parameters ({pN:Type}, TYPED_PARAMETERS):
     # clickhouse-connect sends them as param_pN, never in the SQL text.
     def command(self, sql: str, params: dict | None = None) -> None:
-        self._client.command(sql, parameters=params or None)
+        # The request's settings and deadline as a query's: an engine write is run here (_write).
+        qid = str(uuid.uuid4())
+        with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
+            self._client.command(sql, parameters=params or None, settings=_settings(qid, sql))
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # Read as Arrow, its values those the row read gives (read_rows): clickhouse-connect's row
@@ -1141,11 +1151,52 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             declared=schema,
         )
 
+    def _write(self, statement: BoundStatement, driven: tuple[str, dict | None]) -> bool:
+        """Run ``statement`` (as ``driven``) as a command if it changes the database, which its
+        tree says (REQ-913), and say whether it did. ClickHouse answers such a statement no
+        columns, not even an empty Arrow stream: a server's answer to one read as Arrow holds no
+        schema and raised ArrowInvalid."""
+        if not statement.writes:
+            return False
+        if not self._updated_whole(statement):
+            self._backend.command(*driven)
+        return True
+
+    def _updated_whole(self, statement: BoundStatement) -> bool:
+        """Run ``statement`` as the table's rows written again where it is the system's own UPDATE
+        of a table of this engine's store, and say whether it did. ClickHouse updates no row of a
+        table made without row numbers, and none by a subquery of the row itself, which an
+        entity's hub is updated by (REQ-2281): the rows as the statement leaves them are written
+        beside the table and the two exchanged, so a reader is served the rows before or the
+        rows after. What writes the table meanwhile would be lost, so it is for a table of one
+        writer: an entity's hub, whose refresh holds its view's claim
+        (``mv.coordination.claim_refresh``). A governed write is sent as it is written."""
+        tree = statement.lowered
+        if not isinstance(tree, exp.Update) or kept_write() is not None:
+            return False
+        from provisa.federation.replica_target import build_table_name
+
+        database, name = tree.this.db, tree.this.name
+        engine = system_rows(self._backend, "tables", "engine", database=database, name=name)
+        if not engine or not str(engine[0][0]).endswith("MergeTree"):
+            return False  # no table to exchange: ClickHouse refuses the statement in its own words
+        table, beside = (database, name), (database, build_table_name(name))
+        columns = existing_columns(self._backend, table)
+        rows = statement.wrapped(lambda update: updated_rows(update, columns, beside))
+        self._backend.command(drop_table_ddl(beside))
+        self._backend.command(table_like_ddl(beside, table))
+        self._backend.command(*self._driven(rows))
+        self._backend.command(exchange_tables_ddl(beside, table))
+        self._backend.command(drop_table_ddl(beside))
+        return True
+
     def _whole(self, statement: BoundStatement, driven: tuple[str, dict | None]) -> ResultStream:
         """The answer of ``statement`` (run as ``driven``) read whole, so a String column is text
         or bytes in all of it."""
         import pyarrow as pa
 
+        if self._write(statement, driven):
+            return stream_rows_from_arrow(pa.schema([]), iter(()))
         schema, batches = self._backend.query_arrow_stream(*driven)
         table = pa.Table.from_batches(batches, schema=schema)
         typed = typed_table(table, self._retypes(statement, schema))
@@ -1179,8 +1230,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ARROW terminal the Flight server calls (REQ-986). Mirrors run_sync but keeps results
         columnar end-to-end; its values go as typed server-side parameters
         (:data:`TYPED_PARAMETERS`), by name."""
+        import pyarrow as pa
+
         with write_held(self._attach_gate, kept_write()):
             driven = self._driven(statement)
+            if self._write(statement, driven):
+                return pa.table({})
             table = self._backend.query_arrow(*driven)
             return typed_table(table, self._retypes(statement, table.schema))
 
@@ -1190,12 +1245,18 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         """Execute a ClickHouse-dialect statement and return ``(schema, lazy RecordBatch
         iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986). A
         governed write is read whole, inside its hold (``write_held``)."""
+        import pyarrow as pa
+
         ask = kept_write()
         driven = self._driven(statement)
         if ask is None:
+            if self._write(statement, driven):
+                return pa.schema([]), iter(())
             schema, batches = self._backend.query_arrow_stream(*driven)
             return typed_stream(schema, batches, self._retypes(statement, schema))
         with write_held(self._attach_gate, ask):
+            if self._write(statement, driven):
+                return pa.schema([]), iter(())
             table = self._backend.query_arrow(*driven)
             table = typed_table(table, self._retypes(statement, table.schema))
         return table.schema, iter(table.to_batches())
