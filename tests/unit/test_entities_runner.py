@@ -29,6 +29,7 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
+from provisa.federation.backend import EngineBackend
 from provisa.federation.replica_address import ReplicaAddress
 from tests.helpers import place_in_duckdb, store_ref
 
@@ -127,6 +128,10 @@ class FakeRuntime:
 
     async def place_rows(self, placed, *, reason) -> None:
         place_in_duckdb(self.con, placed)
+
+    async def write_store(self, statements, placed, *, reason) -> None:
+        backend = object.__new__(EngineBackend)
+        await backend.write_store(None, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True

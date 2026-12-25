@@ -56,6 +56,7 @@ from provisa.entities.served import (
     edge_table,
     hub_table,
 )
+from provisa.federation.backend import EngineBackend
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
@@ -183,6 +184,10 @@ class FakeRuntime:
 
     async def place_rows(self, placed, *, reason) -> None:
         place_in_duckdb(self.con, placed)
+
+    async def write_store(self, statements, placed, *, reason) -> None:
+        backend = object.__new__(EngineBackend)
+        await backend.write_store(None, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True
