@@ -293,9 +293,9 @@ async def test_the_whole_request_saves_four_fakes_and_states_the_two_refusals(de
             )
         ]
     results = [(e["name"], e["is_error"]) for e in events if e["type"] == "tool_result"]
-    assert results == [
-        *[("find_table_id", False)] * 4,
-        ("list_fake_kinds", False),
+    # REQ-2470: the lookups run at the same time, so they end in any order; the saves keep theirs.
+    assert sorted(results[:5]) == [*[("find_table_id", False)] * 4, ("list_fake_kinds", False)]
+    assert results[5:] == [
         *[("set_column_fake", False)] * 4,
         *[("set_column_fake", True)] * 2,
     ]
