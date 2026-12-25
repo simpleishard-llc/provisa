@@ -11,6 +11,8 @@
 // REQ-2427: what the Ask your data page makes of a question's branches: the answer it shows first,
 // whether that answer is a chart, and each language's state on its tab.
 
+import type { NlHowAnswered } from "../../api/admin";
+
 export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
 export type Target = (typeof TARGETS)[number];
 
@@ -19,10 +21,11 @@ export type BranchState = {
   result: unknown | null;
   error: string | null;
   loading: boolean;
-  /** How long the query ran and the route it was answered by; absent on an answer kept from before
+  /** How long the query ran, the route it was answered by and how it was reached; absent on an answer kept from before
    *  they were recorded, null where the query did not run. */
   elapsed_ms?: number | null;
   route?: string | null;
+  how?: NlHowAnswered | null;
 };
 
 export const EMPTY_BRANCH: BranchState = { query: null, result: null, error: null, loading: false };

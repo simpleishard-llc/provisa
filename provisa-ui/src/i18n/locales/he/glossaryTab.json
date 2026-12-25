@@ -1,6 +1,5 @@
 {
   "glossaryTab": {
-    "title": "אונטולוגיה",
     "searchPlaceholder": "חיפוש מונחים…",
     "empty": "אין מונחים.",
     "deprecated": "מיושן",
@@ -195,7 +194,6 @@
     "groundingThroughMetrics_other": "דרך המדדים {{metrics}}",
     "pendingOn": "אישור {{terms}} מעגן אותו.",
     "filterStatus": "סטטוס",
-    "filterStatusHint": "הצג רק סטטוסים אלה",
     "filterGrounding": "עיגון",
     "approve": "אישור",
     "approveHint": "אישור המונח הזה. סוכנים וקטלוגים מוצאים ומצטטים נתונים דרך מונחים מאושרים ומעוגנים.",
