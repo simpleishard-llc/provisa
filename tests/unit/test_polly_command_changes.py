@@ -275,6 +275,21 @@ class TestOnceConfirmed:
             ("archive_orders", {"before": "2026-01-31"}, "analyst", frozenset({"sales"}))
         ]
 
+    def test_one_with_a_template_answers_it_for_the_chat_to_show(self, client, state, ran):
+        """REQ-2466: the page and the rows it is given, beside the rows the model is told."""
+        template = {"name": "archived.html", "html": "<p>archived</p>", "columns": ["done"]}
+        archive = state.tracked_functions["archive_orders"]
+        state.tracked_functions["archive_orders"] = {
+            **archive,
+            "language_bindings": {"mcp": {"name": "archive_old_orders", "template": template}},
+        }
+        answer = client.post("/admin/mcp/call-command", json=_ARCHIVE).json()
+        assert answer["rows"] == [{"done": 1}]
+        shown = answer["artifact"]
+        assert (shown["kind"], shown["name"]) == ("template", "archived.html")
+        assert shown["rows"] == [{"done": 1}]
+        assert "archived\\u003c/p>" in shown["html"]
+
     def test_a_tools_command_runs(self, client, ran):
         body = {"name": "refresh_mv", "arguments": {"mv_id": "m"}}
         assert client.post("/admin/mcp/call-command", json=body).status_code == 200

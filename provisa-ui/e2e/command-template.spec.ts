@@ -32,6 +32,7 @@ const ROWS = [
 test.use({
   allowedBrowserErrors: [
     "violates the following Content Security Policy directive",
+    "violates the document's Content Security Policy",
     "Blocked form submission",
     "Blocked opening",
   ],
