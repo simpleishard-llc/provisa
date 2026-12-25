@@ -25,14 +25,16 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.core.pg_error import MARK, PostgresError, from_engine
+from provisa.core.pg_error import MARK, PostgresError, from_engine, postgres_error
 from provisa.pgwire.cast_types import statement_casts
 from provisa.pgwire.client_statement import ClientStatement
+from provisa.security.source_errors import source_errors
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.function_macros import MACROS, FunctionRefused, outcome
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
 from provisa.transpiler.pg_forms_system import ROWS
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered_statement, transpile
 from tests.unit.pgwire.pg17_system_answers import RECORDED
 from tests.unit.pgwire.system_corpus import statements
 
@@ -80,6 +82,31 @@ def test_duckdb_answers_as_postgresql_17_answered(connection: Any, sql: str):
         return
     assert want[0] == "ok", rows
     assert [row[0] for row in rows] == want[2]
+
+
+#: Those an engine raises whatever the call holds: a publication that is not there is refused before
+#: one is asked, and regexp_replace's refusals are written from its arguments.
+_RAISED = [
+    sql
+    for sql, want in RECORDED.items()
+    if want[0] == "err"
+    and not any(f"{name}(" in sql.replace('"', "") for name in _REFUSED_BY_DECISION)
+    and "pg_get_publication_tables" not in sql
+    and "regexp_replace" not in sql
+]
+
+
+@pytest.mark.parametrize("sql", _RAISED)
+def test_an_engines_refusal_leaves_it_in_postgresqls_words(connection: Any, sql: str):
+    """REQ-2167, REQ-2171: the refusal is of the server's state or of the argument's type, and
+    holds no value of a row, so it is told whole (REQ-2087)."""
+    statement = lowered_statement(_on_the_engine(sql), "duckdb", generated=False).bound(DOLLAR, [])
+    with pytest.raises(duckdb.Error) as raised:
+        with source_errors(statement):
+            connection.execute(statement.text).fetchall()
+    error = postgres_error(raised.value)
+    assert error is not None, raised.value
+    assert ("err", error.sqlstate, str(error)) == RECORDED[sql]
 
 
 @pytest.mark.parametrize("dialect", (*_ENGINES, "postgres"))

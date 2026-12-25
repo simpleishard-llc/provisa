@@ -57,7 +57,7 @@ from sqlglot import exp
 from sqlglot.dialects.trino import Trino
 from sqlglot.tokens import TokenType
 
-from provisa.core.pg_error import MARK
+from provisa.core.pg_error import END, MARK
 from provisa.transpiler import bind_style
 from provisa.transpiler.pg_forms_types import REFUSED
 from provisa.transpiler.sqlglot_nodes import RoutinesHead  # noqa: F401 -- REQ-2242
@@ -210,7 +210,7 @@ DUCKDB = Engine(
     flatten="flatten({})",
     concat="list_concat({}, {})",
     sort="list_sort({})",
-    raises=f"CASE WHEN {{0}} THEN error('{MARK} {{1}}') ELSE {{2}} END",
+    raises=f"CASE WHEN {{0}} THEN error('{MARK} {{1}}{END}') ELSE {{2}} END",
     fold="list_reduce(list_prepend(CAST({2} AS BIGINT), {0}), LAMBDA {1}, _item : {3})",
     folds="list_reduce({0}, LAMBDA {1}, _item : {3}, {2})",
     bigint="CAST({} AS BIGINT)",
@@ -249,7 +249,7 @@ TRINO = Engine(
     flatten="flatten({})",
     concat="concat({}, {})",
     sort="array_sort({})",
-    raises=f"CASE WHEN {{0}} THEN fail('{MARK} {{1}}') ELSE {{2}} END",
+    raises=f"CASE WHEN {{0}} THEN fail('{MARK} {{1}}{END}') ELSE {{2}} END",
     fold="reduce({0}, CAST({2} AS BIGINT), ({1}, _item) -> {3}, _s -> _s)",
     folds="reduce({0}, {2}, ({1}, _item) -> {3}, _s -> _s)",
     bigint="CAST({} AS BIGINT)",
@@ -296,7 +296,7 @@ CLICKHOUSE = Engine(
     sort="arraySort({})",
     # throwIf inside a lambda runs on every row: it is the condition that decides. A tuple carries
     # the answer once: an `if` of two copies doubles a form at each check, and the analyzer's time.
-    raises="tupleElement((throwIf(ifNull({0}, 0), '" + MARK + " {1}'), {2}), 2)",
+    raises="tupleElement((throwIf(ifNull({0}, 0), '" + MARK + " {1}" + END + "'), {2}), 2)",
     fold="arrayFold(({1}, _item) -> toInt64({3}), {0}, toInt64({2}))",
     folds="arrayFold(({1}, _item) -> {3}, {0}, {2})",
     bigint="toInt64({})",

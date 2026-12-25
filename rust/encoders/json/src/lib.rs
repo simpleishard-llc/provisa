@@ -39,10 +39,10 @@ use convert::{JsonPaths, Mode};
 use nest::Col;
 use pyval::{Error, Res, P};
 
-create_exception!(json, EncodeError, PyValueError, "The answer cannot be written (a 500).");
-create_exception!(json, ValueRefused, EncodeError, "JsonValueRefused(field, reason).");
-create_exception!(json, ResponseRefused, EncodeError, "JsonResponseRefused(reason).");
-create_exception!(json, ODataRefused, EncodeError, "QueryOptionRefused(status, code, message).");
+create_exception!(provisa._encoders.json, EncodeError, PyValueError, "The answer cannot be written (a 500).");
+create_exception!(provisa._encoders.json, ValueRefused, EncodeError, "JsonValueRefused(field, reason).");
+create_exception!(provisa._encoders.json, ResponseRefused, EncodeError, "JsonResponseRefused(reason).");
+create_exception!(provisa._encoders.json, ODataRefused, EncodeError, "QueryOptionRefused(status, code, message).");
 
 fn py_err(e: Error) -> PyErr {
     match e {
