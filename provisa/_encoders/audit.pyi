@@ -70,7 +70,9 @@ class Queue:
         closed while it waits."""
     def drain(self, most: int, idle_s: float) -> list[Any]:
         """Up to ``most`` records (never more than a batch) in the order accepted, waiting
-        ``idle_s`` for the first. A record that came with an event is ``record.with_event(...)``."""
+        ``idle_s`` for the first. A record that came with an event is a copy of ``record``
+        with the event's fields, and its ``data_age`` from ``record.answered_age(...)`` when a cache
+        or replicas answered it."""
     def take_dropped(self) -> list[tuple[Any, str, bool, int, datetime, datetime]]:
         """What an adapter's requests dropped at a full queue since the last call, each as (the
         plan's record, the user, whether served, how many, the first's time, the last's)."""
