@@ -110,6 +110,27 @@ _REGISTRY: dict[str, str] = {
     "gds.kcore.stream": "provisa.graph_analytics.modes:k_core_stream",
     "gds.kcore.stats": "provisa.graph_analytics.modes:k_core_stats",
     "gds.kcore.mutate": "provisa.graph_analytics.modes:k_core_mutate",
+    "gds.nodeSimilarity.stream": "provisa.graph_analytics.relationship_modes:node_similarity_stream",
+    "gds.nodeSimilarity.stats": "provisa.graph_analytics.relationship_modes:node_similarity_stats",
+    "gds.nodeSimilarity.mutate": "provisa.graph_analytics.relationship_modes:node_similarity_mutate",
+    "gds.knn.stream": "provisa.graph_analytics.relationship_modes:knn_stream",
+    "gds.knn.stats": "provisa.graph_analytics.relationship_modes:knn_stats",
+    "gds.knn.mutate": "provisa.graph_analytics.relationship_modes:knn_mutate",
+    "gds.shortestPath.dijkstra.stream": "provisa.graph_analytics.relationship_modes:dijkstra_stream",
+    "gds.shortestPath.dijkstra.mutate": "provisa.graph_analytics.relationship_modes:dijkstra_mutate",
+    "gds.allShortestPaths.stream": "provisa.graph_analytics.relationship_modes:all_shortest_paths_stream",
+    "gds.bfs.stream": "provisa.graph_analytics.relationship_modes:bfs_stream",
+    "gds.bfs.stats": "provisa.graph_analytics.relationship_modes:bfs_stats",
+    "gds.bfs.mutate": "provisa.graph_analytics.relationship_modes:bfs_mutate",
+    "gds.dfs.stream": "provisa.graph_analytics.relationship_modes:dfs_stream",
+    "gds.dfs.mutate": "provisa.graph_analytics.relationship_modes:dfs_mutate",
+    "gds.spanningTree.stream": "provisa.graph_analytics.relationship_modes:spanning_tree_stream",
+    "gds.spanningTree.stats": "provisa.graph_analytics.relationship_modes:spanning_tree_stats",
+    "gds.spanningTree.mutate": "provisa.graph_analytics.relationship_modes:spanning_tree_mutate",
+    # REQ-2448: APOC's paths, read live from the caller's graph.
+    "apoc.path.spanningTree": "provisa.graph_analytics.apoc_paths:spanning_tree",
+    "apoc.algo.dijkstra": "provisa.graph_analytics.apoc_paths:dijkstra",
+    "apoc.algo.allSimplePaths": "provisa.graph_analytics.apoc_paths:all_simple_paths",
     # REQ-2167 (amended 2026-12-22): Neo4j's full-text index queries, answered by the text search
     # (provisa.search_text) over the columns the model indexes for text, as the caller.
     "db.index.fulltext.queryNodes": "provisa.bolt.fulltext:query_nodes",
@@ -243,6 +264,13 @@ def json_outputs(cypher_name: str) -> frozenset[str]:
         for column in f["output_columns"] or ()
         if column["type"] == "json"
     )
+
+
+def path_outputs(cypher_name: str) -> frozenset[str]:
+    """The result columns the shipped command Cypher calls ``cypher_name`` answers a path in
+    (REQ-2448): ``{nodes, edges}``, as a path a statement matched is answered. Neo4j names every
+    such column ``path``."""
+    return json_outputs(cypher_name) & {"path"}
 
 
 @cache

@@ -844,6 +844,69 @@ class _Putting:
         return await rows(tree, [self.given[n - 1] for n in bound], self.role, self.state)
 
 
+#: Between the identities of one row of :func:`matched_for`; no identity holds it.
+_UNIT = "\x1f"
+
+
+def _names(condition: exp.Expr, relations: Collection[str]) -> bool:
+    return any(c.table.lower() in relations for c in condition.find_all(exp.Column))
+
+
+async def matched_for(
+    call: exp.Table, count: int, state: Any, role: str, given: Sequence[Any]
+) -> list[list[str]]:
+    """The nodes the statement matched for ``call``, a command's place in it, whose rows it joins
+    by the identities of ``count`` nodes (REQ-2448): the identities of each distinct group of
+    them, read as the role from the relations before the call. A condition that reads the call's
+    own rows, or a relation after it, is the statement's to apply."""
+    from provisa.gql.translator_types import CALL_NODE
+    from provisa.graph_analytics import projection  # it reads this module
+
+    source: exp.Expr = call
+    if isinstance(call.parent, exp.From) and isinstance(call.parent.parent, exp.Select):
+        source = call.parent.parent.parent or call  # the call filtered by its own WHERE
+    join = source.parent
+    assert isinstance(join, exp.Join), "a call given nodes is joined to the rows that hold them"
+    select = join.parent
+    assert isinstance(select, exp.Select), "a join is a SELECT's"
+    joins = select.args["joins"]
+    before = joins[: next(i for i, j in enumerate(joins) if j is join)]
+    later = {j.this.alias_or_name.lower() for j in joins[len(before) :]}
+    asked = {
+        c.this.name: c.expression for c in _conjuncts(join.args["on"]) if isinstance(c, exp.EQ)
+    }
+    identities = [asked[f"{CALL_NODE}{n}"] for n in range(count)]
+    whole = identities[0].copy()
+    for identity in identities[1:]:
+        whole = exp.DPipe(
+            safe=True,
+            this=exp.DPipe(safe=True, this=whole, expression=exp.Literal.string(_UNIT)),
+            expression=exp.paren(identity.copy()),
+        )
+    query = exp.select(exp.alias_(whole, "identity", quoted=True)).distinct()
+    query.set("from_", select.args["from_"].copy())
+    query.set("joins", [j.copy() for j in before])
+    where = select.args.get("where")
+    for condition in _conjuncts(where.this if where is not None else None):
+        if not _names(condition, later):
+            query.where(condition.copy(), copy=False)
+    ctes = _visible_ctes(select)
+    if ctes:
+        recursive = any(
+            c.parent.args.get("recursive") for c in ctes if isinstance(c.parent, exp.With)
+        )
+        query.set("with_", exp.With(expressions=[c.copy() for c in ctes], recursive=recursive))
+    names = [str(n) for n in range(1, len(given) + 1)]
+    label_map = projection.caller_graph(state, role)
+    params = dict(zip(names, given, strict=True))
+    placed = await put(query, state, role, label_map, names, params, landed=True)
+    bound = [params[n] for n in placed.ordered_params]
+    reading = _Putting(placed.tree, state, role, label_map, bound, True)
+    held = placed.tree.args.pop("with_", None)
+    found = await reading._paged(placed.tree, held.expressions if held is not None else [])
+    return [i.split(_UNIT) for i in found]
+
+
 async def rows(tree: exp.Expr, values: list[Any], role: str, state: Any) -> list[Sequence[Any]]:
     """The rows of ``tree``, a semantic statement, read as ``role`` through the one pipeline."""
     from provisa.compiler.directives import NO_CACHE_HINT

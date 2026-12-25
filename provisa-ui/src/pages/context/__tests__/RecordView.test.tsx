@@ -21,7 +21,9 @@ import type { ColumnPlace, EntityRecord } from "../../../api/entityRecord";
 import { useDetailParam } from "../../../components/list/useDetailParam";
 
 vi.mock("../../../context/AuthContext", () => ({
-  useAuth: () => ({ capabilities: ["glossary_read", "create_relationship", "view_governance"] }),
+  useAuth: () => ({
+    capabilities: ["glossary_read", "create_relationship", "view_governance", "table_registration"],
+  }),
 }));
 
 const api = vi.hoisted(() => ({ fetchEntityRecord: vi.fn(), fetchRecordCounts: vi.fn() }));
@@ -200,6 +202,17 @@ const opened = async (record: EntityRecord = BOB) => {
   await screen.findByTestId("entity-record");
 };
 
+const cellsOf = (line: HTMLElement) =>
+  within(line)
+    .getAllByRole("cell")
+    .map((c) => c.textContent);
+const headsOf = (table: string) =>
+  within(screen.getByTestId(table))
+    .getAllByRole("columnheader")
+    .map((h) => h.textContent);
+const linesOf = (table: string) =>
+  within(screen.getByTestId(table)).getAllByRole("row").slice(1).map(cellsOf);
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -283,18 +296,63 @@ describe("the Records tab before a search", () => {
 describe("the golden record", () => {
   it("labels each kept value with its source column and the rule that kept it", async () => {
     await opened();
-    const name = screen.getByTestId("entity-record-golden-display_name");
-    expect(name).toHaveTextContent("Bob Martinez");
-    expect(name).toHaveTextContent("sales.users.name · From the canonical source");
-    expect(screen.getByTestId("entity-record-golden-city")).toHaveTextContent(
-      "The value dated last",
+    expect(headsOf("entity-record-golden-table")).toEqual([
+      "Attribute",
+      "Value",
+      "Source",
+      "Why kept",
+    ]);
+    expect(cellsOf(screen.getByTestId("entity-record-golden-display_name"))).toEqual([
+      "Name",
+      "Bob Martinez",
+      "sales.users.name",
+      "From the canonical source",
+    ]);
+    const city = screen.getByTestId("entity-record-golden-city");
+    expect(cellsOf(city)).toEqual(["city", "Austin", "sales.users.city", "The value dated last"]);
+    expect(within(city).getByRole("link", { name: "sales.users.city" })).toHaveAttribute(
+      "href",
+      "/tables?table=1&section=columns&column=city",
     );
-    // Every other name of the record is one field.
-    const names = screen.getByTestId("entity-record-golden-aliases");
-    expect(names).toHaveTextContent("bobby");
-    expect(names).toHaveTextContent("robert");
     expect(screen.getByTestId("entity-record-adopted")).toHaveTextContent("sales.golden_customer");
     expect(screen.queryByTestId("entity-record-not-adopted")).toBeNull();
+  });
+
+  it("has a line for each of 12 attributes, every number as the source gives it", async () => {
+    const numbers = ["190.50", "0042", "1200000", "3.0"];
+    const values = Array.from({ length: 12 }, (_, i) => ({
+      role: "attribute" as const,
+      label: `attribute ${i}`,
+      column: `a${i}`,
+      value: numbers[i] ?? `value ${i}`,
+      reason: "survivorship:most_recent",
+      sources: [place("sales", 1, "users", `a${i}`)],
+    }));
+    await opened({ ...BOB, golden: { ...BOB.golden, values } });
+    expect(linesOf("entity-record-golden-table")).toEqual(
+      values.map((v, i) => [v.label, v.value, `sales.users.a${i}`, "The value dated last"]),
+    );
+  });
+
+  it("names an attribute of 3 values once, with a line for each", async () => {
+    const [, alias] = BOB.golden.values;
+    const values = ["bobby", "robert", "rob"].map((value) => ({ ...alias, value }));
+    await opened({ ...BOB, golden: { ...BOB.golden, values } });
+    expect(linesOf("entity-record-golden-table")).toEqual([
+      ["Other names", "bobby", "crm.contacts.cname", "—"],
+      ["", "robert", "crm.contacts.cname", "—"],
+      ["", "rob", "crm.contacts.cname", "—"],
+    ]);
+  });
+
+  it("cuts no value, however long", async () => {
+    const value = "a value of many words ".repeat(20).trim();
+    const [name] = BOB.golden.values;
+    await opened({ ...BOB, golden: { ...BOB.golden, values: [{ ...name, value }] } });
+    const line = screen.getByTestId("entity-record-golden-display_name");
+    expect(line).toHaveTextContent(value);
+    // The list's own cut of a cell of plain text.
+    expect(line.querySelector(".list-cell")).toBeNull();
   });
 
   it("says no domain has adopted it, offers adoption, and shows it adopted", async () => {
@@ -323,7 +381,7 @@ describe("the golden record", () => {
 });
 
 describe("the source records", () => {
-  it("lists each with its system, table, key, values and what matched it", async () => {
+  it("lists each with its system, table, key and what matched it", async () => {
     await opened();
     const contact = screen.getByTestId("entity-record-source-r2");
     expect(contact).toHaveTextContent("salesforce");
@@ -336,6 +394,41 @@ describe("the source records", () => {
     const user = screen.getByTestId("entity-record-source-r1");
     expect(user).toHaveTextContent("Authoritative key users, score 1");
     expect(within(user).queryByTestId("entity-record-alias")).toBeNull();
+  });
+
+  it("is a table of 4 lines, each opening to its record's own values", async () => {
+    const [contact, user] = BOB.sources;
+    const sources = [contact, user, { ...contact, row: "r3" }, { ...user, row: "r4" }];
+    await opened({ ...BOB, sources });
+    expect(headsOf("entity-record-sources-table")).toEqual([
+      "System",
+      "Table",
+      "Key",
+      "Matched by",
+    ]);
+    expect(linesOf("entity-record-sources-table")).toHaveLength(4);
+    expect(cellsOf(screen.getByTestId("entity-record-source-r1"))).toEqual([
+      "pg",
+      "sales.users",
+      "id 7",
+      "Authoritative key users, score 1",
+    ]);
+    expect(screen.queryByTestId("entity-record-source-values-r1")).toBeNull();
+    // The line opens it, and so does its chevron, which says what it opens.
+    const line = screen.getByTestId("entity-record-source-r1");
+    await userEvent.click(within(line).getByTestId("entity-record-source-key"));
+    expect(screen.getByTestId("entity-record-source-values-r1")).toHaveTextContent("Bob Martinez");
+    expect(screen.queryByTestId("entity-record-source-values-r2")).toBeNull();
+    const toggle = screen.getByTestId("entity-record-source-toggle-r1");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAccessibleName("Values of sales.users, id 7");
+    await userEvent.click(toggle);
+    expect(screen.queryByTestId("entity-record-source-values-r1")).toBeNull();
+  });
+
+  it("is open from the start where there is only one", async () => {
+    await opened({ ...BOB, sources: [BOB.sources[1]] });
+    expect(screen.getByTestId("entity-record-source-values-r1")).toHaveTextContent("Bob Martinez");
   });
 
   it("names the cross-reference row, and says a key the reader is not served", async () => {

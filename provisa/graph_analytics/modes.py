@@ -13,7 +13,8 @@ configuration keys, defaults and result columns (core/apoc_commands.yaml), in th
 ``stream`` answers a row for each node, ``stats`` one row of the run, and ``mutate`` that row with
 each node's value set as ``mutateProperty`` in the projection. PageRank and weakly connected
 components have a fourth, ``write``: that row with each node's value set as ``writeProperty`` on the
-node itself, held in the caller's graph session (:mod:`.write_back`).
+node itself, held in the caller's graph session (:mod:`.write_back`). The algorithms that answer
+pairs of nodes or paths are in :mod:`.relationship_modes`.
 
 An :class:`Algorithm` states what differs between them; the modes are the same for all. A
 configuration key that only tunes how Neo4j does the work (``concurrency``, ``jobId``,
@@ -38,14 +39,14 @@ import networkx as nx
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, communities, projection, write_back
 
-_CONFIG: dict[str, Any] = {
+CONFIG: dict[str, Any] = {
     "nodeLabels": ["*"],
     "relationshipTypes": ["*"],
     "concurrency": 4,
     "jobId": None,
     "logProgress": True,
 }
-_WEIGHTED = {"relationshipWeightProperty": None}
+WEIGHTED = {"relationshipWeightProperty": None}
 _CONSECUTIVE = {"consecutiveIds": False}
 _ITERATED = {"maxIterations": 20, "tolerance": 0.0000001, "sourceNodes": [], "scaler": None}
 _LEVELLED = {
@@ -63,14 +64,15 @@ _READS_PROPERTY = (
     "threshold",
 )
 
-#: The keys that name the property a mode sets, each mandatory in it, and the code of its refusal.
-_NAMES_PROPERTY = {
+#: The keys that name what a mode sets, each mandatory in it, and the code of its refusal.
+_MANDATORY = {
     "mutateProperty": "gds.mutate_property_missing",
     "writeProperty": "gds.write_property_missing",
+    "mutateRelationshipType": "gds.mutate_relationship_type_missing",
 }
 
 
-class _Clock:
+class Clock:
     """The milliseconds each phase of a procedure took, as its answer reports them."""
 
     def __init__(self) -> None:
@@ -94,6 +96,8 @@ class Call:
     config: dict[str, Any]
     #: Whether every relationship type it reads was projected UNDIRECTED.
     undirected: bool
+    #: The configuration keys the call gives, beside those it leaves at their defaults.
+    named: frozenset[str] = frozenset()
 
     def refused(self, key: str, takes: str) -> ApiError:
         return ApiError(
@@ -121,6 +125,35 @@ class Call:
         if not isinstance(value, (int, float)) or not 0 <= value < 1:
             raise self.refused("dampingFactor", "at least 0 and less than 1")
         return float(value)
+
+
+async def opened(
+    procedure: str, args: dict, state: Any, config: dict[str, Any], *, undirected_only: bool
+) -> tuple[catalog.Projection, Call, Clock]:
+    """The projection ``args`` names and what ``procedure`` runs over in it: its configuration
+    (``config`` its own keys, beside those every algorithm has) and the graph its filters keep."""
+    given = _configured(procedure, args.get("configuration"), {**CONFIG, **config})
+    clock = Clock()
+    held = await catalog.get(state, str(args["graphName"]))
+    with clock.phase("preProcessingMillis"):
+        types = as_list(given["relationshipTypes"])
+        graph = algorithms.subgraph(held, procedure, as_list(given["nodeLabels"]), types)
+        directed = [
+            kind
+            for kind, orientation in held.orientations.items()
+            if orientation != "UNDIRECTED" and ("*" in types or kind in types)
+        ]
+    if undirected_only and directed:
+        raise ApiError(
+            400,
+            "gds.undirected_only",
+            f"{procedure} requires relationship projections to be UNDIRECTED. "
+            f"Projected otherwise: {', '.join(repr(d) for d in sorted(directed))}.",
+            procedure=procedure,
+            relationships=sorted(directed),
+        )
+    named = frozenset(args.get("configuration") or {})
+    return held, Call(procedure, graph, given, not directed, named), clock
 
 
 @dataclass(frozen=True)
@@ -166,31 +199,14 @@ class Algorithm:
 
     async def _run(
         self, args: dict, state: Any, mode: str, extra: dict[str, Any]
-    ) -> tuple[catalog.Projection, Call, Answer, _Clock]:
-        procedure = f"gds.{self.name}.{mode}"
-        config = _configured(
-            procedure, args.get("configuration"), {**_CONFIG, **self.config, **extra}
+    ) -> tuple[catalog.Projection, Call, Answer, Clock]:
+        held, call, clock = await opened(
+            f"gds.{self.name}.{mode}",
+            args,
+            state,
+            {**self.config, **extra},
+            undirected_only=self.undirected_only,
         )
-        clock = _Clock()
-        held = await catalog.get(state, str(args["graphName"]))
-        with clock.phase("preProcessingMillis"):
-            types = as_list(config["relationshipTypes"])
-            graph = algorithms.subgraph(held, procedure, as_list(config["nodeLabels"]), types)
-            directed = [
-                kind
-                for kind, orientation in held.orientations.items()
-                if orientation != "UNDIRECTED" and ("*" in types or kind in types)
-            ]
-        if self.undirected_only and directed:
-            raise ApiError(
-                400,
-                "gds.undirected_only",
-                f"{procedure} requires relationship projections to be UNDIRECTED. "
-                f"Projected otherwise: {', '.join(repr(d) for d in sorted(directed))}.",
-                procedure=procedure,
-                relationships=sorted(directed),
-            )
-        call = Call(procedure, graph, config, undirected=not directed)
         with clock.phase("computeMillis"):
             # Off the event loop: some of these take a time that grows with nodes x relationships.
             answer = await asyncio.to_thread(self.compute, call)
@@ -220,7 +236,7 @@ class Algorithm:
         sizes = Counter(values.values())
         return {node: value for node, value in values.items() if sizes[value] >= least}
 
-    def _summed(self, call: Call, answer: Answer, clock: _Clock) -> dict[str, Any]:
+    def _summed(self, call: Call, answer: Answer, clock: Clock) -> dict[str, Any]:
         with clock.phase("postProcessingMillis"):
             measured = self.measured(answer)
         return {**answer.summary, **measured, "configuration": call.config}
@@ -292,7 +308,7 @@ def _configured(procedure: str, given: Any, defaults: dict[str, Any]) -> dict[st
             f"{procedure}: scaler is not answered; scores are not scaled",
             procedure=procedure,
         )
-    for key, code in _NAMES_PROPERTY.items():
+    for key, code in _MANDATORY.items():
         if key in defaults and not config[key]:
             raise ApiError(
                 400,
@@ -365,7 +381,7 @@ def _degree(call: Call) -> Answer:
     return Answer(algorithms.degree(call.graph, orientation))
 
 
-_DAMPED = {**_WEIGHTED, "dampingFactor": 0.85, **_ITERATED}
+_DAMPED = {**WEIGHTED, "dampingFactor": 0.85, **_ITERATED}
 
 _PAGE_RANK = Algorithm("pageRank", "score", _DAMPED, _page_rank, _centrality)
 page_rank_stream, page_rank_stats, page_rank_mutate = _PAGE_RANK.modes()
@@ -374,12 +390,12 @@ article_rank_stream, article_rank_stats, article_rank_mutate = Algorithm(
     "articleRank", "score", _DAMPED, _article_rank, _centrality
 ).modes()
 eigenvector_stream, eigenvector_stats, eigenvector_mutate = Algorithm(
-    "eigenvector", "score", {**_WEIGHTED, **_ITERATED}, _eigenvector, _centrality
+    "eigenvector", "score", {**WEIGHTED, **_ITERATED}, _eigenvector, _centrality
 ).modes()
 betweenness_stream, betweenness_stats, betweenness_mutate = Algorithm(
     "betweenness",
     "score",
-    {**_WEIGHTED, "samplingSize": None, "samplingSeed": None},
+    {**WEIGHTED, "samplingSize": None, "samplingSeed": None},
     _betweenness,
     _centrality,
 ).modes()
@@ -395,7 +411,7 @@ harmonic_stream, harmonic_stats, harmonic_mutate = Algorithm(
     stats_only=("postProcessingMillis",),
 ).modes()
 degree_stream, degree_stats, degree_mutate = Algorithm(
-    "degree", "score", {**_WEIGHTED, "orientation": "NATURAL"}, _degree, _centrality
+    "degree", "score", {**WEIGHTED, "orientation": "NATURAL"}, _degree, _centrality
 ).modes()
 
 
@@ -497,7 +513,7 @@ def _leiden(call: Call) -> Answer:
 _WCC = Algorithm(
     "wcc",
     "componentId",
-    {**_WEIGHTED, "seedProperty": None, "threshold": None, **_CONSECUTIVE},
+    {**WEIGHTED, "seedProperty": None, "threshold": None, **_CONSECUTIVE},
     _wcc,
     _groups("component"),
     least_size="minComponentSize",
@@ -511,7 +527,7 @@ label_propagation_stream, label_propagation_stats, label_propagation_mutate = Al
     "labelPropagation",
     "communityId",
     {
-        **_WEIGHTED,
+        **WEIGHTED,
         "maxIterations": 10,
         "nodeWeightProperty": None,
         "seedProperty": None,
@@ -524,7 +540,7 @@ label_propagation_stream, label_propagation_stats, label_propagation_mutate = Al
 louvain_stream, louvain_stats, louvain_mutate = Algorithm(
     "louvain",
     "communityId",
-    {**_WEIGHTED, **_LEVELLED, "maxIterations": 10, **_CONSECUTIVE},
+    {**WEIGHTED, **_LEVELLED, "maxIterations": 10, **_CONSECUTIVE},
     _louvain,
     _groups("community"),
     least_size="minCommunitySize",
@@ -533,7 +549,7 @@ leiden_stream, leiden_stats, leiden_mutate = Algorithm(
     "leiden",
     "communityId",
     {
-        **_WEIGHTED,
+        **WEIGHTED,
         **_LEVELLED,
         "gamma": 1.0,
         "theta": 0.01,
