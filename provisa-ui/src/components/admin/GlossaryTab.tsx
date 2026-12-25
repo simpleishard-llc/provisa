@@ -48,6 +48,7 @@ import {
 } from "./termListFilters";
 import { RetireTermDialog } from "./RetireTermDialog";
 import { FindTermsDialog } from "./FindTermsDialog";
+import { REVIEW_DRAFT_PARAM } from "../../lib/entityHref";
 import { OPEN, useDialogParam } from "../modal/useDialogParam";
 import { OntologyImportsView } from "./ontologyImport/OntologyImportsView";
 import { ImportsToggle } from "./ontologyImport/ImportsToggle";
@@ -79,6 +80,7 @@ import {
 } from "../../api/glossary";
 import { useCapability } from "../../hooks/useCapability";
 import { useDomainFilter } from "../../context/DomainFilterContext";
+import { NEW_TERM_PARAM } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
 import type {
   GlossaryTermDetail,
@@ -100,6 +102,7 @@ import { STATUS_COLOUR } from "../../types/lifecycle";
 import { ListEmpty, ListHead, ListItems, ListPager, ListTable } from "../list/ListTable";
 import { SplitPane } from "../list/SplitPane";
 import { usePanelLeave } from "../list/panelLeave";
+import { useDetailParam } from "../list/useDetailParam";
 import { EmptyState } from "../list/EmptyState";
 import { undoNarrowingAction } from "../list/emptyStateAction";
 import { useTermTrail } from "./useTermTrail";
@@ -348,6 +351,8 @@ export function GlossaryTab() {
   // is the dialog on its scan form and scans, `?findTerms=<scan id>` the review of that scan.
   const findTerms = useDialogParam("findTerms");
   const findTermsOpen = findTerms.value !== null;
+  // REQ-2185 (amended 2026-12-24): a document's panel links a waiting term to its place there.
+  const openDraft = searchParams.get(REVIEW_DRAFT_PARAM);
   // REQ-2115: the open term (its id is the page's `term`, useGlossaryPanel), once the glossary has
   // answered for it, and whether the Find terms dialog is open. Two domains may each hold a term of
   // one name (REQ-1591), so its domains tell it apart; its status and definition are what the panel
@@ -523,6 +528,21 @@ export function GlossaryTab() {
 
   // "+ New term" opens the form empty, whatever term is open or was duplicated and cancelled.
   const openNewTerm = () => setNewTerm({ name: "", definition: "", domains: [] });
+  // REQ-2281 (amended 2026-12-24): a link names a term to create (NEW_TERM_PARAM): the same form,
+  // its name filled in. The address keeps it until the form is closed.
+  const linkedTerm = useDialogParam(NEW_TERM_PARAM);
+  // Dropped through the page's own address writes: a created term opens right after, and an open
+  // written before the address moved on would put the name back and the form with it.
+  const { setParam: setAddressParam } = useDetailParam("ontology");
+  const newTermSeed =
+    newTerm ??
+    (canEdit && linkedTerm.value !== null
+      ? { name: linkedTerm.value, definition: "", domains: [] }
+      : null);
+  const closeNewTerm = () => {
+    setNewTerm(null);
+    setAddressParam(NEW_TERM_PARAM, null);
+  };
   // Duplicate, from a term's panel: the same form filled with the term's definition and domains
   // under "<name>-copy" (editable; a name that exists is refused on save by the create). Not
   // copied: its links (columns, tables, relationships) and its reviews.
@@ -1020,14 +1040,14 @@ export function GlossaryTab() {
         </>
       )}
 
-      {newTerm !== null && (
+      {newTermSeed !== null && (
         <NewTermDialog
-          from={newTerm}
+          from={newTermSeed}
           domainOptions={addDomainOptions}
           domainsEnabled={domainsEnabled}
-          onClose={() => setNewTerm(null)}
+          onClose={closeNewTerm}
           onCreated={async (id) => {
-            setNewTerm(null);
+            closeNewTerm();
             await refreshList();
             setSelectedId(id);
           }}
@@ -1042,7 +1062,8 @@ export function GlossaryTab() {
           defaultDomains={defaultFindDomains(viewDomains, addDomainOptions)}
           openScan={findTerms.value === OPEN ? null : Number(findTerms.value)}
           onOpenScan={(scanId) => findTerms.replace(scanId === null ? OPEN : String(scanId))}
-          onClose={() => findTerms.close()}
+          openDraft={openDraft === null ? null : Number(openDraft)}
+          onClose={() => findTerms.close([REVIEW_DRAFT_PARAM])}
           onGlossaryChanged={() => void refreshList()}
         />
       )}

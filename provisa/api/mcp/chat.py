@@ -40,13 +40,16 @@ needs no new server-side session state."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
+import posixpath
 import re
 from importlib import resources
-from collections.abc import AsyncIterator, Collection, Mapping
+from collections.abc import AsyncGenerator, Collection, Mapping
 from typing import Any
+from urllib.parse import unquote
 
 from provisa.api.mcp import (
     admin_api,
@@ -54,6 +57,7 @@ from provisa.api.mcp import (
     docs_tools,
     model_tool_specs,
     polly_files,
+    polly_lookups,
     polly_pages,
     polly_tool_ids,
     polly_usage,
@@ -72,6 +76,7 @@ from provisa.api.mcp.polly_person import Person, person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
+from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -1044,9 +1049,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in the editor with no copy-paste needed. /graph and /sparql run what they are handed "
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
             'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
-            '"parameters" for one that still carries placeholders the user must fill. The other '
-            "surfaces run it immediately when state.autoRun is true, which a statement that writes is "
-            "refused with. See the system prompt's "
+            '"parameters" for one that still carries placeholders the user must fill. /sql '
+            "and /query run it immediately when state.autoRun is true, which a statement that writes "
+            "is refused with. /grpc, /openapi, /jsonapi, /odata, /python and /notebook never run what "
+            "you put on them, autoRun or not: they open filled in, and the user runs it there. "
+            "Say so. A press in actions on one of them waits for the user's yes. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -1066,14 +1073,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in, so notebook code that uses provisa_client directly (provisa_client.query(...) "
             "for a DataFrame, and so on) begins with `import provisa_client` and "
             "`provisa_client.sign_in()`, exactly like the Python tab, while cells that use only "
-            "the cell magics need neither. Cells added without autoRun are not run: say they were "
-            "added, not run, and offer to run them. A "
-            "navigate to either with autoRun waits for the run and its result says what the "
-            "code printed, its last value (a DataFrame as its columns, first rows and row count) "
-            "and any error, so read the result before you answer. A navigate with state reads "
+            "the cell magics need neither. Code or cells you put there are not run: say they were "
+            "added, not run, and ask the user to press Run. What the code prints is on the "
+            "user's screen, not in the result, so never say what it gave. A navigate with state reads "
             "the screen back before it answers: the result is what the screen shows, a failure "
-            "says what the page did not take, and with autoRun on /grpc, /jsonapi or /openapi it "
-            "waits for the answer. Say a page was opened with something only from that result."
+            "says what the page did not take. Say a page was opened with something only from that result."
         ),
         "input_schema": {
             "type": "object",
@@ -1109,9 +1113,10 @@ _CLIENT_TOOLS: list[Any] = [
                         'query string, and "openApiBody": the JSON request body of a POST. '
                         '/python -> {"code": "<Python script>"} (the Python tab; add "newTab": true and '
                         'optionally "title" to write it into a new script tab), '
-                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab); the run\'s '
-                        "output comes back in the tool result. On every route but /graph and "
-                        '/sparql, also set "autoRun": true alongside whichever key applies. '
+                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab). On /sql '
+                        'and /query, also set "autoRun": true alongside whichever key applies; '
+                        "no other route takes it, and what it is handed waits for the user to run "
+                        "it. "
                         "/graph and /sparql take no autoRun: they run what they are handed unless "
                         '"hold" is set, "write" for a statement that writes or "parameters" for '
                         "one with placeholders the user must fill, which opens it unrun."
@@ -1875,14 +1880,15 @@ _GUIDANCE = (
     "with the same two lines (a Notebook kernel gives only the %%sql, %%graphql, %%cypher and "
     "%%sparql cell magics for free, not provisa_client; cells that use only the magics need "
     "neither); "
-    "the run's "
-    "output, value and error come back in the navigate "
-    "result. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
+    "code and cells open unrun, for the user to press Run. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
     'autoRun; set state.hold to open it unrun instead, waiting for Run: state.hold="write" for a '
     'statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), state.hold="parameters" for one '
-    "that still carries placeholders the user must fill. On every other surface pass "
+    "that still carries placeholders the user must fill. On /sql and /query pass "
     "state.autoRun=true alongside so the query runs immediately instead of sitting unrun in the "
-    "editor.\n"
+    "editor. gRPC, OpenAPI, JSON:API, OData, Python and Notebook never run what you put on "
+    "them: they open filled in, and the user runs it with the page's own button (Send on gRPC, "
+    "Execute on OpenAPI and JSON:API, Run on the others). Tell the user it is filled in and not "
+    "run, and never say what it returned.\n"
     "A navigate with state reads the screen back before it answers, and its result is what the "
     "page shows. Say a page was opened with a query, a body or a selection only when that result "
     "succeeded and shows it; a failed result says what the page did not take, so tell the user "
@@ -1951,7 +1957,7 @@ _GUIDANCE = (
     "- OpenAPI: same as JSON:API — call graphql_field_names and start state.openApiUrl from its "
     "openapi_path, never reassembled from the plain schema/table names; its parameters are limit, "
     'offset, fields=a,b, filter=[{"field":"col","comparator":"eq","value":"x"}] and '
-    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. Without autoRun the '
+    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. The '
     "page fills the call in and leaves it for the user to execute; a command's POST body goes in "
     "state.openApiBody.\n"
     "PICTURES AND FILES: asked to show, draw or visualise a graph or network, call render_graph: "
@@ -2021,6 +2027,7 @@ def _in_a_demo() -> bool:
 # Every tool Polly can be given. The build is refused while one of them has no rights entry.
 _TOOL_NAMES = frozenset(t["name"] for t in [*_WEB_TOOLS, *_TOOLS, *_CLIENT_TOOLS])
 tool_groups.check_polly(set(_TOOL_NAMES))
+polly_lookups.check(set(_TOOL_NAMES))  # REQ-2470: nor while one is not said to only read or not
 
 
 @functools.cache
@@ -2401,6 +2408,36 @@ async def _execute_tool(
         return await _dispatch_tool(
             state, role, name, args, scope=scope, request=request, attachments=attachments
         )
+
+
+async def _outcome(
+    state: Any,
+    role: str,
+    call: dict,
+    within: contextlib.AbstractContextManager[Any],
+    *,
+    scope: Scope,
+    request: Any,
+    attachments: Mapping[str, polly_files.Attachment],
+) -> polly_lookups.Outcome:
+    """One server tool call run ``within`` its bounds (polly_lookups), a failure told as its
+    result."""
+    try:
+        with within:
+            result, artifact = _split_artifact(
+                await _execute_tool(
+                    state,
+                    role,
+                    call["name"],
+                    dict(call["input"]),
+                    scope=scope,
+                    request=request,
+                    attachments=attachments,
+                )
+            )
+            return polly_lookups.Outcome(dumps_plain(result), False, artifact)
+    except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
+        return polly_lookups.Outcome(_tool_error(exc), True, None)
 
 
 def _source_types(name: str | None) -> dict:
@@ -2863,13 +2900,15 @@ def _prepare_client_call(
     A ``confirmation`` -- what the navigate's result can confirm -- travels with the call, and the
     browser adds it to the result it returns. An upload_code call is handed as the admin_request
     that keeps its code in ``org_id``, the request's active organization (_refused_client_calls
-    has refused it when there is none). ``command`` is the admin_request a call_command that
+    has refused it when there is none). A page that may not run what it is handed gets it unrun
+    (_left_to_run). ``command`` is the admin_request a call_command that
     changes data is handed as (_proposed_commands).
     """
     if command is not None:
         return {**call, "name": "admin_request", "input": command}, None
     if confirmation is not None:
         call = {**call, "confirmation": confirmation}
+    call = _left_to_run(call)
     if call["name"] == UPLOAD_CODE:
         assert org_id is not None  # _refused_client_calls refuses an upload with no org
         handed = code_upload.as_admin_request(call["input"], org_id)
@@ -2999,14 +3038,60 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-#: The pages a navigate hands a statement to: its language, the state key it is under, and
-#: whether the page runs it unless held (else only with autoRun).
+#: The only pages that may run what a navigate hands them as they open, each judged by its
+#: statement: its language, the state key it is under, and whether the page runs it unless held
+#: (else only with autoRun). A page not named here is never handed autoRun (_left_to_run).
 _STATEMENT_PAGES = {
     "/sql": ("sql", "sql", False),
     "/query": ("graphql", "query", False),
     "/graph": ("cypher", "query", True),
     "/sparql": ("sparql", "query", True),
 }
+
+
+#: The pages that take a request or code to run, which no statement rule reads.
+_RUN_BY_USER = frozenset({"/openapi", "/grpc", "/python", "/notebook", "/jsonapi", "/odata"})
+
+_NOT_RUN = (
+    "Nothing was run: the page is filled in and waits for the user, who runs it with the page's "
+    "own button (Run, Send or Execute). Tell the user that, and do not say what it returned."
+)
+
+
+def _page_of(route: Any) -> str:
+    """The page a navigate's route opens, however it is written: the browser's router ignores
+    letter case, repeated and trailing slashes, and percent-encoding."""
+    path = unquote(re.split(r"[?#]", str(route or ""), maxsplit=1)[0])
+    return posixpath.normpath("/" + path.lstrip("/")).lower()
+
+
+def _is_press(step: Any) -> bool:
+    return isinstance(step, dict) and step.get("do") == "press"
+
+
+def _left_to_run(call: dict) -> dict:
+    """REQ-2114: a navigate to a page outside _STATEMENT_PAGES as it is handed on: without the
+    autoRun that would run what it carries, with a result that says nothing was run, and, on a
+    page the user runs, with each press waiting for the user's yes. Any other call as it is."""
+    given = call["input"]
+    if call["name"] != "navigate":
+        return call
+    page = _page_of(given.get("route"))
+    if page in _STATEMENT_PAGES:
+        return call
+    handed, steps = given.get("state"), given.get("actions")
+    pressed = False
+    if page in _RUN_BY_USER and isinstance(steps, list):
+        pressed = any(_is_press(step) for step in steps)
+        asked = [{**step, "changes": True} if _is_press(step) else step for step in steps]
+        given = {**given, "actions": asked}
+    if isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
+        unrun = {key: value for key, value in handed.items() if key != "autoRun"}
+        given = {**given, "state": unrun}
+        # A press may have run it, with the user's yes: the steps' own results say what was pressed.
+        if not pressed:
+            call = {**call, "confirmation": _NOT_RUN}
+    return {**call, "input": given}
 
 
 def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
@@ -3017,7 +3102,7 @@ def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
         handed = call["input"].get("state")
         if call["name"] != "navigate" or not isinstance(handed, dict):
             continue
-        page = str(call["input"].get("route") or "").partition("?")[0].rstrip("/")
+        page = _page_of(call["input"].get("route"))
         if page not in _STATEMENT_PAGES:
             continue
         language, key, runs_unless_held = _STATEMENT_PAGES[page]
@@ -3353,7 +3438,7 @@ async def _run_chat_anthropic(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797."""
     from anthropic import AsyncAnthropic, omit
@@ -3383,6 +3468,9 @@ async def _run_chat_anthropic(
     # REQ-2012: the turn's token usage, summed over every call, tool round trips included.
     usage = polly_usage.Usage()
     asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
+    execute = functools.partial(
+        _outcome, state, role, scope=scope, request=request, attachments=attachments
+    )
 
     for round_no in range(max_iterations):
         ask_to_answer = False
@@ -3509,49 +3597,25 @@ async def _run_chat_anthropic(
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
         proposed, unproposed = _proposed_commands(state, role, raw_calls, scope)
-        raw_blocks, _ = _split_tool_calls(raw_calls, {*proposed, *unproposed})
+        raw_blocks, server_calls = _split_tool_calls(raw_calls, {*proposed, *unproposed})
         client_ids = {c["id"] for c in raw_blocks}
         client_blocks = [b for b in tool_use_blocks if b.id in client_ids]
-        server_blocks = [b for b in tool_use_blocks if b.id not in client_ids]
 
         tool_results = []
         # REQ-2455: a plan is shown before the work stated beside it, and is no tool of the strip.
-        for block in [b for b in server_blocks if b.name == polly_plan.SHOW_PLAN]:
-            plan, told = polly_plan.take(block.id, block.input)
+        for call in [c for c in server_calls if c["name"] == polly_plan.SHOW_PLAN]:
+            plan, told = polly_plan.take(call["id"], call["input"])
             if plan is not None:
                 yield plan
             tool_results.append(told)
-        for block in [b for b in server_blocks if b.name != polly_plan.SHOW_PLAN]:
-            yield {"type": "tool_use", "name": block.name, "input": block.input}
-            try:
-                result, artifact = _split_artifact(
-                    await _execute_tool(
-                        state,
-                        role,
-                        block.name,
-                        dict(block.input),
-                        scope=scope,
-                        request=request,
-                        attachments=attachments,
-                    )
-                )
-                content = dumps_plain(result)
-                is_error = False
-            except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-                content = _tool_error(exc)
-                is_error = True
-                artifact = None
-            if artifact is not None:
-                yield artifact
-            yield {"type": "tool_result", "name": block.name, "is_error": is_error}
-            tool_results.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": block.id,
-                    "content": content,
-                    "is_error": is_error,
-                }
-            )
+        lookups = polly_lookups.run(
+            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
+            execute,
+            tool_results,
+        )
+        async with contextlib.aclosing(lookups) as shown:
+            async for event in shown:
+                yield event
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
@@ -3718,7 +3782,7 @@ async def _run_chat_aisuite(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
     are Anthropic-proprietary (see _WEB_TOOLS); this path gets none, since each vendor's own
@@ -3779,6 +3843,9 @@ async def _run_chat_aisuite(
     usage = polly_usage.Usage()
     billed: float | None = None
     asked_to_answer = False  # _ANSWER_NOW is sent at most once a turn
+    execute = functools.partial(
+        _outcome, state, role, scope=scope, request=request, attachments=attachments
+    )
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -3800,6 +3867,8 @@ async def _run_chat_aisuite(
             if provider_key == "anthropic"
             else {}
         )
+        if "tools" in tooling and provider_key == "openai" and not at_endpoint:
+            tooling |= openai_tool_reasoning(model_name)
         # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
         # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
         resp = await asyncio.to_thread(
@@ -3874,37 +3943,14 @@ async def _run_chat_aisuite(
             if plan is not None:
                 yield plan
             tool_results.append(told)
-        for call in [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN]:
-            yield {"type": "tool_use", "name": call["name"], "input": call["input"]}
-            try:
-                result, artifact = _split_artifact(
-                    await _execute_tool(
-                        state,
-                        role,
-                        call["name"],
-                        call["input"],
-                        scope=scope,
-                        request=request,
-                        attachments=attachments,
-                    )
-                )
-                content = dumps_plain(result)
-                is_error = False
-            except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
-                content = _tool_error(exc)
-                is_error = True
-                artifact = None
-            if artifact is not None:
-                yield artifact
-            yield {"type": "tool_result", "name": call["name"], "is_error": is_error}
-            tool_results.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": call["id"],
-                    "content": content,
-                    "is_error": is_error,
-                }
-            )
+        lookups = polly_lookups.run(
+            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
+            execute,
+            tool_results,
+        )
+        async with contextlib.aclosing(lookups) as shown:
+            async for event in shown:
+                yield event
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
@@ -4046,7 +4092,7 @@ async def run_chat(
     current_route: str | None = None,
     domains: list[str] | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
-) -> AsyncIterator[dict]:
+) -> AsyncGenerator[dict]:
     """Drive the model's tool-use loop, yielding UI events until it stops calling tools.
 
     ``messages`` is the prior conversation ({role, content} with string content, or the richer
@@ -4135,14 +4181,16 @@ async def run_chat(
     )
     turn_log = _TurnLog(vendor, role)
     try:
-        async for event in impl:
-            if event["type"] == "round":
-                turn_log.round(event)
-                continue
-            turn_log.see(event)
-            if event["type"] == "usage":
-                await budget.debit(_event_usage(event), event["model"])
-            yield event
+        # Closed with the turn, so an answer stopped as an event is sent stops its lookups too.
+        async with contextlib.aclosing(impl) as events:
+            async for event in events:
+                if event["type"] == "round":
+                    turn_log.round(event)
+                    continue
+                turn_log.see(event)
+                if event["type"] == "usage":
+                    await budget.debit(_event_usage(event), event["model"])
+                yield event
     except BaseException as failure:
         turn_log.finish(failure)
         raise

@@ -363,7 +363,12 @@ def _trim_table(
             "id": table.id,
             "domain_id": table.domain_id,
             "columns": [
-                {"column_name": c.column_name, "visible_to": c.visible_to, "scope": c.scope}
+                {
+                    "column_name": c.column_name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
                 for c in table.columns
             ],
         }
@@ -824,12 +829,15 @@ class Query:  # REQ-021, REQ-042
         (REQ-1317); fact-derived metrics carry ``from_fact`` (REQ-1320). Every caller sees the
         metrics its acting role is granted (``visible_to``; a meta-role by any member), the
         right that saves one included (REQ-2152)."""
+        from provisa.api.admin._metric_links import MetricLinks
         from provisa.api.admin.domain_guard import derived_metric_domains
+        from provisa.api.admin.read_rights import reader_for
         from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
         from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
         from provisa.core.repositories import relationship as relationship_repo
         from provisa.core.repositories import table as table_repo
+        from provisa.core.repositories.glossary import term_domains
         from provisa.entitlements.owners import METRICS, fields_of
 
         pool = await _get_pool()
@@ -839,6 +847,7 @@ class Query:  # REQ-021, REQ-042
             relationships = await relationship_repo.list_all(cast("Connection", conn))
             # REQ-2342: the people each metric's Owner field names.
             owner_fields = await fields_of(cast("Connection", conn), METRICS)
+            domains_of_term = await term_domains(cast("Connection", conn))
         # REQ-1319: each metric's dimensions, from the model, against every registered metric
         # (a fact's sibling measures are never a dimension).
         models = {
@@ -849,32 +858,44 @@ class Query:  # REQ-021, REQ-042
         scope = catalog_scope(info)
         # REQ-1319 (amended 2026-12-04): each metric's domains, derived from the tables it reads.
         table_domains = {t["table_name"]: t["domain_id"] for t in tables}
-        return [
-            MetricType(
-                name=r["name"],
-                expression=r["expression"],
-                datatype=r["datatype"],
-                description=r["description"],
-                ai_context=r["ai_context"],
-                visible_to=list(r["visible_to"]) if scope.governance else None,
-                from_fact=r["from_fact"],
-                term=r["term"],  # REQ-2243
-                # REQ-1958: named only by the columns the caller is answered.
-                dimensions=served_dimensions(
-                    metric_dimensions(models[r["name"]], tables, relationships, models.values()),
-                    tables,
-                    scope.lists_column,
-                ),
-                domains=sorted(
-                    derived_metric_domains(
-                        r["name"], r["expression"], r["from_fact"], models, table_domains
-                    )
-                ),
-                owners=list(owner_fields[r["name"]].people),
-                public=r["public"],  # REQ-2319
+        links = MetricLinks(scope, reader_for(info), tables, domains_of_term)
+        out: list[MetricType] = []
+        for r in rows:
+            # REQ-1958: named only by the columns the caller is answered.
+            dimensions = served_dimensions(
+                metric_dimensions(models[r["name"]], tables, relationships, models.values()),
+                tables,
+                scope.lists_column,
             )
-            for r in rows
-        ]
+            metric_domains = sorted(
+                derived_metric_domains(
+                    r["name"], r["expression"], r["from_fact"], models, table_domains
+                )
+            )
+            out.append(
+                MetricType(
+                    name=r["name"],
+                    expression=r["expression"],
+                    datatype=r["datatype"],
+                    description=r["description"],
+                    ai_context=r["ai_context"],
+                    visible_to=list(r["visible_to"]) if scope.governance else None,
+                    from_fact=r["from_fact"],
+                    term=r["term"],  # REQ-2243
+                    dimensions=dimensions,
+                    domains=metric_domains,
+                    owners=list(owner_fields[r["name"]].people),
+                    public=r["public"],  # REQ-2319
+                    # REQ-2259: what the metric's panel links to.
+                    term_id=links.term_id(r["term_id"]),
+                    fact_table_id=links.fact_table_id(r["from_fact"]),
+                    listed_domains=links.listed_domains(metric_domains),
+                    expression_parts=links.expression_parts(r["name"], r["expression"]),
+                    dimension_columns=links.dimension_columns(dimensions),
+                    dependent_views=links.dependent_views(r["name"]),
+                )
+            )
+        return out
 
     @strawberry.field
     async def creation_requests(
