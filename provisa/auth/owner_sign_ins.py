@@ -152,9 +152,12 @@ class OwnerSignIns:
             await conn.execute_core(
                 update(t).where(whose, says_the_same, superseded).values(issued_at=issued)
             )
+            # Read under other settings, the row still says when the last sign-in was issued: an
+            # earlier one does not take its place, and the last, presented again, is read anew.
+            read_anew = and_(not_(read_alike), t.c.issued_at == issued)
             await conn.execute_core(
                 update(t)
-                .where(whose, not_(says_the_same), or_(not_(read_alike), superseded))
+                .where(whose, not_(says_the_same), or_(superseded, read_anew))
                 .values(**said, issued_at=issued, ends_at=ends)
             )
 

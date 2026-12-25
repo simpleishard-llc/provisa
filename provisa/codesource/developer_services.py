@@ -95,7 +95,9 @@ async def identify(state: Any, org_id: str, token: str) -> tuple[AuthIdentity, s
     if identity.active_org_id != org_id:
         await _audit_refused(state, org_id, "another_organization", _owner(identity))
         raise ServiceRefused(*REFUSED)
-    if state.auth_config is not None:
+    from provisa.auth.bearer import auth_active
+
+    if auth_active(state, "developer services"):
         # REQ-1263: the token reads no more than its owner does now, as on every transport.
         from provisa.auth.models import DirectoryUnreachable, OwnerListsUnread
         from provisa.auth.wiring import build_auth_provider

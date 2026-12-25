@@ -513,7 +513,11 @@ def test_a_sign_in_read_under_other_settings_is_no_answer(control_plane, issuer,
     setattr(issuer.provider, setting, "entitlements")
     with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
         _uses(control_plane, "oauth", secret, "provisa")
-    issuer.signs_in({}, entitlements=NARROW, issued=-90)  # whichever was issued last
+    at = int(time.time())
+    issuer.signs_in({}, entitlements=NARROW, iat=at - 90)  # an earlier one says nothing of the last
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "oauth", secret, "provisa")
+    issuer.signs_in({}, entitlements=NARROW, iat=at)
     expected = ORDERS if setting == "_entitlements_claim" else {}
     assert _lists(_uses(control_plane, "oauth", secret, "provisa")) == expected
 
@@ -924,6 +928,19 @@ def test_sign_ins_on_two_servers_leave_the_last_ones_roles(supplied, control_pla
     secret = supplied.token("analyst")
     for roles, issued in (([], -60), (["analyst"], -50), ([], -40)):
         issuer.signs_in({}, sub=PERSON, roles=roles, issued=issued)
+    assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
+
+
+def test_a_changed_setting_leaves_the_last_sign_in_the_last(supplied, control_plane, issuer):
+    at = int(time.time())
+    issuer.signs_in({}, sub=PERSON, roles=["analyst"], iat=at - 60, seconds=3000)
+    issuer.signs_in({}, sub=PERSON, roles=[], iat=at - 30)
+    secret = supplied.token("analyst")
+    issuer.provider._entitlements_claim = "entitlements"
+    issuer.signs_in({}, sub=PERSON, roles=["analyst"], iat=at - 60, seconds=3000)
+    with pytest.raises(OwnerListsUnread, match="'ci'.*sign in again"):
+        _uses(control_plane, "oauth", secret)
+    issuer.signs_in({}, sub=PERSON, roles=[], iat=at - 30)  # the last one, read again
     assert _roles(supplied, _uses(control_plane, "oauth", secret)) == []
 
 
