@@ -662,6 +662,7 @@ async def request_build(
     model_stamp: int | None = None,
     now: datetime | None = None,
     unless_built: tuple[str, str] | None = None,
+    only_if: Any = None,
 ) -> bool:
     """Ask for a build of the replica ``key``. True when this call made the request; False when
     a build was already requested or running (the caller has joined it), when
@@ -678,7 +679,10 @@ async def request_build(
     ``unless_built`` is the store and definition hash a build of the caller's model would
     record: a replica recorded as built so is not asked for again. Convergence gives it: it
     decided from records it read before, and another process may have completed the build
-    since (REQ-1915: two servers that see the declaration build the replica once)."""
+    since (REQ-1915: two servers that see the declaration build the replica once).
+
+    ``only_if`` is a further condition on the record as it stands when the request is made
+    (:func:`request_for_read`)."""
     if reason not in REASONS:
         raise ValueError(f"unknown build reason {reason!r}; expected one of {REASONS}")
     at = now if now is not None else datetime.now(UTC)
@@ -700,6 +704,8 @@ async def request_build(
                 _t.definition_hash.is_distinct_from(definition),
             ),
         )
+    if only_if is not None:
+        askable = and_(askable, only_if)
     result = await conn.execute_core(
         update(replica_state).where(_is(key), askable).values(**requested, waiting_on=None)
     )
@@ -729,6 +735,25 @@ async def request_build(
     except IntegrityError:
         return False  # another caller created the row in the same moment: its request stands
     return True
+
+
+async def request_for_read(
+    conn: "Connection", key: ReplicaKey, record: "ReplicaRecord | None", *, retry: RetryPolicy
+) -> bool:
+    """Ask for the build a read needs, having judged ``record``, as :func:`request_build` does.
+    Nothing is asked for when a build has completed since ``record`` was read: that build is the
+    one the read needed, and one more would read the source again with nothing calling for it --
+    on the ``signal`` change signal, bringing in a change no signal reported (REQ-1149). The
+    caller reads the record again and judges the copy that landed."""
+    judged = record.completed_at if record is not None else None
+    return await request_build(
+        conn,
+        key,
+        REASON_READ,
+        retry=retry,
+        # NULL: the copy was emptied since (:func:`unbuild`), so its build is still needed.
+        only_if=or_(_t.completed_at.is_(None), _t.completed_at.is_not_distinct_from(judged)),
+    )
 
 
 def _claimable(now: datetime, retry: RetryPolicy) -> Any:

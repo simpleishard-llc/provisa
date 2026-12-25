@@ -21,14 +21,15 @@ import contextlib
 import dataclasses
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from provisa._encoders import freshness
 from provisa.core.request_context import current_org
-from provisa.federation import replica_state, replica_state_view
+from provisa.federation import query_residency, replica_state, replica_state_view
 from provisa.federation.query_residency import replica_rule
-from provisa.federation.replica_state import RetryPolicy
+from provisa.federation.replica_state import ReplicaBuildFailed, RetryPolicy
 from provisa.federation.replica_state_view import view_for
 from tests.unit.test_query_residency import (
     STORE,
@@ -452,3 +453,27 @@ async def test_a_copy_that_cannot_answer_is_still_refused_or_built_first(
         mixed = dataclasses.replace(failed, build_progress={"first": False, "wrote": True})
         view.read(org, _key(pets), mixed)
         assert _said_by_the_facts(state, pets) == freshness.PYTHON
+
+
+async def test_a_feed_whose_refresh_failed_is_refused_before_the_reader_saw_the_failure(
+    wiring,  # noqa: F811
+    plane,  # noqa: F811
+    monkeypatch,
+):
+    """REQ-860, REQ-1661: a feed's failed fetch refuses its reads from the moment it is recorded.
+    The facts of this worker are older than the failure, and no pass of its reader has run since."""
+    feed = _table("feed-rss", "feed_items", cache_ttl=60)
+    rss = _source("feed-rss", type=SimpleNamespace(value="rss"))
+    state = _state([rss], [feed], _Backend(), plane)
+    view_for(state).kept = True  # the reader runs, and makes no pass during this test
+    await _soon_past(state, plane, feed, monkeypatch)
+    # Before any refresh failed, the copy answers while the refresh the read asks for runs.
+    before = await _residency(state, {"feed-rss"})
+    assert _key(feed) in before.replicas_read and before.built == []
+    await _failed_rebuild(plane, feed)
+    known = view_for(state).known(current_org.get(None), _key(feed))[1]
+    assert known.last_error is None
+    await asyncio.sleep(query_residency._BUILD_POLL_S)
+    assert _said_by_the_facts(state, feed) == freshness.PYTHON
+    with pytest.raises(ReplicaBuildFailed, match="adapter down"):
+        await _residency(state, {"feed-rss"})

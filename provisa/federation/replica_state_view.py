@@ -32,6 +32,10 @@ A replica it says is past its freshness (REQ-860, REQ-2404 amended 2026-12-24):
 - Its source gives the guarantee: the caller re-reads that ONE record, under the per-replica lock
   here, asks for the build and waits. So does a read of a copy that is missing or cannot answer
   the model, and any read in a process with no reader.
+- Its source is a feed whose failed fetch refuses its reads (REQ-1661,
+  ``query_residency.refuses_after_failure``): the caller re-reads the record too, since these
+  facts may be older than a failure. It is answered from the copy, without waiting for the
+  refresh, while the record says none has failed.
 
 The facts are derived state: never written anywhere, and rebuilt by the reads themselves.
 """
@@ -232,19 +236,22 @@ class ReplicaStateView:
         """Whether the copy ``record`` describes may be read once it is past its freshness, its
         refresh asked for after the answer (REQ-860, REQ-2404 amended 2026-12-24): None when not,
         else whether the answer warns that its last refresh failed. Not while nobody would ask
-        (:attr:`kept`), nor of a source with the freshness guarantee; and after a refresh that
-        failed, not of a feed whose failures refuse its reads, nor of a copy that refresh wrote to
-        (``written_in_place``: a copy of two builds is never served). That there is a copy, in the
-        reader's store and fitting the model, is the verdict's to judge."""
+        (:attr:`kept`), nor of a source with the freshness guarantee; nor of a feed whose failures
+        refuse its reads (REQ-1661): the facts may be older than its failure, so each read past
+        its freshness goes by the record itself; and after a refresh that failed, not of a copy
+        that refresh wrote to (``written_in_place``: a copy of two builds is never served). That
+        there is a copy, in the reader's store and fitting the model, is the verdict's to judge."""
+        from provisa.federation.query_residency import refuses_after_failure
+
         with self._guard:
             declared = self._declared.get(((org_id, current_env.get()), key))
         if not self.kept or declared is None or declared.source.freshness_gate or record is None:
             return None
+        if refuses_after_failure(declared.source):
+            return None
         if record.last_error is None:
             return False
-        from provisa.federation.query_residency import refuses_after_failure
-
-        return None if refuses_after_failure(declared.source) or record.written_in_place else True
+        return None if record.written_in_place else True
 
     def await_definition(self, org_id: str | None, key: ReplicaKey, wanted: str | None) -> None:
         """Convergence found that the standing replica cannot answer the model any more (a

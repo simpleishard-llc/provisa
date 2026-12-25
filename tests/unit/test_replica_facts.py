@@ -847,8 +847,9 @@ async def test_a_busy_table_whose_retry_runs_is_answered_alike_by_the_facts_and_
 
 
 def test_a_copy_its_record_does_not_allow_to_be_read_old_gets_no_permission():
-    """N1. Not one a failed refresh wrote to in part, not a feed's after a failure, and none of a
-    source with the freshness guarantee."""
+    """N1. Not one a failed refresh wrote to in part, none of a feed whose failed fetch refuses
+    its reads (REQ-1661: the facts may be older than the failure), and none of a source with the
+    freshness guarantee."""
     key = ("src", "public", "t")
     idle = _landed(key, age=600.0)
     failed = _landed(key, age=600.0, state=replica_state.FAILED)
@@ -859,7 +860,7 @@ def test_a_copy_its_record_does_not_allow_to_be_read_old_gets_no_permission():
         ({}, failed, True),
         ({}, mixed, None),
         ({}, None, None),
-        (rss, idle, False),
+        (rss, idle, None),
         (rss, failed, None),
         ({"freshness_gate": True}, idle, None),
         ({"freshness_gate": True}, failed, None),
