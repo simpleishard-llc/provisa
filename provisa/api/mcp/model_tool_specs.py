@@ -261,11 +261,12 @@ SPECS: list[dict] = [
         "description": (
             "Propose a fake for each identifying column and a synthetic rule for the rest, from "
             "the table's latest succeeded profile run; refused when it has none "
-            "(fakes.no_profile_run). Saves nothing. Asked only what you would propose, answer "
-            "with each proposal and its fake, and stop. Asked to save fakes, ask which, then save "
-            "each with set_column_fake, which does not need this first. unmatchedPii: pii columns "
-            "with no confident proposal. columns: only these, even if already declared; omitted, "
-            "every column declaring neither."
+            "(fakes.no_profile_run). Saves nothing. When the user only asks what you would "
+            "propose, answer with each proposal and its fake, and stop. Ask which to save only "
+            "when the user asked to save fakes, then save each with set_column_fake, for which "
+            "this is not a prerequisite. unmatchedPii: pii columns with no confident proposal. "
+            "columns: only these, even if already declared; omitted, every column declaring "
+            "neither."
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "columns": {"type": "array", "items": {"type": "string"}}},
