@@ -50,21 +50,18 @@ export function ErdFavoriteStar({
   return (
     <FavoriteButton
       label={filter.trim() || t(PAGE_NAMES[page])}
-      target={
-        empty
-          ? null
-          : () => ({
-              kind: "diagram",
-              objectId: page,
-              state: diagramState({
-                filter,
-                panel,
-                showWithdrawn,
-                includeParameterized,
-                tickedDomains: [...checkedDomains],
-              }),
-            })
-      }
+      target={() => ({
+        kind: "diagram",
+        objectId: page,
+        state: diagramState({
+          filter,
+          panel,
+          showWithdrawn,
+          includeParameterized,
+          tickedDomains: [...checkedDomains],
+        }),
+      })}
+      disabled={empty}
       data-testid="erd-favorite"
     />
   );

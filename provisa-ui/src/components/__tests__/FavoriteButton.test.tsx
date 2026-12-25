@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2425: the one star keeps the current item in the person's favorites on the server, under its
-// label; with nothing to keep it is idle. Where nobody signs in it shows and keeps too: the server
+// label; with nothing to keep its press says so to the page (REQ-1968). Where nobody signs in it shows and keeps too: the server
 // keeps those favorites under the dev identity (amended 2026-12-21).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,9 +80,16 @@ describe("FavoriteButton", () => {
     );
   });
 
-  it("is idle with nothing to keep", () => {
-    render(<FavoriteButton label="Query 1" target={null} data-testid="favorite" />);
-    expect(screen.getByTestId("favorite")).toBeDisabled();
+  it("checks on the press with nothing to keep, and keeps nothing", () => {
+    const onMissing = vi.fn();
+    render(
+      <FavoriteButton label="Query 1" target={null} onMissing={onMissing} data-testid="favorite" />,
+    );
+    const button = screen.getByTestId("favorite");
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onMissing).toHaveBeenCalledTimes(1);
+    expect(createFavorite).not.toHaveBeenCalled();
   });
 
   it("is shown and keeps where nobody signs in", async () => {

@@ -23,26 +23,23 @@ import psycopg
 import pytest
 
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.embedded_pg import own_database
 
 _VALUES = ["a%b", "axb", "a_b", "back\\slash", "backslash", "A%B", "r!x", "r%x"]
 
 
 @pytest.fixture(scope="module")
 def attached(embedded_postgres):
-    pg = embedded_postgres
-    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE IF EXISTS like_escape")
-        conn.execute("CREATE DATABASE like_escape")
-    with psycopg.connect(pg.dsn("like_escape"), autocommit=True) as conn:
-        conn.execute("CREATE TABLE t (v text)")
-        for v in _VALUES:
-            conn.execute("INSERT INTO t VALUES (%s)", [v])
-    duck = duckdb.connect()
-    duck.execute(f"ATTACH '{pg.dsn('like_escape')}' AS p (TYPE POSTGRES, READ_ONLY)")
-    yield pg, duck
-    duck.close()
-    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE like_escape WITH (FORCE)")
+    with own_database(embedded_postgres, "like_escape") as name:
+        dsn = embedded_postgres.dsn(name)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("CREATE TABLE t (v text)")
+            for v in _VALUES:
+                conn.execute("INSERT INTO t VALUES (%s)", [v])
+        duck = duckdb.connect()
+        duck.execute(f"ATTACH '{dsn}' AS p (TYPE POSTGRES, READ_ONLY)")
+        yield dsn, duck
+        duck.close()
 
 
 @pytest.mark.parametrize(
@@ -58,9 +55,9 @@ def attached(embedded_postgres):
     ],
 )
 def test_a_like_matches_as_in_postgresql(attached, condition):
-    pg, duck = attached
+    dsn, duck = attached
     sql = f"SELECT v FROM t WHERE {condition}"
-    with psycopg.connect(pg.dsn("like_escape")) as conn:
+    with psycopg.connect(dsn) as conn:
         expected = sorted(r[0] for r in conn.execute(cast(LiteralString, sql)).fetchall())
     duck_sql = transpile_to_duckdb(f"SELECT v FROM p.public.t WHERE {condition}", generated=False)
     assert sorted(r[0] for r in duck.execute(duck_sql).fetchall()) == expected, duck_sql

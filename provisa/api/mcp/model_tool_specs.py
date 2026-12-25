@@ -578,7 +578,12 @@ async def _refuse_outside_selection(state: Any, name: str, args: dict) -> None:
     """REQ-2253: under a selection in the domain filter, a tool reads and changes nothing outside
     it -- a table named by id, a domain named, a profiler's member tables -- and a tool acting on
     what spans every domain is refused by name. No selection: nothing is asked."""
-    from provisa.security.selected_domains import current, refuse_object, refuse_whole_org
+    from provisa.security.selected_domains import (
+        current,
+        named,
+        refuse_object,
+        refuse_whole_org,
+    )
 
     if current() is None:
         return
@@ -594,9 +599,7 @@ async def _refuse_outside_selection(state: Any, name: str, args: dict) -> None:
         scope = current()
         sql_arg = domain_to_sql_name(args["domain"])
         if not any(domain_to_sql_name(d) == sql_arg for d in scope):  # type: ignore[union-attr]
-            raise PermissionError(
-                f"Domain {args['domain']!r} is outside the domains selected in the domain filter"
-            )
+            raise PermissionError(f"Domain {args['domain']!r} is outside {named()}")
     from provisa.api.admin.domain_guard import table_domain
 
     pool = state.model_db

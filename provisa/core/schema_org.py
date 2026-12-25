@@ -3963,7 +3963,7 @@ favorites = Table(
     Column("language", Text),
     Column("text", Text),
     Column("object_id", Text),
-    Column("state", JSON),  # a diagram's: checked by api/admin/favorites_router.py
+    Column("state", JSON(none_as_null=True)),  # a diagram's, checked by favorites_router.py
     Column("copied_from", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("user_id", "copied_from"),
