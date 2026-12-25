@@ -113,9 +113,13 @@ Wie viele Tabellenbeziehungen dieselbe Paarung auch ausdrücken, die beiden Begr
 
 #### Entitätskarte {: #entity-map }
 
-Die Seite Entitäten beginnt mit einer Karte der als Entitäten markierten Begriffe, verbunden durch die `PART_OF`- und `RELATED_TO`-Kanten zwischen ihnen. Jede Kante zeigt ihren Alias, wenn einer gesetzt ist. Das Aufklappen einer Entität führt zu ihren verankerten Begriffen, dann zu deren Spalten und Tabellen.
+Die Entitätskarte ist das ERD in der Ansicht **Entitäten**. **ERD anzeigen** auf der Seite Entitäten öffnet sie; ist eine Entität geöffnet, beschränkt auf diese. Das ERD auf den Seiten Tabellen, Beziehungen und Schema hat denselben Umschalter **Tabellen** und **Entitäten**, und jede Seite merkt sich ihre eigene Wahl.
 
-Die Karte ist das Entitätsschema. Entitätsdatensätze öffnen sich aus dem Panel einer Hub-Zeile oder aus einer Cypher-Abfrage unter dem Label `Entity`.
+Jede Entität ist ein Kasten für alle Tabellen, deren Zeilen diese Entität sind, aus welcher Quelle oder Domäne sie auch stammen. Die Schaltfläche am Kasten klappt ihn zu seinen Tabellen aus und wieder ein. Eine Tabelle, die nur auf eine Entität verweist, etwa eine Bestellung mit dem Schlüssel eines Kunden, bleibt eine Tabelle, nur mit Umriss gezeichnet und durch eine gestrichelte Linie mit dem Kasten verbunden. Eine Tabelle, die zu keiner Entität gehört, wird wie gewohnt gezeichnet.
+
+Die Linien sind die Tabellenbeziehungen, vom Kasten aus gezeichnet und wie die Beziehung benannt. Mehrere gleichen Namens zwischen denselben zwei Kästen sind eine Linie mit Anzahl. Eine Verbindungstabelle geht in ihrer Linie auf; wenn Sie die Linie wählen, sehen Sie die Verbindungstabelle und ihre Spalten. Eine Begriffskante allein zeichnet keine Linie. Sie sehen nur die Tabellen, die Sie lesen dürfen.
+
+Die Karte ist das Entitätsschema. Um einen einzelnen Datensatz zu sehen, wählen Sie eine Entität und verwenden Sie **Datensatz suchen** in ihrem Panel.
 
 ## Wie Begriffe abgeleitet werden {: #how-terms-are-derived }
 

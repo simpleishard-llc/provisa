@@ -10,11 +10,12 @@
 
 // REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM; THE ENTITY MAP IS THE ONTOLOGY
 // GRAPH FLIPPED): at 1280 and 1900 wide, a term that is an entity opens with Term and Entity tabs,
-// the Entity tab showing the entity's panel, and the Entities page's Map tab draws the ontology
-// graph in 2D, with nothing pushing the page wider than the window. The term's entity and the
+// the Entity tab showing the entity's panel. REQ-2459: a link to the Entities page's Map tab opens the
+// ERD in its Entities view. Nothing pushes the page wider than the window. The term's entity and the
 // entity are the routes' answers, so they show whatever the backend holds.
 
 import { test, expect, type Page } from "./coverage";
+import { serveEntityTables } from "./entityErd";
 import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
@@ -97,20 +98,25 @@ for (const width of [1280, 1900]) {
     expect(await overflow(page), "the Entity tab is wider than the window").toBeLessThanOrEqual(0);
   });
 
-  test(`the Entities map draws the ontology graph flipped at ${width}px`, async ({
+  test(`a link to the entity map opens the ERD in Entities at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.route(
       (url) => url.pathname === "/admin/entities",
       (route) => route.fulfill({ json: { can_create: true, entities: [PARTY] } }),
     );
+    await serveEntityTables(page, ["party"]);
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?tab=map");
-    await expect(page.getByTestId("entities-map")).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByTestId("entity-map")).toBeVisible({ timeout: 90_000 });
-    // A lane diagram, in 2D only: no 2D/3D toggle.
-    await expect(page.getByTestId("entity-map-dimension")).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath(`entity-map-${width}.png`) });
-    expect(await overflow(page), "the map is wider than the window").toBeLessThanOrEqual(0);
+    await expect(page).toHaveURL(/view=erd/, { timeout: 90_000 });
+    await expect(page.getByTestId("erd-panel")).toBeVisible({ timeout: 90_000 });
+    // Its box, by the control that expands it to its tables.
+    const box = page.getByTestId("graph-box-toggle-e:party");
+    await expect(box).toBeVisible({ timeout: 90_000 });
+    await expect(box).toHaveAccessibleName(/^Expand /);
+    await page.screenshot({ path: testInfo.outputPath(`entity-erd-${width}.png`) });
+    expect(await overflow(page), "the ERD is wider than the window").toBeLessThanOrEqual(0);
+    await box.click();
+    await expect(box).toHaveAccessibleName(/^Collapse /);
   });
 }

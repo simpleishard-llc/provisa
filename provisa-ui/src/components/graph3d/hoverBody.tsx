@@ -27,7 +27,7 @@ export function hoverBody(
   h: GraphHover,
   t: TFunction,
   sources: SourcesByEntity | null,
-  facts?: { data: GraphData; onMap: boolean; testId: string },
+  facts?: { data: GraphData; testId: string },
 ): ReactNode {
   if (h.kind === "node") {
     const node = graph.nodes.find((n) => n.id === h.id);
@@ -39,15 +39,7 @@ export function hoverBody(
         <span className="p3d-num">
           {t("graph3d.tipLinks", { count: edgesOf(graph, node.id).length })}
         </span>
-        {facts && (
-          <NodeFacts
-            node={node}
-            data={facts.data}
-            definition
-            onMap={facts.onMap}
-            testId={facts.testId}
-          />
-        )}
+        {facts && <NodeFacts node={node} data={facts.data} definition testId={facts.testId} />}
       </>
     );
   }

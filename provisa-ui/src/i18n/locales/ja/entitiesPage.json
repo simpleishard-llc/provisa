@@ -56,8 +56,7 @@
     "edit": "編集",
     "definitionLabel": "定義",
     "referencesTitle": "参照",
-    "referencedByTitle": "参照元",
-    "referencedVia": "{{relationship}} を介して ({{table_name}}.{{column_name}})",
+    "refersTo": "{{relationship}} により {{table_name}}.{{column_name}} を参照",
     "noReferences": "参照はまだありません。",
     "aliasesTitle": "別名",
     "noAliases": "別名はありません。",
@@ -106,10 +105,11 @@
     "tabs": "エンティティページのセクション",
     "tab": {
       "entities": "エンティティ",
-      "map": "マップ",
       "aliases": "別名レビュー",
       "settings": "設定"
     },
+    "viewErd": "ERDを表示",
+    "erdHelp": "エンティティとその間のリレーションシップを、一覧の代わりに図で表示します。各エンティティは、それを保持するテーブルをまとめた1つのボックスで、展開するとそれらのテーブルが表示されます。エンティティを参照するだけのテーブルは、その横にテーブルのまま表示されます。エンティティを開いているときは、そのエンティティと関連するものが表示されます。",
     "panelTabs": "エンティティのセクション",
     "panelTab": {
       "records": "レコード",
@@ -122,7 +122,6 @@
     "closedYes": "はい：ハブ行を作るのは正規ソースのみ",
     "closedNo": "いいえ",
     "closedHelp": "ハブ行を作るのは正規ソースのみです。他のソースの行はそのいずれかにリンクするか、未照合として一覧されます。",
-    "groundingsTitle": "紐付け",
     "noGroundings": "この用語は、読み取れる列に紐付いていません。",
     "keySpaceOf": "キー空間 {{keySpace}}",
     "notASource": "ソースではありません：ロール未確定（候補：{{suggested}}）",

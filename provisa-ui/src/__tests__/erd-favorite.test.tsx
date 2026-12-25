@@ -23,6 +23,7 @@ import type { OpenedFavorite } from "../api/favorites";
 import * as favoritesApi from "../api/favorites";
 
 const OPTIONS = {
+  view: "tables",
   columnDetail: "all",
   edgeRouting: "taxi",
   gridSnap: 10,
@@ -102,6 +103,7 @@ vi.mock("../components/erd/ErdPanel", () => ({
             tables: new Map(
               tables.filter((t) => t.id !== 2).map((t) => [t.id, { x: canvas.x, y: 20 }]),
             ),
+            entities: new Map(),
             domains: new Map([["sales", { x: 0, y: 0, w: 300, h: 200 }]]),
           }
         : null;
@@ -128,6 +130,7 @@ const STATE: ErdDiagramState = {
   options: OPTIONS,
   domains: [{ domainId: "sales", selected: true, collapsed: false, x: 0, y: 0, w: 300, h: 200 }],
   tables: [{ tableId: 1, selected: true, x: 70, y: 80 }],
+  entities: [],
   notDrawn: [{ tableId: 2, selected: false }],
   filter: "orders",
   panel: { kind: "table", id: "1" },
@@ -222,6 +225,7 @@ describe("the star keeps the ERD as it stands", () => {
           { domainId: "hr", selected: false, collapsed: true, x: null, y: null, w: null, h: null },
         ],
         tables: [{ tableId: 1, selected: true, x: 99, y: 20 }],
+        entities: [],
         notDrawn: [
           { tableId: 2, selected: false },
           { tableId: 3, selected: false },
@@ -272,7 +276,7 @@ describe("a diagram favorite opened", () => {
     expect(canvas.stood).toEqual(STATE);
     expect(selectDomains).toHaveBeenCalledWith(["sales"]);
     expect(model.asked.at(-1)).toBe(true); // Show withdrawn
-    expect(getStored("graph.erd.includeParameterized")).toBe("true");
+    expect(getStored("graph.erd.tables.includeParameterized")).toBe("true");
     // It makes no shared layout: the menu says Automatic, unsaved.
     expect(screen.getByTestId("erd-layout-menu").textContent).toContain("Automatic");
     expect(screen.getByTestId("erd-layout-unsaved")).toBeInTheDocument();
@@ -332,7 +336,7 @@ describe("a diagram favorite opened", () => {
     expect(link().get("table")).toBeNull();
     expect(selectDomains).not.toHaveBeenCalled();
     expect(model.asked).not.toContain(true);
-    expect(getStored("graph.erd.includeParameterized")).toBeNull();
+    expect(getStored("graph.erd.tables.includeParameterized")).toBeNull();
   });
 
   it("is let go when a layout is chosen", async () => {

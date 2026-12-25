@@ -28,6 +28,8 @@ export interface ErdOpens {
   table: (table: Pick<ListedTable, "domainId" | "viewSql">) => boolean;
   /** Whether the reader may open a relationship's panel: the Relationships page shows every one. */
   relationships: boolean;
+  /** REQ-2459: whether the reader may open an entity's panel, on the Entities page. */
+  entities: boolean;
 }
 
 /** `viewsPage`: the ERD is the Views page's, whose own panel opens a view. */
@@ -47,6 +49,7 @@ export function useErdOpens({ viewsPage = false }: { viewsPage?: boolean } = {})
         governed.has(table.domainId) ||
         (viewsPage && Boolean(table.viewSql)),
       relationships: meetsRequirement(capabilities, pageRequirement("/relationships")),
+      entities: meetsRequirement(capabilities, pageRequirement("/context/entities")),
     };
   }, [capabilities, selectedRoles, viewsPage]);
 }
