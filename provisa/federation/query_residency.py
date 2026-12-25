@@ -547,7 +547,7 @@ async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) ->
             if not _home_answers(record) and not _build_coming(record):
                 if record is not None and record.retired_at is not None:
                     await replica_state.unretire(conn, key)
-                await replica_state.request_build(conn, key, replica_state.REASON_READ, retry=retry)
+                await replica_state.request_for_read(conn, key, record, retry=retry)
                 record = await replica_state.read(conn, key)
             if not _home_answers(record):
                 # REQ-2031: the read waits on this build; the home region's runner takes it first.
@@ -1091,7 +1091,7 @@ async def ensure_resident(
         stands; ``record`` as it is when the copy needs none."""
         if not _stale(source, table, record) or never_expires(table, source):
             return record
-        await replica_state.request_build(conn, key_, replica_state.REASON_READ, retry=retry)
+        await replica_state.request_for_read(conn, key_, record, retry=retry)
         return await replica_state.read(conn, key_)
 
     def _old_copy_serves(source: Any, key_: ReplicaKey, record: Any) -> bool:
@@ -1348,9 +1348,7 @@ async def ensure_resident(
                         if not _build_coming(record) and not never_expires(t, source):
                             # The build this read joined landed before the read began (its
                             # copy of the record was a moment old): none is coming, so it asks.
-                            await replica_state.request_build(
-                                conn, key, replica_state.REASON_READ, retry=retry
-                            )
+                            await replica_state.request_for_read(conn, key, record, retry=retry)
                             await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
                             asked_again = True
                         still.append((source, t, key))

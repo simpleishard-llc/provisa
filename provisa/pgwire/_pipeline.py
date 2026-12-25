@@ -6562,12 +6562,6 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     _wakes = _answers is None or _answers.wakes
     if _wakes:
         await ensure_engine_awake(state)
-    __import__("logging").getLogger(__name__).warning(
-        "WIPTRACE read route=%s sources=%s floored=%s",
-        plan.route,
-        plan.sources,
-        dict(getattr(getattr(state, "replica_routes", None), "floored", {})),
-    )
     if plan.reads_its_source:
         await _hold_to_home_region(plan, state, answered=_answers is not None)
     elif _answers is None or _answers.asks_residency(plan):

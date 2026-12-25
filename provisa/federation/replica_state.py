@@ -642,7 +642,6 @@ async def request_refreshes(
     """Ask for a build of each of the replicas ``keys`` that has a record, for the reads that were
     answered from its old copy (REQ-2404), in one statement: as :func:`request_build` asks for a
     read, :data:`REASON_READ`. How many requests this call made."""
-    __import__("logging").getLogger(__name__).warning("WIPTRACE request_refreshes %s", keys)
     at = datetime.now(UTC)
     result = await conn.execute_core(
         update(replica_state)
@@ -663,6 +662,7 @@ async def request_build(
     model_stamp: int | None = None,
     now: datetime | None = None,
     unless_built: tuple[str, str] | None = None,
+    only_if: Any = None,
 ) -> bool:
     """Ask for a build of the replica ``key``. True when this call made the request; False when
     a build was already requested or running (the caller has joined it), when
@@ -679,17 +679,12 @@ async def request_build(
     ``unless_built`` is the store and definition hash a build of the caller's model would
     record: a replica recorded as built so is not asked for again. Convergence gives it: it
     decided from records it read before, and another process may have completed the build
-    since (REQ-1915: two servers that see the declaration build the replica once)."""
+    since (REQ-1915: two servers that see the declaration build the replica once).
+
+    ``only_if`` is a further condition on the record as it stands when the request is made
+    (:func:`request_for_read`)."""
     if reason not in REASONS:
         raise ValueError(f"unknown build reason {reason!r}; expected one of {REASONS}")
-    import traceback
-
-    __import__("logging").getLogger(__name__).warning(
-        "WIPTRACE request %s %s %s",
-        key,
-        reason,
-        " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_stack()[-9:-1])),
-    )
     at = now if now is not None else datetime.now(UTC)
     requested: dict[str, Any] = {
         "build_state": REQUESTED,
@@ -709,6 +704,8 @@ async def request_build(
                 _t.definition_hash.is_distinct_from(definition),
             ),
         )
+    if only_if is not None:
+        askable = and_(askable, only_if)
     result = await conn.execute_core(
         update(replica_state).where(_is(key), askable).values(**requested, waiting_on=None)
     )
@@ -738,6 +735,25 @@ async def request_build(
     except IntegrityError:
         return False  # another caller created the row in the same moment: its request stands
     return True
+
+
+async def request_for_read(
+    conn: "Connection", key: ReplicaKey, record: "ReplicaRecord | None", *, retry: RetryPolicy
+) -> bool:
+    """Ask for the build a read needs, having judged ``record``, as :func:`request_build` does.
+    Nothing is asked for when a build has completed since ``record`` was read: that build is the
+    one the read needed, and one more would read the source again with nothing calling for it --
+    on the ``signal`` change signal, bringing in a change no signal reported (REQ-1149). The
+    caller reads the record again and judges the copy that landed."""
+    judged = record.completed_at if record is not None else None
+    return await request_build(
+        conn,
+        key,
+        REASON_READ,
+        retry=retry,
+        # NULL: the copy was emptied since (:func:`unbuild`), so its build is still needed.
+        only_if=or_(_t.completed_at.is_(None), _t.completed_at.is_not_distinct_from(judged)),
+    )
 
 
 def _claimable(now: datetime, retry: RetryPolicy) -> Any:
@@ -811,7 +827,6 @@ async def claim(
     """Move the row to ``building`` for ``holder``. Called only by the process that holds the
     replica's lock; False when the row is no longer a candidate (another runner completed it
     between this runner's selection and its lock, or the model stopped declaring it)."""
-    __import__("logging").getLogger(__name__).warning("WIPTRACE claim %s", key)
     result = await conn.execute_core(
         update(replica_state)
         .where(_is(key), _claimable(now, retry))
@@ -832,7 +847,6 @@ async def claim_sibling(conn: "Connection", key: ReplicaKey, *, holder: str, now
     own state -- idle and not yet due, or failed and still waiting. Called only by the process
     that holds the replica's lock. False when the row is retired or gone. Its failure record
     is left as it is: the build's completion clears it, and a failed read adds one attempt."""
-    __import__("logging").getLogger(__name__).warning("WIPTRACE claim_sibling %s", key)
     result = await conn.execute_core(
         update(replica_state)
         .where(_is(key), _t.retired_at.is_(None))
@@ -1124,13 +1138,6 @@ async def record_completed(
     (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
     advances with the completion (REQ-826, ``mark_first_completion``): the completion and the
     stamp are one transaction, so no process is told of a replica that was not recorded."""
-    __import__("logging").getLogger(__name__).warning(
-        "WIPTRACE completed %s def=%s cols=%s next=%s",
-        key,
-        definition_hash,
-        built_columns,
-        next_refresh_at,
-    )
     async with conn.transaction():
         await mark_first_completion(conn, key, store, kept_for_good=kept_for_good)
         await _log_build(
