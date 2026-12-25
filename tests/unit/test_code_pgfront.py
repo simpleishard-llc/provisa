@@ -34,6 +34,7 @@ from provisa.codesource import remote
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.codesource.names import name_tables
 from provisa.python.source import HOST, READER
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -130,7 +131,7 @@ def _start_host(tmp_path: Path, frontlib: Path | None):
             "PROVISA_DISCOVERED": "{}",
             "PROVISA_FRONT_LIB": str(frontlib),
         }
-    process = subprocess.Popen(  # noqa: S603 -- the test's own interpreter and Provisa's front end
+    process = launch_server(
         [
             *python,
             front.__file__,

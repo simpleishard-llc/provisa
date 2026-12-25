@@ -49,6 +49,7 @@ from provisa.codesource.manifest import (
 from provisa.codesource.worker import WorkerFailed, WorkerPool
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.python.source import HOST
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -172,7 +173,7 @@ def host(tmp_path):
     port = 0
     names = tmp_path / "names.json"
     names.write_text("{}")
-    process = subprocess.Popen(  # noqa: S603 -- the test's own interpreter and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,

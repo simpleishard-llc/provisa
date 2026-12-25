@@ -48,6 +48,7 @@ import httpx
 
 from provisa.core.port_lease import lease_ports
 from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+from tests.launched_server import launch_server
 from tests.quickstart import commands
 
 _INSTALL_SECONDS = 1800
@@ -144,7 +145,7 @@ def _start(case: Path, bin_dir: Path, env: dict[str, str]) -> tuple[subprocess.P
         "PROVISA_AIRPORT_PORT": "0",
     }
     log = (case / "provisa.log").open("wb")
-    process = subprocess.Popen(
+    process = launch_server(
         [
             str(bin_dir / "provisa"),
             "run",
@@ -159,7 +160,6 @@ def _start(case: Path, bin_dir: Path, env: dict[str, str]) -> tuple[subprocess.P
         env=run_env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
     return process, api, ui
 
