@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from provisa.core import model_change
+from provisa.api.engine_error_names import client_value
 from provisa.api.env_routing import SWITCH_CAPABILITY
 from provisa.api.errors import ApiError
 from provisa.core import env_approvals, env_ci, env_remote
@@ -996,7 +997,8 @@ def _agent_notes(
     """What a preview says of the agents it would change, refusing nothing: the right to hand the
     plan, and the notes it fills. The caller applies the change to an open environment, so an agent
     they may not change is noted in the words the apply refuses them with. Another person approves
-    one to a protected environment and is the one asked, so every changed agent is noted."""
+    one to a protected environment and is the one asked, so every changed agent is noted.
+    A note is told through client_value, as the refusal's own body is (REQ-2087)."""
     notes: list[dict] = []
     apply_right = agent_change_right(request)
 
@@ -1008,13 +1010,17 @@ def _agent_notes(
                 f"the person who approves it needs {AGENT_RW!r} in {within}"
             )
             params = {"name": name, "right": AGENT_RW, "domains": within}
-            notes.append({"needed_by": "approver", "message": message, "params": params})
+            notes.append(
+                client_value({"needed_by": "approver", "message": message, "params": params})
+            )
             return
         try:
             apply_right(name, domains)
         except ApiError as refusal:
             notes.append(
-                {"needed_by": "caller", "message": refusal.detail, "params": refusal.params}
+                client_value(
+                    {"needed_by": "caller", "message": refusal.detail, "params": refusal.params}
+                )
             )
 
     return _note, notes
