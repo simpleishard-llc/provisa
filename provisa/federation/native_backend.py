@@ -56,6 +56,7 @@ from provisa.observability.system_statement import without_values
 from provisa.otel_compat import stage as _stage
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.security import redaction
+from provisa.security.source_errors import SourceBatches, source_errors, told_stream
 
 _tracer = _get_tracer(__name__)
 
@@ -1517,12 +1518,17 @@ class NativeEngineBackend(EngineBackend):
             runtime = await self._attached_runtime(state, statement)
             # REQ-1914: a write waited for the walk of its sources, which may have moved one.
             before_kept()()
-            return await runtime.run(*self._runtime_call(statement))
+            # REQ-2087: inside the stage, whose span keeps the error.
+            with source_errors(statement):
+                return await runtime.run(*self._runtime_call(statement))
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         runtime = self._reading(state, statement)
         describe = getattr(runtime, "describe_sync", None)
-        return None if describe is None else describe(*self._runtime_call(statement))
+        if describe is None:
+            return None
+        with source_errors(statement):
+            return describe(*self._runtime_call(statement))
 
     def execute_sync(
         self,
@@ -1541,7 +1547,9 @@ class NativeEngineBackend(EngineBackend):
             span.set_attribute("db.statement", statement.text[:1000])
             runtime = self._reading(state, statement)
             before_kept()()  # REQ-1914: a write waited for the walk of its sources
-            return runtime.run_sync(*self._runtime_call(statement))
+            with source_errors(statement):
+                result = runtime.run_sync(*self._runtime_call(statement))
+            return told_stream(result, statement)
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,
@@ -1585,32 +1593,37 @@ class NativeEngineBackend(EngineBackend):
     def execute_arrow(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if hasattr(rt, "run_arrow"):
-            return rt.run_arrow(*call)
         import pyarrow as pa
 
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
-        return pa.Table.from_batches(list(batches), schema=schema)
+        with source_errors(statement):
+            if hasattr(rt, "run_arrow"):
+                return rt.run_arrow(*call)
+            schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
+            return pa.Table.from_batches(list(batches), schema=schema)
 
     def execute_stream(self, state: Any, statement: BoundStatement):
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
-        if hasattr(rt, "run_arrow_stream"):
-            return rt.run_arrow_stream(*call)
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        return arrow_batches_from_rows(rt.run_sync(*call))
+        with source_errors(statement):
+            if hasattr(rt, "run_arrow_stream"):
+                schema, batches = rt.run_arrow_stream(*call)
+            else:
+                schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
+        return schema, SourceBatches(batches, statement)
 
     def execute_read(self, state: Any, statement: BoundStatement, *, kept: bool) -> ResultStream:
         call = self._runtime_call(statement)
         rt = self._reading(state, statement)
         # REQ-1867: kept or not, one read; what the cache keeps of it carries its rows' reader.
         del kept
-        if hasattr(rt, "run_arrow_read"):
-            return rt.run_arrow_read(*call)
-        return rt.run_sync(*call)
+        with source_errors(statement):
+            read = rt.run_arrow_read if hasattr(rt, "run_arrow_read") else rt.run_sync
+            result = read(*call)
+        return told_stream(result, statement)
 
     # -- cache terminal (materialization store) --------------------------------
 

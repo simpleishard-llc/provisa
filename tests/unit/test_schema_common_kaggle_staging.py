@@ -184,7 +184,7 @@ def _refresh(monkeypatch, password_ref: str | None):
 
     pool = MagicMock()
     pool.acquire = _acquire
-    monkeypatch.setattr(schema_mutation, "_get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("provisa.api.app.state.model_db", pool)
     monkeypatch.setattr("provisa.api.admin.capabilities.require_capability", lambda *a: None)
     monkeypatch.setattr("provisa.core.repositories.source.get", AsyncMock(return_value=row))
     monkeypatch.setattr("provisa.federation.pgwire_replica.stop_endpoint", lambda sid: None)

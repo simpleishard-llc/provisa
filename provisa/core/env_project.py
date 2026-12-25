@@ -483,8 +483,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                     {
                         "rel_type": e["rel_type"],
                         "to": term_paths[e["to_term_id"]],
-                        # REQ-2281 rule 3: its optional entity edge name, written only when set.
-                        **({"alias": e["alias"]} if e["alias"] is not None else {}),
                     }
                     for e in edges
                     if e["from_term_id"] == row["id"]

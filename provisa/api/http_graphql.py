@@ -1302,7 +1302,7 @@ def _kept_field(
         assert _serving is not None  # _keep()
         read = _DriverRead(
             driver,
-            plan.direct,
+            replace(plan.direct, served=plan.ctx),  # REQ-2152: whose names an error is told in
             handles.bind_style(plan.source_id),
             compiled.columns,
             written_by(plan),

@@ -24125,7 +24125,7 @@
   since: 2026-06
   scenario: 'Given the Graph Explorer is open
 
-    When favorites have been stored in localStorage as a JSON array with id, query, label, and ts fields
+    When the user has Cypher favorites kept on the server
 
     And the user clicks the Favorites tab
 
@@ -24227,7 +24227,7 @@
 
     Then the input closes and the favorite displays the new label
 
-    And the change persists in localStorage
+    And the change is kept on the server for that user
 
     '
   e2e: true
@@ -24260,7 +24260,7 @@
 
     Then the favorite is removed from the panel immediately
 
-    And the removal persists in localStorage (empty panel shows placeholder)
+    And the removal is kept on the server for that user (empty panel shows placeholder)
 
     '
   e2e: true

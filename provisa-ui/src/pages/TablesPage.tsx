@@ -1766,6 +1766,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                                 setRegenReason("");
                                                 setRegenTable(t);
                                               }}
+                                              data-changes="false"
                                               data-testid={`tables-run-now-${t.tableName}`}
                                             >
                                               {translate("tablesPage.runNow")}
@@ -1829,6 +1830,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
               <Button
                 onClick={handleForceRegen}
                 disabled={regenReason.trim() === "" || regenning}
+                data-changes="true"
                 data-testid="run-now-submit"
               >
                 {regenning

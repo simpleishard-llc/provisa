@@ -173,7 +173,7 @@ A type can also resolve against one of your table-based entities. Organization a
 
 When the rows of a scanned table are themselves records of an entity, such as documents, each mention found in a row's text links the two records. The link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
 
-`MENTIONS` is reserved. It comes from no term edge, no term edge can take it as its alias, and a mention never proposes a term edge.
+`MENTIONS` is reserved. It comes from no table relationship and no term edge, and a mention never proposes a term edge.
 
 #### Placement and budget
 
@@ -370,14 +370,6 @@ Terms relate to other terms through typed edges.
 Relationships are directional. The UI shows both outgoing edges (this term → another) and incoming edges (another term → this term), labeling each direction with its own plain-language phrase.
 
 The edges live in an associative table declared as a junction relationship. Its relationship-type column is the discriminator, so each type above is a separate Cypher relationship type between two term nodes. Nothing about it is ontology-specific: it is declared the way you would declare a junction over your own tables, and the same code reads it.
-
-### Term edge alias
-
-A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. The alias names the edge between the terms. Edges between two entity records take the name of the table relationship that states them.
-
-The meaning and inference come from the edge's type alone. `PART_OF` is hierarchical whether its alias says `SUBSIDIARY_OF` or anything else. The alias is a name you show to query authors; it changes nothing about how Provisa walks the graph.
-
-A steward adds an alias from the term's edit form.
 
 ## Building a glossary that grounds
 
@@ -598,7 +590,7 @@ The ontology is a schema you can query, named `ontology`, beside the `meta` sche
 |---|---|
 | `_terms` | Term, with its status, its grounding, its definition and whether it is a Class, a Property or both |
 | `_term_refs` | Binding of a Property to a column, with the column's table and domain |
-| `_term_edges` | Relationship between two terms, with its alias when one is set |
+| `_term_edges` | Relationship between two terms, with its type |
 | `_domains` | Domain a term belongs to |
 | `_experts` | Expert or author assigned to a term |
 | `_axioms` | Statement of the ontology in RDFS, OWL and SKOS |
@@ -677,7 +669,7 @@ Five views expose the glossary's contents:
 | --- | --- |
 | `_terms` | Every term: its name, role (Class, Property, Concept), definition, status and grounding. |
 | `_term_refs` | Every term-to-column binding: the term name, the source, the table, and the column. |
-| `_term_edges` | Every relationship edge: source term, edge type, target term, and alias when one is set. |
+| `_term_edges` | Every relationship edge: source term, edge type and target term. |
 | `_domains` | Domain membership: the term name and each domain it belongs to. |
 | `_experts` | Expert assignments: the term name, user ID, and role (`expert` or `author`). |
 

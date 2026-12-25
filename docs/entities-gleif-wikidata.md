@@ -187,8 +187,8 @@ glossary_terms:
   domains: [crm, reference]
   approve: true
   edges:
-  - { to: company, rel_type: PART_OF, alias: CHILD_OF }
-  - { to: country, rel_type: RELATED_TO, alias: BASED_IN }
+  - { to: company, rel_type: PART_OF }
+  - { to: country, rel_type: RELATED_TO }
   entity:
     groundings:
     - { table: customers, column: customer_name, role: name, term: customer }

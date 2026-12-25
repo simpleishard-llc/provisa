@@ -514,6 +514,7 @@ export function TeamPage() {
           <Button
             onClick={handleCreate}
             disabled={!activeOrgId || !roleId || !(Number(expiresInDays) >= 1)}
+            data-changes="true"
             data-testid="team-invite-create"
           >
             {inviteEmail.trim() === "" ? t("teamPage.generateInvite") : t("teamPage.sendInvite")}

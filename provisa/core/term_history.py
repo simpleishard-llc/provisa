@@ -292,7 +292,6 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
             "tenant_id": None,
             "from_term_domains": scope[source],
             "to_term_domains": scope[edge["to"]],
-            "alias": edge.get("alias"),
         }
         for eid, (source, edge) in enumerate(
             ((path, edge) for path in term_ids for edge in tree[path].get("edges", [])), 1
