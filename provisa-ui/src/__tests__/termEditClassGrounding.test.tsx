@@ -150,6 +150,15 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         cardinality: "many-to-one",
         viaTableId: null,
       },
+      // Made by the schema build (REQ-2281): it declares no key.
+      {
+        sourceTableId: 12,
+        sourceColumn: "note",
+        targetTableId: 11,
+        cardinality: "many-to-one",
+        viaTableId: null,
+        generated: true,
+      },
     ],
     loading: false,
   }),
@@ -313,6 +322,17 @@ describe("Grounded in tables (REQ-2141)", () => {
     expect(within(listbox).queryByText("sales.get_inventory")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-claim-columns"));
     expect(await screen.findByText("sales.inventory.sku")).toBeInTheDocument();
+  });
+
+  it("offers to claim the column of a generated relationship: only a declared one makes it a key", async () => {
+    api.classTables = [keyed(11), keyed(12)];
+    renderForm(term([]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect("glossary-claim-columns");
+    const option = (label: string) =>
+      within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+    expect(option("sales.alerts.note")).not.toHaveAttribute("data-combobox-disabled");
+    expect(option("sales.alerts.event_ref")).toHaveAttribute("data-combobox-disabled");
   });
 
   it("offers a table the server says a term's refs allow, though no loaded column marks them keys (#383)", async () => {

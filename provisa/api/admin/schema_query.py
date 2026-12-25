@@ -1584,7 +1584,10 @@ class Query:  # REQ-021, REQ-042
         self, info: StrawberryInfo, include_withdrawn: bool = False
     ) -> list[RelationshipType]:  # REQ-019, REQ-020, REQ-1958
         """REQ-1921: a withdrawn relationship is left out; ``include_withdrawn`` lists it, marked
-        withdrawn, to a caller who may preview its withdrawn ends (:func:`_with_withdrawn`)."""
+        withdrawn, to a caller who may preview its withdrawn ends (:func:`_with_withdrawn`).
+        REQ-2281: the ones the entities generate are listed too, marked generated."""
+        from provisa.api.admin.generated_relationships import generated_relationships
+
         pool = await _get_pool()
         _st = registered_tables.alias("st")
         _tt = registered_tables.alias("tt")
@@ -1613,9 +1616,9 @@ class Query:  # REQ-021, REQ-042
                 .order_by(relationships.c.id)
             )
             scope = catalog_scope(info)
-            rows = await _with_withdrawn(
-                conn, info, include_withdrawn, [dict(r._mapping) for r in _res.fetchall()]
-            )
+            listed = [dict(r._mapping) for r in _res.fetchall()]
+            listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
+            rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
             return await _listed_relationships(conn, scope, rows)
 
     @strawberry.field
@@ -1659,7 +1662,13 @@ class Query:  # REQ-021, REQ-042
     ) -> list[RelationshipType]:  # REQ-019, REQ-020, REQ-1958
         """All relationships including system-generated meta:% entries (used by ERD). REQ-1921:
         a withdrawn one is left out; ``include_withdrawn`` lists it, marked withdrawn, to a caller
-        who may preview its withdrawn ends (:func:`_with_withdrawn`)."""
+        who may preview its withdrawn ends (:func:`_with_withdrawn`). REQ-2281: the ones the
+        entities generate are listed too, marked generated."""
+        from provisa.api.admin.generated_relationships import (
+            generated_relationships,
+            ops_links,
+        )
+
         pool = await _get_pool()
         _st = registered_tables.alias("st")
         _tt = registered_tables.alias("tt")
@@ -1686,9 +1695,10 @@ class Query:  # REQ-021, REQ-042
                 .order_by(relationships.c.id)
             )
             scope = catalog_scope(info)
-            rows = await _with_withdrawn(
-                conn, info, include_withdrawn, [dict(r._mapping) for r in _res.fetchall()]
-            )
+            listed = [dict(r._mapping) for r in _res.fetchall()]
+            listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
+            listed += ops_links(scope)
+            rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
             rows.extend(await _has_table_synthetic_relationships(conn))
             return await _listed_relationships(conn, scope, rows)
 

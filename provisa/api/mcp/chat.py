@@ -20,7 +20,8 @@ The loop yields discrete events (assistant text, tool_use, tool_result, done,
 error) that the endpoint streams to the browser as SSE, and an artifact -- a picture
 render_graph drew, a file run_sql delivered -- that the chat panel shows with its download
 and that never enters the model's context. The plan Polly states (polly_plan.py) is an event of its
-own too, `plan`, never a tool_use.
+own too, `plan`, never a tool_use. Independent parts of a request run at once, by lookups or by
+helpers, which are this same loop with the reading tools alone (polly_helpers.py, REQ-2470).
 
 CLIENT TOOLS (REQ-1795): a second tool category — `navigate` and admin-mutation
 dispatch — that only make sense in the browser (router, Apollo client, confirm
@@ -47,7 +48,7 @@ import logging
 import posixpath
 import re
 from importlib import resources
-from collections.abc import AsyncGenerator, Collection, Mapping
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from urllib.parse import urlsplit
 from typing import Any
 from urllib.parse import unquote
@@ -58,6 +59,7 @@ from provisa.api.mcp import (
     docs_tools,
     model_tool_specs,
     polly_files,
+    polly_helpers,
     polly_lookups,
     polly_pages,
     polly_tool_ids,
@@ -413,6 +415,7 @@ _TOOLS: list[Any] = [
                 "limit": {"type": "integer"},
                 "offset": {"type": "integer"},
                 "file_format": {"type": "string", "enum": ["csv", "parquet"]},
+                "part": polly_plan.PART_ARGUMENT,
             },
             "required": ["sql"],
         },
@@ -1030,6 +1033,7 @@ _TOOLS: list[Any] = [
     # REQ-1934/1494/1939/1919: the profiler, fakes, synthetic datasets and the config export.
     *model_tool_specs.SPECS,
     polly_plan.SPEC,
+    polly_helpers.SPEC,
 ]
 
 # REQ-1795: executed in the BROWSER, never on the server — see the module docstring. Kept as a
@@ -1878,6 +1882,9 @@ _GUIDANCE = (
     + CUT
     + polly_plan.SYSTEM_SECTION
     + "\n\n"
+    + CUT
+    + polly_helpers.SYSTEM_SECTION
+    + "\n\n"
     + about(EXPLORE)
     + "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
@@ -2157,6 +2164,26 @@ def _system_prompt(
     # REQ-2114: the files attached in this chat, named so she reads them with read_attachment.
     listing = polly_files.prompt_listing(attachments)
     return system if listing is None else f"{system}\n\n{listing}"
+
+
+def _helper_turn(person: Person, *, hosted: bool) -> tuple[list[dict], str]:
+    """REQ-2470: the tools and the prompt of a helper of ``person``'s turn."""
+    tools = polly_helpers.helper_tools(_tools_for(person, hosted=hosted), _CLIENT_TOOL_NAMES)
+    return tools, f"{polly_helpers.HELPER_PROMPT}\n\n{profile(person)}"
+
+
+def _helper_conversation(
+    loop: Callable[..., AsyncGenerator[dict]], task: str, budget: Any, **turn: Any
+) -> AsyncGenerator[dict]:
+    """REQ-2470: one helper of a ``turn``, on its vendor's ``loop``: as the same person, in the
+    same domains, with nothing of the conversation but its ``task``."""
+    return loop(
+        convo=[{"role": "user", "content": task}],
+        max_iterations=polly_helpers.ROUNDS,
+        budget=budget,
+        helper=True,
+        **turn,
+    )
 
 
 async def _effective_config(state: Any) -> dict:
@@ -3272,6 +3299,18 @@ def _split_tool_calls(
     return client_calls, server_calls
 
 
+def _calls_of(
+    state: Any, role: str, calls: list[dict], scope: Scope, *, helper: bool
+) -> tuple[dict[str, dict], dict[str, str], list[dict], list[dict]]:
+    """One reply's calls sorted: the commands the person confirms (_proposed_commands), those
+    refused, the browser's and the server's. A helper has neither person nor browser: all of its
+    calls are answered here, any but a lookup refused (REQ-2470)."""
+    if helper:
+        return {}, {}, [], calls
+    proposed, refused = _proposed_commands(state, role, calls, scope)
+    return proposed, refused, *_split_tool_calls(calls, {*proposed, *refused})
+
+
 _EPHEMERAL = {"type": "ephemeral"}
 
 # REQ-1838: the most one model call may generate, thinking included, on every vendor. A call
@@ -3283,6 +3322,7 @@ _MAX_TOKENS = 32000
 
 # REQ-1838: a turn whose rounds all ran out still calling tools (the last one is asked to call
 # none, but a provider may not honour that) ends saying so, never in silence.
+# A text that ends a turn without an answer carries ``unanswered``: a helper's part failed then.
 # REQ-1838: a final round that answered nothing -- blank text and no tool call -- ends saying so,
 # with the model's own stop reason. DeepSeek did, twice in bake-off run 38635124027, and the turn
 # showed an empty reply; a maintainer's "yes. upload it." ended "please ask again" with every tool
@@ -3294,6 +3334,7 @@ def _blank_ending(stop_reason: str) -> dict:
             f"\n\n(The model returned no answer: it stopped with stop reason {stop_reason!r}, "
             "and no tool call failed — please ask again.)"
         ),
+        "unanswered": True,
     }
 
 
@@ -3410,6 +3451,7 @@ def _no_answer(convo: list[Any], stop_reason: str) -> dict:
         "text": "\n\n(The model returned no answer. These tool calls failed:\n"
         + "\n".join(lines)
         + ")",
+        "unanswered": True,
     }
 
 
@@ -3446,6 +3488,7 @@ _STEPS_SPENT = {
         "\n\n(Stopped after the most steps one question may take, before finishing — please "
         "ask a narrower question.)"
     ),
+    "unanswered": True,
 }
 
 
@@ -3542,9 +3585,11 @@ async def _run_chat_anthropic(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
+    helper: bool = False,
 ) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
-    Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797."""
+    Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797.
+    ``helper``: this conversation is a helper's (REQ-2470), not the person's."""
     from anthropic import AsyncAnthropic, omit
 
     from provisa.llm.anthropic_thinking import thinking_on
@@ -3562,8 +3607,11 @@ async def _run_chat_anthropic(
         yield refused
         yield {"type": "done"}
         return
-    tools = _tools_for(person, hosted=True)
-    system = _system_prompt(current_route, attachments, person=person, tools=tools)
+    if helper:
+        tools, system = _helper_turn(person, hosted=True)
+    else:
+        tools = _tools_for(person, hosted=True)
+        system = _system_prompt(current_route, attachments, person=person, tools=tools)
     # REQ-1850: rounds that finish entirely server-side (server tool called, result fed back)
     # before a later round pauses on a CLIENT tool must still reach the frontend's resumed
     # `convo` — otherwise the model resumes having "forgotten" every tool call it made earlier
@@ -3575,6 +3623,24 @@ async def _run_chat_anthropic(
     execute = functools.partial(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
+    if helper:
+        execute = polly_helpers.only({t["name"] for t in tools}, execute)
+    # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
+    converse = (
+        None
+        if helper
+        else functools.partial(
+            _helper_conversation,
+            _run_chat_anthropic,
+            state=state,
+            role=role,
+            scope=scope,
+            person=person,
+            request=request,
+            attachments=attachments,
+        )
+    )
+    board = polly_plan.Board()  # REQ-2470: the plan as the browser last had it
 
     for round_no in range(max_iterations):
         ask_to_answer = False
@@ -3619,11 +3685,17 @@ async def _run_chat_anthropic(
                     # REQ-1796: Anthropic already executed these (see _WEB_TOOLS' note) — no
                     # dispatch needed, just a UI badge so the user can see a search/fetch happened.
                     if block.type == "server_tool_use" and block.name in _SERVER_HOSTED_TOOL_NAMES:
-                        yield {"type": "tool_use", "name": block.name, "input": block.input}
+                        yield {
+                            "type": "tool_use",
+                            "id": block.id,
+                            "name": block.name,
+                            "input": block.input,
+                        }
                     elif block.type == "web_search_tool_result":
                         content_type = getattr(getattr(block, "content", None), "type", "")
                         yield {
                             "type": "tool_result",
+                            "id": block.tool_use_id,
                             "name": "web_search",
                             "is_error": content_type == "web_search_tool_result_error",
                         }
@@ -3631,6 +3703,7 @@ async def _run_chat_anthropic(
                         content_type = getattr(getattr(block, "content", None), "type", "")
                         yield {
                             "type": "tool_result",
+                            "id": block.tool_use_id,
                             "name": "web_fetch",
                             "is_error": content_type == "web_fetch_tool_result_error",
                         }
@@ -3680,6 +3753,7 @@ async def _run_chat_anthropic(
                     "\n\n(Ran out of response budget before finishing — please retry, or ask a "
                     "narrower question.)"
                 ),
+                "unanswered": True,
             }
             break
         if resp.stop_reason != "tool_use":
@@ -3690,7 +3764,7 @@ async def _run_chat_anthropic(
         )
         text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
         if closing is not None and _is_answer(text):
-            yield closing
+            yield board.stated(closing)
             yield {"type": "text", "text": text}
             break
         if round_no == max_iterations - 1:
@@ -3700,26 +3774,30 @@ async def _run_chat_anthropic(
 
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
-        proposed, unproposed = _proposed_commands(state, role, raw_calls, scope)
-        raw_blocks, server_calls = _split_tool_calls(raw_calls, {*proposed, *unproposed})
+        proposed, unproposed, raw_blocks, server_calls = _calls_of(
+            state, role, raw_calls, scope, helper=helper
+        )
         client_ids = {c["id"] for c in raw_blocks}
         client_blocks = [b for b in tool_use_blocks if b.id in client_ids]
 
         tool_results = []
-        # REQ-2455: a plan is shown before the work stated beside it, and is no tool of the strip.
-        for call in [c for c in server_calls if c["name"] == polly_plan.SHOW_PLAN]:
-            plan, told = polly_plan.take(call["id"], call["input"])
-            if plan is not None:
-                yield plan
-            tool_results.append(told)
-        lookups = polly_lookups.run(
-            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
-            execute,
-            tool_results,
+        # REQ-2470: the plan, the lookups and the helpers this reply asked for.
+        spent = polly_helpers.Spent(budget, usage)
+        work = polly_helpers.run(
+            server_calls, execute, tool_results, board=board, converse=converse, spent=spent
         )
-        async with contextlib.aclosing(lookups) as shown:
+        async with contextlib.aclosing(work) as shown:
             async for event in shown:
                 yield event
+        helped = spent.total()
+        if helped.calls:
+            usage = usage + helped
+            over = budget.over_cap(usage, model)  # REQ-1174: theirs counts with the turn's
+            if over is not None:
+                yield {"type": "error", "error": client_value(over)}
+                yield polly_usage.usage_event(model, usage)
+                yield {"type": "done"}
+                return
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, raw_blocks, scope=scope, request=request
@@ -3730,7 +3808,12 @@ async def _run_chat_anthropic(
         refused |= _refused_pages(state, role, raw_blocks, request)
         for block in client_blocks:
             if block.id in refused:
-                yield {"type": "tool_result", "name": block.name, "is_error": True}
+                yield {
+                    "type": "tool_result",
+                    "id": block.id,
+                    "name": block.name,
+                    "is_error": True,
+                }
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -3757,6 +3840,7 @@ async def _run_chat_anthropic(
                 pending.append(call)
                 yield {
                     "type": "tool_use",
+                    "id": block.id,
                     "name": block.name,
                     "input": call["input"],
                     "client": True,
@@ -3888,6 +3972,7 @@ async def _run_chat_aisuite(
     request: Any = None,
     current_route: str | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
+    helper: bool = False,
 ) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
@@ -3909,7 +3994,9 @@ async def _run_chat_aisuite(
     model never saw a single tool definition and could never have called one, on ANY non-Anthropic
     vendor, since REQ-1797 first shipped. Calling the provider directly is exactly what
     ``Client.create()`` itself does in the max_turns-less case — except this actually keeps
-    `tools` in the call."""
+    `tools` in the call.
+
+    ``helper``: this conversation is a helper's (REQ-2470), not the person's."""
     from aisuite.provider import ProviderFactory
 
     model = await _resolve_model(state)
@@ -3928,9 +4015,12 @@ async def _run_chat_aisuite(
     # An endpoint is routed with its base_url; a named vendor with its key alone.
     at_endpoint = "base_url" in provider_configs.get(provider_key, {})
     cap = output_cap(provider_key, custom_endpoint=at_endpoint)
-    tools = _tools_for(person, hosted=False)
+    if helper:
+        tools, system_text = _helper_turn(person, hosted=False)
+    else:
+        tools = _tools_for(person, hosted=False)
+        system_text = _system_prompt(current_route, attachments, person=person, tools=tools)
     openai_tools = [_to_openai_tool(t) for t in tools]
-    system_text = _system_prompt(current_route, attachments, person=person, tools=tools)
     # REQ-2012: an Anthropic model behind an OpenAI-wire gateway (OpenRouter) caches only where a
     # block says so; a breakpoint on the system prompt caches it and the tool definitions ahead of
     # it. Other vendors cache a repeated prefix by themselves.
@@ -3952,6 +4042,25 @@ async def _run_chat_aisuite(
     execute = functools.partial(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
+    if helper:
+        execute = polly_helpers.only({t["name"] for t in tools}, execute)
+    # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
+    converse = (
+        None
+        if helper
+        else functools.partial(
+            _helper_conversation,
+            _run_chat_aisuite,
+            state=state,
+            role=role,
+            vendor=vendor,
+            scope=scope,
+            person=person,
+            request=request,
+            attachments=attachments,
+        )
+    )
+    board = polly_plan.Board()  # REQ-2470: the plan as the browser last had it
 
     for round_no in range(max_iterations):
         last_round = round_no == max_iterations - 1
@@ -4031,7 +4140,7 @@ async def _run_chat_aisuite(
         calls = [b for b in wire_blocks if b["type"] == "tool_use"]
         closing = polly_plan.closing([(c["name"], c["input"]) for c in calls])
         if closing is not None and _is_answer(message.content):
-            yield closing
+            yield board.stated(closing)
             yield {"type": "text", "text": message.content}
             break
         if last_round:
@@ -4039,24 +4148,30 @@ async def _run_chat_aisuite(
             yield _STEPS_SPENT
             break
 
-        proposed, unproposed = _proposed_commands(state, role, calls, scope)
-        client_calls, server_calls = _split_tool_calls(calls, {*proposed, *unproposed})
+        proposed, unproposed, client_calls, server_calls = _calls_of(
+            state, role, calls, scope, helper=helper
+        )
 
         tool_results = []
-        # REQ-2455: the plan first, and never in the strip (see the Anthropic loop).
-        for call in [c for c in server_calls if c["name"] == polly_plan.SHOW_PLAN]:
-            plan, told = polly_plan.take(call["id"], call["input"])
-            if plan is not None:
-                yield plan
-            tool_results.append(told)
-        lookups = polly_lookups.run(
-            [c for c in server_calls if c["name"] != polly_plan.SHOW_PLAN],
-            execute,
-            tool_results,
+        # REQ-2470: the plan, the lookups and the helpers this reply asked for.
+        spent = polly_helpers.Spent(budget, usage)
+        work = polly_helpers.run(
+            server_calls, execute, tool_results, board=board, converse=converse, spent=spent
         )
-        async with contextlib.aclosing(lookups) as shown:
+        async with contextlib.aclosing(work) as shown:
             async for event in shown:
                 yield event
+        helped = spent.total()
+        if helped.calls:
+            usage = usage + helped
+            if (helpers_billed := spent.billed()) is not None:
+                billed = (billed or 0.0) + helpers_billed
+            over = budget.over_cap(usage, model_name)  # REQ-1174: theirs counts with the turn's
+            if over is not None:
+                yield {"type": "error", "error": client_value(over)}
+                yield polly_usage.usage_event(model_name, usage, billed)
+                yield {"type": "done"}
+                return
 
         refused, confirmed = await _checked_graph_navigates(
             state, role, client_calls, scope=scope, request=request
@@ -4067,7 +4182,12 @@ async def _run_chat_aisuite(
         refused |= _refused_pages(state, role, client_calls, request)
         for call in client_calls:
             if call["id"] in refused:
-                yield {"type": "tool_result", "name": call["name"], "is_error": True}
+                yield {
+                    "type": "tool_result",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "is_error": True,
+                }
                 tool_results.append(
                     {
                         "type": "tool_result",
@@ -4091,6 +4211,7 @@ async def _run_chat_aisuite(
                 prepared_calls.append(call)
                 yield {
                     "type": "tool_use",
+                    "id": call["id"],
                     "name": call["name"],
                     "input": call["input"],
                     "client": True,

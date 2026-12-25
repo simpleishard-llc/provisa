@@ -130,6 +130,20 @@ def test_a_marked_lane_keeps_the_budget_and_limit_it_had_as_a_fixed_one(run_lane
     assert run_lane.TEST_TIMEOUT_S == 900
 
 
+def test_a_marked_lanes_file_still_fits_a_shard_on_a_run_half_again_as_slow(run_lane):
+    """One run of a lane has been measured at 1.5 times another (FIXED_SHARE). A file that passes a
+    shard's capacity on such a run leaves planned_shards nothing to plan, so no matrix is made for
+    any lane: test_bench_features_e2e.py held 4,111 of a bench shard's 4,200 seconds."""
+    for lane in MARKED:
+        seconds, holds = run_lane.recorded_seconds(lane), run_lane.capacity_s(lane)
+        near = {
+            f: s
+            for f in run_lane.lane_files(lane)
+            if (s := run_lane.file_cost(f, seconds)) * 1.5 > holds
+        }
+        assert not near, f"{lane}: split the file; a shard holds {holds} seconds: {near}"
+
+
 def test_an_isolated_lane_that_outgrows_its_budget_is_split_not_red(run_lane, monkeypatch):
     """Sixty minutes of tests in a lane with a 60-minute budget (release 520): two shards, each
     under the lane's target."""
