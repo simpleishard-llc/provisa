@@ -22,6 +22,8 @@
     "warehouseHost": "חשבון או מארח",
     "warehouseUser": "שם משתמש",
     "warehouseCredential": "פרטי גישה",
-    "adapterUnknown": "למתאם {{adapter}} אין סוג מקור תואם. יש לרשום תחילה את מחסן הנתונים שלו, ולאחר מכן להוסיף את המקור הזה."
+    "adapterUnknown": "למתאם {{adapter}} אין סוג מקור תואם. יש לרשום תחילה את מחסן הנתונים שלו, ולאחר מכן להוסיף את המקור הזה.",
+    "warehousesCreated": "מקורות מחסן נתונים שנוצרו עם {{source}}",
+    "warehousesCreatedOpen": "יש לפתוח מקור כדי לרשום את הטבלאות שלו:"
   }
 }

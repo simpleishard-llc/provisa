@@ -12361,7 +12361,7 @@
   feature: replicas-and-freshness-hot-tables
   priority: SHOULD
   type: behavioral
-  description: 'A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`). (Amended 2026-12-24, lead:) A READ PROMOTES A TABLE ONLY WHEN THE ENGINE READS IT, for example joined to another source. A small table read by a statement that goes straight to its own source is not held for it, so that read keeps its compiled route (REQ-2404) and the current rows. hot: true holds a table for every read, and hot: false never holds it.'
+  description: 'A table is auto-hot if it is the target of a many-to-one relationship OR its row count is <= `auto_threshold` (SELECT COUNT(*) at schema build via `detect_hot_tables_by_count`). (Amended 2026-12-24, lead:) A READ PROMOTES A TABLE ONLY WHEN THE ENGINE READS IT, for example joined to another source. A small table read by a statement that goes straight to its own source is not held for it, so that read keeps its compiled route (REQ-2404) and the current rows. hot: true holds a table for every read, and hot: false never holds it. (Amended 2026-12-25, lead: A GRAPHQL READ ON THE ENGINE SHOWS THE SOURCE. A GraphQL-over-HTTP read that DuckDB or PostgreSQL runs as the engine is given only rows held for every read, a table declared hot or an API''s rows, and makes no other table hot, so it stays compiled (REQ-2404) and shows the source''s current rows. Every other surface loads and uses hot rows as before.)'
   use_case: Auto-detection of small lookups and relationship targets caches them in Redis without explicit
     config.
   code:
@@ -45178,7 +45178,7 @@
   - admin.md
   - api-reference.md
 - id: REQ-1322
-  status: complete
+  status: in-progress
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Semantic Metrics
@@ -45210,7 +45210,7 @@
     - that query is the only copy of what the author wrote, so detaching over it would destroy it to produce
     something that can never be turned back. The expansion is machine-written SQL, so it is prettified
     on the way into the editor. Since the original survives, detach takes no confirmation step: there
-    is nothing to warn about and nothing to lose, so the button acts immediately.'
+    is nothing to warn about and nothing to lose, so the button acts immediately. (Amended 2026-12-25, maintainer: A TEXT FILTER ABOVE METRICS. The SQL Explorer''s left list, in both sql and canvas, opens with one filter box above Metrics. It is the product''s own filter box, with the same search syntax as every list, and narrows Metrics, Facts, Dimensions and Schema together: a domain, table, column or metric whose name matches is shown under its parents, opened, and a group with nothing left is hidden. Clearing it gives back the groups as they were open before. Where nothing matches the list says so.) (Amended 2026-12-25, maintainer: THE SAME FILTER IN THE GRAPH EXPLORER. A small filter box stands above Domain Labels in the graph explorer''s left list, in Cypher and in SPARQL, which share it. It narrows domain labels, nodes, parameterized nodes, relationship types and property keys together, by the whole name and not the shortened one on the chip, across every page of a group, and a group with nothing left is hidden. It narrows only the list: the query and the results are untouched.) (Amended 2026-12-25, maintainer: A FUNNEL, NOT A STANDING BOX, in the SQL Explorer and the graph explorer alike. The filter is a small funnel icon on the list''s first heading row, so it takes no space of its own. Choosing it, by mouse or keyboard, opens the filter box under that row with the cursor in it; Escape or choosing it again clears and closes the box. While there is text the box stays open and the funnel is drawn active, so a narrowed list is never mistaken for the whole one.)'
   use_case: The JoinCanvas already generates SELECT/JOIN SQL from dragged tables and registered relationships,
     but it can only express structure - nothing tells it which tables are facts, which columns are measures,
     or which groupings are valid. With roles and metrics in the model, the guided field-well experience
