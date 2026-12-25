@@ -15,6 +15,7 @@ export type Capability =
   | "create_relationship"
   | "access_config"
   | "query_development"
+  | "chat"
   | "approve_view"
   | "full_results"
   | "usage"

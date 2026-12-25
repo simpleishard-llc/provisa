@@ -44,10 +44,13 @@ import contextlib
 import functools
 import json
 import logging
+import posixpath
 import re
 from importlib import resources
 from collections.abc import AsyncGenerator, Collection, Mapping
+from urllib.parse import urlsplit
 from typing import Any
+from urllib.parse import unquote
 
 from provisa.api.mcp import (
     admin_api,
@@ -70,10 +73,12 @@ from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload, polly_plan
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
-from provisa.api.mcp.polly_person import Person, person_of, profile
+from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
+from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
 from provisa.api.mcp.sql_quoting import quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
+from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
 from provisa.core.org_secrets import (
     NO_KEY,
@@ -88,6 +93,7 @@ from provisa.core.org_secrets import (
 from provisa.core.secrets_providers import many_organisations
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.security import can_do
+from provisa.security.rights import Capability
 
 # Tool schemas mirror the MCP tools, minus `role` — the role is pinned by the endpoint from the
 # caller's identity and injected at execution, so the model can never select or escalate it.
@@ -140,7 +146,7 @@ _TOOLS: list[Any] = [
     {
         "name": "graphql_field_names",
         "description": (
-            "The REAL field names a GraphQL query against /query must use for "
+            "The REAL field names a GraphQL query must use for "
             "this table and its columns — NOT a guessed transform of describe_table's SQL-plane "
             "names. The two planes apply DIFFERENT naming conventions and the table field "
             "additionally gets a domain-uniqueness prefix the compiled schema alone knows (e.g. "
@@ -1046,9 +1052,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in the editor with no copy-paste needed. /graph and /sparql run what they are handed "
             "as soon as they open, with no autoRun, unless state.hold holds it unrun for the user "
             'to press Run: "write" for a statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), '
-            '"parameters" for one that still carries placeholders the user must fill. The other '
-            "surfaces run it immediately when state.autoRun is true, which a statement that writes is "
-            "refused with. See the system prompt's "
+            '"parameters" for one that still carries placeholders the user must fill. /sql '
+            "and /query run it immediately when state.autoRun is true, which a statement that writes "
+            "is refused with. /grpc, /openapi, /jsonapi, /odata, /python and /notebook never run what "
+            "you put on them, autoRun or not: they open filled in, and the user runs it there. "
+            "Say so. A press in actions on one of them waits for the user's yes. See the system prompt's "
             "section on the query surfaces for which tool to call first to get each surface's real field/name identifiers before "
             "building the query. Explore's Python tab (/python) and Notebook tab (/notebook) run "
             "Python in the user's browser as the user, reading Provisa through provisa_client "
@@ -1068,14 +1076,11 @@ _CLIENT_TOOLS: list[Any] = [
             "in, so notebook code that uses provisa_client directly (provisa_client.query(...) "
             "for a DataFrame, and so on) begins with `import provisa_client` and "
             "`provisa_client.sign_in()`, exactly like the Python tab, while cells that use only "
-            "the cell magics need neither. Cells added without autoRun are not run: say they were "
-            "added, not run, and offer to run them. A "
-            "navigate to either with autoRun waits for the run and its result says what the "
-            "code printed, its last value (a DataFrame as its columns, first rows and row count) "
-            "and any error, so read the result before you answer. A navigate with state reads "
+            "the cell magics need neither. Code or cells you put there are not run: say they were "
+            "added, not run, and ask the user to press Run. What the code prints is on the "
+            "user's screen, not in the result, so never say what it gave. A navigate with state reads "
             "the screen back before it answers: the result is what the screen shows, a failure "
-            "says what the page did not take, and with autoRun on /grpc, /jsonapi or /openapi it "
-            "waits for the answer. Say a page was opened with something only from that result."
+            "says what the page did not take. Say a page was opened with something only from that result."
         ),
         "input_schema": {
             "type": "object",
@@ -1111,9 +1116,10 @@ _CLIENT_TOOLS: list[Any] = [
                         'query string, and "openApiBody": the JSON request body of a POST. '
                         '/python -> {"code": "<Python script>"} (the Python tab; add "newTab": true and '
                         'optionally "title" to write it into a new script tab), '
-                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab); the run\'s '
-                        "output comes back in the tool result. On every route but /graph and "
-                        '/sparql, also set "autoRun": true alongside whichever key applies. '
+                        '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab). On /sql '
+                        'and /query, also set "autoRun": true alongside whichever key applies; '
+                        "no other route takes it, and what it is handed waits for the user to run "
+                        "it. "
                         "/graph and /sparql take no autoRun: they run what they are handed unless "
                         '"hold" is set, "write" for a statement that writes or "parameters" for '
                         "one with placeholders the user must fill, which opens it unrun."
@@ -1631,14 +1637,21 @@ _GUIDANCE = (
     "to confirm it, so never ask a separate yes/no first, never run it through SQL or Cypher "
     "instead, and say it ran only when its result does. A statement that writes rows (INSERT, "
     "UPDATE, DELETE, MERGE, a GraphQL mutation, a SPARQL update) is never run by a tool or on "
-    "opening a page: open it unrun on its page for the user to press Run. "
+    "opening a page"
+    + about(EXPLORE)
+    + ": open it unrun on its page for the user to press Run"
+    + CUT
+    + ". "
     "Never invent table, column, or schema names — discover them with the tools. If a "
     "tool returns an error or empty result, say so plainly. Keep answers concise and lead with the "
     "answer. Never narrate your steps ('Let me look at...', 'I'll check...') before or between "
     "tool calls: call the tools, then write the answer. A large result the user did not ask to "
     "see in full (dozens of rows or more) is summarized -- the count, how it splits, a few "
-    "examples -- with an offer of the rest as a file (run_sql with file_format), or its rows "
-    "are put in a table on the SQL page via navigate; never paste hundreds of lines into the "
+    "examples -- with an offer of the rest as a file (run_sql with file_format)"
+    + about(EXPLORE)
+    + ", or its rows are put in a table on the SQL page via navigate"
+    + CUT
+    + "; never paste hundreds of lines into the "
     "chat. Answer in the chat: opening a page is in addition to the answer, never instead of "
     "it. State only what a tool result "
     "confirms: when a result says only that something was requested or navigated to, say what "
@@ -1662,9 +1675,9 @@ _GUIDANCE = (
     "choose, since text you write beside the call is not shown. Whenever you recommend some of "
     "the options, list them in `recommended` (each exactly as in `options`, at most one for "
     "'single'): they arrive already selected, so a recommendation named only in the question "
-    "leaves the user to tick it by hand. Never "
+    "leaves the user to tick it by hand. " + about(EXPLORE) + "Never "
     "offer a choice between a picture in the chat and the Graph page, or between either and a "
-    "Graph page view: do all that was asked (see PICTURES AND FILES). Once a "
+    "Graph page view: do all that was asked (see PICTURES AND FILES). " + CUT + "Once a "
     "tool call succeeds and accomplishes what the user actually asked for, the task is done — "
     "report the outcome and stop. Never re-run a tool you already called successfully in this "
     "same turn 'to be sure' or 'to do it properly' — if you notice partway through that an "
@@ -1783,7 +1796,10 @@ _GUIDANCE = (
     + CUT
     + "THE PAGE-FIRST RULE: before performing an action that corresponds to a specific admin page (creating or "
     "registering a source/table, editing a ontology term, upserting/deleting a relationship, "
-    "running a GraphQL query in Explorer, or anything else with a dedicated screen), call navigate "
+    + about(EXPLORE)
+    + "running a GraphQL query in Explorer, "
+    + CUT
+    + "or anything else with a dedicated screen), call navigate "
     "to that page FIRST (e.g. /context/ontology for any ontology edit), then perform the action — so "
     "the user sees, on their own screen, the same page you're acting on, not just a chat "
     "transcript. Do this every single time that kind of action comes up, not just the first time "
@@ -1862,7 +1878,8 @@ _GUIDANCE = (
     + CUT
     + polly_plan.SYSTEM_SECTION
     + "\n\n"
-    "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
+    + about(EXPLORE)
+    + "THE QUERY SURFACES: Provisa has TEN query surfaces under Explore, each its "
     "own route and each with its own exact deep-link format — never assume one surface's names or "
     "state shape transfer to another. Route + navigate `state` key per surface: GraphQL /query "
     "(state.query), Cypher /graph (state.query), SPARQL /sparql (state.query), SQL /sql "
@@ -1877,14 +1894,15 @@ _GUIDANCE = (
     "with the same two lines (a Notebook kernel gives only the %%sql, %%graphql, %%cypher and "
     "%%sparql cell magics for free, not provisa_client; cells that use only the magics need "
     "neither); "
-    "the run's "
-    "output, value and error come back in the navigate "
-    "result. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
+    "code and cells open unrun, for the user to press Run. Cypher /graph and SPARQL /sparql run a handed query as soon as they open, with no "
     'autoRun; set state.hold to open it unrun instead, waiting for Run: state.hold="write" for a '
     'statement that writes (a CREATE, MERGE, SET, REMOVE or DELETE on the graph session of the user, or a CALL of a command that writes), state.hold="parameters" for one '
-    "that still carries placeholders the user must fill. On every other surface pass "
+    "that still carries placeholders the user must fill. On /sql and /query pass "
     "state.autoRun=true alongside so the query runs immediately instead of sitting unrun in the "
-    "editor.\n"
+    "editor. gRPC, OpenAPI, JSON:API, OData, Python and Notebook never run what you put on "
+    "them: they open filled in, and the user runs it with the page's own button (Send on gRPC, "
+    "Execute on OpenAPI and JSON:API, Run on the others). Tell the user it is filled in and not "
+    "run, and never say what it returned.\n"
     "A navigate with state reads the screen back before it answers, and its result is what the "
     "page shows. Say a page was opened with a query, a body or a selection only when that result "
     "succeeded and shows it; a failed result says what the page did not take, so tell the user "
@@ -1902,7 +1920,8 @@ _GUIDANCE = (
     "- GraphQL: call graphql_field_names for the table first (its SQL-plane name is usually "
     "different, e.g. a domain-uniqueness prefix like `s__` that can't be guessed). Name the "
     "query operation, e.g. `query GetIris { s__irisIris { ... } }`.\n"
-    "- Cypher: call cypher_field_names for each table first (its node label and property names "
+    + CUT
+    + "- Cypher: call cypher_field_names for each table first (its node label and property names "
     "are a separate derivation from GraphQL's, not the same names). Write each label exactly as "
     "its node_pattern gives it -- a domain table's label is two labels, `(n:Shop:Orders)`, never "
     "backticked -- and relate nodes only along the typed, directed relationships it lists, e.g. "
@@ -1913,8 +1932,13 @@ _GUIDANCE = (
     "relationship its type, a variable-length path its types and an upper bound, e.g. "
     "`-[:KNOWS*1..3]-` -- never `(n)`, `()`, `--`, `-[r]-` or `-[*]-`, which reach only what the "
     "user's domain filter selects; a node may be written bare only as a variable a labelled node "
-    "binds earlier. A /graph navigate or a drawing with a wildcard is refused. "
-    "A statement for the Graph page that matches a path binds every relationship on it and "
+    "binds earlier. A drawing with a wildcard is refused"
+    + about(EXPLORE)
+    + ", as is a /graph navigate"
+    + CUT
+    + ". "
+    + about(EXPLORE)
+    + "A statement for the Graph page that matches a path binds every relationship on it and "
     "returns it with the nodes, e.g. `MATCH (l:Poems:Line)-[e:EVOKES]->(t:Poems:Theme) RETURN l, "
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
     "them. A /graph navigate is checked before it reaches the page -- one that does not run, or "
@@ -1939,11 +1963,11 @@ _GUIDANCE = (
     "equality filter in filter and its limit in limit. Then tell the user anything gRPC cannot "
     "carry -- a relationship's fields, an operator other than equality, an order -- rather than "
     "dropping it silently.\n"
-    + CUT
+    + about(EXPLORE)
     + "- SPARQL: there is no field-name tool: read the role's vocabulary with admin_request GET "
     "/data/sparql/vocabulary, use its class, property and edge IRIs exactly, and navigate to "
     "/sparql with state.query. generate_explore_queries builds no SPARQL.\n"
-    + CUT
+    + about(EXPLORE)
     + "- JSON:API: call graphql_field_names for the table and start state.jsonapiUrl from its "
     "jsonapi_path; add fields[<table>]=a,b (the table's columns[].name), filter[col]=v, "
     "filter[col][op]=v (eq, neq, gt, gte, lt, lte, like), sort=col or sort=-col, page[size]=n. "
@@ -1953,23 +1977,29 @@ _GUIDANCE = (
     "- OpenAPI: same as JSON:API — call graphql_field_names and start state.openApiUrl from its "
     "openapi_path, never reassembled from the plain schema/table names; its parameters are limit, "
     'offset, fields=a,b, filter=[{"field":"col","comparator":"eq","value":"x"}] and '
-    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. Without autoRun the '
+    'orderBy=[{"field":"col","direction":"asc"}], percent-encoded. The '
     "page fills the call in and leaves it for the user to execute; a command's POST body goes in "
     "state.openApiBody.\n"
-    "PICTURES AND FILES: asked to show, draw or visualise a graph or network, call render_graph: "
-    "the picture appears in the chat with a Download button and an Open on Graph page button "
+    + CUT
+    + "PICTURES AND FILES: asked to show, draw or visualise a graph or network, call render_graph: "
+    "the picture appears in the chat with a Download button"
+    + about(EXPLORE)
+    + " and an Open on Graph page button "
     "that runs the same statement there, so never ask whether the user meant the chat or the "
     "Graph page -- they get both. Asked for a graph together with a Graph page view (grouped or "
     "collapsed by an attribute, a layout), do both in the same turn: render_graph, and navigate "
     "to /graph with the statement and state.view. Asked to open the Graph page, or to explore the graph there, "
-    "navigate to /graph instead. Asked for data as a file (CSV or Parquet), call run_sql with "
+    "navigate to /graph instead"
+    + CUT
+    + ". Asked for data as a file (CSV or Parquet), call run_sql with "
     "file_format. A run_sql result that carries `redirect` was delivered as a file the user "
     "can download in the chat: say how many rows it holds and that the download is there, "
     "never list its rows. Say a file or download exists only when a run_sql result in this "
     "reply carries `redirect`: a result that says 'No file was delivered', a failed call, no "
     "call at all and a download mentioned earlier in the conversation are not one. Asked for a "
     "file with none delivered, call run_sql with file_format; if that fails, say it failed.\n"
-    "The Graph page's view -- group by, collapse every group, layout, max nodes -- is set through "
+    + about(EXPLORE)
+    + "The Graph page's view -- group by, collapse every group, layout, max nodes -- is set through "
     "navigate's state.view, never by rewriting the query: asked to group the graph on screen by "
     "an attribute, navigate to /graph with only state.view.groupBy (the node property name) and "
     "no query, once the graph on screen was drawn with its relationships (if it was not, navigate "
@@ -1980,7 +2010,7 @@ _GUIDANCE = (
     "or navigate again for the same table in the same turn just to double-check work that already "
     "succeeded.\n"
     # REQ-2115: the screen when asked to be shown; the admin API otherwise.
-    "Asked to show, demo or teach something -- 'show me each step', 'show me how to add a "
+     + CUT + "Asked to show, demo or teach something -- 'show me each step', 'show me how to add a "
     "source', 'teach me relationships' -- do it on the user's screen with navigate's actions, "
     "never by the admin API: open its page, fill in its form, choose its options and press its "
     "buttons, so the user watches each step happen there. Any other request to make a change you "
@@ -2031,7 +2061,60 @@ def _guide() -> Guide:
     """The guidance and the names that decide its sections: every tool, and every admin query and
     mutation whose name is not also an ordinary word (createSource, not tables)."""
     fields = {f for kind in ("query", "mutation") for f in admin_api.root_fields(kind)}
-    return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()})
+    return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()} | {EXPLORE})
+
+
+# REQ-2469: what a person who may not open the Explore pages is helped with instead of them. The
+# tools stay theirs (REQ-2246: the rights table an MCP client's list is read from).
+_CANNOT_EXPLORE = (
+    "THIS PERSON CANNOT OPEN EXPLORE, the pages where queries are written: that is the "
+    "query_development right. Answer their questions here, in the chat, with the rows themselves "
+    "or a picture of them, and never open, link to or name an Explore page, or hand them a query "
+    "to run. Read data with run_sql, whose names are the ones list_tables and describe_table "
+    "give. For aggregation, a business-term filter or a question spanning more than one table, "
+    "call generate_explore_queries with the question first and run its sql query with run_sql."
+)
+_TOOLS_WITHOUT_EXPLORE: dict[str, str] = {
+    "generate_explore_queries": (
+        "Write the query that answers one natural-language question, its table selection, joins "
+        "and aggregation resolved by its own LLM call. Use it for anything beyond a flat "
+        "single-table browse: aggregation, GROUP BY, a business-term filter ('top customers by "
+        "revenue'), or a question spanning more than one table. Returns {target: {query, error}} "
+        "per language: run the sql target's query with run_sql exactly as given, never "
+        "rewritten. A target with `error` set could not answer the question; say so plainly."
+    ),
+    "render_graph": (
+        "Draw a Cypher read as a picture IN THE CHAT: runs the statement under your role, draws "
+        "its nodes and relationships, and shows the PNG to the user with a Download button. Call "
+        "cypher_field_names first for the real labels of the catalog's tables. The statement "
+        "must bind and return the relationships along its path. Returns the counts of nodes and "
+        "relationships drawn."
+    ),
+    "navigate": (
+        "Navigate the browser to a route within the Provisa app, one THE PAGES lists: this "
+        "person can open no other. A navigate with state reads the screen back before it "
+        "answers: the result is what the screen shows, and a failure says what the page did not "
+        "take. Say a page was opened with something only from that result."
+    ),
+}
+
+
+def _without_explore(tool: dict) -> dict:
+    """``tool`` as it is described to a person who may not open the Explore pages (REQ-2469)."""
+    if tool["name"] not in _TOOLS_WITHOUT_EXPLORE:
+        return tool
+    described = {**tool, "description": _TOOLS_WITHOUT_EXPLORE[tool["name"]]}
+    if tool["name"] == "navigate":
+        schema = tool["input_schema"]
+        state = {
+            "type": "object",
+            "description": "Optional: what the page is set with, as its line in THE PAGES says.",
+        }
+        described["input_schema"] = {
+            **schema,
+            "properties": {**schema["properties"], "state": state},
+        }
+    return described
 
 
 @functools.lru_cache(maxsize=64)
@@ -2043,7 +2126,8 @@ def _tools_for(person: Person, *, hosted: bool) -> list[dict]:
     """The tools a turn offers the model: those ``person`` may use (REQ-2246), always in the same
     order. ``hosted``: Anthropic's own web tools too, which no other vendor has (REQ-1796)."""
     tools = [*(_WEB_TOOLS if hosted else []), *_TOOLS, *_CLIENT_TOOLS]
-    return [person.described(t) for t in tools if person.offered(t["name"])]
+    offered = [person.described(t) for t in tools if person.offered(t["name"])]
+    return offered if person.explores() else [_without_explore(t) for t in offered]
 
 
 def _system_prompt(
@@ -2061,7 +2145,11 @@ def _system_prompt(
     tool round-trip to ask for something the caller could hand over for free. Kept OUT of _SYSTEM
     itself since it changes per turn, not per deployment."""
     available = frozenset(t["name"] for t in tools) | person.queries | person.mutations
+    if person.explores():
+        available |= {EXPLORE}
     system = f"{_guidance_for(available)}\n\n{profile(person)}"
+    if not person.explores():
+        system = f"{system}\n\n{_CANNOT_EXPLORE}"
     if _in_a_demo():
         system = f"{system}\n\n{_DEMO_ANSWERS}"
     if current_route:
@@ -2318,6 +2406,8 @@ async def _render_graph(state: Any, role: str, cypher: str, layout: str, *, requ
         "shown": (
             "The picture is shown in the chat, with a Download button and an Open on Graph page "
             "button that runs this statement there."
+            if Capability.QUERY_DEVELOPMENT.value in rights_held(state, role, request)
+            else "The picture is shown in the chat, with a Download button."
         ),
         "artifact": {
             "kind": "graph",
@@ -2896,13 +2986,15 @@ def _prepare_client_call(
     A ``confirmation`` -- what the navigate's result can confirm -- travels with the call, and the
     browser adds it to the result it returns. An upload_code call is handed as the admin_request
     that keeps its code in ``org_id``, the request's active organization (_refused_client_calls
-    has refused it when there is none). ``command`` is the admin_request a call_command that
+    has refused it when there is none). A page that may not run what it is handed gets it unrun
+    (_left_to_run). ``command`` is the admin_request a call_command that
     changes data is handed as (_proposed_commands).
     """
     if command is not None:
         return {**call, "name": "admin_request", "input": command}, None
     if confirmation is not None:
         call = {**call, "confirmation": confirmation}
+    call = _left_to_run(call)
     if call["name"] == UPLOAD_CODE:
         assert org_id is not None  # _refused_client_calls refuses an upload with no org
         handed = code_upload.as_admin_request(call["input"], org_id)
@@ -3032,14 +3124,60 @@ def _active_org(request: Any) -> str | None:
     return None if request is None else getattr(request.state, "active_org_id", None)
 
 
-#: The pages a navigate hands a statement to: its language, the state key it is under, and
-#: whether the page runs it unless held (else only with autoRun).
+#: The only pages that may run what a navigate hands them as they open, each judged by its
+#: statement: its language, the state key it is under, and whether the page runs it unless held
+#: (else only with autoRun). A page not named here is never handed autoRun (_left_to_run).
 _STATEMENT_PAGES = {
     "/sql": ("sql", "sql", False),
     "/query": ("graphql", "query", False),
     "/graph": ("cypher", "query", True),
     "/sparql": ("sparql", "query", True),
 }
+
+
+#: The pages that take a request or code to run, which no statement rule reads.
+_RUN_BY_USER = frozenset({"/openapi", "/grpc", "/python", "/notebook", "/jsonapi", "/odata"})
+
+_NOT_RUN = (
+    "Nothing was run: the page is filled in and waits for the user, who runs it with the page's "
+    "own button (Run, Send or Execute). Tell the user that, and do not say what it returned."
+)
+
+
+def _page_of(route: Any) -> str:
+    """The page a navigate's route opens, however it is written: the browser's router ignores
+    letter case, repeated and trailing slashes, and percent-encoding."""
+    path = unquote(re.split(r"[?#]", str(route or ""), maxsplit=1)[0])
+    return posixpath.normpath("/" + path.lstrip("/")).lower()
+
+
+def _is_press(step: Any) -> bool:
+    return isinstance(step, dict) and step.get("do") == "press"
+
+
+def _left_to_run(call: dict) -> dict:
+    """REQ-2114: a navigate to a page outside _STATEMENT_PAGES as it is handed on: without the
+    autoRun that would run what it carries, with a result that says nothing was run, and, on a
+    page the user runs, with each press waiting for the user's yes. Any other call as it is."""
+    given = call["input"]
+    if call["name"] != "navigate":
+        return call
+    page = _page_of(given.get("route"))
+    if page in _STATEMENT_PAGES:
+        return call
+    handed, steps = given.get("state"), given.get("actions")
+    pressed = False
+    if page in _RUN_BY_USER and isinstance(steps, list):
+        pressed = any(_is_press(step) for step in steps)
+        asked = [{**step, "changes": True} if _is_press(step) else step for step in steps]
+        given = {**given, "actions": asked}
+    if isinstance(handed, dict) and (page in _RUN_BY_USER or "autoRun" in handed):
+        unrun = {key: value for key, value in handed.items() if key != "autoRun"}
+        given = {**given, "state": unrun}
+        # A press may have run it, with the user's yes: the steps' own results say what was pressed.
+        if not pressed:
+            call = {**call, "confirmation": _NOT_RUN}
+    return {**call, "input": given}
 
 
 def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
@@ -3050,7 +3188,7 @@ def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
         handed = call["input"].get("state")
         if call["name"] != "navigate" or not isinstance(handed, dict):
             continue
-        page = str(call["input"].get("route") or "").partition("?")[0].rstrip("/")
+        page = _page_of(call["input"].get("route"))
         if page not in _STATEMENT_PAGES:
             continue
         language, key, runs_unless_held = _STATEMENT_PAGES[page]
@@ -3062,6 +3200,24 @@ def _refused_runs(state: Any, role: str, calls: list[dict]) -> dict[str, str]:
         except ValueError as why:
             refused[call["id"]] = client_text(f"Not navigated: {why}")
     return refused
+
+
+def _refused_pages(state: Any, role: str, calls: list[dict], request: Any) -> dict[str, str]:
+    """REQ-2469: each navigate to an Explore page, by call id, for a person who may not open it."""
+    wanted = {}
+    for call in calls:
+        if call["name"] == "navigate":
+            page = "/" + urlsplit(str(call["input"].get("route") or "")).path.strip("/")
+            if page in EXPLORE_PAGES:
+                wanted[call["id"]] = page
+    right = Capability.QUERY_DEVELOPMENT.value
+    if not wanted or right in rights_held(state, role, request):
+        return {}
+    return {
+        call_id: f"Not navigated: {page} needs the {right} right, which this person does not "
+        "hold. Answer them in the chat, and offer no link to that page."
+        for call_id, page in wanted.items()
+    }
 
 
 def _refused_client_calls(state: Any, role: str, calls: list[dict], request: Any) -> dict[str, str]:
@@ -3569,7 +3725,9 @@ async def _run_chat_anthropic(
             state, role, raw_blocks, scope=scope, request=request
         )
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, raw_blocks, request) | refused | unproposed
+        refused |= _refused_pages(state, role, raw_blocks, request)
         for block in client_blocks:
             if block.id in refused:
                 yield {"type": "tool_result", "name": block.name, "is_error": True}
@@ -3815,6 +3973,8 @@ async def _run_chat_aisuite(
             if provider_key == "anthropic"
             else {}
         )
+        if "tools" in tooling and provider_key == "openai" and not at_endpoint:
+            tooling |= openai_tool_reasoning(model_name)
         # aisuite providers are synchronous (no async client) — off the event loop, same reasoning
         # as every other sync-SDK call in this codebase (e.g. provisa/llm/client.py).
         resp = await asyncio.to_thread(
@@ -3902,7 +4062,9 @@ async def _run_chat_aisuite(
             state, role, client_calls, scope=scope, request=request
         )
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
+        # A page the person may not open comes last: no correction opens it.
         refused = _refused_client_calls(state, role, client_calls, request) | refused | unproposed
+        refused |= _refused_pages(state, role, client_calls, request)
         for call in client_calls:
             if call["id"] in refused:
                 yield {"type": "tool_result", "name": call["name"], "is_error": True}

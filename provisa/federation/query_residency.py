@@ -2453,8 +2453,10 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
 
 
 async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
-    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at its replica's
-    address (REQ-1912)."""
+    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at the address its
+    reads are routed to: its row cache of its source's version (REQ-1914). A source that moved
+    since is not refused here, where every row-level table is looked at, read or not: the plan is,
+    as its statement is written (``_Plan.refuse_moved``)."""
     import sqlglot.expressions as exp
 
     backend = state.federation_engine.engine.backend
@@ -2462,8 +2464,13 @@ async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
     if not row_level:
         return False
     addresses = {
-        backend.replica_address(
-            state, source_id=t.source_id, schema_name=t.schema_name, table_name=t.table_name
+        row_cache_address(
+            state,
+            backend,
+            source_id=t.source_id,
+            schema_name=t.schema_name,
+            table_name=t.table_name,
+            version=row_cache_version_known(state, t.source_id),
         ).table
         for t in row_level
     }

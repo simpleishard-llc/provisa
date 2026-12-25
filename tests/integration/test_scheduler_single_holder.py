@@ -26,6 +26,8 @@ import time
 import uuid
 from pathlib import Path
 
+from tests.launched_server import launch_server
+
 import pytest
 
 pytestmark = [pytest.mark.integration]
@@ -51,7 +53,7 @@ def workers(tmp_path):
     out = tmp_path / "runs.txt"
     scope = f"sched-{uuid.uuid4().hex[:8]}"
     procs = [
-        subprocess.Popen(
+        launch_server(
             [
                 sys.executable,
                 "-m",

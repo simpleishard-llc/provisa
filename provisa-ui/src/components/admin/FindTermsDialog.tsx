@@ -49,6 +49,8 @@ import { useTables } from "../../hooks/useAdminQueries";
 import { isUserTable } from "../../pages/tables/modeling/columns";
 import { ChoiceField } from "../../pages/tables/modeling/pickers";
 import { useColumnOptions } from "../../pages/tables/modeling/useModelTables";
+import { ListPager } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { Tip } from "../Tip";
 import { ScanStatusBadge, TermReviewQueue } from "./TermReviewQueue";
@@ -416,6 +418,8 @@ function ScanList({
 }) {
   const { t, i18n } = useTranslation();
   const progress = useScanProgress();
+  // REQ-2367: every scan made is kept, so the list draws one page of them.
+  const page = useListPage(scans, "find-terms-scans");
   if (!scans.length) {
     return (
       <Text size="sm" c="dimmed" data-testid="find-terms-no-scans">
@@ -424,117 +428,120 @@ function ScanList({
     );
   }
   return (
-    <Table striped highlightOnHover data-testid="find-terms-scans">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>{t("findTerms.colDocument")}</Table.Th>
-          <Table.Th>{t("findTerms.colStarted")}</Table.Th>
-          <Table.Th>{t("findTerms.colStatus")}</Table.Th>
-          <Table.Th>{t("findTerms.colQueue")}</Table.Th>
-          <Table.Th />
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {scans.map((s) => {
-          const draft = s.counts.draft ?? 0;
-          const decided =
-            (s.counts.accepted ?? 0) + (s.counts.merged ?? 0) + (s.counts.rejected ?? 0);
-          return (
-            <Table.Tr
-              key={s.id}
-              data-testid={`find-terms-scan-${s.id}`}
-              // REQ-2201: a demo's tour opens the scan of a document done ahead, by its address.
-              data-scan-source={documentMark(s.document_source)}
-              data-scan-status={s.status}
-            >
-              <Table.Td>
-                <Group gap={6} wrap="nowrap">
-                  <Text size="sm">{s.document_title}</Text>
-                  {s.source_table && (
-                    <Tip
-                      text={t(
-                        "term_column" in s.source_table
-                          ? "findTerms.tableTermsHint"
-                          : "findTerms.tableScanHint",
-                        { ...s.source_table },
-                      )}
-                    >
-                      <Badge
-                        size="xs"
-                        variant="light"
-                        color="blue"
-                        data-testid={`find-terms-table-scan-${s.id}`}
+    <>
+      <Table striped highlightOnHover data-testid="find-terms-scans">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{t("findTerms.colDocument")}</Table.Th>
+            <Table.Th>{t("findTerms.colStarted")}</Table.Th>
+            <Table.Th>{t("findTerms.colStatus")}</Table.Th>
+            <Table.Th>{t("findTerms.colQueue")}</Table.Th>
+            <Table.Th />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {page.rows.map((s) => {
+            const draft = s.counts.draft ?? 0;
+            const decided =
+              (s.counts.accepted ?? 0) + (s.counts.merged ?? 0) + (s.counts.rejected ?? 0);
+            return (
+              <Table.Tr
+                key={s.id}
+                data-testid={`find-terms-scan-${s.id}`}
+                // REQ-2201: a demo's tour opens the scan of a document done ahead, by its address.
+                data-scan-source={documentMark(s.document_source)}
+                data-scan-status={s.status}
+              >
+                <Table.Td>
+                  <Group gap={6} wrap="nowrap">
+                    <Text size="sm">{s.document_title}</Text>
+                    {s.source_table && (
+                      <Tip
+                        text={t(
+                          "term_column" in s.source_table
+                            ? "findTerms.tableTermsHint"
+                            : "findTerms.tableScanHint",
+                          { ...s.source_table },
+                        )}
                       >
-                        {t("findTerms.tableScan")}
-                      </Badge>
-                    </Tip>
-                  )}
-                  {s.document_removed && (
-                    <Tip text={t("findTerms.removedDocumentHint")}>
-                      <Badge size="xs" variant="light" color="gray">
-                        {t("findTerms.removedDocument")}
-                      </Badge>
-                    </Tip>
-                  )}
-                </Group>
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm">{new Date(s.started_at).toLocaleString(i18n.language)}</Text>
-              </Table.Td>
-              <Table.Td>
-                <Stack gap={2} align="flex-start">
-                  <ScanStatusBadge status={s.status} />
-                  {s.status === "running" && (
-                    <Text size="xs" c="dimmed" data-testid={`find-terms-progress-${s.id}`}>
-                      {progress(s)}
-                    </Text>
-                  )}
-                  {s.status === "failed" && (
-                    <Text size="xs" c="red" data-testid={`find-terms-stopped-${s.id}`}>
-                      {s.error}
-                    </Text>
-                  )}
-                </Stack>
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm">{t("findTerms.queueCounts", { draft, decided })}</Text>
-              </Table.Td>
-              <Table.Td>
-                <Group gap="xs" justify="flex-end" wrap="nowrap">
-                  {(s.document_id !== null || s.source_table) && (
-                    <Tip
-                      text={t(
-                        s.source_table ? "findTerms.rescanTableHint" : "findTerms.rescanHint",
-                      )}
-                    >
-                      <Button
-                        size="xs"
-                        variant="subtle"
-                        leftSection={<RotateCw size={12} />}
-                        onClick={() => onRescan(s)}
-                        data-changes="true"
-                        data-testid={`find-terms-rescan-${s.id}`}
+                        <Badge
+                          size="xs"
+                          variant="light"
+                          color="blue"
+                          data-testid={`find-terms-table-scan-${s.id}`}
+                        >
+                          {t("findTerms.tableScan")}
+                        </Badge>
+                      </Tip>
+                    )}
+                    {s.document_removed && (
+                      <Tip text={t("findTerms.removedDocumentHint")}>
+                        <Badge size="xs" variant="light" color="gray">
+                          {t("findTerms.removedDocument")}
+                        </Badge>
+                      </Tip>
+                    )}
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm">{new Date(s.started_at).toLocaleString(i18n.language)}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Stack gap={2} align="flex-start">
+                    <ScanStatusBadge status={s.status} />
+                    {s.status === "running" && (
+                      <Text size="xs" c="dimmed" data-testid={`find-terms-progress-${s.id}`}>
+                        {progress(s)}
+                      </Text>
+                    )}
+                    {s.status === "failed" && (
+                      <Text size="xs" c="red" data-testid={`find-terms-stopped-${s.id}`}>
+                        {s.error}
+                      </Text>
+                    )}
+                  </Stack>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm">{t("findTerms.queueCounts", { draft, decided })}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Group gap="xs" justify="flex-end" wrap="nowrap">
+                    {(s.document_id !== null || s.source_table) && (
+                      <Tip
+                        text={t(
+                          s.source_table ? "findTerms.rescanTableHint" : "findTerms.rescanHint",
+                        )}
                       >
-                        {t("findTerms.rescan")}
-                      </Button>
-                    </Tip>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="light"
-                    onClick={() => onOpen(s.id)}
-                    data-testid={`find-terms-open-${s.id}`}
-                    data-find-terms-open
-                  >
-                    {t("findTerms.open")}
-                  </Button>
-                </Group>
-              </Table.Td>
-            </Table.Tr>
-          );
-        })}
-      </Table.Tbody>
-    </Table>
+                        <Button
+                          size="xs"
+                          variant="subtle"
+                          leftSection={<RotateCw size={12} />}
+                          onClick={() => onRescan(s)}
+                          data-changes="true"
+                          data-testid={`find-terms-rescan-${s.id}`}
+                        >
+                          {t("findTerms.rescan")}
+                        </Button>
+                      </Tip>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="light"
+                      onClick={() => onOpen(s.id)}
+                      data-testid={`find-terms-open-${s.id}`}
+                      data-find-terms-open
+                    >
+                      {t("findTerms.open")}
+                    </Button>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </Table.Tbody>
+      </Table>
+      <ListPager state={page.state} />
+    </>
   );
 }
 
@@ -544,6 +551,7 @@ export function FindTermsDialog({
   domainsEnabled,
   defaultDomains,
   openScan,
+  openDraft = null,
   onOpenScan,
   onClose,
   onGlossaryChanged,
@@ -555,6 +563,8 @@ export function FindTermsDialog({
   /** REQ-2277 rule 4: the scan whose review is shown, as the dialog's deep link names it; null
    *  while the dialog shows the scan form and the scans made so far. */
   openScan: number | null;
+  /** The draft the review opens at, when its link names one. */
+  openDraft?: number | null;
   /** Shows a scan's review, or the list again (null). */
   onOpenScan: (scanId: number | null) => void;
   onClose: () => void;
@@ -623,6 +633,7 @@ export function FindTermsDialog({
       {openScan !== null ? (
         <TermReviewQueue
           scanId={openScan}
+          atDraft={openDraft}
           terms={terms}
           onBack={() => {
             onOpenScan(null);

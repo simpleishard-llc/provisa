@@ -18,7 +18,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // REQ-2277 rule 6: names link to their panels for a viewer who opens them (EntityLink).
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({
-    capabilities: ["access_config", "org_settings", "source_registration", "table_registration"],
+    capabilities: [
+      "chat",
+      "query_development",
+      "access_config",
+      "org_settings",
+      "source_registration",
+      "table_registration",
+    ],
   }),
 }));
 import type { ReactElement } from "react";

@@ -653,6 +653,90 @@ def test_the_nodes_a_list_of_ids_is(server, rows):
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
 
 
+def _walked(path) -> tuple[list[str], list[tuple[str, str]]]:
+    """A path's nodes, and the ends of each relationship as the graph holds it, by name: HTTP's
+    ``{nodes, edges}`` or the driver's Path."""
+    if isinstance(path, dict):
+        nodes = [n["properties"]["name"] for n in path["nodes"]]
+        ends = [
+            (e["startNode"]["properties"]["name"], e["endNode"]["properties"]["name"])
+            for e in path["edges"]
+        ]
+        return nodes, ends
+    nodes = [n["name"] for n in path.nodes]
+    return nodes, [(r.start_node["name"], r.end_node["name"]) for r in path.relationships]
+
+
+@pytest.mark.parametrize("values", [_http_values, _bolt_values], ids=["http", "bolt"])
+def test_a_path_column_is_a_path(server, values):
+    """REQ-2448: over a graph of the session's own, and over the tables' relationships, each path
+    a procedure answers is one to the client, also where it is walked against a relationship."""
+    ends = "MATCH (a:Stop {name: 'a'}), (c:Stop {name: 'c'}) "
+    try:
+        values(
+            server,
+            "CREATE (a:Stop {name: 'a'})-[:ROAD {dist: 1.5}]->(b:Stop {name: 'b'}), "
+            "(b)-[:ROAD {dist: 2.0}]->(c:Stop {name: 'c'}), (a)-[:ROAD {dist: 9.0}]->(c)",
+        )
+        values(
+            server,
+            "CALL gds.graph.project.cypher('stops', 'MATCH (n:Stop) RETURN id(n) AS id', "
+            "'MATCH (a:Stop)-[:ROAD]->(b:Stop) RETURN id(a) AS source, id(b) AS target')",
+        )
+        ((path, cost),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                f"{ends} CALL gds.shortestPath.dijkstra.stream('stops', "
+                "{sourceNode: a, targetNodes: c}) YIELD path, totalCost RETURN path, totalCost",
+            )
+        ]
+        assert (_walked(path), cost) == ((["a", "c"], [("a", "c")]), 1.0)
+        ((path, weight),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                f"{ends} CALL apoc.algo.dijkstra(c, a, '<ROAD', 'dist') YIELD path, weight "
+                "RETURN path, weight",
+            )
+        ]
+        assert (_walked(path), weight) == ((["c", "b", "a"], [("b", "c"), ("a", "b")]), 3.5)
+        # The nodes a WITH lists as the targets, and the nodes of the ids the answer names.
+        ((names, path),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                "MATCH (a:Stop {name: 'a'}), (b:Stop {name: 'b'}), (c:Stop {name: 'c'}) "
+                "WITH a, [b, c] AS targets CALL gds.bfs.stream('stops', "
+                "{sourceNode: a, targetNodes: targets, maxDepth: 1}) YIELD nodeIds, path "
+                "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, path",
+            )
+        ]
+        # The search ends at the first of its targets, b or c as the projection holds them.
+        assert names == _walked(path)[0] == ["a", names[-1]] and names[-1] in ("b", "c")
+        # A call that is the whole statement, given the node by its id.
+        ((start,),) = [
+            tuple(r.values()) for r in values(server, "MATCH (b:Stop {name: 'b'}) RETURN id(b)")
+        ]
+        ((path,),) = [
+            tuple(r.values())
+            for r in values(
+                server, f"CALL gds.dfs.stream('stops', {{sourceNode: {start}}}) YIELD path"
+            )
+        ]
+        assert _walked(path) == (["b", "c"], [("b", "c")])
+        # bo's boss is ann: the relationship a foreign key gives, from either end.
+        for source, other in (("bo", "ann"), ("ann", "bo")):
+            read = (
+                f"MATCH (p:People {{name: '{source}'}}) CALL apoc.path.spanningTree(p, "
+                "{minLevel: 1}) YIELD path RETURN path"
+            )
+            ((path,),) = [tuple(r.values()) for r in values(server, read)]
+            assert _walked(path) == ([source, other], [("bo", "ann")])
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
 def _script(boot) -> str:
     """The graph session's downloaded script (REQ-2446)."""
     req = urllib.request.Request(

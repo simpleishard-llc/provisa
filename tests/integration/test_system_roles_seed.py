@@ -135,8 +135,9 @@ async def test_the_tenant_roles_hold_the_authority_the_requirement_names(tenant_
     # command_execution (REQ-870): a command assigned to the role, reaching its domain, may be
     # called by it; developer, data_steward, org_admin and the sandbox hold it through analyst.
     # environment_switch is every role's floor and dq_read is reading data (REQ-2155, amended
-    # 2026-11-20).
+    # 2026-11-20). chat is every role's built on viewer (REQ-2469).
     assert set(seeded["analyst"]) == {
+        "chat",
         "usage",
         "query_development",
         "command_execution",
@@ -206,3 +207,35 @@ async def test_reseeding_leaves_the_four_roles_untouched(tenant_db):
     await _seed(tenant_db)
 
     assert await _system_roles(tenant_db) == before
+
+
+async def test_an_upgrade_gives_chat_to_the_standard_roles_and_to_no_org_made_role(tenant_db):
+    """REQ-2469 (6): an org seeded before the chat right gains it on its standard roles when the
+    seed next runs; a role the org made keeps exactly the rights its administrator gave it."""
+    made = ["query_development", "usage"]
+    async with tenant_db.acquire() as conn:
+        await conn.execute_core(
+            text(
+                "UPDATE roles SET capabilities = capabilities::jsonb - 'chat' "
+                "WHERE capabilities::jsonb @> '[\"chat\"]'::jsonb"
+            )
+        )
+        await conn.execute_core(
+            text(
+                "INSERT INTO roles (id, capabilities, domain_access, parents, org_id) VALUES "
+                "('org_made', '[\"query_development\", \"usage\"]'::jsonb, '[\"*\"]'::jsonb, "
+                "'[\"analyst\"]'::jsonb, :org)"
+            ).bindparams(org=_ORG_ID)
+        )
+    before = await _system_roles(tenant_db)
+    assert not [r for r, held in before.items() if "chat" in held]
+
+    await _seed(tenant_db)
+
+    after = await _system_roles(tenant_db)
+    assert {r for r, held in after.items() if "chat" not in held} == {"platform_admin", "public"}
+    async with tenant_db.acquire() as conn:
+        result = await conn.execute_core(
+            text("SELECT capabilities FROM roles WHERE id = 'org_made'")
+        )
+        assert [r[0] for r in result] == [made]
