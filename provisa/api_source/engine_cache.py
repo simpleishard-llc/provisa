@@ -42,6 +42,7 @@ from typing import Any
 import sqlglot
 import sqlglot.expressions as exp
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.security.source_errors import source_errors
 
 log = logging.getLogger(__name__)
 
@@ -597,13 +598,15 @@ async def land_api_cache(  # REQ-318, REQ-848, REQ-932, REQ-989
             "Iceberg api-cache landing requires the pyiceberg write-face branch; "
             "the engine must not write the store"
         )
-    await engine.land_source_table(
-        schema=loc.schema,
-        table=table_name,
-        columns=_land_columns(columns),
-        rows=rows,
-    )
-    await analyze_cache_table(engine, loc, table_name)
+    # REQ-2087: the rows landed are not yet read by the role's rules, which the reader is told of.
+    with source_errors(of_a_role=True):
+        await engine.land_source_table(
+            schema=loc.schema,
+            table=table_name,
+            columns=_land_columns(columns),
+            rows=rows,
+        )
+        await analyze_cache_table(engine, loc, table_name)
     log.info(
         '[API CACHE] materialized %d rows → %s.%s."%s"',
         len(rows),

@@ -21,7 +21,7 @@ takes only a constant message, so there such a refusal is by name, and is a limi
 
 from __future__ import annotations
 
-from provisa.core.pg_error import raising
+from provisa.core.pg_error import END, MARK, raising
 
 import sqlglot.expressions as exp
 
@@ -302,22 +302,22 @@ ARRAY_FILL = Feature(
                 "array_fill($v::anyelement, $dims::integer[])",
                 {
                     **_on_sources("array_fill"),
-                    "duckdb": "CASE WHEN $dims IS NULL THEN error('postgresql-error 22004: ' || "
-                    "'dimension array or low bound array cannot be null') "
+                    "duckdb": f"CASE WHEN $dims IS NULL THEN error('{MARK} 22004: ' || "
+                    f"'dimension array or low bound array cannot be null{END}') "
                     "WHEN len($dims) = 1 THEN list_transform(range($dims[1]), _i -> $v) "
-                    "ELSE error('postgresql-error 0A000: ' || 'array_fill does not read this value') "
+                    f"ELSE error('{MARK} 0A000: ' || 'array_fill does not read this value{END}') "
                     "END",
                     **_on_trino(
-                        "CASE WHEN $dims IS NULL THEN fail('postgresql-error 22004: ' || "
+                        f"CASE WHEN $dims IS NULL THEN fail('{MARK} 22004: ' || "
                         "'dimension array or low bound array cannot be null' || "
-                        "' <end of postgresql-error>') "
+                        f"' {END}') "
                         "WHEN cardinality($dims) = 1 THEN repeat($v, $dims[1]) "
-                        "ELSE fail('postgresql-error 0A000: ' || 'array_fill does not read this value' "
-                        "|| ' <end of postgresql-error>') END"
+                        f"ELSE fail('{MARK} 0A000: ' || 'array_fill does not read this value' "
+                        f"|| ' {END}') END"
                     ),
                     "clickhouse": "arrayWithConstant(throwIf(length($dims) <> 1, "
-                    "'postgresql-error 0A000: array_fill does not read this value "
-                    "<end of postgresql-error>') + assumeNotNull($dims[1]), $v)",
+                    f"'{MARK} 0A000: array_fill does not read this value "
+                    f"{END}') + assumeNotNull($dims[1]), $v)",
                 },
             ),
             Rule(
@@ -325,26 +325,26 @@ ARRAY_FILL = Feature(
                 {
                     **_on_sources("array_fill"),
                     "duckdb": "CASE WHEN $dims IS NULL OR $lower_bounds IS NULL THEN "
-                    "error('postgresql-error 22004: ' || "
-                    "'dimension array or low bound array cannot be null') "
+                    f"error('{MARK} 22004: ' || "
+                    f"'dimension array or low bound array cannot be null{END}') "
                     "WHEN len($dims) = 1 AND list_filter($lower_bounds, _b -> _b <> 1) = [] "
                     "THEN list_transform(range($dims[1]), _i -> $v) "
-                    "ELSE error('postgresql-error 0A000: ' || 'array_fill does not read this value') "
+                    f"ELSE error('{MARK} 0A000: ' || 'array_fill does not read this value{END}') "
                     "END",
                     **_on_trino(
                         "CASE WHEN $dims IS NULL OR $lower_bounds IS NULL THEN "
-                        "fail('postgresql-error 22004: ' || "
+                        f"fail('{MARK} 22004: ' || "
                         "'dimension array or low bound array cannot be null' || "
-                        "' <end of postgresql-error>') "
+                        f"' {END}') "
                         "WHEN cardinality($dims) = 1 AND all_match($lower_bounds, _b -> _b = 1) "
                         "THEN repeat($v, $dims[1]) "
-                        "ELSE fail('postgresql-error 0A000: ' || 'array_fill does not read this value' "
-                        "|| ' <end of postgresql-error>') END"
+                        f"ELSE fail('{MARK} 0A000: ' || 'array_fill does not read this value' "
+                        f"|| ' {END}') END"
                     ),
                     "clickhouse": "arrayWithConstant(throwIf(length($dims) <> 1 OR "
                     "NOT arrayAll(_b -> _b = 1, $lower_bounds), "
-                    "'postgresql-error 0A000: array_fill does not read this value "
-                    "<end of postgresql-error>') + assumeNotNull($dims[1]), $v)",
+                    f"'{MARK} 0A000: array_fill does not read this value "
+                    f"{END}') + assumeNotNull($dims[1]), $v)",
                 },
             ),
         ),
@@ -412,19 +412,19 @@ ARRAY_SAMPLE = Feature(
                 {
                     **_on_sources("array_sample"),
                     "duckdb": "CASE WHEN $a IS NULL OR $n IS NULL THEN NULL "
-                    "WHEN $n < 0 OR $n > len($a) THEN error('postgresql-error 22023: ' || "
-                    "'sample size must be between 0 and ' || len($a)) "
+                    f"WHEN $n < 0 OR $n > len($a) THEN error('{MARK} 22023: ' || "
+                    f"'sample size must be between 0 and ' || len($a) || '{END}') "
                     "ELSE list_transform(list_sort(list_transform($a, "
                     "_x -> {'k': random(), 'v': _x})), _e -> _e.v)[1:$n] END",
                     **_on_trino(
                         "CASE WHEN $a IS NULL OR $n IS NULL THEN NULL "
-                        "WHEN $n < 0 OR $n > cardinality($a) THEN fail('postgresql-error 22023: ' || "
+                        f"WHEN $n < 0 OR $n > cardinality($a) THEN fail('{MARK} 22023: ' || "
                         "'sample size must be between 0 and ' || CAST(cardinality($a) AS VARCHAR) || "
-                        "' <end of postgresql-error>') ELSE slice(shuffle($a), 1, $n) END"
+                        f"' {END}') ELSE slice(shuffle($a), 1, $n) END"
                     ),
                     "clickhouse": "arraySlice(arrayShuffle($a), 1 + throwIf($n IS NULL OR $n < 0 OR "
-                    "$n > length($a), 'postgresql-error 0A000: array_sample does not read this "
-                    "value <end of postgresql-error>'), $n)",
+                    f"$n > length($a), '{MARK} 0A000: array_sample does not read this "
+                    f"value {END}'), $n)",
                 },
             ),
         ),
@@ -463,19 +463,19 @@ TRIM_ARRAY = Feature(
                 {
                     **_on_sources("trim_array"),
                     "duckdb": "CASE WHEN $a IS NULL OR $n IS NULL THEN NULL "
-                    "WHEN $n < 0 OR $n > len($a) THEN error('postgresql-error 2202E: ' || "
-                    "'number of elements to trim must be between 0 and ' || len($a)) "
+                    f"WHEN $n < 0 OR $n > len($a) THEN error('{MARK} 2202E: ' || "
+                    f"'number of elements to trim must be between 0 and ' || len($a) || '{END}') "
                     "ELSE $a[1:len($a) - $n] END",
                     **_on_trino(
                         "CASE WHEN $a IS NULL OR $n IS NULL THEN NULL "
-                        "WHEN $n < 0 OR $n > cardinality($a) THEN fail('postgresql-error 2202E: ' || "
+                        f"WHEN $n < 0 OR $n > cardinality($a) THEN fail('{MARK} 2202E: ' || "
                         "'number of elements to trim must be between 0 and ' || "
-                        "CAST(cardinality($a) AS VARCHAR) || ' <end of postgresql-error>') "
+                        f"CAST(cardinality($a) AS VARCHAR) || ' {END}') "
                         "ELSE slice($a, 1, cardinality($a) - $n) END"
                     ),
                     "clickhouse": "arraySlice($a, 1 + throwIf($n IS NULL OR $n < 0 OR "
-                    "$n > length($a), 'postgresql-error 0A000: trim_array does not read this "
-                    "value <end of postgresql-error>'), length($a) - $n)",
+                    f"$n > length($a), '{MARK} 0A000: trim_array does not read this "
+                    f"value {END}'), length($a) - $n)",
                 },
             ),
         ),
@@ -775,8 +775,8 @@ ARRAY_POSITION = Feature(
                     # No cast of the whole: a cast to an integer holding a raise is read as a
                     # refusal's (transpile.clickhouse_semantics). The raise is a condition of its
                     # own: ClickHouse drops a conjunction a constant makes false, raise and all.
-                    "clickhouse": "if(throwIf($s IS NULL, 'postgresql-error 22004: initial "
-                    "position must not be null<end of postgresql-error>') = 0, if("
+                    "clickhouse": f"if(throwIf($s IS NULL, '{MARK} 22004: initial "
+                    f"position must not be null{END}') = 0, if("
                     "arrayFirstIndex(_x -> (_x IS NULL AND $v IS NULL) OR _x = $v, "
                     "arraySlice($a, greatest(toInt64($s), 1))) = 0, NULL, toInt32("
                     "arrayFirstIndex(_x -> (_x IS NULL AND $v IS NULL) OR _x = $v, "
@@ -799,8 +799,8 @@ _ORDERED_ELEMENTS = frozenset({"smallint[]", "integer[]", "bigint[]", "boolean[]
 _ARRAY_CMP = (
     "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS INTEGER) "
     "WHEN strpos(typeof($a), 'array(array(') = 1 OR strpos(typeof($b), 'array(array(') = 1 "
-    "THEN fail('postgresql-error 0A000: ' || '{name} does not read this value' "
-    "|| ' <end of postgresql-error>') "
+    f"THEN fail('{MARK} 0A000: ' || '{{name}} does not read this value' "
+    f"|| ' {END}') "
     "ELSE CAST(coalesce(element_at(filter(transform("
     "sequence(1, least(cardinality($a), cardinality($b)) + 1), "
     "_i -> CASE WHEN _i > least(cardinality($a), cardinality($b)) "
