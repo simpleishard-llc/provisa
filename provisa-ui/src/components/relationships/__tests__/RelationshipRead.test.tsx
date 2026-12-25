@@ -14,7 +14,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
-import type { Relationship } from "../../../types/admin";
+import type { ListedTable, Relationship } from "../../../types/admin";
 
 const auth = vi.hoisted(() => ({ capabilities: ["table_registration"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -60,7 +60,7 @@ const base: Relationship = {
   cypherType: "BONDED_PAIR",
 };
 
-function show(rel: Relationship, domainsEnabled = true) {
+function show(rel: Relationship, domainsEnabled = true, tables: ListedTable[] = []) {
   render(
     <RelationshipDetail
       rel={rel}
@@ -74,7 +74,7 @@ function show(rel: Relationship, domainsEnabled = true) {
       onEditSave={vi.fn()}
       saving={null}
       problem=""
-      tables={[]}
+      tables={tables}
       refetchTables={() => Promise.resolve()}
       functions={[]}
       tableDomainById={{ "2": "zoo" }}
@@ -127,6 +127,30 @@ describe("a relationship's read view", () => {
       ["Name the relationship from", "Relationship type value"],
     ]);
     expect(screen.queryByText("HAS_BONDED_PAIRS")).toBeNull();
+  });
+
+  // REQ-2459: the ERD draws a junction as its relationship's line, and choosing the line shows it.
+  it("lists the junction's columns, where the reader has the junction", () => {
+    const column = (columnName: string, alias: string | null, dataType: string) => ({
+      columnName,
+      alias,
+      dataType,
+    });
+    const junction = {
+      id: 9,
+      tableName: "pet_relations",
+      columns: [column("pet_id", null, "integer"), column("rel_type", "relation", "varchar")],
+    } as unknown as ListedTable;
+    show(base, true, [junction]);
+    expect(fields("relationship-read-junction-columns")).toEqual([
+      ["pet_id", "integer"],
+      ["relation", "varchar"],
+    ]);
+  });
+
+  it("says nothing of the columns of a junction the reader does not have", () => {
+    show(base);
+    expect(screen.queryByTestId("relationship-read-junction-columns")).toBeNull();
   });
 
   it("shows an empty value as a dash, and never leaves a field out", () => {

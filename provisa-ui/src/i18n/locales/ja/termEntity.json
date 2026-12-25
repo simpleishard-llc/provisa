@@ -11,7 +11,6 @@
     "tabTerm": "用語",
     "tabEntity": "エンティティ",
     "kind_resolved": "解決済みエンティティ",
-    "kind_keyed": "キー付きエンティティ",
-    "openMap": "エンティティマップを開く"
+    "kind_keyed": "キー付きエンティティ"
   }
 }

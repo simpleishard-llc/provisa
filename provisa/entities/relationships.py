@@ -30,6 +30,10 @@ ways. Beside each source table's many-to-one to the hub, its reverse (:meth:`Gen
 reverse`) is a one-to-many from the hub to that table through the same link table and the same
 ``source_ref``, named for the table, so a query from the hub follows a field to every source's rows
 for it. A table a registered relationship already joins to the hub generates neither.
+
+THE GOLDEN RECORD IS SERVED (amended 2026-12-25): each source table related to the hub is related
+through the same link table to the entity's golden record and to each view a domain adopted its
+golden records as, both ways (``served.golden_relationships``).
 """
 
 # Requirements: REQ-2281
@@ -182,7 +186,9 @@ def source_relationship_id(entity_name: str, domain_id: str, table_name: str) ->
 JOIN_ROLE_ORDER: tuple[str, ...] = (KEY_ROLE, "identifier", "name")
 
 
-def _joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:
+def joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:
+    """Whether the ``registered`` relationship joins column ``a_col`` of table ``a`` to ``b_col`` of
+    ``b``, either way round."""
     ends = (
         registered.get("source_table_id"),
         registered.get("source_column"),
@@ -218,7 +224,7 @@ def generated_relationships(
     for table_id in sorted(by_table):
         columns = by_table[table_id]
         if any(
-            _joins(r, table_id, c.column_name, hub_table_id, "hub_key")
+            joins(r, table_id, c.column_name, hub_table_id, "hub_key")
             for r in held
             for c in columns
         ):

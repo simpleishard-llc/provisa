@@ -13,12 +13,13 @@
 // SchemaExplorer is real; the panel (the canvas) and the layout store are stood in for.
 
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../test-utils/render";
 import type { LayoutArrangement, SavedLayout } from "../../api/erdLayouts";
 
 const OPTIONS = {
+  view: "tables",
   columnDetail: "all",
   edgeRouting: "taxi",
   gridSnap: 10,
@@ -34,6 +35,7 @@ vi.mock("../../api/erdLayouts", () => {
     name,
     updatedBy: "ada",
     updatedAt: "2026-11-04T10:00:00Z",
+    entities: [],
   });
   return {
     fetchErdLayouts: async () => ({
@@ -41,6 +43,7 @@ vi.mock("../../api/erdLayouts", () => {
         name,
         updatedBy: "ada",
         updatedAt: "2026-11-04T10:00:00Z",
+        entities: [],
       })),
     }),
     fetchErdLayout: async (name: string) => structuredClone(store.layouts.get(name)),
@@ -106,6 +109,7 @@ vi.mock("../../components/erd/ErdPanel", () => ({
         options: OPTIONS,
         collapsed: new Set<string>(),
         tables: new Map([[1, { x: canvas.x, y: 20 }]]),
+        entities: new Map(),
         domains: new Map([["sales", { x: 0, y: 0, w: 300, h: 200 }]]),
       });
     }
@@ -125,6 +129,7 @@ const place = (x: number): SavedLayout => ({
   name: "Sales overview",
   updatedBy: "ada",
   updatedAt: "2026-11-04T10:00:00Z",
+  entities: [],
   options: OPTIONS,
   domains: [{ domainId: "sales", selected: false, collapsed: false, x: 0, y: 0, w: 300, h: 200 }],
   tables: [{ tableId: 1, selected: false, x, y: 20 }],
@@ -190,6 +195,49 @@ describe("Explore's schema ERD and diagram favorites (REQ-2425)", () => {
     );
     expect(await screen.findByTestId("erd-layout-unsaved")).toBeInTheDocument();
     expect(selectDomains).toHaveBeenCalledWith([]);
+  });
+
+  it("turns to the ERD again when the same favorite is opened again from SDL", async () => {
+    kept.fetch.mockResolvedValue({
+      id: 7,
+      kind: "diagram",
+      state: {
+        ...place(10),
+        notDrawn: [],
+        filter: "",
+        panel: null,
+        showWithdrawn: false,
+        includeParameterized: false,
+        tickedDomains: [],
+      },
+    });
+    function Again() {
+      const navigate = useNavigate();
+      return (
+        <button
+          data-testid="open-again"
+          onClick={() => navigate("/schema?favorite=7", { state: { favoriteOpened: 2 } })}
+        />
+      );
+    }
+    render(
+      <>
+        <Routes>
+          <Route path="/schema" element={<SchemaExplorer />} />
+        </Routes>
+        <Again />
+      </>,
+      {
+        initialEntries: [
+          { pathname: "/schema", search: "?favorite=7", state: { favoriteOpened: 1 } },
+        ],
+      },
+    );
+    expect(await screen.findByTestId("erd-favorite")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("SDL"));
+    await waitFor(() => expect(screen.queryByTestId("erd-favorite")).toBeNull());
+    fireEvent.click(screen.getByTestId("open-again"));
+    expect(await screen.findByTestId("erd-favorite")).toBeInTheDocument();
   });
 });
 

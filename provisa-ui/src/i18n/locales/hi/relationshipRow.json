@@ -20,6 +20,7 @@
     "graphqlAliasLabel": "GQL उपनाम (camelCase)",
     "domainLabel": "डोमेन",
     "domainAll": "सभी",
+    "junctionColumns": "जंक्शन टेबल के कॉलम",
     "tableLabel": "टेबल",
     "columnLabel": "कॉलम",
     "selectPlaceholder": "चुनें...",

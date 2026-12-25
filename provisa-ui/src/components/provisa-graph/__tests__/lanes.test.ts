@@ -940,7 +940,3 @@ describe("the room between two lanes for the labels of the lines across them", (
     expect(bLeft - laneRight).toBeGreaterThanOrEqual(textWidth(label, SIZE.edgeLabel) + boxes);
   });
 });
-
-// REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the entity map, whose
-// beside lane is its first: an entity's relationships with itself loop on the free side, each name
-// clear of the others and of every node; two between one pair of entities run on two tracks.

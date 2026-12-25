@@ -13,9 +13,10 @@
 // left out of the view unsaid.
 
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "../../../test-utils/render";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "../../../test-utils/render";
 import { GraphFrame } from "../GraphFrame";
 import type { FrameData, GNode } from "../graph-model";
+import { useOverlayNavigation } from "../frame/use-overlay-navigation";
 
 vi.mock("../GraphCanvas", () => ({
   GraphCanvas: () => null,
@@ -25,15 +26,12 @@ vi.mock("../GraphCanvas", () => ({
 const CUSTOMER: GNode = { id: 1, label: "Customer", tableLabel: "customers", properties: {} };
 const ORDER: GNode = { id: 2, label: "Order", tableLabel: "orders", properties: {} };
 
-function frame(): FrameData {
+function frame(...nodes: GNode[]): FrameData {
   return {
     id: "f1",
     query: "MATCH (n) RETURN n",
     status: "done",
-    nodes: new Map([
-      ["1", CUSTOMER],
-      ["2", ORDER],
-    ]),
+    nodes: new Map((nodes.length > 0 ? nodes : [CUSTOMER, ORDER]).map((n) => [String(n.id), n])),
     edges: new Map(),
     rows: [],
     columns: [],
@@ -54,10 +52,10 @@ function imputeAnswers(body: unknown) {
   return fetchMock;
 }
 
-function show(autoImpute: boolean) {
+function show(autoImpute: boolean, ...nodes: GNode[]) {
   return render(
     <GraphFrame
-      frame={frame()}
+      frame={frame(...nodes)}
       language="cypher"
       autoImpute={autoImpute}
       onClose={() => {}}
@@ -127,5 +125,63 @@ describe("auto-impute relationship types it could not read", () => {
     await screen.findByTestId("graph-frame-unread-rel");
     fireEvent.click(screen.getByTestId("graph-frame-auto-impute-btn"));
     expect(screen.queryByTestId("graph-frame-unread-rel")).toBeNull();
+  });
+});
+
+describe("a virtual node (REQ-2168), related to nothing in the model", () => {
+  const MADE: GNode = { ...ORDER, id: -4503599627370497, virtual: true };
+
+  it("is left out of what auto-impute asks", async () => {
+    const asked = imputeAnswers({ columns: ["node"], rows: [], unread: [] });
+    show(true, CUSTOMER, MADE);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    const [, init] = asked.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ nodes: [{ label: "Customer", id: 1 }] });
+  });
+
+  it("is asked nothing where every node is one", () => {
+    const asked = imputeAnswers({ columns: ["node"], rows: [], unread: [] });
+    show(true, MADE);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("has no children to ask for, whatever its label", async () => {
+    const asked = vi.fn(async () => new Response(JSON.stringify({ rows: [] })));
+    vi.stubGlobal("fetch", asked);
+    const label = (tableLabel: string) => ({
+      domainLabel: null,
+      domainId: "sales",
+      tableLabel,
+      systemDomain: false,
+    });
+    const { result } = renderHook(() =>
+      useOverlayNavigation({
+        overlayData: new Map(),
+        setOverlayData: () => {},
+        frameNodes: new Map([
+          ["real", ORDER],
+          ["made", MADE],
+        ]),
+        schemaRels: [
+          {
+            type: "OF",
+            source: "Order",
+            target: "Customer",
+            properties: [],
+            join: "of",
+            constantSource: false,
+          },
+        ],
+        parameterized: new Set(),
+        pathScope: {
+          nodeLabels: [label("Order"), label("Customer")],
+          checkedDomains: new Set(),
+        },
+      }),
+    );
+    await act(async () => result.current.handleToggleChildren("made"));
+    expect(asked).not.toHaveBeenCalled();
+    await act(async () => result.current.handleToggleChildren("real"));
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });

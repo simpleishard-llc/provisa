@@ -13,7 +13,11 @@
 
 import { RoleSchema, type GraphqlType, type MetaReader } from "../../../api/metaGraph";
 import type { SparqlVocabulary } from "../../graph/sparql";
-import type { GraphSchemaDoc, RelationshipQueryTable } from "../relationshipQueries";
+import type {
+  GraphSchemaDoc,
+  RelationshipQueryListed,
+  RelationshipQueryTable,
+} from "../relationshipQueries";
 import type { Relationship } from "../../../types/admin";
 import type { ODataEntitySet } from "../../../pages/odata/metadata";
 
@@ -377,4 +381,11 @@ export const toDimension = (): Relationship =>
     cypherType: "BELONGS_TO_NEIGHBORHOOD",
   });
 
-export const TABLES = [ORDERS, CUSTOMERS, ORDER_TAGS, TAGS, BUILDING_PERMITS, PERMIT_NEIGHBORHOOD];
+export const TABLES: RelationshipQueryListed[] = [
+  ORDERS,
+  CUSTOMERS,
+  ORDER_TAGS,
+  TAGS,
+  BUILDING_PERMITS,
+  PERMIT_NEIGHBORHOOD,
+].map((tb) => ({ ...tb, columns: [] }));

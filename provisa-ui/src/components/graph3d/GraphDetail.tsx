@@ -11,7 +11,7 @@
 // REQ-2174: the graph's side panel -- the picked node, what it is and its connections, and how many
 // of each kind are drawn.
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Anchor, Button, Group, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -88,7 +88,6 @@ export function GraphDetail({
   graph,
   data,
   sources,
-  onMap,
   selected,
   setHover,
   expanded,
@@ -96,15 +95,12 @@ export function GraphDetail({
   flat,
   toggleExpanded,
   onFocus,
-  actionsOf,
   testId,
 }: {
   graph: GraphData;
   data: GraphData;
   /** The entities' confirmed sources (REQ-2459, amended 2026-12-24); null while not read. */
   sources: SourcesByEntity | null;
-  /** This is the entity map's panel. */
-  onMap: boolean;
   selected: string | null;
   setHover: (h: GraphHover | null) => void;
   expanded: ReadonlySet<string>;
@@ -114,9 +110,6 @@ export function GraphDetail({
   flat: boolean;
   toggleExpanded: (id: string) => void;
   onFocus: (id: string) => void;
-  /** What the view offers of the picked node, under what it is (the Entities map's search for
-   * a record of an entity, REQ-2450). */
-  actionsOf?: (node: GraphNode) => ReactNode;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -207,8 +200,7 @@ export function GraphDetail({
             </ClampedDetail>
           )}
           {/* REQ-2174: what the node is, each name a link to its page. */}
-          <NodeFacts node={node} data={data} onMap={onMap} testId={`${testId}-facts`} />
-          {actionsOf?.(node)}
+          <NodeFacts node={node} data={data} testId={`${testId}-facts`} />
           {node.unlinkedTables && (
             <Text size="xs" c="orange" data-testid={`${testId}-unlinked-tables`}>
               {t("graph3d.unlinkedTables", { tables: node.unlinkedTables.join(", ") })}

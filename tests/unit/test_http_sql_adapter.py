@@ -27,6 +27,7 @@ import psutil
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -780,6 +781,38 @@ def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
         _until(lambda: waiting() == 0)
     assert late.status == 504
     assert late == pythons
+
+
+@pytest.mark.parametrize("sent", [{}, _PYTHONS], ids=["kept", "Python's"])
+def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured, sent):
+    """The source's sessions stand still, as on a machine with too much to do, until the request has
+    been answered: its cancel finds them idle, and PostgreSQL drops it. What they then begin waits
+    on a lock, and holds a connection of the source's for nobody."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
+    _stays_kept(secured, sql, role="brief", **who)
+    with _locked(secured, "kinds") as waiting:
+        engine = sa.create_engine(secured.url)
+        with engine.connect() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND usename = :source"
+                ),
+                {"source": source_login.USER},
+            ).scalars()
+            stopped = [psutil.Process(pid) for pid in sessions]
+        engine.dispose()
+        assert stopped
+        try:
+            for session in stopped:
+                session.suspend()
+            assert _ask(secured, sql, role="brief", **who, **sent).status == 504
+        finally:
+            for session in stopped:
+                session.resume()
+        time.sleep(0.5)  # what they were sent has begun
+        _until(lambda: waiting() == 0)
 
 
 def test_callers_at_once_each_read_their_own(secured):

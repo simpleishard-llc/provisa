@@ -20,6 +20,7 @@ import { noteOrgSelectionRefusal } from "./orgSelection";
 import { getStored, removeStored, visitorActive } from "./browserStorage";
 import { currentActingRoles, ROLE_HEADER } from "./actingRole";
 import { dataCallUrl } from "./dataAddress";
+import { whenServed } from "./serverStarting";
 
 // REQ-1267: on an auth-enforced deploy (firebase/basic) the bearer token lives in
 // localStorage and must ride on EVERY same-origin request. The Apollo link already adds it
@@ -192,7 +193,7 @@ export function installAuthFetch(): void {
     return sampled(input, init, isSameOrigin(url), url, true);
   };
 
-  window.fetch = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const decorated = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     // REQ-1916 (amended 2026-11-02): a coordinator-served UI's data calls go to the data node the
     // browser chose (lib/dataAddress), with the same identity a request to this origin carries.
     const givenUrl = urlOf(given);
@@ -224,5 +225,25 @@ export function installAuthFetch(): void {
     // REQ-1935: a request naming no org is refused; the app answers with a prompt to select one.
     if (token) await noteOrgSelectionRefusal(res);
     return res;
+  };
+
+  // REQ-1579: the front server's answer for a server that is starting never reaches a page. Each
+  // attempt is a whole request of its own (its identity read again, its time sampled apart), so a
+  // read that waits is not an outstanding request to the engine-wake notice. The engine endpoints
+  // pass as they are: their poll asks again by itself.
+  window.fetch = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const givenUrl = urlOf(given);
+    if (!isSameOrigin(givenUrl) || isEngineProbePath(givenUrl)) return decorated(given, init);
+    const asked = given instanceof Request ? given : null;
+    return whenServed(
+      {
+        url: await dataCallUrl(givenUrl),
+        method: (init?.method ?? asked?.method ?? "GET").toUpperCase(),
+        body: init?.body,
+        signal: init?.signal ?? asked?.signal ?? null,
+      },
+      originalFetch,
+      () => decorated(given, init),
+    );
   };
 }

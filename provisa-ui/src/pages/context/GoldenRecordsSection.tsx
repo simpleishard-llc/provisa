@@ -215,6 +215,20 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
+              {v.relationships.length > 0 && (
+                <Text fz="xs" component="div" data-testid={`entity-golden-related-${v.table_id}`}>
+                  {t("entitiesPage.goldenRelationships")}
+                  <List size="xs" listStyleType="none">
+                    {v.relationships.map((r) => (
+                      <List.Item key={r.id}>
+                        <EntityLink kind="relationship" id={r.id}>
+                          {`${r.source} → ${r.name} → ${r.target}`}
+                        </EntityLink>
+                      </List.Item>
+                    ))}
+                  </List>
+                </Text>
+              )}
             </List.Item>
           ))}
         </List>

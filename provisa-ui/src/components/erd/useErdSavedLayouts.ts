@@ -23,7 +23,9 @@ import {
   type SavedLayoutName,
 } from "../../api/erdLayouts";
 import type { ErdDiagramState } from "../../api/erdLayouts";
+import type { EntityTables } from "../../api/entities";
 import type { ListedTable } from "../../types/admin";
+import { entityByTable } from "./erd-entities";
 import {
   arrangementOf,
   diagramStateOf,
@@ -41,6 +43,7 @@ export function useErdSavedLayouts({
   tablesLoading,
   shownDomains,
   filter,
+  entities,
   opened,
   pressed,
 }: {
@@ -50,6 +53,8 @@ export function useErdSavedLayouts({
   shownDomains: Set<string> | null;
   /** Narrows the tables placed to those drawn (the ERD's own filter); kept stable by the caller. */
   filter: (placed: ListedTable[]) => ListedTable[];
+  /** REQ-2459: what each table is to the entities, while the view drawn is Entities; null in Tables. */
+  entities: EntityTables | null;
   /** REQ-2425: the diagram favorite opened (useErdFavorite), which stands in a layout's place. */
   opened: ErdDiagramState | null;
   /** It was pressed in Favorites: its focus, filter and panel take the link's place. */
@@ -110,12 +115,23 @@ export function useErdSavedLayouts({
     // A favorite is a copy: no saved layout holds what it shows.
     opened !== null ||
     (shown !== null && shown === focused && !sameFocus(focus, layoutFocus(shown, tables)));
+  /** REQ-2459: the entity each table is drawn in the box of. */
+  const boxOf = useMemo(
+    () => (entities === null ? new Map<number, string>() : entityByTable(entities)),
+    [entities],
+  );
+  const boxed = useMemo(
+    () => new Set([...boxOf.keys(), ...(entities === null ? [] : entities.views)]),
+    [boxOf, entities],
+  );
   const waiting = useMemo(
     () =>
       shown === null
         ? []
-        : filter(newSinceSaved(shown, tables, shownDomains)).filter((tb) => !placed.has(tb.id)),
-    [shown, tables, shownDomains, placed, filter],
+        : filter(newSinceSaved(shown, tables, shownDomains, boxed)).filter(
+            (tb) => !placed.has(tb.id),
+          ),
+    [shown, tables, shownDomains, boxed, placed, filter],
   );
   const drawn = useMemo(() => {
     const held = new Set(waiting.map((tb) => tb.id));
@@ -135,7 +151,7 @@ export function useErdSavedLayouts({
   const diagramState = (settings: DiagramSettings): ErdDiagramState => {
     const places = placesRef.current?.() ?? null;
     if (places === null) throw new Error(t("erdLayouts.notDrawn"));
-    return diagramStateOf(places, focus, members(), shown, tables, settings);
+    return diagramStateOf(places, focus, members(), shown, tables, boxOf, settings);
   };
   const save = async (name: string): Promise<boolean> => {
     const places = placesRef.current?.() ?? null;
