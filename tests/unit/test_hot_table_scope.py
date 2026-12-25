@@ -31,7 +31,13 @@ import pytest
 
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
-from provisa.cache.hot_tables import HOT_PREFIX, HotTableCandidate, HotTableManager
+from provisa.cache.hot_tables import (
+    HOT_PREFIX,
+    HotTableCandidate,
+    HotTableEntry,
+    HotTableManager,
+)
+from provisa.core import model_epochs
 from tests.hot_rows import ProcessMarks, hold, reloads, settled
 
 ACME_ROWS = [{"id": 1, "name": "acme customer"}]
@@ -634,3 +640,46 @@ async def test_the_generation_moves_with_every_change_to_the_hot_tables(manager,
     assert manager.generation != here
     acting.place = "acme"
     assert manager.generation == here  # another org's tables are not this one's
+
+
+def _entry(*, is_api: bool = False) -> HotTableEntry:
+    return HotTableEntry(CUSTOMERS, "customers", "pg", "public", "id", ACME_ROWS, is_api=is_api)
+
+
+async def _changes(manager, acting, entry):
+    """Each way the rows of ``entry`` become hot or stop being hot, one after another."""
+    hold(manager, entry)
+    yield "held"
+    hold(manager, entry)
+    yield "held again"
+    await manager.invalidate(entry.table_id)
+    yield "dropped"
+    hold(manager, entry)
+    yield "held after a write"
+    acting.stamp += 1
+    assert manager.entries_for([entry.table_id]) == {}
+    yield "emptied"
+
+
+async def test_rows_held_for_the_engine_end_no_kept_read(manager, acting):
+    """REQ-236, REQ-2404: a statement sent straight to its source is given none of them, so what
+    the compiled adapters keep of it stands while a join makes its table hot, a write has it loaded
+    again, or it stops being hot. What Python concluded of the hot rows does not."""
+    epoch, generation = model_epochs.current(), manager.generation
+    async for change in _changes(manager, acting, _entry()):
+        assert model_epochs.current() == epoch, change
+        assert manager.generation != generation, change
+        generation = manager.generation
+
+
+@pytest.mark.parametrize("held", ["declared hot", "fetched by a statement"])
+async def test_rows_held_for_every_read_end_the_kept_reads(manager, acting, held):
+    """REQ-2404: rows that answer a statement whatever reads it decide a read kept without them."""
+    if held == "declared hot":
+        manager.register_candidate(
+            HotTableCandidate(CUSTOMERS, "customers", "id", "pg", "public", {}, every_read=True)
+        )
+    epoch = model_epochs.current()
+    async for change in _changes(manager, acting, _entry(is_api=held != "declared hot")):
+        assert model_epochs.current() != epoch, change
+        epoch = model_epochs.current()

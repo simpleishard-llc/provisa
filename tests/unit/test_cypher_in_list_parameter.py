@@ -158,6 +158,9 @@ def server(postgres, tmp_path_factory):  # noqa: F811
             {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"},
             {"id": "rides-file", "type": "sqlite", "path": str(path)},
         ],
+        # The engine is to run the join: with rows of one table held hot by an earlier join
+        # (REQ-236) it goes straight to the other's source (REQ-863).
+        cache={"enabled": False},
     ) as boot:
         yield boot
 

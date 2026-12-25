@@ -13,7 +13,8 @@
 A read kept for a compiled adapter (provisa/api/http_graphql.py) is answered without Python, so
 nothing compares what it was decided under when it is served. Whatever decides a governed plan
 calls :func:`moved` once its change is in force: an org runtime's attributes, the registry of
-runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables, and the
+runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables that
+answer every read (one held for the engine's reads alone decides no kept read, REQ-236), and the
 debug-trace windows. The number is one for the process, as ``schema_version`` is: a change drops
 the kept reads of every org here, and each is kept again by its next request.
 
