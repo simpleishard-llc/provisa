@@ -2859,8 +2859,8 @@ class _KeptResultShape:
     def wire_typed(self) -> list[tuple[str, str]] | None:
         """The shape of a statement that reads a table with a column the wire types by the model
         -- a subtyped column (REQ-2171), a sized numeric or a column recording a native type
-        (REQ-1961), a JSON column (REQ-1965) -- for one whose columns are otherwise typed by what the engine returned (not
-        described first); None for any other statement, which is not derived. Read on the
+        (REQ-1961), a JSON column (REQ-1965) -- for one whose columns are otherwise typed by what
+        the engine returned (not described first); None for any other statement, which is not derived. Read on the
         caller's own thread.
 
         The tables are the ones the statement reads, not every table of the role (``table_map``
@@ -2897,7 +2897,7 @@ class _KeptResultShape:
 def _typed_by_model(column: Any) -> bool:
     """Whether the wire types a registered column by the model rather than by what the engine
     returned: a subtype (REQ-2171), a sized numeric's typmod or a native type (REQ-1961), or JSON,
-    which an engine may return as its text (REQ-1965)."""
+    which an engine may return as text or as jsonb (REQ-1965)."""
     from provisa.core.catalog_types import is_json_type
     from provisa.core.numeric_type import numeric_size_of
 

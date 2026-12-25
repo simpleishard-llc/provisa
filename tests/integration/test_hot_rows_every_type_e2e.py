@@ -13,7 +13,7 @@ answers the same over HTTP SQL, GraphQL and pgwire with it held as with the hot 
 (REQ-230, REQ-232), on the DuckDB engine and on the PostgreSQL one. Each table is read joined to one
 of another source, so the engine runs the read (REQ-236)."""
 
-# Requirements: REQ-230, REQ-232, REQ-236
+# Requirements: REQ-230, REQ-232, REQ-236, REQ-1965
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import sqlalchemy as sa
 
 from tests.integration.cross_worker_evidence import Worker
 from tests.integration.test_hot_promotion_pg_engine_e2e import _Postgres
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, _config, model_settled
 
 pytestmark = [pytest.mark.integration]
 
@@ -120,6 +120,7 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
         pg_host=host,
         pg_port=port,
         engine=name,
+        app="tests.settled_main:app",  # it says when the model has settled
         extra_config={
             "hot_tables": {"auto_threshold": threshold},
             "tables": [
@@ -183,6 +184,9 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
             _at_the_source(boot, f"INSERT INTO public.{table} (id) VALUES (2)")
         boot.start()
         boot.wait_all_ready(timeout=300)
+        # The types first recorded of the sources' columns are a change of the model (REQ-2320),
+        # which ends what is held hot: a table held before it is read of its source again.
+        model_settled(f"http://127.0.0.1:{boot.ports['http']}")
         yield boot
     finally:
         boot.cleanup()
@@ -203,6 +207,17 @@ def _sql(table: str) -> str:
     )
 
 
+def _pgwire(boot: WorkerBoot) -> psycopg.Connection:
+    return psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user="org_admin",
+        password="x",
+        dbname="provisa",
+        autocommit=True,
+    )
+
+
 def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
     """What each surface answers of ``table``."""
     resp, by_http = worker._post("/data/sql", {"sql": _sql(table)}, {"x-provisa-role": "org_admin"})
@@ -210,14 +225,7 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
     fields = " ".join(("id", *_TABLES[table]))
     by_graphql = worker.data(f"{{ s__{table} {{ {fields} label {{ name }} }} }}", role="org_admin")
     assert "errors" not in by_graphql and "data" in by_graphql, by_graphql
-    with psycopg.connect(
-        host="127.0.0.1",
-        port=boot.ports["pgwire"],
-        user="org_admin",
-        password="x",
-        dbname="provisa",
-        autocommit=True,
-    ) as conn:
+    with _pgwire(boot) as conn:
         cur = conn.execute(_sql(table))  # pyright: ignore[reportArgumentType]
         by_pgwire = [(d.name, d.type_code) for d in cur.description or []], cur.fetchall()
     return {
@@ -263,3 +271,27 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
             _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
             assert _answers(boot, worker, table) == of_the_source[table]
         worker.conn.close()
+
+
+def test_a_json_column_is_json_over_pgwire_whichever_reads_it(engine):
+    """REQ-1965: a jsonb column registered as json is json (114) read by the engine, sent straight
+    to its source or read of the rows held, its text and its binary form alike."""
+    straight = "SELECT cjsonb FROM sales.typed ORDER BY id"
+    joined = (
+        "SELECT t.cjsonb FROM sales.typed t JOIN sales.typed_labels l ON l.id = t.id ORDER BY t.id"
+    )
+    with _booted(engine, threshold=1000) as boot:
+        with _pgwire(boot) as conn:
+
+            def read(sql: str, binary: bool) -> tuple[int, list]:
+                cur = conn.execute(sql, binary=binary)  # pyright: ignore[reportArgumentType, reportCallIssue]
+                assert cur.description is not None
+                return cur.description[0].type_code, cur.fetchall()
+
+            asked = [(sql, binary) for sql in (joined, straight) for binary in (False, True)]
+            answer = (114, [({"a": 1.5, "b": [1, None]},), (None,)])
+            assert {a: read(*a) for a in asked} == dict.fromkeys(asked, answer)
+            worker = Worker(boot.ports["http"])
+            _until_hot(boot, worker, "typed")
+            assert {a: read(*a) for a in asked} == dict.fromkeys(asked, answer)
+            worker.conn.close()
