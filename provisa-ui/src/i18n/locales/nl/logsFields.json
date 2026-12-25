@@ -86,11 +86,11 @@
     },
     "formatByName": "Op basis van de bestandsnaam",
     "preset": "Log",
-    "presetHelp": "Een log dat Provisa kent: het formaat of de tabel, en welke kolommen zeggen wat er is uitgevoerd, wanneer en door wie. Kies de eerste optie voor elk ander log.",
     "describes": "Beschrijft",
     "describesHelp": "De id van de database waarvan dit het logboek is. Wordt een bron onder deze id geregistreerd, dan wordt het logboek met zijn rijen aan die bron aangeboden.",
-    "heldNote": "Het logboek van een geregistreerde bron wordt bij die bron ingeschakeld:",
-    "heldLink": "Bronnen",
+    "heldNote": "Een logbron is vooral bedoeld voor een logboek dat bij geen geregistreerde bron hoort. Een geregistreerde bron kan zijn eigen logboek bereiken zodra dat op die bron is geconfigureerd.",
+    "databaseNote": "Dit is het logboek van een database. Hier opgeslagen is het een gewone tabel met de records ervan. Het wordt ingeschakeld bij de bron van die database:",
+    "newDatabaseSource": "Nieuwe {{type}}-bron",
     "ownLog": "Het instructielogboek van deze bron lezen",
     "ownLogHelp": "Wat er op deze bron is uitgevoerd, wanneer en door wie, als eigen tabel. Na uitschakelen blijven de al gelezen rijen staan.",
     "ownLogTable": "Logboektabel",
@@ -108,7 +108,6 @@
     "warehouse": "Warehouse",
     "role": "Rol",
     "presets": {
-      "none": "Ander log: kies het formaat",
       "postgresql": "PostgreSQL-instructielog"
     }
   }

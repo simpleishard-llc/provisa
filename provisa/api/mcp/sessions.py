@@ -83,7 +83,7 @@ async def end_current(state: Any) -> None:
         await run_on_request_thread(lambda: store.end(state.platform_state_db, session.session_id))
 
 
-async def _answer(send: Any, status: int, error: str | None = None) -> None:
+async def answer(send: Any, status: int, error: str | None = None) -> None:
     """Answer with ``status``: a JSON-RPC error naming no request, as the library answers a
     request it refuses before reading it, or an empty body when there is no ``error``."""
     body = b""
@@ -118,12 +118,12 @@ def serving(
 
     async def _opening(scope: Scope, receive: Any, send: Any) -> None:
         if scope["method"] != "POST":
-            await _answer(send, 400, "Bad Request: Missing session ID")
+            await answer(send, 400, "Bad Request: Missing session ID")
             return
         # RequestBodyLimitMiddleware, around this, hands over a whole body as one message.
         request = await receive()
         if _outside_a_session(request.get("body", b"")):
-            await _answer(send, 400, "Bad Request: Missing session ID")
+            await answer(send, 400, "Bad Request: Missing session ID")
             return
 
         read = [request]
@@ -158,13 +158,13 @@ def serving(
         )
         if session is None:
             # What tells an MCP client to open another.
-            await _answer(send, 404, "Session not found")
+            await answer(send, 404, "Session not found")
             return
         reset = _current.set(session)
         try:
             if scope["method"] == "DELETE":
                 await end_current(state)
-                await _answer(send, 200)
+                await answer(send, 200)
                 return
             await app(scope, receive, send)
         finally:

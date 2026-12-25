@@ -23,6 +23,7 @@ import psycopg
 import pytest
 
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.embedded_pg import own_database
 
 _ORDERS = [
     "DESC",
@@ -37,32 +38,28 @@ _LIMITS = ["LIMIT 1", "LIMIT 2", "OFFSET 1 LIMIT 2", ""]
 
 @pytest.fixture(scope="module")
 def attached(embedded_postgres):
-    pg = embedded_postgres
-    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE IF EXISTS null_order_294")
-        conn.execute("CREATE DATABASE null_order_294")
-    with psycopg.connect(pg.dsn("null_order_294"), autocommit=True) as conn:
-        conn.execute("CREATE TABLE t (d date, v int)")
-        conn.execute("CREATE TABLE no_nulls (d date, v int)")
-        conn.execute(
-            "INSERT INTO t VALUES ('2026-09-30', 1), ('2026-09-01', 2), (NULL, 3), ('2026-09-15', 4)"
-        )
-        conn.execute("INSERT INTO no_nulls VALUES ('2026-09-30', 1), ('2026-09-01', 2)")
-    duck = duckdb.connect()
-    duck.execute(f"ATTACH '{pg.dsn('null_order_294')}' AS p (TYPE POSTGRES, READ_ONLY)")
-    yield pg, duck
-    duck.close()
-    with psycopg.connect(pg.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE null_order_294 WITH (FORCE)")
+    with own_database(embedded_postgres, "null_order_294") as name:
+        dsn = embedded_postgres.dsn(name)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("CREATE TABLE t (d date, v int)")
+            conn.execute("CREATE TABLE no_nulls (d date, v int)")
+            conn.execute(
+                "INSERT INTO t VALUES ('2026-09-30', 1), ('2026-09-01', 2), (NULL, 3), ('2026-09-15', 4)"
+            )
+            conn.execute("INSERT INTO no_nulls VALUES ('2026-09-30', 1), ('2026-09-01', 2)")
+        duck = duckdb.connect()
+        duck.execute(f"ATTACH '{dsn}' AS p (TYPE POSTGRES, READ_ONLY)")
+        yield dsn, duck
+        duck.close()
 
 
 @pytest.mark.parametrize("table", ["t", "no_nulls"])
 @pytest.mark.parametrize("limit", _LIMITS)
 @pytest.mark.parametrize("order", _ORDERS)
 def test_an_ordered_limited_read_answers_as_postgresql_does(attached, table, order, limit):
-    pg, duck = attached
+    dsn, duck = attached
     sql = f'SELECT "v" FROM "p"."public"."{table}" ORDER BY "d" {order} {limit}'
-    with psycopg.connect(pg.dsn("null_order_294")) as conn:
+    with psycopg.connect(dsn) as conn:
         # The same statement on PostgreSQL, the table addressed by its schema.
         expected = conn.execute(cast(LiteralString, sql.replace('"p".', ""))).fetchall()
     assert duck.execute(transpile_to_duckdb(sql, generated=False)).fetchall() == expected
@@ -100,12 +97,12 @@ def test_an_ordinal_key_tests_the_item_it_names():
 def test_a_key_naming_an_aggregates_alias_answers_as_postgresql_does(attached, key):
     """DuckDB binds an alias only as a whole key: the null test of ``ORDER BY total DESC``, total a
     SUM's alias, is the SUM's own expression (a Binder Error before)."""
-    pg, duck = attached
+    dsn, duck = attached
     sql = (
         'SELECT ("v" % 2) AS "odd", SUM(CASE WHEN "v" % 2 = 0 THEN NULL ELSE "v" END) AS "total" '
         f'FROM "p"."public"."t" GROUP BY ("v" % 2) ORDER BY {key} DESC, 1'
     )
-    with psycopg.connect(pg.dsn("null_order_294")) as conn:
+    with psycopg.connect(dsn) as conn:
         expected = conn.execute(cast(LiteralString, sql.replace('"p".', ""))).fetchall()
     assert duck.execute(transpile_to_duckdb(sql, generated=False)).fetchall() == expected
 

@@ -142,6 +142,31 @@ export interface GlossaryExpert {
   kind: GlossaryExpertKind;
 }
 
+/** A table a term's page names, and the name SQL serves it by. */
+export interface TableNamed {
+  table_id: number;
+  table_name: string;
+  alias: string | null;
+  domain_id: string;
+}
+
+/** One end of a table relationship: its table, and the term the table grounds where the caller may
+ * read one. */
+export interface TableRelationshipEnd extends TableNamed {
+  term: { id: number; name: string } | null;
+}
+
+/** REQ-2281 (amended 2026-12-23, THE TABLES SAY HOW THEY CONNECT): a relationship a table of the
+ * term takes part in, by its own name. ``from`` is the table whose rows state it: the junction, or
+ * the table that holds the reference. */
+export interface TableRelationship {
+  id: string;
+  name: string;
+  source: TableRelationshipEnd;
+  target: TableRelationshipEnd;
+  from: TableNamed;
+}
+
 /** One row of a term's uncovered counts (REQ-2281 rule 8). */
 export interface UncoveredWith {
   term_id: number;
@@ -160,6 +185,9 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
    * no term edge covers, rolled up from narrower terms; ``relationships`` lists those whose tables
    * the caller reads. */
   uncovered: UncoveredWith[];
+  /** REQ-2281 (amended 2026-12-23): what the data says beside the term edges, nothing to approve:
+   * the relationships its tables take part in, those whose every table the caller reads. */
+  table_relationships: TableRelationship[];
   /** REQ-2281 rule 2: the rejected proposals either side of the term, to restore. */
   edges_rejected: GlossaryRejectedEdge[];
   experts: GlossaryExpert[];

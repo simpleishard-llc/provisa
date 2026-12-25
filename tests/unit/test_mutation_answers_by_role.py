@@ -155,11 +155,11 @@ class _Served:
 
 @pytest.fixture(scope="module")
 def database(embedded_postgres):
-    return governed_database(embedded_postgres, "test_mutation_answers_by_role").dsn
+    return governed_database(embedded_postgres, "test_mutation_answers_by_role")
 
 
 @pytest.fixture(params=["postgresql", "duckdb"])
-def source(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
+def source(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch, source_pools):
     """A function that serves the table, holding its rows, by a naming preset."""
     import provisa.api.app as app_mod
     from provisa.fakes import digest
@@ -168,11 +168,10 @@ def source(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch
     bind_org("org-a")
     monkeypatch.setattr(digest, "_key", b"k" * 32)
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
-    pools: list[SourcePool] = []
     on_pg = request.param == "postgresql"
     path = str(tmp_path / "shop.duckdb")
     if on_pg:
-        with psycopg.connect(database, autocommit=True) as conn:
+        with psycopg.connect(database.dsn, autocommit=True) as conn:
             conn.execute("DROP TABLE IF EXISTS public.people")
             conn.execute(_CREATE)
             conn.execute(_INSERT)
@@ -185,7 +184,7 @@ def source(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch
     async def rows() -> list[tuple]:
         read = "SELECT id, name, region FROM public.people ORDER BY id"
         if on_pg:
-            with psycopg.connect(database) as conn:
+            with psycopg.connect(database.dsn) as conn:
                 return conn.execute(read).fetchall()
         # Opened as the source's own driver holds the file.
         with engine_memory.connect(path, read_only=True) as conn:
@@ -193,15 +192,15 @@ def source(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch
 
     async def serve(preset: str | None = None) -> _Served:
         pool = SourcePool()
-        pools.append(pool)
-        name = "test_mutation_answers_by_role" if on_pg else path
+        source_pools.append(pool)
+        name = database.database if on_pg else path
         host, port = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
         await pool.add("shop", request.param, host, port, name, ROLE, PASSWORD, made_at=0)
         served = _Served(request.param, pool, "public", preset, rows)
         monkeypatch.setattr(app_mod, "state", served.state, raising=False)
         return served
 
-    yield serve
+    return serve
 
 
 #: Each mutation of Provisa's own shape, the rows it counts and what the table then holds.
