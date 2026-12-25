@@ -11367,7 +11367,7 @@
   "zh-HK/tablesPage.json::tablesPage.sortNone": "not sorted",
   "zh-HK/tablesPage.json::tablesPage.sourceWithdrawnTitle": "Its source {{source}} is withdrawn: no role reads it until the source is put back",
   "zh-HK/tablesPage.json::tablesPage.suggestProduct": "Suggest a product",
-  "zh-HK/tablesPage.json::tablesPage.tagFilter": "Derived tag",
+  "zh-HK/tablesPage.json::tablesPage.tagFilter": "Tag",
   "zh-HK/tablesPage.json::tablesPage.tagName.data_quality": "data quality",
   "zh-HK/tablesPage.json::tablesPage.tagName.dimension": "dimension",
   "zh-HK/tablesPage.json::tablesPage.tagName.entity_links": "entity links",

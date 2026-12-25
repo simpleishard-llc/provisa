@@ -11367,7 +11367,7 @@
   "de/tablesPage.json::tablesPage.sortNone": "not sorted",
   "de/tablesPage.json::tablesPage.sourceWithdrawnTitle": "Its source {{source}} is withdrawn: no role reads it until the source is put back",
   "de/tablesPage.json::tablesPage.suggestProduct": "Suggest a product",
-  "de/tablesPage.json::tablesPage.tagFilter": "Derived tag",
+  "de/tablesPage.json::tablesPage.tagFilter": "Tag",
   "de/tablesPage.json::tablesPage.tagName.data_quality": "data quality",
   "de/tablesPage.json::tablesPage.tagName.dimension": "dimension",
   "de/tablesPage.json::tablesPage.tagName.entity_links": "entity links",
