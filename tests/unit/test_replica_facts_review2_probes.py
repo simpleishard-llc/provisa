@@ -35,6 +35,7 @@ from tests.unit.test_query_residency import (
     _table,
 )
 from tests.unit.test_replica_facts import (  # noqa: F401 — fixtures
+    NO_ROWS,
     NOW,
     ORG,
     _expired,
@@ -115,7 +116,7 @@ def test_probe2_a_failed_copy_written_in_place_is_never_served():
 class _Plane:
     @contextlib.asynccontextmanager
     async def _conn(self):
-        yield object()
+        yield NO_ROWS
 
     def acquire(self):
         return self._conn()

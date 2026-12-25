@@ -7451,6 +7451,8 @@
   "ja/relationshipRow.json::relationshipRow.functionArgPlaceholder": "arg name",
   "ja/relationshipRow.json::relationshipRow.functionLabel": "Function",
   "ja/relationshipRow.json::relationshipRow.generateReverse": "Generate reverse relationship",
+  "ja/relationshipRow.json::relationshipRow.generatedBadge": "Generated",
+  "ja/relationshipRow.json::relationshipRow.generatedBadgeTitle": "Made by Provisa from the model. It is not edited or deleted here.",
   "ja/relationshipRow.json::relationshipRow.gqlLabel": "GQL:",
   "ja/relationshipRow.json::relationshipRow.graphqlAliasLabel": "GQL Alias (camelCase)",
   "ja/relationshipRow.json::relationshipRow.materializeCheckbox": "Materialize",
