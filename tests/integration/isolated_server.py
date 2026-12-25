@@ -28,6 +28,7 @@ from pathlib import Path
 import yaml
 
 from tests.integration.mcp_pin import pinned_roles_of, principal_env, seat_principal
+from tests.launched_server import launch_server
 from tests.pg_control_plane import ControlPlane
 
 _REPO_ROOT = Path(__file__).parents[2]
@@ -359,7 +360,7 @@ class IsolatedServer:
         self._stderr_file = tempfile.NamedTemporaryFile(
             prefix="isolated-server-", suffix=".stderr", delete=False
         )
-        self._proc = subprocess.Popen(
+        self._proc = launch_server(
             [
                 *self.launch_prefix,
                 sys.executable,

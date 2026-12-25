@@ -48,6 +48,7 @@ import yaml
 
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
+from tests.launched_server import launch_server
 from tests.python_listener import LISTENERS as HTTP_LISTENERS, listener_env as http_listener_env
 from provisa.core.port_lease import lease_ports
 
@@ -301,7 +302,7 @@ class WorkerBoot:
         }
         self._log = open(self.log_path, "w")
         self._started = time.monotonic()
-        self._proc = subprocess.Popen(
+        self._proc = launch_server(
             [
                 sys.executable,
                 "-m",
@@ -323,9 +324,6 @@ class WorkerBoot:
             env=env,
             stdout=self._log,
             stderr=subprocess.STDOUT,
-            # Its own session, so the launch is one process group — the supervisor and every
-            # worker it spawns — and stop() can end all of it (see stop()).
-            start_new_session=True,
         )
 
     def _bind_args(self) -> list[str]:
@@ -342,7 +340,7 @@ class WorkerBoot:
         retried this launch's dropped database at the session's Postgres port for as long as the
         machine stayed up, and later sessions leased that port number for something else."""
         if self._proc is not None:
-            launch = self._proc.pid  # start_new_session: the supervisor leads the launch's group
+            launch = self._proc.pid  # launch_server: the supervisor leads the launch's group
             self._proc.terminate()
             try:
                 self._proc.wait(timeout=20)
