@@ -218,18 +218,22 @@ export function ErdView({
                 remember={false}
                 inputRef={filterRef}
               />
-              <ErdLayoutMenu {...saved.menu} />
-              <ErdFavoriteStar
-                page={viewsOnly ? "views" : page}
-                filter={erdFilter}
-                panel={
-                  selected === null
-                    ? null
-                    : { kind: page === "tables" ? "table" : "relationship", id: selected }
+              <ErdLayoutMenu
+                {...saved.menu}
+                star={
+                  <ErdFavoriteStar
+                    page={viewsOnly ? "views" : page}
+                    filter={erdFilter}
+                    panel={
+                      selected === null
+                        ? null
+                        : { kind: page === "tables" ? "table" : "relationship", id: selected }
+                    }
+                    showWithdrawn={withdrawn.include}
+                    empty={drawn.length === 0}
+                    diagramState={saved.diagramState}
+                  />
                 }
-                showWithdrawn={withdrawn.include}
-                empty={drawn.length === 0}
-                diagramState={saved.diagramState}
               />
               <ErdProblem message={saved.layoutError ?? favorite.error} />
             </>

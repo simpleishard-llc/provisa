@@ -224,12 +224,16 @@ setTimeout(function() {
             placesRef={saved.placesRef}
             layoutMenu={
               <>
-                <ErdLayoutMenu {...saved.menu} />
-                <ErdFavoriteStar
-                  page="schema"
-                  showWithdrawn={withdrawn.include}
-                  empty={saved.drawn.length === 0}
-                  diagramState={saved.diagramState}
+                <ErdLayoutMenu
+                  {...saved.menu}
+                  star={
+                    <ErdFavoriteStar
+                      page="schema"
+                      showWithdrawn={withdrawn.include}
+                      empty={saved.drawn.length === 0}
+                      diagramState={saved.diagramState}
+                    />
+                  }
                 />
                 <ErdProblem message={saved.layoutError ?? favorite.error} />
               </>
