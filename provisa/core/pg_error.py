@@ -26,8 +26,10 @@ from __future__ import annotations
 import re
 import secrets
 
+from provisa.security.redaction import note_live_credential
+
 #: What nobody but this process can write in a message: new in each, and in no text that leaves it.
-_SECRET = secrets.token_hex(16)
+_SECRET = note_live_credential("error_mark", secrets.token_hex(16), platform=True)
 #: Starts a message Provisa raises, before its SQLSTATE.
 MARK = f"{_SECRET}postgresql-error"
 #: Ends it: an engine writes its own words after it (a UDF's traceback, the statement), and a value
@@ -71,7 +73,7 @@ class PostgresError(Exception):
     """An error with the SQLSTATE PostgreSQL reports it with."""
 
     def __init__(self, sqlstate: str, message: str) -> None:
-        super().__init__(message)
+        super().__init__(without_marks(message))
         self.sqlstate = sqlstate
 
 

@@ -1145,3 +1145,25 @@ async def test_a_landing_that_fails_tells_no_value_of_the_rows_landed():
     with pytest.raises(duckdb.ConversionException) as raised:
         await land_api_cache(Engine(), held, "people", [], [])
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
+
+
+def test_a_translators_refusal_of_a_forms_own_raise_is_what_it_raises():
+    """REQ-2087, REQ-2236: the literal a form raises with, refused as it is read, is told as the
+    error and never quoted: its mark holds the secret."""
+    call = (
+        'SELECT pg_catalog."in_range"(NULL::bigint, NULL::bigint, NULL::bigint, '
+        "NULL::boolean, NULL::boolean) AS v"
+    )
+    with pytest.raises(ValueError) as refused:
+        lowered_statement(call, "presto", generated=False)
+    assert str(refused.value) == "invalid preceding or following size in window function"
+    assert getattr(refused.value, "sqlstate") == "22013"
+
+
+def test_a_value_selects_column_is_not_named():
+    """REQ-2087, REQ-2171: a form's own (SELECT f(_x) FROM (SELECT a AS _x)) is written as a call
+    on ClickHouse, which a name inside it breaks."""
+    written = lowered_statement("SELECT inetpl('10.0.0.1'::inet, 1)", "clickhouse", generated=False)
+    said = written.bound(DOLLAR, []).text
+    assert pg_error.MARK in said
+    sqlglot.parse_one(said, read="clickhouse")

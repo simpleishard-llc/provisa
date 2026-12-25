@@ -3054,6 +3054,7 @@ def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
                 isinstance(holder, (exp.Select, exp.Returning))
                 and node.arg_key == "expressions"
                 and not isinstance(node, (exp.Alias, exp.Aliases, exp.Column))
+                and not _is_a_value(holder)
             ):
                 function_macros.name_result(node)
                 named = True
@@ -3062,6 +3063,19 @@ def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
         from provisa.transpiler.polyfill.clickhouse import distinct_result_names
 
         distinct_result_names(tree)
+
+
+def _is_a_value(select: exp.Expr) -> bool:
+    """Whether ``select`` is written where a value is: its column's name is read by nobody, and a
+    form's own (``(SELECT f(_x) FROM (SELECT a AS _x))``) is no query on every dialect."""
+    holder = select.parent
+    while isinstance(holder, (exp.Subquery, exp.Paren, exp.SetOperation)):
+        holder = holder.parent
+    if isinstance(select, exp.Returning) or holder is None:
+        return False
+    return not isinstance(
+        holder, (exp.From, exp.Join, exp.Lateral, exp.CTE, exp.Describe, exp.DDL, exp.Copy)
+    )
 
 
 def _only_numbers(node: exp.Expr) -> bool:

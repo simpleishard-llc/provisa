@@ -344,8 +344,13 @@ class _Packet:
 
 
 def _text(data: bytes) -> bytes:
-    assert len(data) < 0x80  # one byte of varint
-    return bytes([len(data)]) + data
+    size = len(data)
+    varint = bytearray()
+    while size >= 0x80:
+        varint.append(size & 0x7F | 0x80)
+        size >>= 7
+    varint.append(size)
+    return bytes(varint) + data
 
 
 def _exception_packet(message: bytes) -> bytes:
