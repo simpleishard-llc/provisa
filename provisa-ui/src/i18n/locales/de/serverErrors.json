@@ -1179,7 +1179,8 @@
       "not_found": "Kein Agent namens {{name}}",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
-      "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich"
+      "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
+      "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

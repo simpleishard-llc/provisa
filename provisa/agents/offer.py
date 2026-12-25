@@ -10,8 +10,8 @@
 
 """What an agent offers the person using it (REQ-2465).
 
-An agent narrows and never widens. It is offered only to a role granted its use, and what it names
-is offered only as far as the person's own rights reach: a command or a domain they may not use is
+An agent narrows and never widens. It is offered only to a person entitled to it, within the roles
+it is granted to (REQ-2219), and what it names is offered only as far as the person's own rights reach: a command or a domain they may not use is
 left out and they are offered the rest.
 """
 
@@ -28,9 +28,8 @@ from typing import Any
 class Reach:
     """What the person asking may use, by the rules that hold everywhere else."""
 
-    #: The roles whose grants they hold: each role they act as and the roles it inherits from
-    #: (security.meta_role.reader_chain), since a grant is a union up the chain (REQ-1677).
-    roles: tuple[str, ...]
+    #: Whether they are entitled to an agent, by its row (entitlements.runtime.reaches_agent).
+    agent: Callable[[Mapping[str, Any]], bool]
     domain: Callable[[str], bool]
     command: Callable[[str], bool]
 
@@ -41,10 +40,10 @@ def granted(agent: Mapping[str, Any], roles: Iterable[str]) -> bool:
 
 
 def offered(agent: Mapping[str, Any], reach: Reach) -> dict[str, Any] | None:
-    """``agent`` as the person of ``reach`` is offered it, or None when it is not granted to them.
+    """``agent`` as the person of ``reach`` is offered it, or None when they are not entitled to it.
 
     Its instructions, skills and roles are its owners' to read and are not part of the offer."""
-    if not granted(agent, reach.roles):
+    if not reach.agent(agent):
         return None
     return {
         "name": agent["name"],

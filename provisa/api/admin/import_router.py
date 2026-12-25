@@ -35,6 +35,7 @@ import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.agents.contract import AgentContract
 from provisa.api.admin.agents_admin import require_agents_importable
 from provisa.api.admin._platform_guard import is_anonymous, platform_rights
 from provisa.api.admin.capabilities import has_capability_request
@@ -267,6 +268,7 @@ class ImportAgentText(BaseModel):  # REQ-2465
     skills: list[str]
     opening_message: str | None
     suggested_questions: list[str]
+    contract: AgentContract | None  # its settings' defaults and its page's text
 
 
 class ImportDryRunReport(BaseModel):  # REQ-2222
