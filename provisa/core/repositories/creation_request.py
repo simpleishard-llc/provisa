@@ -10,7 +10,7 @@ A governed create attempted by a user lacking the authority is persisted here as
 pending request; a rights-holder later executes or rejects it.
 """
 
-# Requirements: REQ-063, REQ-434, REQ-2215, REQ-2216, REQ-2217, REQ-2340
+# Requirements: REQ-063, REQ-434, REQ-2215, REQ-2216, REQ-2217, REQ-2340, REQ-2467
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ async def create(  # REQ-063, REQ-434, REQ-1948, REQ-2216, REQ-2217
     unresolved_roles: list[str],
     request_id: str | None = None,
     waits_on: int | None = None,
+    held: bool = False,
 ) -> int:
     """Persist a pending creation request; return its id.
 
@@ -51,7 +52,8 @@ async def create(  # REQ-063, REQ-434, REQ-1948, REQ-2216, REQ-2217
     that may decide it, ``addressed_members`` their members as resolved now and
     ``unresolved_roles`` the roles none could be resolved for (REQ-2215, REQ-2216).
     ``request_id`` is the id the request hook carries it under (REQ-2340); a request that
-    ``waits_on`` another is held until that one is approved, and decided by no one before."""
+    ``waits_on`` another is held until that one is approved, and decided by no one before; so is
+    one ``held`` as a draft until its requester sends it (REQ-2467)."""
     values: dict = {
         "request_type": request_type,
         "capability": capability,
@@ -68,6 +70,8 @@ async def create(  # REQ-063, REQ-434, REQ-1948, REQ-2216, REQ-2217
         values["request_id"] = request_id
     if waits_on is not None:
         values |= {"waits_on": waits_on, "status": "held"}
+    if held:
+        values["status"] = "held"
     rid = await conn.insert_returning(creation_requests, values, returning="id")
     assert rid is not None
     return int(rid)
@@ -154,13 +158,15 @@ async def waiting_on(conn: "Connection", request_id: int) -> list[dict]:  # REQ-
 
 async def release(
     conn: "Connection", request_id: int, payload: dict, addressed_members: list[dict]
-) -> None:  # REQ-2340
-    """A held request, now complete, becomes pending for ``addressed_members`` to decide."""
-    await conn.execute_core(
+) -> bool:  # REQ-2340
+    """A held request, now complete, becomes pending for ``addressed_members`` to decide; False
+    when it is no longer held."""
+    result = await conn.execute_core(
         update(creation_requests)
         .where(creation_requests.c.id == request_id, creation_requests.c.status == "held")
         .values(status="pending", payload=payload, addressed_members=addressed_members)
     )
+    return (result.rowcount or 0) > 0
 
 
 async def end_waiting(
@@ -179,16 +185,60 @@ async def end_waiting(
     )
 
 
+async def add_note(
+    conn: "Connection", request_id: int, note: dict, **values: object
+) -> dict | None:  # REQ-2467, REQ-1995
+    """Append ``note`` to a pending request's thread and set ``values`` with it; the updated row,
+    or None when it is not pending. Its requester has yet to be told."""
+    async with conn.transaction():
+        row = (
+            await conn.execute_core(
+                select(creation_requests.c.notes)
+                .where(
+                    creation_requests.c.id == request_id, creation_requests.c.status == "pending"
+                )
+                .with_for_update()
+            )
+        ).fetchone()
+        if row is None:
+            return None
+        await conn.execute_core(
+            update(creation_requests)
+            .where(creation_requests.c.id == request_id)
+            .values(notes=[*row.notes, note], told_at=None, **values)
+        )
+    return await get(conn, request_id)
+
+
+async def mark_told(conn: "Connection", request_ids: list[int]) -> None:  # REQ-2467
+    """The requester of ``request_ids`` was told, in a conversation, what became of them."""
+    await conn.execute_core(
+        update(creation_requests)
+        .where(creation_requests.c.id.in_(request_ids))
+        .values(told_at=func.now())
+    )
+
+
 async def mark_executed(
-    conn: "Connection", request_id: int, resolved_by: str | None
+    conn: "Connection",
+    request_id: int,
+    resolved_by: str | None,
+    changes: list[dict] | None = None,
 ) -> bool:  # REQ-063, REQ-434
+    """``changes``: the commits an improvement request was accepted with (REQ-2467)."""
     result = await conn.execute_core(
         update(creation_requests)
         .where(
             creation_requests.c.id == request_id,
             creation_requests.c.status == "pending",
         )
-        .values(status="executed", resolved_by=resolved_by, resolved_at=func.now())
+        .values(
+            status="executed",
+            resolved_by=resolved_by,
+            resolved_at=func.now(),
+            told_at=None,
+            **({} if changes is None else {"changes": changes}),
+        )
     )
     return (result.rowcount or 0) > 0
 

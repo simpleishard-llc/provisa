@@ -14,7 +14,7 @@ A relationship request is decided by the domains it touches (REQ-1948); the rule
 ``relationship_approvals``, asked here on every approve, reject, execute and list.
 """
 
-# Requirements: REQ-042, REQ-060, REQ-063, REQ-366, REQ-434, REQ-1948, REQ-2216, REQ-2340
+# Requirements: REQ-042, REQ-060, REQ-063, REQ-366, REQ-434, REQ-1948, REQ-2216, REQ-2340, REQ-2467
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, select, update
 
-from provisa.api.admin import access_requests
+from provisa.api.admin import access_requests, improvement_requests
 from provisa.api.admin import relationship_approvals as approvals_rule
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.request_queue import deciding_right, raise_request
@@ -131,13 +131,15 @@ def _holds(request: Request, capability: str) -> bool:
 
 async def _decides(conn: "Connection", request: Request, row: dict) -> bool:
     """Whether the caller may decide a request of any type but a relationship's: they hold the right
-    that decides its type, which for a role or column request says where too (REQ-2340)."""
+    that decides its type, which for a role, column or improvement request says where too."""
     if access_requests.is_access_request(row):
         return await access_requests.may_decide(conn, _state(), _identity(request), row)
+    if improvement_requests.is_improvement(row):  # REQ-2467
+        return await improvement_requests.may_decide(conn, _state(), _identity(request), row)
     return _holds(request, deciding_right(row["request_type"]))
 
 
-async def _require_decider(conn: "Connection", request: Request, row: dict) -> None:
+async def require_decider(conn: "Connection", request: Request, row: dict) -> None:
     if not await _decides(conn, request, row):
         raise HTTPException(
             status_code=403,
@@ -201,7 +203,7 @@ def _is_relationship(row: dict) -> bool:
     return row["request_type"] == approvals_rule.REQUEST_TYPE
 
 
-async def _pending(conn: "Connection", request_id: int, *also: str) -> dict:
+async def pending(conn: "Connection", request_id: int, *also: str) -> dict:
     """The request, refused unless it is pending (or in a status of ``also``)."""
     result = await conn.execute_core(
         select(creation_requests).where(creation_requests.c.id == request_id)
@@ -216,7 +218,11 @@ async def _pending(conn: "Connection", request_id: int, *also: str) -> dict:
 
 
 async def _carry_out(
-    conn: "Connection", row: dict, request: Request, involved: frozenset[str]
+    conn: "Connection",
+    row: dict,
+    request: Request,
+    involved: frozenset[str],
+    changes: list[dict] | None = None,
 ) -> None:  # REQ-434, REQ-1948
     """Create what a request that has had its approvals asks for, and mark it executed.
 
@@ -244,17 +250,32 @@ async def _carry_out(
             raise HTTPException(status_code=422, detail=result.message)
         failed = approvals_rule.Refusal(result.code, result.message, dict(result.params or {}))
         await _refuse(request, row, "execute", involved, failed, status_code=422)
-    if not await cr_repo.mark_executed(conn, row["id"], _user_id(request)):
+    if improvement_requests.is_improvement(row) and changes is None:
+        # REQ-2467: accepted without saying which changes fixed it: those that name what it is about.
+        made = improvement_requests.made_since(
+            require_active_org_id(request), row, _user_id(request)
+        )
+        changes = improvement_requests.linked([c for c in made if c["names"]])
+    if not await cr_repo.mark_executed(conn, row["id"], _user_id(request), changes):
         raise HTTPException(status_code=409, detail="Could not execute request")
     await request_carried_out(row)
     await _audit(request, row, "execute", involved)
-    if access_requests.is_access_request(row):
+    if _answers_requester(row):
         await _settled(conn, request, row, "approved")
 
 
+def _answers_requester(row: dict) -> bool:
+    """Whether a request is one whose decline is written to its requester in the decider's own
+    words, and whose outcome they are told (REQ-2340, REQ-2467)."""
+    return access_requests.is_access_request(row) or improvement_requests.is_improvement(row)
+
+
 async def _settled(conn: "Connection", request: Request, row: dict, outcome: str) -> None:
-    """What follows a role or column request's decision or withdrawal (REQ-2340)."""
-    await access_requests.settled(
+    """What follows the decision or withdrawal of a request its requester is told of."""
+    if improvement_requests.is_draft(row):
+        return  # REQ-2467: taken back before it was sent, so no one knows of it
+    rule = improvement_requests if improvement_requests.is_improvement(row) else access_requests
+    await rule.settled(
         conn,
         _state(),
         require_active_org_id(request),
@@ -415,7 +436,7 @@ async def list_requests(  # REQ-063, REQ-434, REQ-1948
                 else []
             )
             out.append(row)
-    return out
+    return improvement_requests.together(out)
 
 
 @router.post("/{request_id}/approve")
@@ -426,17 +447,18 @@ async def approve_request(
     return await once(_get_pool(), request, lambda: approve(request_id, request))
 
 
-async def approve(request_id: int, request: Request) -> dict:
+async def approve(request_id: int, request: Request, *, changes: list[dict] | None = None) -> dict:
+    """``changes``: the commits an improvement request is accepted with (REQ-2467)."""
     user_id = _user_id(request)
     pool = _get_pool()
     async with pool.acquire() as _conn:
         conn = cast("Connection", _conn)
-        row = await _pending(conn, request_id)
+        row = await pending(conn, request_id)
         if _is_relationship(row):
             return await _approve_relationship(conn, row, request)
         # Every type: the right that decides its type, never the requester's own yes, one yes per
         # user; the approval that completes the count creates what the request asks for.
-        await _require_decider(conn, request, row)
+        await require_decider(conn, request, row)
         none: frozenset[str] = frozenset()
         await _refuse(
             request,
@@ -458,7 +480,7 @@ async def approve(request_id: int, request: Request) -> dict:
             )
             is None
         ):
-            await _carry_out(conn, updated, request, none)
+            await _carry_out(conn, updated, request, none, changes)
             updated["status"] = "executed"
     return updated
 
@@ -513,7 +535,7 @@ async def reject(request_id: int, body: RejectBody, request: Request) -> dict:
     pool = _get_pool()
     async with pool.acquire() as _conn:
         conn = cast("Connection", _conn)
-        row = await _pending(conn, request_id, "held")
+        row = await pending(conn, request_id, "held")
         involved: frozenset[str] = frozenset()
         if _is_relationship(row):
             # REQ-1948: a rejection comes from any user who could approve.
@@ -540,10 +562,10 @@ async def reject(request_id: int, body: RejectBody, request: Request) -> dict:
             # Its author may take a request back; anyone else needs the right that decides it.
             if row["status"] == "held":
                 raise HTTPException(status_code=409, detail="Request is held")
-            await _require_decider(conn, request, row)
+            await require_decider(conn, request, row)
         valid = _REJECTION_REASONS.get(row["request_type"], [])
         reason = body.reason
-        if access_requests.is_access_request(row):  # REQ-2340: a decline's reason is free text
+        if _answers_requester(row):  # REQ-2340, REQ-2467: a decline's reason is free text
             reason = access_requests.WITHDRAWN if withdrawn else reason.strip()
             if not reason:
                 raise ApiError(
@@ -567,12 +589,13 @@ async def reject(request_id: int, body: RejectBody, request: Request) -> dict:
                 rejection_reason=reason,
                 resolved_by=_user_id(request),
                 resolved_at=func.now(),
+                told_at=None,
             )
         )
         if (result.rowcount or 0) != 1:
             raise HTTPException(status_code=409, detail="Could not reject request")
         await _audit(request, row, "withdraw" if withdrawn else "reject", involved)
-        if access_requests.is_access_request(row):
+        if _answers_requester(row):
             await _settled(conn, request, row, "withdrawn" if withdrawn else "declined")
     return {"id": request_id, "status": "rejected", "reason": reason}
 
@@ -582,7 +605,7 @@ async def execute_request(request_id: int, request: Request):  # REQ-063, REQ-36
     pool = _get_pool()
     async with pool.acquire() as _conn:
         conn = cast("Connection", _conn)
-        row = await _pending(conn, request_id)
+        row = await pending(conn, request_id)
         if _is_relationship(row):
             # REQ-1948: executing is not a way around the approvals. It is open to the users who
             # may decide the request, and only once the request is fully approved.
@@ -611,7 +634,7 @@ async def execute_request(request_id: int, request: Request):  # REQ-063, REQ-36
             await _carry_out(conn, row, request, involved)
             return {"id": request_id, "status": "executed"}
         # Every other type: executing is not a way around the approvals either.
-        await _require_decider(conn, request, row)
+        await require_decider(conn, request, row)
         none: frozenset[str] = frozenset()
         await _refuse(
             request,

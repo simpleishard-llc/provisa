@@ -1182,6 +1182,21 @@
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}"
+    },
+    "improvement_request": {
+      "sign_in_required": "请登录以请求修复。",
+      "text_required": "请说明哪里有误或缺失。",
+      "kind_unknown": "请求不能将 {{kind}} 指定为需要更改的内容。",
+      "object_type_unknown": "请求不能针对 {{type}}。",
+      "object_not_found": "没有您可以看到的 {{name}}。",
+      "agent_required": "请指明所涉及的指令、技能或模板属于哪个代理。",
+      "object_required": "请指明所涉及的对象，或数据所属的域。",
+      "no_steward": "域 {{domain}} 及其上级域没有可裁定该请求的数据管家。",
+      "not_found": "没有您可以处理的请求 #{{id}}。",
+      "not_pending": "请求 #{{id}} 已发送或已裁定。",
+      "note_required": "请在备注中说明为何归属该域。",
+      "domain_not_found": "没有域 {{domain}}。",
+      "change_unknown": "{{changes}} 不是您在请求发送之后所做的更改。"
     }
   }
 }
