@@ -21,6 +21,7 @@ import {
   type LinkedChange,
 } from "../../api/improvementRequests";
 import type { DetailField } from "../detail/DetailFields";
+import { FormField, FormLayout } from "../form/FormLayout";
 import { Select } from "../Select";
 import { subject } from "./changeSubject";
 
@@ -69,14 +70,18 @@ export function useImprovementFields(): (
       {
         label: t("improvementRequests.kind"),
         value: onKind ? (
-          <Select
-            aria-label={t("improvementRequests.kind")}
-            data={IMPROVEMENT_KINDS.map((k) => ({ value: k, label: kindLabel(k) }))}
-            value={payload.kind}
-            allowDeselect={false}
-            onChange={(kind) => kind !== null && onKind(kind)}
-            data-testid={`improvement-kind-${row.id}`}
-          />
+          <FormLayout>
+            <FormField size="medium">
+              <Select
+                aria-label={t("improvementRequests.kind")}
+                data={IMPROVEMENT_KINDS.map((k) => ({ value: k, label: kindLabel(k) }))}
+                value={payload.kind}
+                allowDeselect={false}
+                onChange={(kind) => kind !== null && onKind(kind)}
+                data-testid={`improvement-kind-${row.id}`}
+              />
+            </FormField>
+          </FormLayout>
         ) : (
           kindLabel(payload.kind)
         ),

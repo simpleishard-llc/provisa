@@ -24,6 +24,7 @@ import { useDomains } from "../../hooks/useAdminQueries";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import { ModalLayout } from "../modal/ModalLayout";
+import { RelativeTime } from "../RelativeTime";
 import { Select } from "../Select";
 import { subject } from "./changeSubject";
 
@@ -97,10 +98,16 @@ function AcceptForm({ id, onClose, onDone }: { id: number } & Done) {
           </FormField>
           <FormChecks>
             {made.map((c) => (
-              <FormField size="full" key={c.sha}>
+              <FormField size="long" key={c.sha}>
                 <Checkbox
-                  label={subject(c.message)}
-                  description={new Date(c.committed_at * 1000).toLocaleString()}
+                  label={
+                    <>
+                      {subject(c.message)}{" "}
+                      <Text span size="xs" c="dimmed">
+                        <RelativeTime value={c.committed_at * 1000} />
+                      </Text>
+                    </>
+                  }
                   checked={chosen.includes(c.sha)}
                   onChange={(e) => {
                     const on = e.currentTarget.checked;
