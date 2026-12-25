@@ -94,6 +94,12 @@ class GroupByMixin:  # REQ-653
             if expr.name in getattr(self, "_all_rels_rel_vars", set()):
                 keys.append(self._edge_properties(expr.name, held_in))
             return keys
+        held = (
+            getattr(self, "_var_table", {}).get(expr.name) if isinstance(expr, Variable) else None
+        )
+        if held is not None and isinstance(held[1], NodeMapping) and not self._is_term(expr):
+            # A node's row: the columns the statement reads of it, each one the role may read.
+            return [*self._row_columns(*held)]
         return [self._group_by_expr_for_item(expr)]
 
     def _build_group_by(self, return_clause: ReturnClause) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__  # REQ-347
@@ -130,19 +136,11 @@ class GroupByMixin:  # REQ-653
                     for c in split[item.alias or expr.name]
                 )
                 continue
-            if (
-                isinstance(expr, Variable)
-                and expr.name in var_table
-                and isinstance(var_table[expr.name][1], NodeMapping)
-                and not self._is_carried_value(expr)
-            ):
-                keys.extend(self._row_columns(*var_table[expr.name]))
-                continue
             for key in _group_keys(expr):
                 keys.extend(self._group_by_exprs_for_item(key))
         return keys
 
-    def _is_carried_value(self, expr: CypherExpr) -> bool:
+    def _is_term(self, expr: CypherExpr) -> bool:
         raise NotImplementedError
 
     def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

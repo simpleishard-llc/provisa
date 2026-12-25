@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """REQ-2168 (amended 2026-12-25): a path collapsed to one virtual relationship, over HTTP and Bolt,
-on DuckDB and on PostgreSQL as the engine.
+on DuckDB and on PostgreSQL as the engine: the pets are one source and the staff another, so each
+statement is the engine's.
 
 A pet reaches the employee who cares for its breed through the breed and an assignment. One role
 reads everything; the other reads each employee's email masked, and no salary. Each answer holds
@@ -28,6 +29,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from tests.embedded_pg import start_local_postgres
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 
 pytestmark = [pytest.mark.integration]
@@ -37,6 +39,7 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _ALL, _MASKED = "all_reader", "masked_reader"
 _BOTH = [_ALL, _MASKED]
 _MASK = "***"
+_STAFF = "staff-pg"
 
 _SETUP = (
     "CREATE TABLE public.breeds (id integer PRIMARY KEY, name text)",
@@ -89,7 +92,7 @@ def _table(name: str, columns: dict[str, str]) -> dict:
             ]
         made.append(one)
     return {
-        "source_id": "sales-pg",
+        "source_id": "sales-pg" if name in ("breeds", "pets") else _STAFF,
         "domain_id": "store",
         "schema": "public",
         "table": name,
@@ -111,16 +114,32 @@ def _relationship(alias: str, source: str, column: str, target: str) -> dict:
 
 @pytest.fixture(scope="module", params=["duckdb", "pg"])
 def server(request):
+    env = {"PROVISA_REDIRECT_ENABLED": "false"}
+    store = None
+    if request.param == "pg":
+        # The engine's own PostgreSQL, its replicas' store too: it reaches the sources through
+        # postgres_fdw.
+        store = start_local_postgres(fdws=True)
+        env |= {"PROVISA_ENGINE_URL": store.dsn(), "PROVISA_MATERIALIZE_URL": store.dsn()}
+    try:
+        yield from _launched(request.param, env)
+    finally:
+        if store is not None:
+            store.stop()
+
+
+def _launched(engine_name: str, env: dict[str, str]):
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
-        engine=request.param,
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        engine=engine_name,
+        env=env,
     )
     text, whole = "varchar", "integer"
+    (source,) = _config(_PG_HOST, _PG_PORT, boot.database)["sources"]
     boot._extra_config = {
-        "sources": _config(_PG_HOST, _PG_PORT, boot.database)["sources"],
+        "sources": [source, {**source, "id": _STAFF}],
         "domains": [{"id": "store", "description": "The pet store"}],
         "tables": [
             _table("breeds", {"id": whole, "name": text}),

@@ -2890,11 +2890,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 cols.add(column)
         return sorted(c for c in cols if c)
 
-    def _is_carried_value(self, expr: CypherExpr) -> bool:
-        """Whether a WITH carries the variable ``expr`` as one value -- a triple's term, a node of
-        a read of every relationship -- not as its table's row."""
-        assert isinstance(expr, Variable)
-        return expr.name in self._term_vars or self._is_union_value(expr.name)
+    def _is_term(self, expr: CypherExpr) -> bool:
+        """Whether the variable ``expr`` is a term a triple binds (REQ-2135), not a node's row."""
+        return isinstance(expr, Variable) and expr.name in self._term_vars
 
     def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:
         """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""

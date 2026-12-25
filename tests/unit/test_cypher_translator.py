@@ -486,6 +486,18 @@ def test_with_bare_node_var_groups_by_the_columns_it_selects():
     assert '"n"."name"' in keys and not any("*" in k for k in keys)
 
 
+def test_a_returned_node_beside_an_aggregate_groups_by_its_columns():
+    # RETURN n, count(m): grouped by n.*, PostgreSQL refused the columns read of n, and a role
+    # that may not read one of the table's columns was refused the statement (REQ-2168).
+    sql_ast, _, _ = cypher_to_sql(
+        parse_cypher("MATCH (n:Person)<-[:KNOWS]-(m:Person) RETURN n, count(m) AS c"),
+        _make_label_map(),
+        {},
+    )
+    keys = {k.sql() for k in sql_ast.args["group"].expressions}
+    assert '"n"."name"' in keys and not any("*" in k for k in keys)
+
+
 def test_with_pipes_into_second_match():
     lm = _make_label_map()
     ast = parse_cypher(
