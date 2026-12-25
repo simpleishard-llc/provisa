@@ -83,7 +83,7 @@ CHAT_TOOL: dict[str, Any] = {
             "question": {
                 "type": "string",
                 "description": "The person's earlier question whose answer it is about, word for "
-                "word. Left out: the one answered last.",
+                "word. Left out: the last one a statement or command was run for.",
             },
         },
         "required": ["text", "kind"],
@@ -167,8 +167,10 @@ def exchanges(conversation: list[Any]) -> list[dict[str, Any]]:
 
 
 def _about(conversation: list[Any], question: str | None) -> dict[str, Any]:
-    """The exchange a request is about: the one that asked ``question``, or the last one answered
-    before the person's present message. Someone who says it all in one message has none before."""
+    """The exchange a request is about: the one that asked ``question``; or, of those before the
+    person's present message, the last that ran something, since the talk about what is wrong with
+    an answer runs nothing; or the last answered. Someone who says it all in one message has none
+    before."""
     asked = exchanges(conversation)
     if question is not None:
         same = [e for e in asked if e["question"] == question.strip()]
@@ -178,7 +180,8 @@ def _about(conversation: list[Any], question: str | None) -> dict[str, Any]:
             )
         return same[-1]
     answered = [e for e in asked[:-1] if e["answer"]]
-    return (answered or asked)[-1]
+    ran = [e for e in asked[:-1] if e["statements"] or e["commands"]]
+    return (ran or answered or asked)[-1]
 
 
 def drafted(given: Mapping[str, Any], conversation: list[Any]) -> improvements.Improvement:
