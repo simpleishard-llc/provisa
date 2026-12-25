@@ -127,7 +127,7 @@ def test_duckdb_statement_path_imports_nothing_under_its_deadline(monkeypatch) -
     monkeypatch.delitem(sys.modules, name)
 
     class _Cur:
-        def execute(self, *_: Any) -> Any:
+        def sql(self, *_: Any, **__: Any) -> Any:
             raise RuntimeError("stop at the driver call")
 
         def interrupt(self) -> None:
