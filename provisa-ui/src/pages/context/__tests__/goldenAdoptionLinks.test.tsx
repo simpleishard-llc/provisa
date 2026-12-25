@@ -103,6 +103,7 @@ const golden = () => ({
           made_by: "ann",
           made_at: BUILT,
           refresh_interval: 300,
+          relationships: [],
         },
       ]
     : [],

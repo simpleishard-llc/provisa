@@ -224,15 +224,16 @@ class _Built:
         await refresh_plan(
             plan, self.store, book=self.book, now=at, signals=Signals(), keys=KEYRING
         )
-        for t in served:
+        for t in (t for t in served if t.stored):
             stored = self.store.table(t.schema_name, t.table_name).sql("duckdb")
             self.con.execute(
                 f'CREATE OR REPLACE VIEW "{t.domain_id}"."{t.alias}" AS SELECT * FROM {stored}'
             )
-        self.con.execute(
-            "CREATE OR REPLACE VIEW sales.company_golden AS "
-            + sqlglot.transpile(golden_sql, read="postgres", write="duckdb")[0]
-        )
+        for name in ("entities.company__golden", "sales.company_golden"):
+            self.con.execute(
+                f"CREATE OR REPLACE VIEW {name} AS "
+                + sqlglot.transpile(golden_sql, read="postgres", write="duckdb")[0]
+            )
 
     def read(self, sql: str) -> list[tuple]:
         return self.con.execute(sql).fetchall()
@@ -347,6 +348,7 @@ async def test_the_served_tables_are_the_ones_the_page_names(control_plane, monk
         ("erp", "erp_entity_links"),
         ("entities", "company"),
         ("entities", "company__values"),
+        ("entities", "company__golden"),
     }
     assert names(after) - names(before) == {("mdm", "mdm_entity_links")}
     diagram = (_DOCS / "images" / "entity-model.svg").read_text()
