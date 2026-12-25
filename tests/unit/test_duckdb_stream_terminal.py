@@ -12,7 +12,7 @@ from tests.bound_statements import duck
 import duckdb
 import pytest
 
-from provisa.core.pg_error import PostgresError
+from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.executor.result import ArrowStreamResult, QueryResult, StreamingQueryResult
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.federation.runtime_support import (
@@ -245,7 +245,7 @@ async def test_run_builds_its_rows_off_the_event_loop(runtime, monkeypatch):
 #: about one read in thirteen under load met the error before its first batch.
 _LATE = 2_000_000
 _LATE_ERROR = (
-    f"select case when x = {_LATE} then error('postgresql-error 22012: division by zero') "
+    f"select case when x = {_LATE} then error('{MARK} 22012: division by zero{END}') "
     f"else x end as v from range({_LATE + 1}) t(x)"
 )
 
@@ -271,9 +271,7 @@ def test_run_sync_raises_postgresqls_error_met_in_a_later_batch(runtime, face):
 def test_run_sync_raises_any_other_engine_error_as_duckdb_raises_it(runtime):
     """As the exception DuckDB raises for the same error met as the statement is run, so its
     SQLSTATE is known (pgwire.server._sqlstate_of)."""
-    res = runtime.run_sync(
-        duck(_LATE_ERROR.replace("postgresql-error 22012: division by zero", "no"))
-    )
+    res = runtime.run_sync(duck(_LATE_ERROR.replace(f"{MARK} 22012: division by zero{END}", "no")))
     read = res.batches()
     assert next(read)
     with pytest.raises(duckdb.InvalidInputException, match="Invalid Input Error: no$"):
@@ -287,5 +285,6 @@ def test_run_arrow_stream_reads_its_batches_lazily(runtime):
     schema, batches = runtime.run_arrow_stream(duck(_LATE_ERROR))
     assert schema.names == ["v"]
     assert next(batches).num_rows == _ARROW_STREAM_BATCH_ROWS
-    with pytest.raises(OSError, match="postgresql-error 22012: division by zero"):
+    with pytest.raises(PostgresError) as raised:
         list(batches)
+    assert (raised.value.sqlstate, str(raised.value)) == ("22012", "division by zero")

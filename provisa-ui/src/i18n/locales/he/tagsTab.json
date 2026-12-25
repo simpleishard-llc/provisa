@@ -5,7 +5,6 @@
     "addTag": "תגית",
     "closeForm": "סגירה",
     "scope_source": "מקור",
-    "scope_domain": "תחום",
     "scope_table": "טבלה",
     "scope_column": "עמודה",
     "scope_relationship": "קשר",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "כלל שורה",
     "scope_role": "תפקיד",
     "scope_metric": "מדד",
+    "scope_agent": "סוכן",
     "scope_document": "מסמך",
     "scope_section": "סעיף במסמך",
     "idLabel": "מזהה תגית",
@@ -72,6 +72,7 @@
     "outsideBody": "השמירה השאירה את השיוכים האלה. הסירו את התגית מאובייקט שהיא כבר לא שייכת אליו.",
     "outsideItem": "{{kind}} {{name}}, ב-{{domains}}",
     "templateSection": "תבנית",
-    "noMatch": "אין תגיות התואמות לסינון"
+    "noMatch": "אין תגיות התואמות לסינון",
+    "scope_domain": "תחום"
   }
 }

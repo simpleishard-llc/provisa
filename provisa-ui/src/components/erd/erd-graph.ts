@@ -54,7 +54,10 @@ export function erdGraph(elements: ErdElements, tables: ListedTable[]): GraphSpe
           description: d.description,
           lines: junction
             ? []
-            : d.columns.map((c) => ({ text: columnLine(c), key: c.isPrimaryKey || c.isForeignKey })),
+            : d.columns.map((c) => ({
+                text: columnLine(c),
+                key: c.isPrimaryKey || c.isForeignKey,
+              })),
           ...(d.withdrawn ? { withdrawn: true } : {}),
           data: { tableId: d.tableId, tableName: d.tableName, domainId: d.domainId },
         };
@@ -68,7 +71,7 @@ export function erdGraph(elements: ErdElements, tables: ListedTable[]): GraphSpe
       // A line to a collapsed group, or of a withdrawn relationship (REQ-1921). Every line,
       // a junction's legs included, is drawn in the shared edge colour (REQ-2239).
       dashed: e.proxy || e.withdrawn,
-      data: { relationshipId: e.relationshipId },
+      data: { relationshipId: e.relationshipId, inverseId: e.inverseId },
     })),
   };
 }

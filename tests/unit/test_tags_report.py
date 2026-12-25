@@ -34,6 +34,7 @@ from provisa.core.models import Tag, TagAssignment
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.model_names import write_names_table
 from provisa.core.schema_org import (
+    agents,
     data_products,
     domains,
     glossary_term_domains,
@@ -76,6 +77,7 @@ REVIEWED = Tag(
         "rls_rule",
         "role",
         "metric",
+        "agent",
         "document",
     ],
 )
@@ -165,6 +167,8 @@ async def _model(conn) -> tuple[int, int]:
         await conn.execute_core(
             insert(metrics).values(name=metric, expression="count(*)", visible_to=readers)
         )
+    for agent, readers in (("a_sales", ["teller"]), ("a_analyst", ["clerk"])):  # REQ-2465
+        await conn.execute_core(insert(agents).values(name=agent, domain_id="sales", roles=readers))
     await write_names_table(
         conn,
         build_names_table(
@@ -206,6 +210,8 @@ REVIEWED_ON = [
     TagAssignment(tag_id="reviewed", object_type="role", role_id="clerk"),
     TagAssignment(tag_id="reviewed", object_type="metric", metric_name="m_sales"),
     TagAssignment(tag_id="reviewed", object_type="metric", metric_name="m_analyst"),
+    TagAssignment(tag_id="reviewed", object_type="agent", agent_name="a_sales"),
+    TagAssignment(tag_id="reviewed", object_type="agent", agent_name="a_analyst"),
 ]
 
 
@@ -381,7 +387,7 @@ async def _read(db, role: dict, readable_in: frozenset[str] | None) -> set[str]:
 
 
 def _role(role_id: str, *capabilities: str) -> dict:
-    return {"id": role_id, "capabilities": list(capabilities)}
+    return {"id": role_id, "capabilities": list(capabilities), "acting_chain": [role_id]}
 
 
 def _sales_scoped(policy: str) -> set[str]:
@@ -395,6 +401,7 @@ def _sales_scoped(policy: str) -> set[str]:
         policy,  # the whole org's; the handbook is hr's
         "role:clerk",  # the reader's own role
         "metric:m_analyst",  # granted to the reader
+        "agent:a_analyst",  # granted to the reader
     }
 
 
@@ -427,6 +434,23 @@ async def test_a_metric_tag_is_read_by_a_role_the_metric_is_granted_to(report):
     db = report[0]
     read = await _read(db, _role("teller"), None)
     assert {k for k in read if k.startswith("metric:")} == {"metric:m_sales"}
+
+
+@pytest.mark.asyncio
+async def test_an_agents_tag_is_read_by_a_grant_or_the_right_to_define_it(report):  # REQ-2465
+    db = report[0]
+    heir = {**_role("apprentice"), "acting_chain": ["apprentice", "teller"]}
+    both = {"agent:a_sales", "agent:a_analyst"}
+    for role, readable_in, expected in (
+        (_role("teller"), None, {"agent:a_sales"}),
+        (heir, None, {"agent:a_sales"}),
+        (_role("auditor"), None, set()),
+        (_role("steward", "agent_rw"), None, both),
+        (_role("steward", "agent_rw"), frozenset({"sales"}), both),
+        (_role("steward", "agent_rw"), frozenset({"hr"}), set()),
+    ):
+        read = await _read(db, role, readable_in)
+        assert {k for k in read if k.startswith("agent:")} == expected, (role, readable_in)
 
 
 @pytest.mark.asyncio

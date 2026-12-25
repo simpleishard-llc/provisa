@@ -246,6 +246,12 @@ READS: dict[str, tuple[str, dict[str, Any] | None]] = {
         "MATCH (t:Trips)-[r]->(o) RETURN r",
         None,
     ),
+    # REQ-2168: one column a node in one branch and a relationship in another.
+    "a node or a relationship": (
+        "MATCH (n:Orders) RETURN n ORDER BY n.id UNION ALL "
+        "MATCH (t:Trips)-[n:LINKED]->(o:Orders) RETURN n ORDER BY n.id",
+        None,
+    ),
     "a path": ("MATCH p = (t:Trips)-[:OF_ORDER]->(o:Orders) RETURN p ORDER BY t.id", None),
     "a path with properties": (
         "MATCH p = (t:Trips)-[r:LINKED]->(o:Orders) RETURN p ORDER BY r.id",
@@ -699,7 +705,7 @@ def test_a_caller_whose_graph_session_holds_something_is_python_s(secured):
         assert mine == _ask(secured, asked, **maker, **_PYTHONS)
     assert _state(secured)["served"] == served, "a caller's own session was not read"
     assert _rows(_ask(secured, query, **other)) == before
-    assert _state(secured)["served"] == served + 1, "another caller's read was not the adapter's"
+    assert _state(secured)["served"] == served + 1, _state(secured)["passed"]
 
     _forget_session(secured, **maker)
     _stays_kept(secured, query, **maker)

@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from itertools import groupby
 from typing import Any, NamedTuple
 
@@ -87,6 +87,7 @@ ONLY_READS: dict[str, bool] = {
     "navigate": False,
     "present_choice": False,
     "show_plan": False,
+    "run_helpers": False,  # its helpers only read, and run beside each other, not beside others
     # The open web, read by the model's vendor.
     "web_search": True,
     "web_fetch": True,
@@ -191,23 +192,17 @@ class Outcome(NamedTuple):
 Execute = Callable[[dict, contextlib.AbstractContextManager[Any]], Awaitable[Outcome]]
 
 
-class _Lookup:
-    """One lookup on a thread of its own, which :meth:`stop` ends."""
+class OnOwnThread:
+    """Work on a thread and connection loop of its own (REQ-1882), which :meth:`stop` ends."""
 
-    def __init__(self, call: dict, execute: Execute) -> None:
-        self._call = call
-        self._execute = execute
+    def __init__(self, work: Callable[[], Coroutine[Any, Any, Any]], name: str) -> None:
+        self._work = work
         self._lock = threading.Lock()
         self._stopped = False
         self._task: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
-        self._deadline = request_deadline.Deadline(
-            request_timeout_for("mcp"),
-            transport="mcp",
-            setting=request_timeout_setting("mcp"),
-        )
-        self.ended = asyncio.wrap_future(run_on_own_thread(self._run, name="polly-lookup"))
+        self.ended = asyncio.wrap_future(run_on_own_thread(self._run, name=name))
 
-    async def _run(self) -> Outcome:
+    async def _run(self) -> Any:
         task = asyncio.current_task()
         assert task is not None  # run_on_own_thread runs it as its loop's task
         with self._lock:
@@ -215,30 +210,57 @@ class _Lookup:
                 raise asyncio.CancelledError
             self._task = asyncio.get_running_loop(), task
         try:
-            return await self._execute(self._call, request_deadline.bound(self._deadline))
+            return await self._work()
         finally:
             with self._lock:
                 self._task = None
-            self._deadline.stop()
 
-    def stop(self) -> None:
-        """End it: its statement is cancelled through its driver and it is refused another, and a
-        wait of its own is cancelled. The driver's cancel may be a call to its server, so it is
-        made on a thread of its own and nobody waits for it."""
+    def stop(self) -> bool:
+        """End it: a wait of its own is cancelled. Whether it was at work."""
         self.ended.cancel()  # nobody reads its outcome
         with self._lock:
             self._stopped = True
             if self._task is None:  # not begun, or over
-                self._deadline.stop()
-                return
+                return False
             loop, task = self._task
             loop.call_soon_threadsafe(task.cancel)
-        threading.Thread(
-            target=self._deadline.expire,
-            args=("the answer was stopped",),
-            name="polly-lookup-stop",
-            daemon=True,
-        ).start()
+            return True
+
+
+class _Lookup(OnOwnThread):
+    """One lookup on a thread of its own."""
+
+    def __init__(self, call: dict, execute: Execute) -> None:
+        self._call = call
+        self._execute = execute
+        self._deadline = request_deadline.Deadline(
+            request_timeout_for("mcp"),
+            transport="mcp",
+            setting=request_timeout_setting("mcp"),
+        )
+        super().__init__(self._look, name="polly-lookup")
+
+    async def _look(self) -> Outcome:
+        try:
+            return await self._execute(self._call, request_deadline.bound(self._deadline))
+        finally:
+            self._deadline.stop()
+
+    def stop(self) -> bool:
+        """End it: its statement is cancelled through its driver and it is refused another. The
+        driver's cancel may be a call to its server, so it is made on a thread of its own and
+        nobody waits for it."""
+        at_work = super().stop()
+        if at_work:
+            threading.Thread(
+                target=self._deadline.expire,
+                args=("the answer was stopped",),
+                name="polly-lookup-stop",
+                daemon=True,
+            ).start()
+        else:
+            self._deadline.stop()
+        return at_work
 
 
 def _started(call: dict) -> dict:
@@ -257,7 +279,7 @@ def _ended(call: dict, outcome: Outcome) -> list[dict]:
 
 
 async def _together(
-    calls: list[dict], execute: Execute, outcomes: dict[int, Outcome]
+    calls: list[dict], execute: Execute, outcomes: dict[int, Outcome], at_once: int
 ) -> AsyncGenerator[dict]:
     """``calls``, lookups all, at the same time, each outcome kept by its place among them. Closing
     this, or cancelling who reads it, stops those still running and starts no other."""
@@ -265,7 +287,7 @@ async def _together(
     running: dict[asyncio.Future[Outcome], tuple[int, _Lookup]] = {}
     try:
         while waiting or running:
-            while waiting and len(running) < AT_ONCE:
+            while waiting and len(running) < at_once:
                 place, call = waiting.pop(0)
                 lookup = _Lookup(call, execute)
                 running[lookup.ended] = place, lookup
@@ -281,21 +303,26 @@ async def _together(
             lookup.stop()
 
 
-def _only_reads(call: dict) -> bool:
+def only_reads(call: dict) -> bool:
     """Whether ``call`` only reads. A name the model made up is no tool of hers: it runs alone, and
     the chat's dispatch refuses it by name."""
     return call["name"] in ONLY_READS and ONLY_READS[call["name"]]
 
 
-async def run(calls: list[dict], execute: Execute, results: list[dict]) -> AsyncGenerator[dict]:
+async def run(
+    calls: list[dict], execute: Execute, results: list[dict], *, at_once: int = AT_ONCE
+) -> AsyncGenerator[dict]:
     """Run one reply's ``calls`` ({id, name, input}), yielding the browser's events and adding each
     call's ``tool_result`` to ``results`` in the order asked. No lookup crosses a call that is not
-    one: what was asked before it has ended when it begins, and what follows sees what it did."""
-    for reads, asked in groupby(calls, key=_only_reads):
+    one: what was asked before it has ended when it begins, and what follows sees what it did.
+    ``at_once``: a helper (polly_helpers) runs one, since its siblings run theirs beside it; its
+    one is on a thread of its own too, so that stopping the answer ends its statement."""
+    for reads, asked in groupby(calls, key=only_reads):
         group = list(asked)
         outcomes: dict[int, Outcome] = {}
-        if reads and len(group) > 1:
-            async with contextlib.aclosing(_together(group, execute, outcomes)) as events:
+        if reads and (len(group) > 1 or at_once == 1):
+            together = _together(group, execute, outcomes, at_once)
+            async with contextlib.aclosing(together) as events:
                 async for event in events:
                     yield event
         else:

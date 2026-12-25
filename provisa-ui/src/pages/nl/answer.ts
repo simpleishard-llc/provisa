@@ -12,6 +12,7 @@
 // whether that answer is a chart, and each language's state on its tab.
 
 import type { NlHowAnswered } from "../../api/admin";
+import { toPascal } from "../../naming";
 
 export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
 export type Target = (typeof TARGETS)[number];
@@ -107,17 +108,79 @@ const DECIMAL = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 const isNumber = (v: unknown) =>
   typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && DECIMAL.test(v);
 
-/** The answer's one category column and one numeric column, or null: any other shape is a table. */
-export function chartShape({ columns, rows }: Rows): ChartShape | null {
-  if (columns.length !== 2 || rows.length === 0) return null;
-  const numeric = columns.filter((c) => {
+/** Whether a column's name ends in one of the words: `id`, `pet_id`, `p.id`, `Pet ID` and `petId`, never `paid`. */
+const endsInWord = (...words: string[]) => {
+  const either = (of: string[]) => of.join("|");
+  const apart = new RegExp(`(^|[^a-z])(${either(words)})$`, "i");
+  const camel = new RegExp(
+    `[a-z](${either(words.flatMap((w) => [toPascal(w), w.toUpperCase()]))})$`,
+  );
+  return (column: string) => apart.test(column) || camel.test(column);
+};
+const isKeyName = endsInWord("id", "key");
+const isNameName = endsInWord("name", "title");
+
+/** The columns a chart of the answer can be drawn from, each list in the order it is offered. */
+export interface ChartColumns {
+  measures: string[];
+  categories: string[];
+}
+
+/** The answer's columns a chart can use, or null where it has no numeric column but keys, or no
+ *  other column to draw one against. Every measure is also a category. */
+export function chartColumns({ columns, rows }: Rows): ChartColumns | null {
+  const measureRank = new Map<string, number>();
+  const categoryRank = new Map<string, number>();
+  for (const c of columns) {
     const values = rows.map((r) => r[c]).filter((v) => v !== null && v !== undefined);
-    return values.length > 0 && values.every(isNumber);
-  });
-  if (numeric.length !== 1) return null;
-  const category = columns.find((c) => c !== numeric[0]) as string;
-  if (rows.some((r) => typeof r[category] === "object" && r[category] !== null)) return null;
-  return { category, measure: numeric[0] };
+    if (values.some((v) => typeof v === "object")) continue;
+    const key = isKeyName(c);
+    const numeric = values.length > 0 && values.every(isNumber);
+    // A yes/no flag can arrive as 0 and 1. So can a small count, so it comes after the other
+    // numbers but is still offered.
+    if (numeric)
+      measureRank.set(c, key ? 2 : values.every((v) => [0, 1].includes(Number(v))) ? 1 : 0);
+    const text = !numeric && values.length > 0 && values.every((v) => typeof v === "string");
+    categoryRank.set(c, key ? 3 : !text ? 2 : isNameName(c) ? 0 : 1);
+  }
+  const ranked = (ranks: Map<string, number>) =>
+    [...ranks].sort(([, a], [, b]) => a - b).map(([c]) => c);
+  const drawable = [...measureRank.values()].some((rank) => rank < 2) && categoryRank.size > 1;
+  return drawable ? { measures: ranked(measureRank), categories: ranked(categoryRank) } : null;
+}
+
+/** The chart shown until the reader changes it: the first measure by the first other column. */
+export function chartShape({ measures: [measure], categories }: ChartColumns): ChartShape {
+  return { measure, category: categories.find((c) => c !== measure) as string };
+}
+
+/** Whether the answer opens as its chart: one category column and one numeric column. */
+export function opensAsChart(answer: Rows, { measures }: ChartColumns): boolean {
+  return answer.columns.length === 2 && measures.length === 1;
+}
+
+/** The chart with another measure. Choosing the category's column swaps the two. */
+export function withMeasure(shape: ChartShape, measure: string): ChartShape {
+  return { measure, category: measure === shape.category ? shape.measure : shape.category };
+}
+
+/** The columns the category can be: each that leaves a measure to draw. */
+export function categoryChoices({ measures, categories }: ChartColumns): string[] {
+  return categories.filter((c) => measures.some((m) => m !== c));
+}
+
+/** The chart by another category. Choosing the measure's column swaps the two, or draws the first
+ *  other measure where the category was not a number. */
+export function withCategory(
+  shape: ChartShape,
+  category: string,
+  { measures }: ChartColumns,
+): ChartShape {
+  if (category !== shape.measure) return { ...shape, category };
+  const measure = measures.includes(shape.category)
+    ? shape.category
+    : (measures.find((m) => m !== category) as string);
+  return { measure, category };
 }
 
 export interface Bar {

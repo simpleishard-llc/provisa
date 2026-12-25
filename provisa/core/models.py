@@ -1270,6 +1270,7 @@ TAG_OBJECT_TYPES = (
     "rls_rule",  # REQ-2208
     "role",  # REQ-2208
     "metric",  # REQ-2208
+    "agent",  # REQ-2465
     "document",
     "section",
 )
@@ -1698,6 +1699,7 @@ class TagAssignment(BaseModel):  # REQ-1377
     rls_rule: RowRuleRef | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465: the agent an "agent" assignment is on
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a "domain" assignment is on.
     domain_id: str | None = None
 
@@ -1739,6 +1741,8 @@ class TagAssignment(BaseModel):  # REQ-1377
             return f"role:{self.role_id}"
         if self.object_type == "metric":
             return f"metric:{self.metric_name}"
+        if self.object_type == "agent":  # REQ-2465
+            return f"agent:{self.agent_name}"
         return f"relationship:{self.relationship_id}"
 
 
@@ -2352,6 +2356,49 @@ class Metric(BaseModel):  # REQ-1317
         if not re.fullmatch(r"[a-z][a-z0-9_]*", v):
             raise ValueError(f"metric name {v!r} must be snake_case (letters, digits, underscores)")
         return v
+
+
+class Agent(BaseModel):  # REQ-2465
+    """A named setup of the MCP server for one subject: the domain it sits in, the roles granted
+    its use, and what it brings to a conversation. It names what it uses -- other domains,
+    commands, skills -- and holds no code and no tables; it grants no right to data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    domain_id: str = Field(min_length=1)
+    other_domains: list[str] = Field(default_factory=list)
+    # The roles granted its use, each by its id; there is no agent open to every role.
+    roles: list[str] = Field(min_length=1)
+    commands: list[str] = Field(default_factory=list)
+    instructions: str | None = None
+    skills: list[str] = Field(default_factory=list)
+    opening_message: str | None = None
+    suggested_questions: list[str] = Field(default_factory=list)
+    chat_page: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        # The name is a segment of the agent's address (provisa://org/domain/agents/name).
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", v):
+            raise ValueError(f"agent name {v!r} must be snake_case (letters, digits, underscores)")
+        return v
+
+    @model_validator(mode="after")
+    def _names_each_thing_once(self) -> "Agent":
+        for field in ("other_domains", "roles", "commands", "skills"):
+            named = getattr(self, field)
+            if any(not n.strip() for n in named):
+                raise ValueError(f"agent {self.name!r}: {field} holds an empty name")
+            twice = sorted({n for n in named if named.count(n) > 1})
+            if twice:
+                raise ValueError(f"agent {self.name!r}: {field} names {twice} more than once")
+        if self.domain_id in self.other_domains:
+            raise ValueError(
+                f"agent {self.name!r}: {self.domain_id!r} is its own domain, not another one"
+            )
+        return self
 
 
 class ViewMetricsSpec(BaseModel):  # REQ-1318
@@ -4959,6 +5006,7 @@ class ProvisaConfig(BaseModel):
     relationships: list[Relationship] = Field(default_factory=list)
     # REQ-1317: governed metric definitions — named aggregates with query-time grain.
     metrics: list[Metric] = Field(default_factory=list)
+    agents: list[Agent] = Field(default_factory=list)  # REQ-2465
     vector_models: list[VectorModelConfig] = Field(default_factory=list)  # REQ-419
     roles: list[Role]
     # REQ-2057, REQ-2078: the attributes that become derived roles -- a parent role per attribute
@@ -5121,6 +5169,14 @@ class ProvisaConfig(BaseModel):
                     f"relationships {held!r} and {rel.id!r} both have the type {rel.alias!r} "
                     f"from {rel.source_table_id!r}: a type names one relationship of its table"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _agent_names_are_unique(self) -> "ProvisaConfig":  # REQ-2465
+        names = [a.name for a in self.agents]
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise ValueError(f"duplicate agent names: {twice}")
         return self
 
     @model_validator(mode="after")

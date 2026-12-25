@@ -42,7 +42,7 @@ async def _strict(monkeypatch, semantic_tree) -> tuple:
             }
         ]
 
-    async def _loop(nl_query, target, schema_sdl, compiler, llm, paths=""):
+    async def _loop(nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths=""):
         result = await compiler(_QUERY)
         return (_QUERY, None) if result.valid else (None, result.error)
 

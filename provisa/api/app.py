@@ -6819,6 +6819,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.erd_layouts_router import router as erd_layouts_router  # REQ-2189
 
     app.include_router(erd_layouts_router)
+    from provisa.api.admin.agents_admin import router as agents_admin_router  # REQ-2465
+
+    app.include_router(agents_admin_router)
     from provisa.api.admin.synthetic_router import router as synthetic_router  # REQ-1939
 
     app.include_router(synthetic_router)

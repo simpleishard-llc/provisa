@@ -35,7 +35,9 @@
     "chart": "圖表",
     "table": "表格",
     "chartOf": "按 {{category}} 的 {{measure}}",
-    "chartNeeds": "圖表需要一個類別欄和一個數值欄",
+    "chartMeasure": "數值",
+    "chartCategory": "依據",
+    "chartNeeds": "無圖表：需要一個非鍵的數值欄，以及另一個作為依據的欄",
     "answering": "正在回答…",
     "noAnswer": "沒有答案：未為此問題產生查詢",
     "routeDirect": "直接",
@@ -67,6 +69,16 @@
     "howSecurity": "行級安全",
     "howNoRules": "此處沒有適用於 {{role}} 的行規則",
     "howRules": "此處套用了 {{role}} 的行規則",
-    "howRulesOn": "{{tables}} 套用了 {{role}} 的行規則"
+    "howRulesOn": "{{tables}} 套用了 {{role}} 的行規則",
+    "howTerms": "使用的術語",
+    "howTermProposed": "已提議，尚未批准",
+    "howTermSame": "等同於 {{names}}",
+    "howTermNarrower": "包括 {{names}}",
+    "howTermTables": "讀取自 {{tables}}",
+    "howTermsByName": "僅按名稱配對術語：嵌入模型沒有回應。",
+    "howSentTerms_one": "{{count}} 個術語的定義",
+    "howSentTerms_other": "{{count}} 個術語的定義",
+    "howSentPassages_one": "參考資料庫的 {{count}} 個段落",
+    "howSentPassages_other": "參考資料庫的 {{count}} 個段落"
   }
 }

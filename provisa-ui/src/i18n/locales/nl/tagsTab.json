@@ -5,7 +5,6 @@
     "addTag": "Tag",
     "closeForm": "Sluiten",
     "scope_source": "Bron",
-    "scope_domain": "Domein",
     "scope_table": "Tabel",
     "scope_column": "Kolom",
     "scope_relationship": "Relatie",
@@ -21,6 +20,7 @@
     "scope_rls_rule": "Rijregel",
     "scope_role": "Rol",
     "scope_metric": "Metric",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Documentsectie",
     "idLabel": "Tag-ID",
@@ -72,6 +72,7 @@
     "outsideBody": "Bij het opslaan zijn deze toewijzingen behouden. Haal de tag weg van een object waar hij niet meer bij hoort.",
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Sjabloon",
-    "noMatch": "Geen tags komen overeen met het filter"
+    "noMatch": "Geen tags komen overeen met het filter",
+    "scope_domain": "Domein"
   }
 }
