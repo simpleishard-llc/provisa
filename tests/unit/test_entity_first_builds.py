@@ -143,6 +143,30 @@ async def test_a_waiting_run_cancelled_leaves_the_run_it_waits_for(entity_views,
     assert await waiting == []
 
 
+async def test_a_view_whose_refresh_built_nothing_is_not_counted_as_built(
+    entity_views, monkeypatch
+):
+    """A refresh that returns with nothing built (refused by the machinery) is no first build
+    run: the view is not among the ids, and the next run tries it again."""
+    from provisa.mv import refresh
+
+    state = entity_views.state
+    hub = served.hub_table("party").mv_id
+    links = served.link_table("crm").mv_id
+    machinery = refresh.refresh_mv
+
+    async def refuses_the_hub(engine, mv, registry, **kw):
+        if mv.id != hub:
+            await machinery(engine, mv, registry, **kw)
+
+    monkeypatch.setattr(refresh, "refresh_mv", refuses_the_hub)
+    assert await views.first_builds(state) == [links]
+    assert entity_views.built == [links]
+    monkeypatch.setattr(refresh, "refresh_mv", machinery)
+    assert await views.first_builds(state) == [hub]
+    assert entity_views.built == [links, hub]
+
+
 async def test_a_view_whose_table_stands_without_a_recorded_build_is_built(entity_views):
     """The text scanner writes a link table's mentions into its stored table before the view's
     first build reaches it: the table stands, but no build of the view is recorded, and a read of
