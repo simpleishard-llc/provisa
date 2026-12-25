@@ -1560,7 +1560,7 @@ All endpoints are under `/admin/glossary` and need a configured org. Reading tak
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | List terms, each with its `status`, its `grounding`, `agent_visible` and its `findings` count. Query params: `q` (name/definition search), `include_deprecated` (default `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`). `table_relationships` lists the relationships its tables take part in, each with its name, its two ends and the table or junction it comes from, for the tables the caller may read |
 | `POST` | `/admin/glossary/terms` | Create a Concept, a term with no columns or tables |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Rename, set the definition, set a Concept's domains, or toggle export exclusion |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Delete a term that holds no columns |

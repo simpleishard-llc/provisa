@@ -411,19 +411,30 @@ async def may_decide(conn: "Connection", state: Any, identity: Any, row: Mapping
     """Whether ``identity`` may decide the request: a role request, with ``user_management``; a
     column request, as a data steward of its domain. In dev/no-auth mode every gate is open."""
     from provisa.api.admin.capabilities import _resolved_capabilities
+
+    if row["request_type"] != ROLE:
+        return await stewards_any(conn, state, identity, [row["payload"]["domain_id"]])
+    right = request_queue.deciding_right(ROLE)
+    return getattr(identity, "user_id", ANONYMOUS) == ANONYMOUS or right in _resolved_capabilities(
+        identity, state
+    )
+
+
+async def stewards_any(
+    conn: "Connection", state: Any, identity: Any, domain_ids: Collection[str]
+) -> bool:  # REQ-2340, REQ-2467
+    """Whether ``identity`` is a data steward of one of ``domain_ids``."""
+    from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.entitlements.access_review import domain_spellings
     from provisa.entitlements.runtime import reaches_domain
 
     if getattr(identity, "user_id", ANONYMOUS) == ANONYMOUS:
         return True
-    right = request_queue.deciding_right(row["request_type"])
+    right = Capability.DOMAIN_STEWARD.value
     if right not in _resolved_capabilities(identity, state):
         return False
-    if row["request_type"] == ROLE:
-        return True
-    domain_id = row["payload"]["domain_id"]
-    spellings = (await domain_spellings(conn)).get(domain_id, (domain_id,))
-    return reaches_domain(state, spellings, {right})
+    spellings = await domain_spellings(conn)
+    return any(reaches_domain(state, spellings.get(d, (d,)), {right}) for d in domain_ids)
 
 
 async def carry_out(info: Any, row: Mapping[str, Any]) -> "MutationResult":

@@ -56,6 +56,8 @@ PURPOSES: dict[str, str] = {
     "graph, and ask the stewards to exclude a link or ground a column.",
     "channels": "Share questions with people of your org in channels: create, invite, post, "
     "list, and read new posts under your own access.",
+    "improvements": "Draft a request to the data stewards to fix what gave a wrong or missing "
+    "answer, for the person to send, and see what became of theirs.",
     "test_data": "Test data and environments: profiling and constraints, classification kinds, "
     "fake and synthetic data, environment data modes and bindings, and exporting the model's "
     "config.",
@@ -63,7 +65,8 @@ PURPOSES: dict[str, str] = {
 
 # The groups a sip session is always listed.
 # REQ-2411: channels too, so read_channel is listed where the server's instructions name it.
-SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics", "channels"})
+# REQ-2467: improvements, for the same reason.
+SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics", "channels", "improvements"})
 
 # Each tool's group, by tool name.
 GROUP_OF: dict[str, str] = {
@@ -155,6 +158,9 @@ GROUP_OF: dict[str, str] = {
     "post_to_channel": "channels",
     "read_channel": "channels",
     "list_channels": "channels",
+    # improvements (REQ-2467)
+    "draft_improvement_request": "improvements",
+    "list_improvement_requests": "improvements",
     # proposals
     "propose_source": "proposals",
     "propose_table": "proposals",
@@ -345,6 +351,7 @@ POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
     "offer_download": _NONE,
     "show_plan": _NONE,
     "run_helpers": _NONE,  # each lookup of a helper is governed as the person's own
+    "request_improvement": _NONE,  # REQ-2467: anyone may ask; the person sends it
     # The product's own documentation and source-type registry.
     "search_docs": _NONE,
     "read_doc": _NONE,
