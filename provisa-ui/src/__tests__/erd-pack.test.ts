@@ -13,7 +13,7 @@
 // screenshot (2026-10-31), which the area-derived row width stacked one under another.
 
 import { describe, expect, it } from "vitest";
-import { packTopLevel } from "../components/provisa-graph/arrange";
+import { packDomains } from "../components/provisa-graph/arrange";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 
 type Box = { id: string; w: number; h: number };
@@ -95,21 +95,21 @@ describe("domains packed to the pane", () => {
     const stacked = diagram(SCREENSHOT);
     const stackedScale = scaleIn(stacked.placed(), aspect);
     const { cy, placed } = diagram(SCREENSHOT);
-    packTopLevel(cy, aspect);
+    packDomains(cy, aspect);
     expect(rows(placed())).toBeLessThanOrEqual(3);
     expect(scaleIn(placed(), aspect)).toBeGreaterThan(stackedScale * 1.5);
   });
 
   it("stack in a tall pane", () => {
     const { cy, placed } = diagram(SCREENSHOT);
-    packTopLevel(cy, 0.3);
+    packDomains(cy, 0.3);
     expect(rows(placed())).toBe(SCREENSHOT.length);
   });
 
   it("never overlap, and keep the gap between them", () => {
     for (const aspect of [0.3, 0.8, 1, 1.6, 2.4, 4]) {
       const { cy, placed } = diagram(SCREENSHOT);
-      packTopLevel(cy, aspect);
+      packDomains(cy, aspect);
       const p = placed();
       for (let i = 0; i < p.length; i++)
         for (let j = i + 1; j < p.length; j++) {
@@ -123,7 +123,7 @@ describe("domains packed to the pane", () => {
   it("is drawn at least as large as any single row or single column of the same boxes", () => {
     for (const aspect of [0.5, 1, 1.6, 3]) {
       const { cy, placed } = diagram(SCREENSHOT);
-      packTopLevel(cy, aspect);
+      packDomains(cy, aspect);
       const oneRowW = SCREENSHOT.reduce((s, b) => s + b.w, 0) + PAD * (SCREENSHOT.length - 1);
       const oneRowH = Math.max(...SCREENSHOT.map((b) => b.h));
       const oneColW = Math.max(...SCREENSHOT.map((b) => b.w));

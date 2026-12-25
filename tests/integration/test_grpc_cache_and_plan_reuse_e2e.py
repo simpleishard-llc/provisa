@@ -48,6 +48,7 @@ import yaml
 from tests import source_login
 from tests.integration.test_grpc_native_read_mask_e2e import _pg
 from tests.integration.test_raw_sql_response_cache_e2e import _entry_keys
+from tests.integration.worker_boot_harness import model_settled
 
 pytestmark = [pytest.mark.integration]
 
@@ -257,6 +258,10 @@ def server(tmp_path_factory):
     server = None
     try:
         srv.start(timeout=240)
+        # The types the sources give the columns, first recorded just after a start, are a change of
+        # the model, whose stamp every cached entry is kept under (REQ-1914): recorded between two
+        # requests, they make the second a miss.
+        model_settled(srv.base_url)
         server = _Server(srv, tap)
         yield server
     finally:

@@ -22,6 +22,8 @@
     "warehouseHost": "アカウントまたはホスト",
     "warehouseUser": "ユーザー名",
     "warehouseCredential": "認証情報",
-    "adapterUnknown": "{{adapter}} アダプターに対応するソースタイプがありません。先にそのウェアハウスを登録してから、このソースを追加してください。"
+    "adapterUnknown": "{{adapter}} アダプターに対応するソースタイプがありません。先にそのウェアハウスを登録してから、このソースを追加してください。",
+    "warehousesCreated": "{{source}} とともに作成されたウェアハウスソース",
+    "warehousesCreatedOpen": "開いてテーブルを登録してください:"
   }
 }

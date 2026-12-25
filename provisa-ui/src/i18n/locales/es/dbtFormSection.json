@@ -22,6 +22,8 @@
     "warehouseHost": "Cuenta o host",
     "warehouseUser": "Nombre de usuario",
     "warehouseCredential": "Credencial",
-    "adapterUnknown": "El adaptador {{adapter}} no tiene un tipo de origen correspondiente. Registre primero su almacén de datos y luego añada este origen."
+    "adapterUnknown": "El adaptador {{adapter}} no tiene un tipo de origen correspondiente. Registre primero su almacén de datos y luego añada este origen.",
+    "warehousesCreated": "Orígenes de almacén creados con {{source}}",
+    "warehousesCreatedOpen": "Abra uno para registrar sus tablas:"
   }
 }

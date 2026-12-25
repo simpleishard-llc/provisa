@@ -23,59 +23,33 @@ export function nodesWithEdges(cy: CyInstance): Set<string> {
   return ids;
 }
 
-type Box = { x1: number; y1: number; x2: number; y2: number };
-
-/** The clear space kept round every top-level box. */
-const BOX_GAP = 60;
-
-/** A box of the diagram's top level: a group (a domain, an entity expanded to its tables), one
- * collapsed, or a node in no group (REQ-2459: an entity's box is a domain's peer). */
-interface TopBox {
-  id: string;
-  bb: Box;
-  /** Moves it whole: a group by its members, so what is inside it keeps its places. */
-  move(dx: number, dy: number): void;
-}
-
-function topBoxes(cy: CyInstance): TopBox[] {
-  type Placed = { position(): Pt; position(p: Pt): void };
-  const boxes: TopBox[] = [];
-  cy.nodes(":orphan").forEach((n) => {
-    const bb = (n as unknown as { boundingBox(o: object): Box }).boundingBox({
-      includeLabels: true,
-    });
-    const shift = (node: unknown, dx: number, dy: number) => {
-      const p = (node as Placed).position();
-      (node as Placed).position({ x: p.x + dx, y: p.y + dy });
-    };
-    boxes.push({
-      id: n.id(),
-      bb,
-      move(dx, dy) {
-        const held = n.children();
-        if (held.empty()) shift(n, dx, dy);
-        else held.forEach((child) => shift(child, dx, dy));
-      },
-    });
-  });
-  return boxes;
-}
-
-// Push overlapping top-level boxes apart so they don't visually overlap: the "right/bottom" one of
-// each pair moves. Must be called after every node has been positioned (including the orphan grid).
-export function resolveBoxOverlaps(cy: CyInstance): void {
+// Push overlapping compound (.pg-group) nodes apart so they don't visually
+// overlap. Translates children of the "right/bottom" compound in each pair.
+// Must be called after all children have been positioned (including orphan grid).
+export function resolveCompoundOverlaps(cy: CyInstance): void {
+  type BB = { x1: number; y1: number; x2: number; y2: number };
+  const PAD = 60;
   const MAX_ITER = 20;
-  const boxes = topBoxes(cy);
+
+  const domainArr: ReturnType<typeof cy.nodes>[number][] = [];
+  cy.nodes(".pg-group").forEach((d) => {
+    if (!(d.children() as unknown as { empty(): boolean }).empty()) domainArr.push(d);
+  });
+  if (domainArr.length < 2) return;
+
   for (let iter = 0; iter < MAX_ITER; iter++) {
+    const bbs = domainArr.map((d) =>
+      (d as unknown as { boundingBox(o: object): BB }).boundingBox({ includeLabels: true }),
+    );
     let moved = false;
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i].bb;
-        const b = boxes[j].bb;
-        const overlapX = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) + BOX_GAP;
-        const overlapY = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) + BOX_GAP;
-        // Boxes packed at the gap are not nearer than it for a rounding error.
-        if (overlapX <= 1e-6 || overlapY <= 1e-6) continue;
+
+    for (let i = 0; i < domainArr.length; i++) {
+      for (let j = i + 1; j < domainArr.length; j++) {
+        const a = bbs[i];
+        const b = bbs[j];
+        const overlapX = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) + PAD;
+        const overlapY = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) + PAD;
+        if (overlapX <= 0 || overlapY <= 0) continue;
 
         // Push j away from i along the axis with the smaller overlap.
         let dx = 0,
@@ -85,8 +59,12 @@ export function resolveBoxOverlaps(cy: CyInstance): void {
         } else {
           dy = b.y1 < a.y1 ? -overlapY : overlapY;
         }
-        boxes[j].move(dx, dy);
-        boxes[j].bb = { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy };
+        domainArr[j].children().forEach((child) => {
+          const p = (child as { position(): Pt }).position();
+          (child as { position(p: Pt): void }).position({ x: p.x + dx, y: p.y + dy });
+        });
+        // Update j's bbox in place for subsequent pairs this iteration.
+        bbs[j] = { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy };
         moved = true;
       }
     }
@@ -97,13 +75,13 @@ export function resolveBoxOverlaps(cy: CyInstance): void {
 export type PackBox = { id: string; w: number; h: number };
 
 /** Shelf packing of `boxes` into rows no wider than `rowW`, tallest first; the top-left of each
- * box handed to `place`, and the packing's width and height. */
+ * box, and the packing's width and height. */
 function shelf(
   boxes: PackBox[],
   rowW: number,
   pad: number,
-  place?: (id: string, at: Pt) => void,
-): { w: number; h: number } {
+): { at: Map<string, { x: number; y: number }>; w: number; h: number } {
+  const at = new Map<string, { x: number; y: number }>();
   let cursorX = 0,
     cursorY = 0,
     rowH = 0,
@@ -114,22 +92,26 @@ function shelf(
       cursorY += rowH + pad;
       rowH = 0;
     }
-    place?.(box.id, { x: cursorX, y: cursorY });
+    at.set(box.id, { x: cursorX, y: cursorY });
     w = Math.max(w, cursorX + box.w);
     cursorX += box.w + pad;
     rowH = Math.max(rowH, box.h);
   }
-  return { w, h: cursorY + rowH };
+  return { at, w, h: cursorY + rowH };
 }
 
 /**
- * Where each top-level box goes so that the whole is drawn as large as a pane of `aspectRatio`
+ * Where each domain box goes so that the whole is drawn as large as a pane of `aspectRatio`
  * (width / height) allows. Every row width a run of boxes can make is tried, and the packing whose
  * fit into the pane is largest wins -- a wide pane puts domains side by side, a tall one stacks
  * them. (A row width derived from the boxes' total area is the width of a packing with no gaps
  * and no ragged rows; the shelf, with both, wraps nearly every box under it and stacks them.)
  */
-export function packBoxes(boxes: PackBox[], aspectRatio: number, pad: number): Map<string, Pt> {
+export function packBoxes(
+  boxes: PackBox[],
+  aspectRatio: number,
+  pad: number,
+): Map<string, { x: number; y: number }> {
   const ordered = [...boxes].sort((a, b) => b.h - a.h);
   const widths = new Set<number>();
   for (let i = 0; i < ordered.length; i++) {
@@ -139,40 +121,55 @@ export function packBoxes(boxes: PackBox[], aspectRatio: number, pad: number): M
       widths.add(run);
     }
   }
-  let best: number | null = null;
+  let best: ReturnType<typeof shelf> | null = null;
   let bestScale = 0;
   for (const rowW of [...widths].sort((a, b) => a - b)) {
     const packed = shelf(ordered, rowW, pad);
     // The scale the packing is drawn at in a pane `aspectRatio` wide and 1 high.
     const scale = Math.min(aspectRatio / packed.w, 1 / packed.h);
     if (scale > bestScale) {
-      best = rowW;
+      best = packed;
       bestScale = scale;
     }
   }
-  const at = new Map<string, Pt>();
-  if (best !== null) shelf(ordered, best, pad, (id, p) => at.set(id, p));
-  return at;
+  return best?.at ?? new Map();
 }
 
-// Pass 2 of the two-pass layout: arrange the top-level boxes -- domains and entities alike -- to
-// fill the container's aspect ratio instead of letting ELK's single flow axis stack them. Each group
-// is laid out internally by ELK (pass 1); here each is translated as a rigid group (all children
-// moved by the same delta), so internal table positions and edges are preserved.
-export function packTopLevel(cy: CyInstance, aspectRatio: number): void {
-  const boxes = topBoxes(cy);
-  if (boxes.length < 2) return;
+// Pass 2 of the two-pass layout: arrange whole-domain boxes to fill the container's aspect ratio
+// instead of letting ELK's single flow axis stack them. Each domain is laid out internally by ELK
+// (pass 1); here each domain box is translated as a rigid group (all children moved by the same
+// delta), so internal table positions and edges are preserved.
+export function packDomains(cy: CyInstance, aspectRatio: number): void {
+  type BB = { x1: number; y1: number; x2: number; y2: number; w: number; h: number };
+  const PAD = 60;
+  const domains: Array<{ node: ReturnType<typeof cy.nodes>[number]; bb: BB }> = [];
+  cy.nodes(".pg-group").forEach((d) => {
+    if ((d.children() as unknown as { empty(): boolean }).empty()) return;
+    const bb = (d as unknown as { boundingBox(o: object): BB }).boundingBox({
+      includeLabels: true,
+    });
+    domains.push({ node: d, bb });
+  });
+  if (domains.length < 2) return;
+
   const placements = packBoxes(
-    boxes.map(({ id, bb }) => ({ id, w: bb.x2 - bb.x1, h: bb.y2 - bb.y1 })),
+    domains.map((d) => ({ id: (d.node as { id(): string }).id(), w: d.bb.w, h: d.bb.h })),
     aspectRatio,
-    BOX_GAP,
+    PAD,
   );
+
+  // Translate each domain's children so its bbox top-left lands on the placement.
   cy.batch(() => {
-    for (const box of boxes) {
-      const target = placements.get(box.id) as Pt;
-      const dx = target.x - box.bb.x1;
-      const dy = target.y - box.bb.y1;
-      if (dx !== 0 || dy !== 0) box.move(dx, dy);
+    for (const d of domains) {
+      const target = placements.get((d.node as { id(): string }).id());
+      if (!target) continue;
+      const dx = target.x - d.bb.x1;
+      const dy = target.y - d.bb.y1;
+      if (dx === 0 && dy === 0) continue;
+      d.node.children().forEach((child) => {
+        const p = (child as { position(): Pt }).position();
+        (child as { position(p: Pt): void }).position({ x: p.x + dx, y: p.y + dy });
+      });
     }
   });
 }
@@ -354,11 +351,114 @@ export function separateTables(cy: CyInstance, skip: Set<string>, gridSnap: numb
   });
 }
 
+type Box = { x1: number; x2: number; y1: number; y2: number };
+
+/** The clear space kept round every top-level box. */
+const BOX_GAP = 60;
+
+const nearer = (a: Box, b: Box, gap: number) =>
+  a.x1 < b.x2 + gap && b.x1 < a.x2 + gap && a.y1 < b.y2 + gap && b.y1 < a.y2 + gap;
+
+/**
+ * The least move that stands `box` at least `gap` clear of every one of `taken`. A box that meets
+ * another has to go left of it, right of it, above it or below it: each choice bounds the move, and
+ * the bounds are tried least move first, so the first that meets nothing is the least there is.
+ */
+export function leastMove(box: Box, taken: Box[], gap: number): Pt {
+  type Bounds = { x1: number; x2: number; y1: number; y2: number };
+  const within = (lo: number, hi: number) => Math.min(Math.max(0, lo), hi);
+  const tried = new Set<string>();
+  const open: { bounds: Bounds; move: Pt; far: number }[] = [];
+  const add = (bounds: Bounds) => {
+    if (bounds.x1 > bounds.x2 || bounds.y1 > bounds.y2) return;
+    const key = `${bounds.x1}|${bounds.x2}|${bounds.y1}|${bounds.y2}`;
+    if (tried.has(key)) return;
+    tried.add(key);
+    const move = { x: within(bounds.x1, bounds.x2), y: within(bounds.y1, bounds.y2) };
+    const far = Math.hypot(move.x, move.y);
+    const at = open.findIndex((o) => o.far > far);
+    open.splice(at < 0 ? open.length : at, 0, { bounds, move, far });
+  };
+  add({ x1: -Infinity, x2: Infinity, y1: -Infinity, y2: Infinity });
+  for (;;) {
+    // Right of everything taken is always free, so there is always a next one.
+    const { bounds, move } = open.shift()!;
+    const at = {
+      x1: box.x1 + move.x,
+      x2: box.x2 + move.x,
+      y1: box.y1 + move.y,
+      y2: box.y2 + move.y,
+    };
+    // Boxes standing exactly at the gap are not nearer than it for a rounding error.
+    const hit = taken.find((t) => nearer(at, t, gap - 1e-6));
+    if (hit === undefined) return move;
+    add({ ...bounds, x1: Math.max(bounds.x1, hit.x2 + gap - box.x1) });
+    add({ ...bounds, x2: Math.min(bounds.x2, hit.x1 - gap - box.x2) });
+    add({ ...bounds, y1: Math.max(bounds.y1, hit.y2 + gap - box.y1) });
+    add({ ...bounds, y2: Math.min(bounds.y2, hit.y1 - gap - box.y2) });
+  }
+}
+
+/**
+ * REQ-2459: the Entities view's top level -- the domains and the entities, peers, each collapsed or
+ * expanded. Every box keeps the place ELK gave it from its connections; one that stands nearer than
+ * `BOX_GAP` to a box already taken, top to bottom, moves clear of it by the least move there is. The
+ * nodes in no group and with no line, which ELK has no place for, are set in rows under it all.
+ */
+export function clearTopLevel(cy: CyInstance, isolated: Set<string>): void {
+  type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): Box };
+  const boxOf = (id: string) =>
+    (cy.getElementById(id) as unknown as Placed).boundingBox({ includeLabels: true });
+  const move = (id: string, dx: number, dy: number) => {
+    const el = cy.getElementById(id);
+    const held = el.children();
+    const shift = (n: unknown) => {
+      const p = (n as Placed).position();
+      (n as Placed).position({ x: p.x + dx, y: p.y + dy });
+    };
+    if (held.empty()) shift(el);
+    else held.forEach(shift);
+  };
+  const placed: { id: string; bb: Box }[] = [];
+  const unplaced: string[] = [];
+  cy.nodes(":orphan").forEach((n) => {
+    if (isolated.has(n.id())) unplaced.push(n.id());
+    else placed.push({ id: n.id(), bb: boxOf(n.id()) });
+  });
+  placed.sort((a, b) => a.bb.y1 - b.bb.y1 || a.bb.x1 - b.bb.x1);
+  const taken: Box[] = [];
+  for (const { id, bb } of placed) {
+    const { x, y } = leastMove(bb, taken, BOX_GAP);
+    if (x !== 0 || y !== 0) move(id, x, y);
+    // Read where it now stands, not reckoned: reading a group's box is what sets the group's own
+    // position, which its orphans are placed against once shown, and hidden ones no longer set it.
+    taken.push(boxOf(id));
+  }
+  const x1 = Math.min(0, ...taken.map((t) => t.x1));
+  const x2 = Math.max(x1 + 800, ...taken.map((t) => t.x2));
+  let x = x1;
+  let y = Math.max(0, ...taken.map((t) => t.y2 + BOX_GAP));
+  let row = 0;
+  for (const id of unplaced) {
+    const bb = boxOf(id);
+    const w = bb.x2 - bb.x1;
+    if (x > x1 && x + w > x2) {
+      x = x1;
+      y += row + BOX_GAP;
+      row = 0;
+    }
+    move(id, x - bb.x1, y - bb.y1);
+    x += w + BOX_GAP;
+    row = Math.max(row, bb.y2 - bb.y1);
+  }
+}
+
 /**
  * The automatic layout after ELK: snaps to the grid, places each domain's orphans in a grid below
- * its connected tables, keeps related tables apart, separates the tables of a domain, packs the
- * top-level boxes to a pane of `aspectRatio` (width / height; none leaves them where they are), and
- * shows or hides the orphans. Returns the orphans and each domain's connected extent, which the
+ * its connected tables, keeps related tables apart, separates the tables of a domain, shows or
+ * hides the orphans, and packs the domains to a pane of `aspectRatio` (width / height; none
+ * leaves them where they are); with entities drawn, the boxes keep ELK's places (clearTopLevel).
+ * Returns the orphans and each domain's connected extent, which the
  * orphan toggle places against later.
  */
 export function arrangeLayered(
@@ -408,6 +508,28 @@ export function arrangeLayered(
       }
     });
   }
+
+  // Collapsed domain leaf nodes placed inside an expanded compound by fCoSE render
+  // behind its background and become invisible. Move them outside.
+  cy.nodes(".pg-group").forEach((leafDomain) => {
+    if (!(leafDomain.children() as unknown as { empty(): boolean }).empty()) return;
+    cy.nodes(".pg-group").forEach((compound) => {
+      if (compound.id() === leafDomain.id()) return;
+      if ((compound.children() as unknown as { empty(): boolean }).empty()) return;
+      const cbb = (
+        compound as unknown as {
+          boundingBox(o: object): { x1: number; x2: number; y1: number; y2: number };
+        }
+      ).boundingBox({});
+      const pos = (leafDomain as { position(): { x: number; y: number } }).position();
+      if (pos.x > cbb.x1 && pos.x < cbb.x2 && pos.y > cbb.y1 && pos.y < cbb.y2) {
+        (leafDomain as { position(p: { x: number; y: number }): void }).position({
+          x: cbb.x2 + 120,
+          y: (cbb.y1 + cbb.y2) / 2,
+        });
+      }
+    });
+  });
 
   // Capture per-domain bboxes NOW — true orphans are still hidden (display:none),
   // so the compound bbox reflects only edge-connected nodes.
@@ -476,21 +598,37 @@ export function arrangeLayered(
     if (hasConnected) freshBboxes.set((domain as { id(): string }).id(), { x1, x2, y2 });
   });
   placeIsolatedGrid(cy, isolatedIds, freshBboxes);
+  // REQ-2459: the Entities view, told by a box in no group or a group that is an entity.
+  const entities = !cy.nodes(".pg-node:orphan, .pg-group[entity]").empty();
+  // Placed while shown, so that the orphans shown later stand over nothing: a node not displayed
+  // measures as nothing.
+  if (entities) {
+    cy.nodes(".pg-node").style("display", "element");
+    clearTopLevel(cy, isolatedIds);
+  }
 
-  // The top-level boxes, each at its full extent -- connected nodes and orphan grid -- so that the
-  // orphans shown later stand over nothing. A node not displayed measures as nothing.
-  cy.nodes(".pg-node").style("display", "element");
-  if (aspectRatio !== null) packTopLevel(cy, aspectRatio);
-  // Packing already separates them: this is for a pane with no size.
-  resolveBoxOverlaps(cy);
-
-  if (!showOrphans) {
+  // Apply final orphan visibility without triggering re-layout.
+  if (showOrphans) {
+    cy.nodes(".pg-node").style("display", "element");
+  } else {
     isolatedIds.forEach((id) => {
       (cy.getElementById(id) as unknown as { style(k: string, v: string): void }).style(
         "display",
         "none",
       );
     });
+  }
+
+  // Pack domain boxes to the container aspect ratio (side-by-side vs stacked)
+  // now that each domain's full extent — connected nodes + orphan grid — is
+  // known. resolveCompoundOverlaps below is a safety net; packing already
+  // separates boxes.
+  if (!entities) {
+    if (aspectRatio !== null) packDomains(cy, aspectRatio);
+
+    // Resolve compound overlaps AFTER orphans are shown so compound bboxes
+    // include the full orphan grid area (hidden nodes are excluded from bbox).
+    resolveCompoundOverlaps(cy);
   }
 
   return { isolatedIds, connectedBboxes: freshBboxes };

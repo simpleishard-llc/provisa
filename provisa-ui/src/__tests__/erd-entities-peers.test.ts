@@ -18,7 +18,7 @@ import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import type { EntityTables } from "../api/entities";
 import { buildEntityElements, entityNodeId } from "../components/erd/erd-entities";
-import { placeIsolatedGrid } from "../components/provisa-graph/arrange";
+import { leastMove, placeIsolatedGrid } from "../components/provisa-graph/arrange";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 import { entityTable, rel } from "../test-utils/erdEntityFixture";
 import { layOutErd } from "../test-utils/layOutErd";
@@ -144,6 +144,41 @@ function standsClear(cy: CyInstance, state: object): void {
   expect(pairsWithin(cy, CLEAR), `crowds, ${JSON.stringify(state)}`).toEqual([]);
 }
 
+/** Each line that passes behind a top-level box neither of its ends is in, named with the box. */
+function linesBehind(cy: CyInstance): string[] {
+  type Pt = { x: number; y: number };
+  const top = (id: string) => (cy.getElementById(id).data("parent") as string | undefined) ?? id;
+  const at = (id: string) => (cy.getElementById(id) as unknown as { position(): Pt }).position();
+  // Liang-Barsky: whether some part of the segment from `a` to `b` is inside `box`.
+  const meets = (a: Pt, b: Pt, box: BB) => {
+    let from = 0;
+    let to = 1;
+    for (const [d, lo, hi] of [
+      [b.x - a.x, box.x1 - a.x, box.x2 - a.x],
+      [b.y - a.y, box.y1 - a.y, box.y2 - a.y],
+    ]) {
+      if (d === 0) {
+        if (lo > 0 || hi < 0) return false;
+        continue;
+      }
+      from = Math.max(from, Math.min(lo / d, hi / d));
+      to = Math.min(to, Math.max(lo / d, hi / d));
+    }
+    return from < to;
+  };
+  const boxes = [...topLevel(cy)];
+  const found: string[] = [];
+  cy.edges(".pg-edge").forEach((e) => {
+    const [source, target] = [e.data("source") as string, e.data("target") as string];
+    const ends = [top(source), top(target)];
+    if (ends[0] === ends[1]) return;
+    for (const [id, box] of boxes)
+      if (!ends.includes(id) && meets(at(source), at(target), box))
+        found.push(`${e.data("label")} (${ends.join(" - ")}) behind ${id}`);
+  });
+  return found;
+}
+
 const draw = (
   shown: string[] | null,
   expanded: string[],
@@ -226,6 +261,17 @@ describe("the standard demo's Entities view, laid out automatically", () => {
       }
     });
 
+  // The packing of domains, which knows no line, ran the lines of pet and shelter behind PET-STORE.
+  for (const [state, expanded] of STATES)
+    it(`runs no line behind a box it does not join (pet-store and shelter, ${state})`, async () => {
+      for (const columnDetail of ["none", "key", "all"] as const)
+        for (const aspectRatio of PANES) {
+          const options = { columnDetail, gridSnap: 0, aspectRatio };
+          const cy = await draw(["pet-store", "shelter"], expanded, [], options);
+          expect(linesBehind(cy), JSON.stringify(options)).toEqual([]);
+        }
+    });
+
   it("keeps it for domains holding nothing but orphans", async () => {
     const options = {
       columnDetail: "key",
@@ -242,5 +288,26 @@ describe("the standard demo's Entities view, laid out automatically", () => {
     placeIsolatedGrid(cy, all, new Map());
     cy.nodes(".pg-node").style("display", "element");
     standsClear(cy, options);
+  });
+});
+
+describe("the least move that clears a box of those already placed", () => {
+  const box = (x1: number, y1: number, w = 100, h = 40): BB => ({ x1, x2: x1 + w, y1, y2: y1 + h });
+
+  it("is none for a box that stands clear, at the gap itself too", () => {
+    expect(leastMove(box(160, 0), [box(0, 0)], 60)).toEqual({ x: 0, y: 0 });
+  });
+
+  it("goes whichever way is nearest: right, left, down or up", () => {
+    const taken = [box(0, 0)];
+    expect(leastMove(box(140, 0), taken, 60)).toEqual({ x: 20, y: 0 });
+    expect(leastMove(box(-140, 0), taken, 60)).toEqual({ x: -20, y: 0 });
+    expect(leastMove(box(10, 90), taken, 60)).toEqual({ x: 0, y: 10 });
+    expect(leastMove(box(10, -90), taken, 60)).toEqual({ x: 0, y: -10 });
+  });
+
+  it("passes over a place that another box takes", () => {
+    // 20 to the right it would meet the second box; up is 30.
+    expect(leastMove(box(140, -70), [box(0, 0), box(310, -70)], 60)).toEqual({ x: 0, y: -30 });
   });
 });
