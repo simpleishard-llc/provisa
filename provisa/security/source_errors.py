@@ -113,6 +113,7 @@ _CLUSTER = frozenset(
 _LOST = "the connection to the source failed"
 _UNAVAILABLE = "the source is unavailable"
 _TIMED_OUT = "the source timed out"
+_NONE_FREE = "couldn't get a connection to the source in time"
 #: The classes a client raises itself for a connection it has not, by name, and what each is told
 #: as. None is one a statement can raise: DuckDB's HTTPException is of the address a statement
 #: reads, elastic's and httpx's TransportError is also of a body or a header that is not readable,
@@ -125,7 +126,7 @@ _CONNECTIONS = {
     "FlightTimedOutError": _TIMED_OUT,
     "FlightUnavailableError": _UNAVAILABLE,
     "NetworkError": _LOST,
-    "PoolTimeout": _TIMED_OUT,
+    "PoolTimeout": _NONE_FREE,
     "ProxyError": _LOST,
     "RemoteProtocolError": _LOST,
     "ServiceUnavailable": _UNAVAILABLE,

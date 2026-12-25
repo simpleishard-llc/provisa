@@ -15,7 +15,7 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Teller};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
@@ -325,6 +325,8 @@ pub struct Adapter {
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
+    /// Says what is told of a statement that failed part way.
+    pub(crate) teller: Arc<dyn Teller>,
     egress: Meter,
     /// Each org's sources a kept read's statement was sent to since Python last took them: each
     /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
@@ -333,7 +335,7 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    pub fn new(secret: &str) -> Self {
+    pub fn new(secret: &str, teller: Arc<dyn Teller>) -> Self {
         Self {
             front: RwLock::new(None),
             hosts: Mutex::default(),
@@ -344,6 +346,7 @@ impl Adapter {
             passes: Passes::default(),
             log: Mutex::default(),
             cut: Mutex::default(),
+            teller,
             egress: Meter::default(),
             answered: Mutex::default(),
             stopping: Notify::new(),
@@ -610,9 +613,18 @@ mod tests {
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
     }
 
+    /// Of an adapter whose statements do not fail.
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: crate::core::Untold) -> Option<String> {
+            None
+        }
+    }
+
     #[test]
     fn each_source_a_statement_was_sent_to_is_taken_once() {
-        let adapter = Adapter::new("s");
+        let adapter = Adapter::new("s", Arc::new(Silent));
         let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
         for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
             adapter.asked(at, &source.into());

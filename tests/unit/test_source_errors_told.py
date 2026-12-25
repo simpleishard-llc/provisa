@@ -22,10 +22,12 @@ import sqlite3
 import threading
 import traceback
 import types
+from types import SimpleNamespace
 
 import duckdb
 import httpx
 import psycopg
+import psycopg_pool
 import pyarrow as pa
 import pytest
 import sqlalchemy.exc
@@ -618,6 +620,10 @@ def _with_code(raised: Exception, **codes: object) -> Exception:
         ),
         (httpx.ConnectError("[Errno 61] Connection refused"), f"{_LOST}: connection refused"),
         (httpx.ReadTimeout("timed out"), "the source timed out"),
+        (
+            psycopg_pool.PoolTimeout("couldn't get a connection after 10.00 sec hidden"),
+            "couldn't get a connection to the source in time",
+        ),
         (
             _of("neo4j.exceptions", "ServiceUnavailable")("Couldn't connect to hidden:7687"),
             "the source is unavailable",
@@ -1478,6 +1484,32 @@ def test_the_adapters_error_of_the_statement_is_told_as_the_drivers_is():
     assert (str(raised), raised.sqlstate) == (f"{said} at character 8", "42P01")
     raised = failed_statement("42P01", f"ERROR:  {said}", fields[:1])
     assert str(raised) == "undefined table (SQLSTATE 42P01)"
+
+
+def test_the_adapters_lost_connection_is_told_as_the_drivers_is():
+    raised = failed_statement(None, "consuming input failed: FATAL:  hidden", [])
+    assert type(raised).__name__ == "OperationalError"
+    assert str(raised) == _LOST
+
+
+def test_a_connection_that_could_not_be_opened_for_the_adapter_is_told_as_the_drivers_is(
+    monkeypatch,
+):
+    from provisa.api import kept_reads
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+    def open_for(_lender):
+        raise psycopg_pool.PoolTimeout("couldn't get a connection after 10.00 sec hidden")
+
+    given = []
+    opening = SimpleNamespace(
+        lender=None, failed=lambda said, error: given.append((said, error)) or True
+    )
+    monkeypatch.setattr(PostgreSQLDriver, "open_for", open_for)
+    kept_reads.open_for(opening)
+    [(said, error)] = given
+    assert said == str(error) == "couldn't get a connection to the source in time"
+    assert isinstance(error, psycopg_pool.PoolTimeout) and error.__context__ is None
 
 
 # -- an error of Provisa's or Python's class, in a database's words ---------------------------------

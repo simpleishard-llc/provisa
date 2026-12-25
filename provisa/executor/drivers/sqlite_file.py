@@ -35,6 +35,16 @@ _MOST = 64
 _LOOK_S = 0.25
 
 
+def failed_file_statement(kind: str, said: str) -> Exception:
+    """The error of Python's ``sqlite3`` for a statement that failed in the adapter's SQLite, told
+    as the driver's own is (REQ-2087). ``kind``: its class there."""
+    import sqlite3
+
+    from provisa.security.source_errors import told
+
+    return told(getattr(sqlite3, kind)(said), of_a_role=True)
+
+
 class SQLiteFile:
     """The adapter's read-only connections to the file at ``path``, from its source's opening to
     its closing."""
