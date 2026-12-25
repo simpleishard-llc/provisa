@@ -3042,6 +3042,39 @@ async def delete_term(  # REQ-1918, REQ-2248
     return True
 
 
+async def place_ref(conn: "Connection", table_id: int, column_name: str, to_term_id: int) -> bool:
+    """Ground a column that holds no term -- a view's computed column, which table sync leaves
+    ungrounded (REQ-2141, DERIVED BY LINEAGE) -- in ``to_term_id``, as a person's own grounding,
+    which a resync keeps on a curated term (REQ-1387 amended 2026-12-10). False when the table
+    has no such column. Refused as :func:`move_ref` refuses, and for a column left out of the
+    ontology; a Class takes only a column it would hold by derivation (:func:`_class_targets`)."""
+    column = (
+        await conn.execute_core(
+            select(table_columns.c.id).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+                & table_columns.c.retired.is_(False)
+            )
+        )
+    ).fetchone()
+    if column is None:
+        return False
+    await refuse_excluded_table(conn, table_id)
+    if column_name in await excluded_columns(conn, table_id):
+        raise ColumnNotDraftable(
+            "glossary.column_excluded",
+            f"column {column_name!r} is tagged technical or not modeled, so it holds no term",
+        )
+    if (await _class_targets(conn, table_id)).get(column_name) != to_term_id:
+        await refuse_property_on_class(conn, to_term_id)
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=to_term_id, table_id=table_id, column_name=column_name
+        )
+    )
+    return True
+
+
 async def move_ref(
     conn: "Connection", table_id: int, column_name: str, to_term_id: int
 ) -> dict | None:

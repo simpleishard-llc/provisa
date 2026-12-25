@@ -615,12 +615,12 @@ test.describe("source to query through the UI (REQ-1671)", () => {
     await expectDiscoveredColumns(page, ["email"]);
     const registered = await submitRegisterAndExpectListed(page, sourceId);
 
-    // 3. SQL page — the 10 users demo/files/inquiries.sqlite seeds
+    // 3. SQL page — the 13 users demo/files/inquiries.sqlite seeds
     const rows = await runSqlOnPage(
       page,
       `SELECT id, name, email FROM pet_store.${registered} ORDER BY id`,
     );
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(13);
     expect(rows[0]).toEqual(["1", "Alice Nguyen", "alice@example.com"]);
     expect(rows[9]).toEqual(["10", "Jay Singh", "jay@example.com"]);
   });

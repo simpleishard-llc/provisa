@@ -53,6 +53,9 @@ def _shelter_config(*, keyed: bool = True):
             c["visible_to"] = [_ROLE]
             if not keyed:
                 c.pop("is_primary_key", None)
+    # The Class the employees tables declare is a term of the configuration, not a derived one.
+    declared = {t["class_term"] for t in tables if "class_term" in t}
+    terms = [t for t in raw["glossary_terms"] if t["name"] in declared]
     relationships = [
         r
         for r in raw["relationships"]
@@ -72,6 +75,7 @@ def _shelter_config(*, keyed: bool = True):
                     "domain_access": ["shelter"],
                 }
             ],
+            "glossary_terms": terms,
             "tables": tables,
             "relationships": relationships,
         }

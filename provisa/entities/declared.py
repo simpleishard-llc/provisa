@@ -116,7 +116,10 @@ async def _ground(
     near: set[str],
 ) -> None:
     """The column grounded to its term (the entity's, or the narrower one it names), moving its
-    ref there as a steward's move does, and its role confirmed."""
+    ref there as a steward's move does, or placing it there when the column holds none (a view's
+    computed column), and its role confirmed."""
+    from provisa.core.repositories import glossary as glossary_repo
+
     target = (
         term_id
         if grounding.term is None
@@ -124,6 +127,8 @@ async def _ground(
     )
     table_id = int(table["id"])
     held = await _grounded_to(conn, table_id, grounding.column)
+    if held is None and await glossary_repo.place_ref(conn, table_id, grounding.column, target):
+        held = target
     if held is None:
         raise EntityDeclarationRefused(
             entity,

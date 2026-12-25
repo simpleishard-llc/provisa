@@ -888,7 +888,7 @@ tables:
     visible_to:
     - pet_analyst
     - data_steward
-  description: Prospective adopters who have submitted inquiries
+  description: Customers — people who have asked about a pet or adopted one
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite

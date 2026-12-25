@@ -17,7 +17,7 @@ declared; a declaration the store refuses is refused naming the entity; an entit
 through the admin API is written back out as edited; and retiring the term retires its entity. A
 real control plane (embedded PostgreSQL)."""
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2475
 
 from __future__ import annotations
 
@@ -246,6 +246,76 @@ async def test_the_store_writes_the_entity_back_as_declared_and_a_reapply_holds(
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == held
         assert _blocks(await store_model(conn)) == [ENTITY]
+
+
+async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
+    control_plane, monkeypatch
+):
+    """REQ-2281, REQ-2475: a view's computed columns, which table sync grounds to no term, feed
+    the entity its configuration declares them in. The view is its thing's Class, its source
+    table another's, and each keeps the refs of its own rows."""
+    raw = _raw(
+        {
+            "groundings": [
+                {"table": "staff_list", "column": "full_name", "role": "name", "term": "staff"},
+                {
+                    "table": "staff_list",
+                    "column": "email",
+                    "role": "identifier",
+                    "key_space": "email_address",
+                    "term": "staff email",
+                },
+            ],
+        }
+    )
+    kind_of = [{"to": "party", "rel_type": "KIND_OF"}]
+    raw["glossary_terms"] += [
+        {"name": "staff", "definition": "Works here", "domains": ["billing"], "edges": kind_of},
+        {
+            "name": "staff email",
+            "definition": "Their work address",
+            "domains": ["billing"],
+            "edges": kind_of,
+        },
+        {"name": "staff record", "definition": "The roster's row", "domains": ["billing"]},
+    ]
+    view = {
+        **_table("billing", "staff_list", ["full_name", "email"]),
+        "source_id": DERIVED_SOURCE_ID,
+        "schema": "views",
+        "class_term": "staff",
+        "view_sql": 'SELECT "id", "first_name" || \' \' || "last_name" AS "full_name", '
+        '"contact"->>\'email\' AS "email" FROM "billing"."staff"',
+    }
+    roster = _table("billing", "staff", ["first_name", "last_name", "contact"])
+    raw["tables"] += [view, {**roster, "class_term": "staff record"}]
+    async with _store(control_plane, monkeypatch) as conn:
+        await _derived_source(conn)
+        for _ in range(2):
+            await _apply(conn, raw)
+            refs = (
+                await conn.execute_core(
+                    select(
+                        registered_tables.c.table_name,
+                        glossary_term_refs.c.column_name,
+                        glossary_terms.c.name,
+                    )
+                    .join(glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id)
+                    .join(
+                        registered_tables,
+                        registered_tables.c.id == glossary_term_refs.c.table_id,
+                    )
+                    .where(registered_tables.c.table_name.in_(["staff", "staff_list"]))
+                )
+            ).fetchall()
+            held = {(r.table_name, r.column_name): r.name for r in refs}
+            assert held["staff_list", "full_name"] == "staff"
+            assert held["staff_list", "email"] == "staff email"
+            assert held["staff", "id"] == "staff record"
+            assert await _grounded(conn) == {
+                ("staff_list", "full_name", "name", None, None),
+                ("staff_list", "email", "identifier", "email_address", None),
+            }
 
 
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):

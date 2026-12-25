@@ -221,6 +221,39 @@ tables:
   source_id: inquiries-sqlite
   class_term: inquiry
   table: inquiries
+# REQ-2475: an adoption is recorded apart from asking about a pet. The junction behind ADOPTED.
+- columns:
+  - description: Identifier of the adoption
+    name: id
+    is_primary_key: true
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet that was adopted
+    name: pet_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer who adopted the pet
+    name: user_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the pet went home
+    name: adopted_on
+    data_type: date
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Adoptions \u2014 which customer took which pet home, and when"
+  domain_id: pet-store
+  schema: default
+  source_id: inquiries-sqlite
+  class_term: adoption
+  table: adoptions
 - columns:
   - description: Whether the pet is currently available for purchase
     name: available
@@ -334,6 +367,11 @@ tables:
     data_type: varchar
     visible_to:
     - pet_analyst
+    - data_steward
+  - description: Vet's email address
+    name: email
+    data_type: varchar
+    visible_to:
     - data_steward
   description: Veterinarians the store refers pets to
   domain_id: pet-store
@@ -515,7 +553,7 @@ tables:
     data_type: varchar
     visible_to:
     - data_steward
-  description: Prospective adopters who have submitted inquiries
+  description: Customers — people who have asked about a pet or adopted one
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
@@ -656,6 +694,19 @@ relationships:
   via_source_column: user_id
   via_target_column: pet_id
   via_label_source: fixed
+# The pets a customer adopted: each adoption names its user and its pet.
+- alias: ADOPTED
+  cardinality: one-to-many
+  id: users-adopted-pets
+  relation_kind: related
+  source_column: id
+  source_table_id: users
+  target_column: id
+  target_table_id: pets
+  via_table: adoptions
+  via_source_column: user_id
+  via_target_column: pet_id
+  via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
   relation_kind: related
@@ -692,22 +743,57 @@ data_products:
   name: Pet Health
   support_contact: support@provisa.dev
 glossary_terms:
-- name: customer
+# REQ-2475: one person, whom the customer list and the referral list may each know in a role of its own.
+# Rows holding one email are one person. A name alone is weaker: two similar names that no email
+# joins are suggested for review and never merged. Names are compared within a last name, since a
+# short form such as Bob shares neither the first word nor the sound of Robert.
+- name: party
   approve: true
-  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  definition: "A person the store or the shelter deals with, whatever role each knows them in."
   domains:
   - pet-store
   entity:
     groundings:
-    - {table: users, column: name, role: name}
+    - {table: users, column: name, role: name, term: customer}
     - {table: users, column: email, role: identifier, key_space: email_address, term: customer email}
+    - {table: vets, column: name, role: name, term: vet}
+    - {table: vets, column: email, role: identifier, key_space: email_address, term: vet email}
     canonical:
     - {table: users, column: name}
+    - {table: vets, column: name}
+    fuzzy_threshold: 0.7
+    blocking_keys: [last_token]
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it, or has adopted one."
+  domains:
+  - pet-store
+  edges:
+  - to: party
+    rel_type: KIND_OF
 # REQ-2141: the customer term grounds the users table, so it is a Class and owns no column ref; the
-# email address identifying a customer is a Property of the customer, its own term.
+# email address identifying a customer is a Property of the customer, its own term. So is a vet's.
 - name: customer email
   approve: true
   definition: "The email address a customer gave the store; one address, one customer."
+  domains:
+  - pet-store
+- name: vet
+  approve: true
+  definition: "A veterinarian the store refers a pet to, at an outside practice."
+  domains:
+  - pet-store
+  edges:
+  - to: party
+    rel_type: KIND_OF
+- name: vet email
+  approve: true
+  definition: "The email address the store writes to a vet at; one address, one vet."
+  domains:
+  - pet-store
+- name: adoption
+  approve: true
+  definition: "A pet going home with a customer, on the day it did."
   domains:
   - pet-store
 - name: referral
@@ -743,6 +829,10 @@ tag_assignments:
   object_type: column
   table_ref: pet-store-sqlite.pet_store.pets
   column_name: name
+- tag_id: pii
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.vets
+  column_name: email
 - tag_id: pii
   object_type: column
   table_ref: inquiries-sqlite.default.users
