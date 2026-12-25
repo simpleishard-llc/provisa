@@ -24,9 +24,10 @@ from unittest.mock import patch
 
 import pytest
 
+from provisa.api.admin.schema_mutation import Mutation
 from provisa.core import config_stamp
 from tests.unit.gate_identity import grant
-from tests.unit.test_landing_ttl_admin import _db, _mutation
+from tests.unit.test_landing_ttl_admin import _db, _model_store
 
 pytestmark = pytest.mark.asyncio
 
@@ -54,13 +55,14 @@ class _Runtime:
 
 async def test_the_allowed_domains_a_source_already_has_build_nothing(control_plane, monkeypatch):
     async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
-        m, p = _mutation(db)
         info = grant(monkeypatch, "source_registration")[0]
         runtime = await _Runtime.built_now(db)
-        with p, patch("provisa.api.app._rebuild_schemas", runtime.rebuild):
+        with _model_store(db), patch("provisa.api.app._rebuild_schemas", runtime.rebuild):
 
             async def save(listed: list[str], **flags: bool) -> None:
-                saved = await cast(Any, m).update_source_allowed_domains(info, "s", listed, **flags)
+                saved = await cast(Any, Mutation()).update_source_allowed_domains(
+                    info, "s", listed, **flags
+                )
                 assert saved.success is True, saved.message
 
             await save(["sales"], approval_hook=False)
@@ -75,13 +77,12 @@ async def test_the_allowed_domains_a_source_already_has_build_nothing(control_pl
 
 async def test_the_load_protection_a_source_already_has_builds_nothing(control_plane, monkeypatch):
     async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
-        m, p = _mutation(db)
         info = grant(monkeypatch, "source_registration")[0]
         runtime = await _Runtime.built_now(db)
-        with p, patch("provisa.api.app._rebuild_schemas", runtime.rebuild):
+        with _model_store(db), patch("provisa.api.app._rebuild_schemas", runtime.rebuild):
 
             async def save(protected: bool) -> None:
-                saved = await cast(Any, m).update_source_load_protection(
+                saved = await cast(Any, Mutation()).update_source_load_protection(
                     info, source_id="s", load_protected=protected
                 )
                 assert saved.success is True, saved.message

@@ -178,7 +178,7 @@ def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     the build's own: a model already built at the stored ``build`` stamp is not built again."""
     from provisa.api.app import _rebuild_schemas as rebuild
 
-    return rebuild(if_stale=if_stale)
+    return rebuild(if_stale=True) if if_stale else rebuild()
 
 
 def _compute_can_deploy_to_db(
