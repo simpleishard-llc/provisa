@@ -18,6 +18,7 @@ import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 import type { EntityTables } from "../api/entities";
 import { buildEntityElements, entityNodeId } from "../components/erd/erd-entities";
+import { placeIsolatedGrid } from "../components/provisa-graph/arrange";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 import { entityTable, rel } from "../test-utils/erdEntityFixture";
 import { layOutErd } from "../test-utils/layOutErd";
@@ -25,11 +26,12 @@ import type { Domain, ListedColumn, ListedTable, Relationship } from "../types/a
 
 interface DemoConfig {
   domains: { id: string; description: string }[];
-  glossary_terms: { name: string; entity?: { groundings: { table: string }[] } }[];
+  glossary_terms: { name: string; entity?: object }[];
   tables: {
     table: string;
     alias?: string;
     domain_id: string;
+    class_term?: string;
     view_sql?: string;
     columns?: { name: string; is_primary_key?: boolean; native_filter_type?: string }[];
   }[];
@@ -102,7 +104,8 @@ const ENTITIES: EntityTables = {
     name: t.name,
     definition: null,
     hub_table_id: hubOf(t.name),
-    tables: [...new Set(t.entity!.groundings.map((g) => idOf(g.table)))],
+    // As the server answers: the tables the entity's term is the class of.
+    tables: plain.filter((p) => p.class_term === t.name).map((p) => idOf(p.alias ?? p.table)),
     references: [],
   })),
 };
@@ -146,11 +149,12 @@ const draw = (
   expanded: string[],
   collapsed: string[],
   options: Parameters<typeof layOutErd>[2],
+  relationships = RELS,
 ) =>
   layOutErd(
     buildEntityElements({
       tables: TABLES,
-      relationships: RELS,
+      relationships,
       domains: DOMAINS,
       collapsedDomains: new Set(collapsed),
       hiddenDomains: new Set(
@@ -190,21 +194,30 @@ describe("the standard demo's Entities view, laid out automatically", () => {
 
   for (const [state, expanded] of STATES)
     it(`stands every entity clear of a collapsed domain (${state})`, async () => {
-      for (const collapsed of [["shelter"], ["pet-store", "shelter"]])
+      for (const [shown, collapsed] of [
+        [null, ["shelter"]],
+        [null, ["pet-store", "shelter"]],
+        [["pet-store"], ["pet-store"]],
+      ] as [string[] | null, string[]][])
         for (const aspectRatio of PANES) {
           const options = { columnDetail: "key", gridSnap: 0, aspectRatio } as const;
-          const cy = await draw(null, expanded, collapsed, options);
+          const cy = await draw(shown, expanded, collapsed, options);
           expect([...topLevel(cy).keys()]).toEqual(
-            expect.arrayContaining(["d:shelter", ...NAMES.map(entityNodeId)]),
+            expect.arrayContaining([...collapsed.map((d) => `d:${d}`), ...NAMES.map(entityNodeId)]),
           );
-          standsClear(cy, { collapsed, aspectRatio });
+          standsClear(cy, { shown, collapsed, aspectRatio });
         }
     });
 
   for (const [state, expanded] of STATES)
     it(`keeps the room its orphans take once shown (${state})`, async () => {
       for (const aspectRatio of PANES) {
-        const options = { columnDetail: "key", gridSnap: 0, aspectRatio, showOrphans: false } as const;
+        const options = {
+          columnDetail: "key",
+          gridSnap: 0,
+          aspectRatio,
+          showOrphans: false,
+        } as const;
         const cy = await draw(null, expanded, [], options);
         cy.nodes().forEach((n) => {
           n.style("display", "element");
@@ -212,4 +225,22 @@ describe("the standard demo's Entities view, laid out automatically", () => {
         standsClear(cy, { aspectRatio });
       }
     });
+
+  it("keeps it for domains holding nothing but orphans", async () => {
+    const options = {
+      columnDetail: "key",
+      gridSnap: 0,
+      aspectRatio: 2,
+      showOrphans: false,
+    } as const;
+    const cy = await draw(null, ["pet"], [], options, []);
+    // As the Orphans option shows them: the grids placed again, then drawn.
+    const all = new Set<string>();
+    cy.nodes(".pg-node").forEach((n) => {
+      all.add(n.id());
+    });
+    placeIsolatedGrid(cy, all, new Map());
+    cy.nodes(".pg-node").style("display", "element");
+    standsClear(cy, options);
+  });
 });
