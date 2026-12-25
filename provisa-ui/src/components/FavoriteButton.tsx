@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2425: the one star every authoring surface and object page uses. A press keeps the current
-// item -- a query with its language, or a view, metric or report -- in the person's favorites on
+// item -- a query with its language, a view, metric or report, or a diagram as it stands -- in the person's favorites on
 // the server, under `label`; it is renamed and removed from Favorites in the user menu. With
 // sign-in off it shows too: the server keeps those favorites under the dev identity (amended
 // 2026-12-21).
@@ -26,8 +26,9 @@ import { Tip } from "./Tip";
 interface FavoriteButtonProps {
   /** The label the favorite is kept under. */
   label: string;
-  /** What is kept; null while there is nothing to keep (an empty editor). */
-  target: FavoriteTarget | null;
+  /** What is kept; null while there is nothing to keep (an empty editor). A diagram's is read off
+   * the canvas at the press; one that cannot be read throws why, and nothing is kept. */
+  target: FavoriteTarget | null | (() => FavoriteTarget);
   "data-testid": string;
 }
 
@@ -39,7 +40,7 @@ export function FavoriteButton({ label, target, "data-testid": testId }: Favorit
     if (target === null) return;
     setSaving(true);
     try {
-      const kept = await keepFavorite(label, target);
+      const kept = await keepFavorite(label, typeof target === "function" ? target() : target);
       notifications.show({ message: t("favorites.added", { label: kept.label }) });
     } catch (e) {
       notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });

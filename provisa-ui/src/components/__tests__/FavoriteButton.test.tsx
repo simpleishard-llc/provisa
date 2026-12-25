@@ -63,6 +63,23 @@ describe("FavoriteButton", () => {
     );
   });
 
+  it("reads a target given as a function at the press", async () => {
+    createFavorite.mockResolvedValue({} as favoritesApi.Favorite);
+    let objectId = "7";
+    render(
+      <FavoriteButton
+        label="CTRs"
+        target={() => ({ kind: "view", objectId })}
+        data-testid="favorite"
+      />,
+    );
+    objectId = "8";
+    fireEvent.click(screen.getByTestId("favorite"));
+    await waitFor(() =>
+      expect(createFavorite).toHaveBeenCalledWith("CTRs", { kind: "view", objectId: "8" }),
+    );
+  });
+
   it("is idle with nothing to keep", () => {
     render(<FavoriteButton label="Query 1" target={null} data-testid="favorite" />);
     expect(screen.getByTestId("favorite")).toBeDisabled();

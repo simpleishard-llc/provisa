@@ -18,8 +18,10 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useTables, useAllRelationships, useDomains } from "../hooks/useAdminQueries";
 import { ErdPanel } from "../components/erd/ErdPanel";
 import { useShowWithdrawn } from "../components/erd/useShowWithdrawn";
-import { ErdLayoutMenu } from "../components/erd/ErdLayoutMenu";
+import { ErdFavoriteStar } from "../components/erd/ErdFavoriteStar";
+import { ErdLayoutMenu, ErdProblem } from "../components/erd/ErdLayoutMenu";
 import { ErdNewTray } from "../components/erd/ErdNewTray";
+import { useErdFavorite } from "../components/erd/useErdFavorite";
 import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
 import { useErdOpens } from "../components/erd/useErdOpens";
 import { useErdView } from "../components/erd/useErdView";
@@ -88,11 +90,17 @@ export function SchemaExplorer() {
   const erdCheckedDomains = domainFiltered ? checkedDomains : null;
   // REQ-2189: the saved layouts, as the Tables and Relationships ERDs offer them; a layout's
   // selection is highlighted.
+  const favorite = useErdFavorite(withdrawn.set);
+  // REQ-2425: a favorite opened is a diagram: the page turns to its ERD.
+  useEffect(() => {
+    if (favorite.opening !== null) setView("erd");
+  }, [favorite.opening, setView]);
   const saved = useErdSavedLayouts({
     tables,
     tablesLoading,
     shownDomains: erdCheckedDomains,
     filter: ALL_PLACED,
+    opened: favorite.opened,
   });
   const { focus } = useErdView();
   const opens = useErdOpens();
@@ -217,11 +225,13 @@ setTimeout(function() {
             layoutMenu={
               <>
                 <ErdLayoutMenu {...saved.menu} />
-                {saved.layoutError !== null && (
-                  <Text size="sm" c="red" data-testid="erd-layout-error">
-                    {saved.layoutError}
-                  </Text>
-                )}
+                <ErdFavoriteStar
+                  page="schema"
+                  showWithdrawn={withdrawn.include}
+                  empty={saved.drawn.length === 0}
+                  diagramState={saved.diagramState}
+                />
+                <ErdProblem message={saved.layoutError ?? favorite.error} />
               </>
             }
             overlay={

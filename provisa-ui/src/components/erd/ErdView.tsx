@@ -26,11 +26,13 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useAllRelationships, useDomains, useTables } from "../../hooks/useAdminQueries";
 import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
 import type { ListedTable } from "../../types/admin";
+import { ErdFavoriteStar } from "./ErdFavoriteStar";
 import { ErdPanel } from "./ErdPanel";
-import { ErdLayoutMenu } from "./ErdLayoutMenu";
+import { ErdLayoutMenu, ErdProblem } from "./ErdLayoutMenu";
 import { ErdNewTray } from "./ErdNewTray";
 import { focusIsOn, resolveErdFocus, type ResolvedErdFocus } from "./erd-focus";
 import { erdFilterTables, tagsByTable } from "./erd-filter";
+import { useErdFavorite } from "./useErdFavorite";
 import { useErdOpens } from "./useErdOpens";
 import { useErdView } from "./useErdView";
 import { useErdSavedLayouts } from "./useErdSavedLayouts";
@@ -161,11 +163,13 @@ export function ErdView({
   );
   // REQ-2189: the saved layouts, the one shown (null for Automatic), and what is edited since it
   // was loaded or saved.
+  const favorite = useErdFavorite(withdrawn.set);
   const saved = useErdSavedLayouts({
     tables,
     tablesLoading,
     shownDomains,
     filter: filterDrawn,
+    opened: favorite.opened,
   });
   const { layout, drawn, waiting } = saved;
   // Polly's read_screen reads the collapsed domains (the panel's own state) and the saved layout
@@ -215,11 +219,19 @@ export function ErdView({
                 inputRef={filterRef}
               />
               <ErdLayoutMenu {...saved.menu} />
-              {saved.layoutError !== null && (
-                <Text size="sm" c="red" data-testid="erd-layout-error">
-                  {saved.layoutError}
-                </Text>
-              )}
+              <ErdFavoriteStar
+                page={viewsOnly ? "views" : page}
+                filter={erdFilter}
+                panel={
+                  selected === null
+                    ? null
+                    : { kind: page === "tables" ? "table" : "relationship", id: selected }
+                }
+                showWithdrawn={withdrawn.include}
+                empty={drawn.length === 0}
+                diagramState={saved.diagramState}
+              />
+              <ErdProblem message={saved.layoutError ?? favorite.error} />
             </>
           }
           overlay={waiting.length > 0 && <ErdNewTray tables={waiting} onPlace={saved.place} />}

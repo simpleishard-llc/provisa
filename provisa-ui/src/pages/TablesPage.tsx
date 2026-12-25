@@ -297,6 +297,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       (t) => `${t.sourceId}.${t.tableName}`,
       erd.on ? [] : [...tableNarrowings, statusNarrowed],
     ),
+    // REQ-2425: a favorite opens with its own panel, or none.
+    { reopen: erd.favorite === null },
   );
   const section: TableSection =
     detail.tab !== null && (TABLE_SECTIONS as string[]).includes(detail.tab)

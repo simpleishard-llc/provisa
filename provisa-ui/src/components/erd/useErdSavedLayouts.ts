@@ -22,13 +22,17 @@ import {
   type SavedLayout,
   type SavedLayoutName,
 } from "../../api/erdLayouts";
+import type { ErdDiagramState } from "../../api/erdLayouts";
 import type { ListedTable } from "../../types/admin";
 import {
   arrangementOf,
+  diagramStateOf,
   layoutFocus,
   newSinceSaved,
   sameFocus,
+  type DiagramSettings,
   type ErdPlaces,
+  type StandingLayout,
 } from "./erd-saved-layout";
 import { useErdView } from "./useErdView";
 
@@ -37,6 +41,7 @@ export function useErdSavedLayouts({
   tablesLoading,
   shownDomains,
   filter,
+  opened,
 }: {
   tables: ListedTable[];
   tablesLoading: boolean;
@@ -44,25 +49,31 @@ export function useErdSavedLayouts({
   shownDomains: Set<string> | null;
   /** Narrows the tables placed to those drawn (the ERD's own filter); kept stable by the caller. */
   filter: (placed: ListedTable[]) => ListedTable[];
+  /** REQ-2425: the diagram favorite opened (useErdFavorite), which stands in a layout's place. */
+  opened: ErdDiagramState | null;
 }) {
   const { t } = useTranslation();
-  const { focus, layout, setLayout, takeFocus } = useErdView();
+  const { focus, layout, setLayout, takeFocus, takeDiagram } = useErdView();
   const [layouts, setLayouts] = useState<SavedLayoutName[]>([]);
   const [loaded, setLoaded] = useState<SavedLayout | null>(null);
   const [edited, setEdited] = useState(false);
   const [placed, setPlaced] = useState<Set<number>>(new Set());
   const [layoutError, setLayoutError] = useState<string | null>(null);
   const placesRef = useRef<(() => ErdPlaces | null) | null>(null);
-  const shown = layout !== null && loaded?.name === layout ? loaded : null;
+  const named = layout !== null && loaded?.name === layout ? loaded : null;
+  const shown: StandingLayout | null = opened ?? named;
   useEffect(() => {
     fetchErdLayouts().then(
       (answer) => setLayouts(answer.layouts),
       (error: Error) => setLayoutError(error.message),
     );
   }, []);
-  const [asked, setAsked] = useState<string | null>(null);
-  if (layout !== asked) {
-    setAsked(layout);
+  const [asked, setAsked] = useState<{ layout: string | null; opened: ErdDiagramState | null }>({
+    layout: null,
+    opened: null,
+  });
+  if (layout !== asked.layout || opened !== asked.opened) {
+    setAsked({ layout, opened });
     setEdited(false);
     setPlaced(new Set());
     setLayoutError(null);
@@ -76,28 +87,31 @@ export function useErdSavedLayouts({
   }, [layout, loaded]);
   // A layout's selection is its focus: it takes the link's place once the layout and the tables
   // it names are in hand.
-  const [focused, setFocused] = useState<SavedLayout | null>(null);
+  const [focused, setFocused] = useState<StandingLayout | null>(null);
   if (shown !== null && shown !== focused && !tablesLoading) setFocused(shown);
-  const latest = useRef({ tables, takeFocus });
+  const latest = useRef({ tables, takeFocus, takeDiagram });
   useEffect(() => {
-    latest.current = { tables, takeFocus };
+    latest.current = { tables, takeFocus, takeDiagram };
   });
   // Only while the link names that layout: a Save as sets the saved layout before the link follows,
   // and a write made then would carry the old name back into the link.
   useEffect(() => {
-    if (focused !== null && focused.name === layout) {
-      latest.current.takeFocus(layoutFocus(focused, latest.current.tables));
-    }
-  }, [focused, layout]);
+    if (focused === null) return;
+    const held = layoutFocus(focused, latest.current.tables);
+    if (focused === opened) latest.current.takeDiagram(held, opened);
+    else if (focused === loaded && loaded?.name === layout) latest.current.takeFocus(held);
+  }, [focused, layout, opened, loaded]);
   const unsaved =
     edited ||
+    // A favorite is a copy: no saved layout holds what it shows.
+    opened !== null ||
     (shown !== null && shown === focused && !sameFocus(focus, layoutFocus(shown, tables)));
   const waiting = useMemo(
     () =>
       shown === null
         ? []
-        : newSinceSaved(shown, tables, shownDomains).filter((tb) => !placed.has(tb.id)),
-    [shown, tables, shownDomains, placed],
+        : filter(newSinceSaved(shown, tables, shownDomains)).filter((tb) => !placed.has(tb.id)),
+    [shown, tables, shownDomains, placed, filter],
   );
   const drawn = useMemo(() => {
     const held = new Set(waiting.map((tb) => tb.id));
@@ -111,15 +125,22 @@ export function useErdSavedLayouts({
     setEdited(true);
   }, []);
 
+  /** The tables of the domains shown that are drawn: what a save holds. */
+  const members = () => drawn.filter((d) => shownDomains === null || shownDomains.has(d.domainId));
+  /** The diagram as it stands, for a favorite (REQ-2425); throws while it is not drawn. */
+  const diagramState = (settings: DiagramSettings): ErdDiagramState => {
+    const places = placesRef.current?.() ?? null;
+    if (places === null) throw new Error(t("erdLayouts.notDrawn"));
+    return diagramStateOf(places, focus, members(), shown, tables, settings);
+  };
   const save = async (name: string): Promise<boolean> => {
     const places = placesRef.current?.() ?? null;
     if (places === null) {
       setLayoutError(t("erdLayouts.notDrawn"));
       return false;
     }
-    const members = drawn.filter((d) => shownDomains === null || shownDomains.has(d.domainId));
     try {
-      const saved = await saveErdLayout(name, arrangementOf(places, focus, members, shown));
+      const saved = await saveErdLayout(name, arrangementOf(places, focus, members(), shown));
       setLayouts((await fetchErdLayouts()).layouts);
       setEdited(false);
       setPlaced(new Set());
@@ -155,7 +176,7 @@ export function useErdSavedLayouts({
 
   return {
     layout,
-    /** The layout shown, once loaded; null for Automatic. */
+    /** The layout or favorite shown, once loaded; null for Automatic. */
     shown,
     unsaved,
     layoutError,
@@ -164,6 +185,7 @@ export function useErdSavedLayouts({
     drawn,
     arrange,
     place,
+    diagramState,
     /** ErdLayoutMenu's props. */
     menu: {
       layouts,

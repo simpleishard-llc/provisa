@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Button, Group, Menu, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Menu, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Check, ChevronDown } from "lucide-react";
 import type { SavedLayoutName } from "../../api/erdLayouts";
@@ -57,6 +57,15 @@ function SaveAsDialog({
         />
       </FormLayout>
     </ModalLayout>
+  );
+}
+
+/** Why a layout or a favorite was not shown, saved or deleted. */
+export function ErdProblem({ message }: { message: string | null }) {
+  return message === null ? null : (
+    <Text size="sm" c="red" data-testid="erd-layout-error">
+      {message}
+    </Text>
   );
 }
 

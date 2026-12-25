@@ -11,20 +11,23 @@
 """Favorites, each person's own, in the org's model store (REQ-2425).
 
 - A favorite is a query (its language and text) or a reference to a view, metric or report: a
-  view's or report's registered table id, a metric's name (``object_id``).
+  view's or report's registered table id, a metric's name (``object_id``); or a diagram: the page
+  it is on (``object_id``) and that page as it was left (``state``).
 - Every act names the person (``user_id``): :func:`mine` reads only their favorites, and
   :func:`rename` and :func:`remove` reach only their own. Another person's favorite does not exist
   for them (``favorite.not_found``), so its id confirms nothing.
 - A favorite grants nothing: :func:`targets` answers which favorites the person can still open -- a
   query always; a view, report or metric only while it is in service and the person reads it. A
   favorite whose target was withdrawn, retired or deleted stays, and is shown as unavailable.
+- A diagram's state is answered through :func:`diagram_state` only: what the person no longer reads
+  is left out of it, and with none of its tables left the diagram is unavailable.
 """
 
 # Requirements: REQ-2425
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -40,7 +43,10 @@ QUERY = "query"
 VIEW = "view"
 METRIC = "metric"
 REPORT = "report"
-KINDS = (QUERY, VIEW, METRIC, REPORT)
+DIAGRAM = "diagram"
+KINDS = (QUERY, VIEW, METRIC, REPORT, DIAGRAM)
+#: The pages whose ERD a diagram favorite keeps: a diagram's ``object_id``.
+ERD_PAGES = ("tables", "relationships", "views", "schema")
 #: The languages a query favorite is kept in: one per authoring surface that keeps one.
 LANGUAGES = ("sql", "graphql", "cypher", "sparql")
 
@@ -63,15 +69,20 @@ class Favorite:
     text: str | None
     object_id: str | None
     created_at: datetime
+    #: A diagram's, as it was kept; answered through :func:`diagram_state`.
+    state: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
 class FavoriteReader:
     """What the person reads: ``table(id)`` a registered table (a view or report);
-    ``metric(row)`` a metric, by its stored row."""
+    ``metric(row)`` a metric, by its stored row; ``domain(id)`` a domain; ``relationship(conn, id)``
+    a relationship."""
 
     table: Callable[[int], bool]
     metric: Callable[[dict], bool]
+    domain: Callable[[str], bool]
+    relationship: Callable[["Connection", str], Awaitable[bool]]
 
 
 def _favorite(row: Any) -> Favorite:
@@ -83,6 +94,7 @@ def _favorite(row: Any) -> Favorite:
         text=row.text,
         object_id=row.object_id,
         created_at=row.created_at,
+        state=row.state,
     )
 
 
@@ -102,19 +114,39 @@ async def create(
     language: str | None = None,
     text: str | None = None,
     object_id: str | None = None,
+    state: dict[str, Any] | None = None,
     copied_from: str | None = None,
     reader: FavoriteReader,
 ) -> Favorite:
-    """Keep a query (``language`` and ``text``) or an object (``object_id``) for ``user_id``. An
+    """Keep a query (``language`` and ``text``), an object (``object_id``) or a diagram (its page,
+    ``object_id``, and its ``state``, of which only what the person reads is kept) for ``user_id``. An
     object the person does not read is refused as not found: a favorite never names what it cannot
     open. ``copied_from`` is the id a browser kept the favorite under: one sent again, by another
     tab or visit, answers the favorite already copied."""
+    if (state is not None) != (kind == DIAGRAM):
+        raise FavoriteRefused(
+            "favorite.target_invalid", "a diagram favorite, and no other, keeps a state", kind=kind
+        )
     if kind == QUERY:
         if language not in LANGUAGES or not (text or "").strip() or object_id is not None:
             raise FavoriteRefused(
                 "favorite.target_invalid",
                 f"a query favorite keeps a language ({', '.join(LANGUAGES)}) and its text",
                 kind=kind,
+            )
+    elif kind == DIAGRAM:
+        if object_id not in ERD_PAGES or language is not None or text is not None:
+            raise FavoriteRefused(
+                "favorite.target_invalid",
+                f"a diagram favorite names the page it is on ({', '.join(ERD_PAGES)})",
+                kind=kind,
+            )
+        state = await diagram_state(
+            conn, Favorite(0, kind, "", None, None, object_id, datetime.min, state), reader
+        )
+        if state is None:
+            raise FavoriteRefused(
+                "favorite.target_not_found", "the diagram holds no table you read", kind=kind
             )
     elif kind in KINDS:
         if object_id is None or language is not None or text is not None:
@@ -137,6 +169,7 @@ async def create(
         "language": language,
         "text": text,
         "object_id": object_id,
+        "state": state,
     }
     if copied_from is None:
         stmt = insert(favorites).values(**values).returning(favorites)
@@ -161,6 +194,18 @@ async def mine(conn: "Connection", user_id: str) -> list[Favorite]:
         .order_by(favorites.c.created_at, favorites.c.id)
     )
     return [_favorite(r) for r in rows.fetchall()]
+
+
+async def one(conn: "Connection", user_id: str, favorite_id: int) -> Favorite:
+    """``user_id``'s favorite ``favorite_id``."""
+    row = (
+        await conn.execute_core(
+            select(favorites).where(favorites.c.id == favorite_id, favorites.c.user_id == user_id)
+        )
+    ).first()
+    if row is None:
+        raise _not_found(favorite_id)
+    return _favorite(row)
 
 
 def _not_found(favorite_id: int) -> FavoriteRefused:
@@ -201,11 +246,51 @@ def _table_id(object_id: str | None) -> int | None:
     return int(object_id) if object_id is not None and object_id.isdigit() else None
 
 
+async def diagram_state(
+    conn: "Connection", favorite: Favorite, reader: FavoriteReader
+) -> dict[str, Any] | None:
+    """The state of the diagram ``favorite`` keeps, as the person may read it now: its tables in
+    service and read, the domains those are in, the open panel while its item is read, the ticked
+    domains read. None with none of the tables it drew left."""
+    state = favorite.state
+    if state is None:
+        raise ValueError(f"favorite {favorite.id} is a {favorite.kind}: it keeps no state")
+    panel = state["panel"]
+    panel_table = _table_id(panel["id"]) if panel and panel["kind"] == "table" else None
+    held = {t["tableId"] for t in [*state["tables"], *state["notDrawn"]]}
+    rows = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.domain_id).where(
+            registered_tables.c.id.in_(held | ({panel_table} - {None})),
+            registered_tables.c.retired.is_(False),
+        )
+    )
+    read = {r.id: r.domain_id for r in rows.fetchall() if reader.table(r.id)}
+    tables = [t for t in state["tables"] if t["tableId"] in read]
+    if not tables:
+        return None
+    if panel is not None:
+        opens = (
+            panel_table in read
+            if panel["kind"] == "table"
+            else await reader.relationship(conn, panel["id"])
+        )
+        panel = panel if opens else None
+    holding = set(read.values())
+    return {
+        **state,
+        "tables": tables,
+        "notDrawn": [t for t in state["notDrawn"] if t["tableId"] in read],
+        "domains": [d for d in state["domains"] if d["domainId"] in holding],
+        "tickedDomains": [d for d in state["tickedDomains"] if reader.domain(d)],
+        "panel": panel,
+    }
+
+
 async def targets(
     conn: "Connection", held: list[Favorite], reader: FavoriteReader
 ) -> dict[int, str]:
     """The favorites of ``held`` the person can open, by favorite id, each with the name of what it opens:
-    a query's label, a view's or report's table name, a metric's name. A favorite left out is
+    a query's or diagram's label, a view's or report's table name, a metric's name. A favorite left out is
     unavailable: its target is gone, retired, or not read by the person."""
     table_ids = {
         t for p in held if p.kind in (VIEW, REPORT) and (t := _table_id(p.object_id)) is not None
@@ -231,6 +316,9 @@ async def targets(
     for p in held:
         if p.kind == QUERY:
             opens[p.id] = p.label
+        elif p.kind == DIAGRAM:
+            if await diagram_state(conn, p, reader) is not None:
+                opens[p.id] = p.label
         elif p.kind in (VIEW, REPORT):
             table_id = _table_id(p.object_id)
             if table_id is not None and table_id in tables:
