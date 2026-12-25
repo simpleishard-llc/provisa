@@ -163,7 +163,14 @@ function Where() {
 }
 const link = () => new URLSearchParams(screen.getByTestId("where").textContent ?? "");
 
-function openErd(entry: string, selected: string | null = null) {
+/** The favorite pressed in Favorites: its link, marked as the press marks it. */
+const PRESSED = {
+  pathname: "/tables",
+  search: "?view=erd&favorite=7",
+  state: { favoriteOpened: 1 },
+};
+
+function openErd(entry: string | typeof PRESSED, selected: string | null = null) {
   render(
     <>
       <Routes>
@@ -256,7 +263,7 @@ describe("the star keeps the ERD as it stands", () => {
 
 describe("a diagram favorite opened", () => {
   it("puts the page back as it was kept", async () => {
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     await waitFor(() => expect(link().get("erdFilter")).toBe("orders"));
     expect(fetchFavorite).toHaveBeenCalledWith(7);
     expect(link().get("domains")).toBe("sales");
@@ -277,7 +284,7 @@ describe("a diagram favorite opened", () => {
       table(4, "orders_2027", "sales"),
       table(5, "suppliers", "sales"),
     ];
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     expect(await screen.findByTestId("erd-new-place-4")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId("erd-new-place-5")).toBeNull());
     expect(screen.getByTestId("drawn").textContent).toBe("1");
@@ -290,7 +297,7 @@ describe("a diagram favorite opened", () => {
   it("names nothing the role lost since the save", async () => {
     // The server leaves payroll's table and domain out; the model the page reads holds neither.
     model.tables = [table(1, "orders", "sales")];
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     await waitFor(() => expect(link().get("objects")).toBe("sales.orders"));
     expect(screen.queryByTestId("erd-focus-missing")).toBeNull();
     expect(document.body.textContent).not.toContain("customers");
@@ -298,7 +305,7 @@ describe("a diagram favorite opened", () => {
 
   it("says when it is no longer available, and changes nothing", async () => {
     fetchFavorite.mockResolvedValue(favorite(null));
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     expect((await screen.findByTestId("erd-layout-error")).textContent).toContain(
       "You can no longer open this",
     );
@@ -307,7 +314,7 @@ describe("a diagram favorite opened", () => {
   });
 
   it("is put back again when it is opened again on its own page", async () => {
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     await waitFor(() => expect(link().get("erdFilter")).toBe("orders"));
     fireEvent.change(screen.getByTestId("erd-filter"), { target: { value: "customers" } });
     await waitFor(() => expect(link().get("erdFilter")).toBe("customers"));
@@ -317,8 +324,19 @@ describe("a diagram favorite opened", () => {
     expect(fetchFavorite).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves what the reader changed since on a reload or Back, and stands the places", async () => {
+    openErd("/tables?view=erd&favorite=7&erdFilter=customers");
+    await waitFor(() => expect(canvas.stood).toEqual(STATE));
+    expect(link().get("erdFilter")).toBe("customers");
+    expect(link().get("objects")).toBeNull();
+    expect(link().get("table")).toBeNull();
+    expect(selectDomains).not.toHaveBeenCalled();
+    expect(model.asked).not.toContain(true);
+    expect(getStored("graph.erd.includeParameterized")).toBeNull();
+  });
+
   it("is let go when a layout is chosen", async () => {
-    openErd("/tables?view=erd&favorite=7");
+    openErd(PRESSED);
     await waitFor(() => expect(canvas.stood).toEqual(STATE));
     fireEvent.click(screen.getByTestId("erd-layout-menu"));
     fireEvent.click(await screen.findByTestId("erd-layout-automatic"));

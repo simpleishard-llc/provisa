@@ -246,31 +246,44 @@ def _table_id(object_id: str | None) -> int | None:
     return int(object_id) if object_id is not None and object_id.isdigit() else None
 
 
+def _state(favorite: Favorite) -> dict[str, Any]:
+    if favorite.state is None:
+        raise ValueError(f"favorite {favorite.id} is a {favorite.kind}: it keeps no state")
+    return favorite.state
+
+
+async def _diagram_reads(
+    conn: "Connection", state: dict[str, Any], reader: FavoriteReader
+) -> dict[int, str]:
+    """The tables a diagram's ``state`` names that are in service and read, each with its domain."""
+    named = {t["tableId"] for t in [*state["tables"], *state["notDrawn"]]}
+    panel = state["panel"]
+    if panel is not None and panel["kind"] == "table":
+        # An open panel can show a table the page did not list (one named by its link).
+        named |= {_table_id(panel["id"])} - {None}
+    rows = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.domain_id).where(
+            registered_tables.c.id.in_(named), registered_tables.c.retired.is_(False)
+        )
+    )
+    return {r.id: r.domain_id for r in rows.fetchall() if reader.table(r.id)}
+
+
 async def diagram_state(
     conn: "Connection", favorite: Favorite, reader: FavoriteReader
 ) -> dict[str, Any] | None:
     """The state of the diagram ``favorite`` keeps, as the person may read it now: its tables in
     service and read, the domains those are in, the open panel while its item is read, the ticked
-    domains read. None with none of the tables it drew left."""
-    state = favorite.state
-    if state is None:
-        raise ValueError(f"favorite {favorite.id} is a {favorite.kind}: it keeps no state")
-    panel = state["panel"]
-    panel_table = _table_id(panel["id"]) if panel and panel["kind"] == "table" else None
-    held = {t["tableId"] for t in [*state["tables"], *state["notDrawn"]]}
-    rows = await conn.execute_core(
-        select(registered_tables.c.id, registered_tables.c.domain_id).where(
-            registered_tables.c.id.in_(held | ({panel_table} - {None})),
-            registered_tables.c.retired.is_(False),
-        )
-    )
-    read = {r.id: r.domain_id for r in rows.fetchall() if reader.table(r.id)}
+    domains read or holding a table read. None with none of the tables it drew left."""
+    state = _state(favorite)
+    read = await _diagram_reads(conn, state, reader)
     tables = [t for t in state["tables"] if t["tableId"] in read]
     if not tables:
         return None
+    panel = state["panel"]
     if panel is not None:
         opens = (
-            panel_table in read
+            _table_id(panel["id"]) in read
             if panel["kind"] == "table"
             else await reader.relationship(conn, panel["id"])
         )
@@ -281,7 +294,7 @@ async def diagram_state(
         "tables": tables,
         "notDrawn": [t for t in state["notDrawn"] if t["tableId"] in read],
         "domains": [d for d in state["domains"] if d["domainId"] in holding],
-        "tickedDomains": [d for d in state["tickedDomains"] if reader.domain(d)],
+        "tickedDomains": [d for d in state["tickedDomains"] if d in holding or reader.domain(d)],
         "panel": panel,
     }
 
@@ -317,7 +330,8 @@ async def targets(
         if p.kind == QUERY:
             opens[p.id] = p.label
         elif p.kind == DIAGRAM:
-            if await diagram_state(conn, p, reader) is not None:
+            read = await _diagram_reads(conn, _state(p), reader)
+            if any(t["tableId"] in read for t in _state(p)["tables"]):
                 opens[p.id] = p.label
         elif p.kind in (VIEW, REPORT):
             table_id = _table_id(p.object_id)

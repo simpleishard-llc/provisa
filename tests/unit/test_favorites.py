@@ -607,6 +607,13 @@ async def test_what_a_role_lost_since_the_save_never_comes_back_from_the_state(e
         assert '"hr"' not in answer.text and "payroll" not in answer.text
 
 
+async def test_a_ticked_domain_is_kept_by_a_table_read_in_it(erd):
+    """A domain outside the caller's reach is listed to it by a table it is served there."""
+    erd.model.reads.domains = {"sales"}
+    made = (await _keep(erd, _state(erd))).json()
+    assert (await _opened(erd, made["id"]))["state"]["tickedDomains"] == ["sales", "hr"]
+
+
 async def test_a_relationships_panel_the_role_lost_is_left_out(erd):
     panel = {"kind": "relationship", "id": "rel-hr"}
     made = (await _keep(erd, _state(erd, panel=panel), "relationships")).json()

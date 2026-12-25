@@ -182,7 +182,11 @@ describe("Explore's schema ERD and diagram favorites (REQ-2425)", () => {
       <Routes>
         <Route path="/schema" element={<SchemaExplorer />} />
       </Routes>,
-      { initialEntries: ["/schema?favorite=7"] },
+      {
+        initialEntries: [
+          { pathname: "/schema", search: "?favorite=7", state: { favoriteOpened: 1 } },
+        ],
+      },
     );
     expect(await screen.findByTestId("erd-layout-unsaved")).toBeInTheDocument();
     expect(selectDomains).toHaveBeenCalledWith([]);

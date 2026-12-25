@@ -42,6 +42,7 @@ export function useErdSavedLayouts({
   shownDomains,
   filter,
   opened,
+  pressed,
 }: {
   tables: ListedTable[];
   tablesLoading: boolean;
@@ -51,6 +52,8 @@ export function useErdSavedLayouts({
   filter: (placed: ListedTable[]) => ListedTable[];
   /** REQ-2425: the diagram favorite opened (useErdFavorite), which stands in a layout's place. */
   opened: ErdDiagramState | null;
+  /** It was pressed in Favorites: its focus, filter and panel take the link's place. */
+  pressed: boolean;
 }) {
   const { t } = useTranslation();
   const { focus, layout, setLayout, takeFocus, takeDiagram } = useErdView();
@@ -98,9 +101,10 @@ export function useErdSavedLayouts({
   useEffect(() => {
     if (focused === null) return;
     const held = layoutFocus(focused, latest.current.tables);
-    if (focused === opened) latest.current.takeDiagram(held, opened);
-    else if (focused === loaded && loaded?.name === layout) latest.current.takeFocus(held);
-  }, [focused, layout, opened, loaded]);
+    if (focused === opened) {
+      if (pressed) latest.current.takeDiagram(held, opened);
+    } else if (focused === loaded && loaded?.name === layout) latest.current.takeFocus(held);
+  }, [focused, layout, opened, pressed, loaded]);
   const unsaved =
     edited ||
     // A favorite is a copy: no saved layout holds what it shows.

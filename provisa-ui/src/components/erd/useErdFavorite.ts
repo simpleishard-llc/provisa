@@ -9,9 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2425: a diagram favorite opened on an ERD, named by the link's ?favorite=. Its state is read
-// as the person may read it now; the page's settings it holds -- the ticked domains, Show withdrawn,
-// the parameterized tables -- replace the current ones and stay so; then it is handed over to be
-// stood as a saved layout is (useErdSavedLayouts).
+// as the person may read it now. Pressed in Favorites, the page's settings it holds -- the ticked domains, Show withdrawn,
+// the parameterized tables -- replace the current ones and stay so; a
+// reload, Back or the bare link opens the page as the reader left it since, and takes the
+// arrangement alone. Either way it is stood as a saved layout is (useErdSavedLayouts).
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,13 +35,14 @@ export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
   opening: Opening | null;
   /** What it holds, once the page's settings are its own. */
   opened: ErdDiagramState | null;
+  /** It was pressed in Favorites: what it holds replaces the page's settings. */
+  pressed: boolean;
   /** Why it did not open. */
   error: string | null;
 } {
   const { t } = useTranslation();
   const { favorite } = useErdView();
-  const pressed =
-    (useLocation().state as { favoriteOpened?: number } | null)?.favoriteOpened ?? null;
+  const press = (useLocation().state as { favoriteOpened?: number } | null)?.favoriteOpened ?? null;
   const { selectDomains, domainsPending } = useDomainFilter();
   const [, includeParameterized] = useErdParameterized();
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -49,9 +51,9 @@ export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
   } else if (
     opening === null ||
     opening.id !== favorite ||
-    (pressed !== null && pressed !== opening.pressed)
+    (press !== null && press !== opening.pressed)
   ) {
-    setOpening({ id: favorite, pressed });
+    setOpening({ id: favorite, pressed: press });
   }
 
   const [read, setRead] = useState<{
@@ -82,20 +84,22 @@ export function useErdFavorite(setWithdrawn: (shown: boolean) => void): {
   const answer = read !== null && read.opening === opening ? read : null;
   const state = answer?.state ?? null;
 
+  const pressed = opening !== null && opening.pressed !== null;
   const [applied, setApplied] = useState<ErdDiagramState | null>(null);
   useEffect(() => {
     // The ticked domains are restored for the roles first: a selection made before that is lost.
-    if (state === null || state === applied || domainsPending) return;
+    if (!pressed || state === null || state === applied || domainsPending) return;
     selectDomains(state.tickedDomains);
     setWithdrawn(state.showWithdrawn);
     includeParameterized(state.includeParameterized);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the settings above are now its own
     setApplied(state);
-  }, [state, applied, domainsPending, selectDomains, setWithdrawn, includeParameterized]);
+  }, [pressed, state, applied, domainsPending, selectDomains, setWithdrawn, includeParameterized]);
 
   return {
     opening,
-    opened: state !== null && state === applied ? state : null,
+    opened: !pressed || state === applied ? state : null,
+    pressed,
     error: answer?.error ?? null,
   };
 }

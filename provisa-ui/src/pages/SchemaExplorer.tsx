@@ -101,6 +101,7 @@ export function SchemaExplorer() {
     shownDomains: erdCheckedDomains,
     filter: ALL_PLACED,
     opened: favorite.opened,
+    pressed: favorite.pressed,
   });
   const { focus } = useErdView();
   const opens = useErdOpens();

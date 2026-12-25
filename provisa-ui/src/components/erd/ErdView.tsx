@@ -170,6 +170,7 @@ export function ErdView({
     shownDomains,
     filter: filterDrawn,
     opened: favorite.opened,
+    pressed: favorite.pressed,
   });
   const { layout, drawn, waiting } = saved;
   // Polly's read_screen reads the collapsed domains (the panel's own state) and the saved layout

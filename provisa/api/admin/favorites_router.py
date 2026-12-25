@@ -131,15 +131,24 @@ def _favorite_person(request: Request) -> str:
 def _reader(request: Request) -> favorite_repo.FavoriteReader:
     """What the caller reads, by the rule every admin answer is narrowed by (REQ-2152)."""
     from provisa.api.admin.catalog_scope import catalog_scope
-    from provisa.api.admin.read_rights import reader_for_request, relationship_readable
+    from provisa.api.admin.read_rights import reader_for_request
 
     reader = reader_for_request(request)
-    scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
+    info = types.SimpleNamespace(context={"request": request})
+    scope = catalog_scope(info)
+
+    async def _relationship(conn: Any, relationship_id: str) -> bool:
+        # By what the ERD lists: a generated relationship has no stored row to judge.
+        from provisa.api.admin.schema_query import erd_relationships
+
+        listed = await erd_relationships(conn, info, include_withdrawn=True)
+        return any(str(r.id) == relationship_id for r in listed)
+
     return favorite_repo.FavoriteReader(
         table=lambda table_id: reader.column(table_id, None),
         metric=reader.metric,
         domain=lambda domain_id: scope.lists_domain(domain_id, False),
-        relationship=lambda conn, rel_id: relationship_readable(conn, reader, rel_id),
+        relationship=_relationship,
     )
 
 
