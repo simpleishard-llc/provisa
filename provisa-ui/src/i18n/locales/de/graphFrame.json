@@ -61,6 +61,8 @@
     "cypherPathNoKey": "Die Pfade zwischen {{from}} und {{to}} brauchen den Schlüssel jedes Knotens, und einer von ihnen hat keinen.",
     "cypherDropNoLabel": "Die Knoten dieses Ergebnisses haben kein Label, und seine Abfrage hat keine Beziehung, die ihnen eines gibt: Geben Sie einem Knoten ein Label und ziehen Sie erneut. Nichts wurde hinzugefügt.",
     "cypherDropNoPair": "Keine Beziehung in der Abfrage dieses Ergebnisses verbindet Labels innerhalb der ausgewählten Domänen, daher können seine Knoten keine Labels erhalten. Nichts wurde hinzugefügt.",
-    "cypherDropLabelled": "Die Knoten dieses Ergebnisses ohne Label haben ihre Labels aus dem Schema erhalten, ein MATCH pro Label-Paar."
+    "cypherDropLabelled": "Die Knoten dieses Ergebnisses ohne Label haben ihre Labels aus dem Schema erhalten, ein MATCH pro Label-Paar.",
+    "cypherVirtualNoRel": "Ein virtueller Knoten hat keine Beziehungen im Modell: Die Abfrage hat ihn erzeugt, und er ist nirgends gespeichert. Nichts wurde hinzugefügt.",
+    "cypherDropManyDomains": "{{name}} ist ein Label in mehreren Domänen: Schreiben Sie es mit seiner Domäne und ziehen Sie erneut. Nichts wurde hinzugefügt."
   }
 }
