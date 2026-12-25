@@ -888,6 +888,13 @@ class EngineRuntime:  # REQ-825, REQ-840
         backend (``EngineBackend.place_rows``)."""
         await self._backend.place_rows(self._state, self, placed, reason=reason)
 
+    async def write_store(
+        self, statements: Sequence[exp.Expr], placed: Sequence[PlacedRows], *, reason: str
+    ) -> None:
+        """Run ``statements``, over the bound engine's store alone, then put ``placed`` in place --
+        delegated to the backend (``EngineBackend.write_store``)."""
+        await self._backend.write_store(self._state, self, statements, placed, reason=reason)
+
     async def lays_out_placed_rows(self, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` takes rows put in place in one step --
         delegated to the backend (``EngineBackend.lays_out_placed_rows``)."""
