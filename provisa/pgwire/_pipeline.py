@@ -2975,6 +2975,11 @@ class _Governed:
     relation_argument: bool = False
     # The session variables its caller gave out of band, of this use alone: never kept.
     session_vars: dict[str, str] | None = None
+    # The session values it holds, by name: those ``settings_read`` names, as _bound_to_session
+    # wrote them into ``tree``; and, of a write, every one, for it was admitted on them (None: a
+    # read). One held from its Describe is governed again under others.
+    values_written: Mapping[str, str | None] = field(default_factory=dict)
+    admitted_on: Mapping[str, str] | None = None
     # The statement with the commands it names localized: they ran once, as it was prepared, and
     # are not run again when it is governed again. None: it names none.
     front: Any = None
@@ -3006,13 +3011,33 @@ def governed_statement_is_current(
     governed: _Governed, state: Any, *, as_of: str | None = None
 ) -> bool:
     """Whether ``governed`` may still be routed: minted by this process's ``govern_statement``,
-    governed under the schema generation that is still live and under the time travel ``as_of``
-    the caller now reads at (REQ-2110). A caller holding a stale one governs the statement again."""
+    governed under the schema generation that is still live, under the time travel ``as_of`` the
+    caller now reads at (REQ-2110), to the reach the person bound to the call has now (REQ-2219)
+    and on the session values bound to it (REQ-1382). A caller holding a stale one governs the
+    statement again."""
+    from provisa.entitlements.runtime import current_mask_hash
+
+    mask = governed.gov_ctx.entitlement_mask  # None: nothing narrowed the role
     return (
         stamp_is_valid(governed.stamp)
         and governed.schema_generation == (state.schema_boot_id, state.schema_version)
         and governed.as_of == as_of
+        and ("" if mask is None else mask.hash) == current_mask_hash(state, governed.role_id)
+        and _holds_the_session_values(governed)
     )
+
+
+def _holds_the_session_values(governed: _Governed) -> bool:
+    """Whether the session values ``governed`` holds are the ones bound to the call now."""
+    from provisa.core.request_context import session_vars_for
+
+    if not governed.values_written and governed.admitted_on is None:
+        return True  # a read of no session value: the same for every caller
+    given = governed.session_vars
+    now = given if given is not None else session_vars_for(governed.role)
+    if governed.admitted_on is not None and governed.admitted_on != now:
+        return False
+    return all(now.get(name) == value for name, value in governed.values_written.items())
 
 
 def _entitlement_statement(tree: Any, gov_ctx: Any, state: Any) -> Any:
@@ -3807,6 +3832,7 @@ async def _govern_anew(
         governed_semantic=governed_semantic,
         tree=governed_statement,
         settings_read=_settings_read(governed_statement, governed_semantic),
+        admitted_on=_admission_vars,
         stages_columns=_staging,
         schema_generation=view.generation,
         surface=surface,
@@ -3852,7 +3878,10 @@ async def _bound_to_session(
             state.column_transforms,
             lambda command, name: admit_command(command, state, governed.role_id, name),
         )
-    return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
+    written = {name: session_vars.get(name) for name in governed.settings_read}
+    return dataclasses.replace(
+        governed, tree=tree, governed_semantic=text, memo=memo, values_written=written
+    )
 
 
 async def _route_bounded(

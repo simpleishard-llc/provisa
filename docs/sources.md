@@ -1822,6 +1822,8 @@ auth:
 
 `assignments_source: claims` reads role assignments from JWT claims. `assignments_source: provisa` reads them from Provisa's own assignment store.
 
+With `firebase`, put everything Provisa reads about a person in the account's custom claims, set with the Admin SDK's `set_custom_user_claims`: `roles`, the entitlement lists, and the attributes that row rules compare. Provisa reads the account again while a pgwire or Bolt connection is open, and while a subscription runs if its roles come from claims (`assignments_source: claims`) or `auth.directory` is set. A claim that is only in the token, such as one passed to `create_custom_token` or added by a blocking function, is not on the account. The connection or subscription then ends and asks the person to sign in again. It does the same when a claim is changed on the account or taken off it.
+
 ---
 
 ## Execution Routing
