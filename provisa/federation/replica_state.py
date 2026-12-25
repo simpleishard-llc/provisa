@@ -57,7 +57,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlalchemy import and_, case, delete, func, insert, or_, select, update
+from sqlalchemy import and_, case, delete, func, insert, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core import config_stamp
@@ -475,6 +475,15 @@ def _is(key: ReplicaKey) -> Any:
     )
 
 
+def _among(keys: "list[ReplicaKey]") -> Any:
+    """The records of ``keys``. One statement however many they are: a test for each key made a
+    statement of its own for every number of keys, and the engine keeps each one it has compiled
+    (REQ-2149)."""
+    return tuple_(_t.source_id, _t.schema_name, _t.table_name, _t.for_region).in_(
+        [(*key[:3], _stored_region(key)) for key in keys]
+    )
+
+
 class ReplicaBuilding(TimeoutError):
     """A read's deadline passed while the replica it needs was still being built -- or, given
     ``unstarted_in``, while its build stood requested in that region (its table's home, REQ-1921)
@@ -550,9 +559,7 @@ async def read_many(
     re-read of the replicas it reads). A key with no row is not in the answer."""
     if not keys:
         return {}
-    rows = (
-        await conn.execute_core(select(*_COLUMNS).where(or_(*(_is(k) for k in keys))))
-    ).fetchall()
+    rows = (await conn.execute_core(select(*_COLUMNS).where(_among(keys)))).fetchall()
     return {(record := _record(r)).key: record for r in rows}
 
 
@@ -645,7 +652,7 @@ async def request_refreshes(
     at = datetime.now(UTC)
     result = await conn.execute_core(
         update(replica_state)
-        .where(or_(*(_is(key) for key in keys)), _askable(retry, at))
+        .where(_among(keys), _askable(retry, at))
         .values(
             build_state=REQUESTED, requested_at=at, requested_reason=REASON_READ, waiting_on=None
         )
