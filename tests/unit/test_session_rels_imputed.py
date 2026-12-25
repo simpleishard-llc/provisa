@@ -66,6 +66,8 @@ def surfaces(served, monkeypatch):
         return ["r"], [list(r.values()) for r in rows], None
 
     monkeypatch.setattr(cypher_router, "_answer", answer)
+    # How a refusal's text is told to a client is no part of this.
+    monkeypatch.setattr(graph_tools_router, "client_text", lambda text: text)
     monkeypatch.setattr(graph_tools_router, "_resolve_role_id", lambda *_: "analyst")
     monkeypatch.setattr(graph_tools_router, "_build_label_map", lambda *_: h.model)
     monkeypatch.setattr(bolt, "_execute_cypher", execute)
@@ -115,13 +117,13 @@ async def test_the_sessions_relationship_between_two_nodes_shown_is_drawn_once(s
 async def test_another_principals_relationships_are_never_drawn(surfaces, impute):
     made = "CREATE (:P {name: 'x'})-[:%s]->(:P {name: 'y'})"
     await _run(surfaces.state, surfaces.h, made % "KNOWS")
+    edges, _ = await impute(surfaces, PEOPLE)
+    assert [e["type"] for e in edges] == ["KNOWS"]
     # The same numbers name the other principal's own nodes, or none.
     assert await impute(surfaces, PEOPLE, user="bo") == ([], [])
     await _run(surfaces.state, surfaces.h, made % "LIKES", user="bo")
     edges, _ = await impute(surfaces, PEOPLE, user="bo")
     assert [e["type"] for e in edges] == ["LIKES"]
-    edges, _ = await impute(surfaces, PEOPLE)
-    assert [e["type"] for e in edges] == ["KNOWS"]
 
 
 @both

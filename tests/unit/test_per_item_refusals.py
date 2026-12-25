@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 from tests.sql_text import entry_parts
 from tests.helpers import stand_in_plan
+from tests.unit.graph_session_double import empty_graph_sessions
 
 
 def _node(label: str) -> SimpleNamespace:
@@ -164,11 +165,18 @@ async def test_rest_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(gt, "_build_label_map", lambda ctx, role, st: _label_map())
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
+    owns = {
+        "identity": 11,
+        "type": "OWNS",
+        "startNode": {"label": "Pet", "id": 1},
+        "endNode": {"label": "Toy", "id": 2},
+    }
+
     async def _call(ast, label_map, params, st, ctx, role_id):
         assert "WHERE id(a) IN [1] AND id(b) IN [2]" in ast
         if ":LIKES]" in ast:
             raise GovernanceRefused([ValidationViolation("V006", REFUSAL)])
-        return [{"r": {"identity": 11, "type": "OWNS"}}], {}
+        return [{"r": owns}], {}
 
     async def _register(rows, db):
         return None
@@ -179,10 +187,13 @@ async def test_rest_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(assembler, "register_rel_ids", _register)
 
     body_in = gt.ImputeRequest(nodes=[{"label": "Pet", "id": 1}, {"label": "Toy", "id": 2}])
-    response = await gt.impute_relationships(SimpleNamespace(), body_in)  # type: ignore[arg-type]
+    empty_graph_sessions(monkeypatch)
+    identity = SimpleNamespace(user_id="ada", roles=["analyst"], derived_roles={})
+    request = SimpleNamespace(state=SimpleNamespace(identity=identity))
+    response = await gt.impute_relationships(request, body_in)  # type: ignore[arg-type]
     assert response.status_code == 200
     body = json.loads(bytes(response.body))
-    assert body["rows"] == [{"node": {"identity": 11, "type": "OWNS"}}]
+    assert body["rows"] == [{"node": owns}]
     assert len(body["unread"]) == 1
     assert body["unread"][0]["type"] == "LIKES"
     assert REFUSAL in body["unread"][0]["error"]
