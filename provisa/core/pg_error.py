@@ -17,7 +17,8 @@ A database's message can quote any text of a statement and any value of a row, s
 raises with holds a secret of this process (REQ-2087): only what holds it was raised by Provisa. The
 statement is written, run and answered in one process, and the functions an engine raises with are
 that process's own (DuckDB's), so no other needs it. No answer, log, span or record shows it
-(``domain_policy.without_key_marks``)."""
+(``domain_policy.without_key_marks``). Over a row, what is told of a marked error is a sentence of
+``security.raised_sentences`` or its condition's name (``security.source_errors``)."""
 
 # Requirements: REQ-2087, REQ-2167
 

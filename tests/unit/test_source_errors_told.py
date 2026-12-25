@@ -1003,11 +1003,11 @@ def test_no_text_that_leaves_the_server_shows_the_marks_secret():
 
 def test_a_refusal_raised_by_a_cast_is_read_off_the_wire():
     message = (
-        f'invalid input syntax for type integer: "{pg_error.MARK} 0A000: f does not read this'
-        f' value{pg_error.END}"'
+        f'invalid input syntax for type integer: "{pg_error.MARK} 0A000: make_date does not'
+        f' read this value{pg_error.END}"'
     )
     fields = {b"C": "22P02", b"M": message}
-    assert postgres_said(fields, _role("SELECT 1 FROM t")) == "f does not read this value"
+    assert postgres_said(fields, _role("SELECT 1 FROM t")) == "make_date does not read this value"
     assert postgres_code(fields) == "0A000"
 
 
