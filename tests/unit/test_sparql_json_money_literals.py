@@ -64,5 +64,12 @@ def test_postgresql_writes_a_money_as_its_number_and_a_json_as_its_text(query):
     assert "AS TEXT)" in Typed("jsonb").written(query, "postgres")
 
 
+@pytest.mark.parametrize("query", QUERIES.values(), ids=QUERIES)
+def test_an_unsized_numeric_that_is_no_money_keeps_its_digits(query):
+    """Money is written to four decimals where its engine may hold it as text; no other decimal."""
+    assert "DECIMAL(21, 4)" in Typed("numeric", "money").written(query, "duckdb")
+    assert "DECIMAL" not in Typed("numeric").written(query, "duckdb")
+
+
 def test_a_json_value_an_expression_makes_is_json_text():
     assert str(rdf_term({"literal": {"a": [1, None, "é"]}}, BASE)) == '{"a": [1, null, "é"]}'

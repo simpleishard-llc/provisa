@@ -135,6 +135,8 @@ class Model:
                 frozenset({"order_no", "line_no"}),
             ),
         ]
+        if tier is not None and tier.subtype is not None:
+            self.tables[0]["columns"][-1]["subtype"] = tier.subtype
         si = SchemaInput(
             tables=self.tables,
             relationships=RELATIONSHIPS,

@@ -151,7 +151,7 @@ def _literal_kind(nm: NodeMapping, prop: str) -> str | None:
     json column its text and money its number; None for any other, which is as the engine has it."""
     if is_session_node(nm) or prop in nm.map_properties:
         return None
-    if prop in nm.number_properties:
+    if prop in nm.money_properties:
         return "money"
     data_type = dict(nm.property_types).get(prop)
     return JSON_TEXT if data_type is not None and is_json_type(data_type) else None
