@@ -3,7 +3,7 @@
 # sections 2, 3 and 10). Python publishes the facts; the crate reads no store and no clock.
 # The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
 # on) adds the module provisa._encoders.freshness serves. Member of rust/encoders' workspace: one lock.
-# It needs nothing of the platform: it is built and imported on Windows too.
+# It is built and imported on Windows too, as pgexec is, whose libpq functions the module reads with.
 [package]
 name = "ops_freshness"
 version = "0.1.0"
@@ -20,3 +20,5 @@ python = ["dep:pyo3"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
+# psycopg's loaded libpq, whose results the background reader's rows are read from.
+ops_pgexec = { path = "../pgexec" }

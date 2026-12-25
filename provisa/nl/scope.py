@@ -92,7 +92,7 @@ def label_map_within(lm: "CypherLabelMap", scope: Scope) -> "CypherLabelMap":
     )
 
 
-def _table_metas(ctx: Any) -> list[Any]:
+def table_metas(ctx: Any) -> list[Any]:
     """Every TableMeta ``ctx`` serves: its root tables and its join targets."""
     metas = {tm.type_name: tm for tm in ctx.tables.values()}
     for jm in ctx.joins.values():
@@ -118,7 +118,7 @@ def metrics_within(
     from provisa.compiler.sql_rewrite import semantic_table_name
 
     in_scope: set[str] = set()
-    for tm in _table_metas(ctx):
+    for tm in table_metas(ctx):
         if tm.domain_id in scope:
             in_scope.update(
                 n.lower()
@@ -171,7 +171,7 @@ def schema_within(schema: "GraphQLSchema", ctx: Any, scope: Scope) -> "GraphQLSc
         UnionTypeDefinitionNode,
     )
 
-    domain_of = {tm.type_name: tm.domain_id for tm in _table_metas(ctx)}
+    domain_of = {tm.type_name: tm.domain_id for tm in table_metas(ctx)}
     by_length = sorted(domain_of, key=len, reverse=True)
 
     def _outside(name: str) -> bool:

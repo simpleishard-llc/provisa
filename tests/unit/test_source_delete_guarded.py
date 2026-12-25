@@ -258,3 +258,76 @@ async def test_the_deletion_does_not_wait_for_a_catalog_walk_inside_an_adapter_r
     finally:
         answer.set()
     await asyncio.wait_for(asyncio.wrap_future(walk), 5)
+
+
+async def test_a_build_of_another_table_while_the_source_goes_walks_past_it(
+    plane, served, monkeypatch
+):
+    """From the source's deletion to the end of the rebuild the model in force still lists its
+    table (one moved to another source, as attachLog does, or deleted through another worker).
+    A build of any other table walks that model for its engine: it failed there with
+    ``KeyError: '<the deleted source>'``, as the source's catalog name had already gone."""
+    from contextlib import nullcontext
+
+    from provisa.federation.attach_connection import Attaching, MovedOn
+    from provisa.federation.native_backend import NativeEngineBackend
+    from provisa.federation.replica_address import ReplicaRoutes
+
+    class _Backend(NativeEngineBackend):
+        def _new_runtime(self) -> Any:  # pragma: no cover
+            raise NotImplementedError
+
+    attached: list[str] = []
+    backend = _Backend(
+        types.SimpleNamespace(
+            name="duckdb",
+            connector_for_source=lambda _s: types.SimpleNamespace(reads_in_place=True),
+        )
+    )
+    backend._runtime = types.SimpleNamespace(attach_source=lambda s: attached.append(s.id))  # type: ignore[assignment]
+
+    def _source(sid: str) -> types.SimpleNamespace:
+        none = dict.fromkeys(
+            ("region", "host", "port", "database", "username", "password", "base_url", "path",
+             "max_live_concurrency", "download_from", "replicate", "cache_ttl")
+        )  # fmt: skip
+        return types.SimpleNamespace(
+            id=sid, type=types.SimpleNamespace(value="openapi"), pool_max=1, mapping={},
+            federation_hints={}, load_protected=False, **none,
+        )  # fmt: skip
+
+    def _table(sid: str) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            source_id=sid, schema_name="s", table_name="t", region=None, file_glob=None, columns=[]
+        )
+
+    appmod.state.source_catalogs.update(api="api", crm="crm")
+
+    def _refuse(source_id: str) -> None:
+        if source_id == "api":  # count_source_moves counted its deletion as a move
+            raise MovedOn(source_id)
+
+    monkeypatch.setattr(
+        "provisa.api.org_runtime.attaching_of",
+        lambda _state: Attaching(_refuse, lambda _name: nullcontext()),
+    )
+
+    async def _rebuild() -> None:
+        in_force = types.SimpleNamespace(
+            source_catalogs=appmod.state.source_catalogs,
+            runtime_sources={},
+            tables=[],
+            config=types.SimpleNamespace(
+                sources=[_source("api"), _source("crm")], tables=[_table("api"), _table("crm")]
+            ),
+            replica_routes=ReplicaRoutes(floored={}, kept_for_good=frozenset()),
+            foreign_regions={},
+            source_types={"api": "openapi", "crm": "openapi"},
+            model_db=None,
+        )
+        with backend._walk_lock:
+            backend._walk_registry(in_force, in_force.config)
+
+    monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
+    assert (await _delete_source("api")).success
+    assert attached == ["crm"]  # the other table's source, and never the one being deleted

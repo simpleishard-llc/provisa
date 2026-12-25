@@ -344,6 +344,7 @@ POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
     "read_attachment": _NONE,
     "offer_download": _NONE,
     "show_plan": _NONE,
+    "run_helpers": _NONE,  # each lookup of a helper is governed as the person's own
     # The product's own documentation and source-type registry.
     "search_docs": _NONE,
     "read_doc": _NONE,

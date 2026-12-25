@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -155,6 +156,20 @@ class _SpanExports:
         self._lock, self._sending = Lock(), Lock()
         for export in self._recorded.values():
             export.forked()
+
+
+def _channel_processor(exporter: Any, export_delay_millis: int) -> Any:  # REQ-2442
+    """A channel's span processor: it batches the spans it is given and exports them through
+    ``exporter`` on its own thread.
+
+    Its queue has no limit. The SDK's default holds 2048 spans and drops one for each span over
+    that, so a burst the exporter is slower than would lose spans. It is filled off the request
+    path, from queues that have no limit either (``_SpanHandoff``, the span recorder's)."""
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    return BatchSpanProcessor(
+        exporter, max_queue_size=sys.maxsize, schedule_delay_millis=export_delay_millis
+    )
 
 
 class _SpanHandoff:  # REQ-2442
@@ -1087,15 +1102,12 @@ def _export_spans(
     """Send the process's spans to the collector at ``endpoint`` as ``channel``, with that channel's
     filter, in place of where it sent them: the SDK's spans through the SDK's exporter, and
     REQ-2442, the span recorder's from the recorder itself."""
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
     from provisa.api.otel_export import recorded_export
 
     assert _span_exports is not None  # built with the provider
     exporter = _make_span_exporter(endpoint, protocol)
-    processor = BatchSpanProcessor(
-        _make_filtering_exporter(exporter, redact_sql, redact_attributes),
-        schedule_delay_millis=delay_millis,
+    processor = _channel_processor(
+        _make_filtering_exporter(exporter, redact_sql, redact_attributes), delay_millis
     )
     recorded = None
     if not _sdk_disabled():
@@ -1210,16 +1222,14 @@ def _apply_native_lane() -> None:  # REQ-862, REQ-2442
     if not (_engine_reads_traces or not exporter_settings()[0]):
         _span_exports.set("native", None)
         return
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
     from provisa.core import settings_registry
     from provisa.observability.native_traces import ParquetSpanExporter, traces_dir
 
     _span_exports.set(
         "native",
-        BatchSpanProcessor(
+        _channel_processor(
             _make_filtering_exporter(ParquetSpanExporter(traces_dir()), *_internal_redaction),
-            schedule_delay_millis=settings_registry.value("otel.span_export_delay_millis"),
+            settings_registry.value("otel.span_export_delay_millis"),
         ),
     )
 

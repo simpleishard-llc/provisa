@@ -986,6 +986,7 @@ dependencies = [
 name = "ops_freshness"
 version = "0.1.0"
 dependencies = [
+ "ops_pgexec",
  "pyo3",
 ]
 
