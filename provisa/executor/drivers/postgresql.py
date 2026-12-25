@@ -48,7 +48,7 @@ from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import psycopg
 from psycopg import sql as pg_sql
@@ -1063,6 +1063,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000
+    #: The driver each lender lends the connections of, by the lender's identity (:meth:`open_for`).
+    _lending: ClassVar[weakref.WeakValueDictionary[int, PostgreSQLDriver]] = (
+        weakref.WeakValueDictionary()
+    )
 
     def __init__(self, use_pgbouncer: bool = False) -> None:
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
@@ -1133,7 +1137,20 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         """Lend ``pool``'s connections."""
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
+        self._lending[id(self._lender)] = self
         self._pool = pool
+
+    @classmethod
+    def open_for(cls, lender: pgexec.Lender[_Held]) -> None:
+        """Have psycopg's pool open the connection a read of the compiled adapter waits for in
+        ``lender``'s line, and lend it there (REQ-2404). The place ``lender`` granted for it is
+        still held where this raises. Called on a thread of the adapter's own."""
+        driver = cls._lending.get(id(lender))
+        if driver is None or driver._lender is not lender:
+            raise RuntimeError("PostgreSQLDriver is not connected")
+        pool = driver._require_pool()
+        held = driver._hold(pool, lender, pool.getconn(timeout=cls._ACQUIRE_TIMEOUT))
+        driver._release(held, None)
 
     @property
     def lender(self) -> pgexec.Lender[_Held]:

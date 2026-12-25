@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_redis::{Lent, Link};
 
 use crate::answer::{timings, Caller, Read};
-use crate::core::{pending, record, Pending, Recorder, Short};
+use crate::core::{pending, record, Pending, Recorder, Short, Why};
 use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
 use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
@@ -73,20 +73,20 @@ impl Adapter {
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
         let begun = Instant::now();
-        let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python)?;
-        let link = lent.link().ok_or(Short::Python)?;
-        let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python)?;
+        let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python(Why::Cache))?;
+        let link = lent.link().ok_or(Short::Python(Why::Cache))?;
+        let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python(Why::Cache))?;
         let [Some(entry), Some(meta)] = &held[..] else {
             lent.give_back();
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         };
-        let (outer, kept) = (json::outer(entry).ok_or(Short::Python)?, json::kept(meta).ok_or(Short::Python)?);
+        let (outer, kept) = (json::outer(entry).ok_or(Short::Python(Why::Cache))?, json::kept(meta).ok_or(Short::Python(Why::Cache))?);
         if outer.roots != cached.names.len() || kept.reads.len() != outer.roots {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         }
         // REQ-2441: the document's time is written before its closing brace, which its last text holds.
         if !matches!(outer.segments.last(), Some(Segment::Text(text)) if text.ends_with('}')) {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         }
         let lists: Vec<(&str, u64)> = outer
             .segments
@@ -98,10 +98,10 @@ impl Adapter {
             .collect();
         if !lists.is_empty() {
             let keys: Vec<&str> = lists.iter().map(|(key, _)| *key).collect();
-            let lengths = within(limits, link.lists(&keys)).await.map_err(|_| Short::Python)?;
+            let lengths = within(limits, link.lists(&keys)).await.map_err(|_| Short::Python(Why::Cache))?;
             // One the store no longer holds whole is not the answer (PartsStore.kept).
             if lists.iter().zip(&lengths).any(|((_, count), length)| count != length) {
-                return Err(Short::Python);
+                return Err(Short::Python(Why::Cache));
             }
         }
         let (read, writing) = (begun.elapsed(), Instant::now());
@@ -145,7 +145,7 @@ impl Adapter {
             };
             if let Err(why) = written {
                 if !sending.begun {
-                    return Err(Short::Python);
+                    return Err(Short::Python(Why::Cache));
                 }
                 if let Broken::Store(said) = why {
                     self.cut_short("the response cache's answer".into(), said);
@@ -189,15 +189,15 @@ impl Adapter {
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
         let begun = Instant::now();
-        let mut lent: Lent = within(limits, held.store.lend()).await.map_err(|_| Short::Python)?;
-        let link = lent.link().ok_or(Short::Python)?;
+        let mut lent: Lent = within(limits, held.store.lend()).await.map_err(|_| Short::Python(Why::Cache))?;
+        let link = lent.link().ok_or(Short::Python(Why::Cache))?;
         let beside = link.beside(&held.entry, &held.meta, (&held.beside, &held.field));
-        let (meta, data) = within(limits, beside).await.map_err(|_| Short::Python)?;
+        let (meta, data) = within(limits, beside).await.map_err(|_| Short::Python(Why::Cache))?;
         lent.give_back();
-        let (meta, data) = (meta.ok_or(Short::Python)?, data.ok_or(Short::Python)?);
-        let kept = json::kept(&meta).ok_or(Short::Python)?;
-        let (last, before) = held.around.split_last().ok_or(Short::Python)?;
-        let Encoding { rows: count, parts } = json::encoded(&data, before.len()).ok_or(Short::Python)?;
+        let (meta, data) = (meta.ok_or(Short::Python(Why::Cache))?, data.ok_or(Short::Python(Why::Cache))?);
+        let kept = json::kept(&meta).ok_or(Short::Python(Why::Cache))?;
+        let (last, before) = held.around.split_last().ok_or(Short::Python(Why::Cache))?;
+        let Encoding { rows: count, parts } = json::encoded(&data, before.len()).ok_or(Short::Python(Why::Cache))?;
         let (read, writing) = (begun.elapsed(), Instant::now());
         let age = age(&kept);
         sending.frame.cache_age = Some(age);

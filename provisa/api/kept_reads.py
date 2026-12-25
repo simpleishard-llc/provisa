@@ -418,6 +418,20 @@ def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Jo
         job.raised(str(error), error)
 
 
+def open_for(opening: Any) -> None:  # noqa: ANN401 -- http_graphql.Opening
+    """Open the connection a read of the adapter waits for, on a thread of its own. Where none can
+    be, the read raises what its source's pool raised, as Python's own does (REQ-2404)."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+    try:
+        PostgreSQLDriver.open_for(opening.lender)
+    except Exception as exc:  # noqa: BLE001 -- the read's to raise
+        if not opening.failed(str(exc), exc):
+            log.warning(
+                "a connection a kept read no longer waits for was not opened", exc_info=True
+            )
+
+
 class Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
     """Writing the answer of rows read failed, and the encoder refused nothing: on Python's own
     path that failure is the request's, never the read's own. Rows read whole fail it after the

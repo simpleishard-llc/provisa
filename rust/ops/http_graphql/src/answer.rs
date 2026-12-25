@@ -10,7 +10,7 @@ use ops_bind::{Inputs, Value};
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source};
+use crate::core::{bind, judged, pending, record, Client, Judged, Limits, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -83,8 +83,8 @@ impl Adapter {
         client: &mut C,
     ) -> Outcome {
         let (started, at) = (Instant::now(), SystemTime::now());
-        let Some(front) = self.front() else { return Outcome::Python };
-        let Some(ask) = Ask::read(request) else { return Outcome::Python };
+        let Some(front) = self.front() else { return self.pass(Why::Unpublished) };
+        let Some(ask) = Ask::read(request) else { return self.pass(Why::Unread) };
         let answers = front.answers(ask.surface);
         let stopping = pin!(self.stopping.notified());
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
@@ -106,9 +106,15 @@ impl Adapter {
                 }),
                 started,
             }),
-            Err(Short::Python) => Outcome::Python,
+            Err(Short::Python(why)) => self.pass(why),
             Err(Short::Failed(field, failure)) => Outcome::Failed(self.fail(field, failure)),
         }
+    }
+
+    /// Python answers the request, for the reason counted.
+    fn pass(&self, why: Why) -> Outcome {
+        self.passes.count(why);
+        Outcome::Python
     }
 
     /// The client has been sent `answer`.
@@ -127,29 +133,29 @@ impl Adapter {
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
-        let caller = self.caller(front, &ask.headers).ok_or(Short::Python)?;
-        let plan: Arc<Kept<Served>> = caller.org.find(ask, &caller.role).ok_or(Short::Python)?;
+        let caller = self.caller(front, &ask.headers).map_err(Short::Python)?;
+        let plan: Arc<Kept<Served>> = caller.org.look(ask, &caller.role).map_err(Short::Python)?;
         if plan.served.tracer.as_ref().is_some_and(|t| !t.ready()) {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Traces));
         }
         if let Some((sessions, schema)) = &plan.served.sessions {
             // What its session holds is read with the model's: only Python reads it.
             if !sessions.is_empty(schema, &caller.user_id, SystemTime::now()) {
-                return Err(Short::Python);
+                return Err(Short::Python(Why::GraphSession));
             }
         }
         if ask.headers.stats() && !plan.served.shows_stats() {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Stats));
         }
         // Every root field's replicas, before anything of the request is counted, run or sent.
         let judged = match &plan.served.reads {
             Reads::Fields(fields) => {
                 let at = SystemTime::now();
                 let fields = fields.iter().map(|field| judged(&field.replicas, at));
-                fields.collect::<Option<Vec<_>>>().ok_or(Short::Python)?
+                fields.collect::<Option<Vec<_>>>().ok_or(Short::Python(Why::Copy))?
             }
             Reads::Statement(statement) => {
-                vec![judged(&statement.read.replicas, SystemTime::now()).ok_or(Short::Python)?]
+                vec![judged(&statement.read.replicas, SystemTime::now()).ok_or(Short::Python(Why::Copy))?]
             }
             Reads::Cached(_) | Reads::Encoded(_) => Vec::new(),
         };
@@ -159,9 +165,9 @@ impl Adapter {
         // can be counted: the request is Python's, whose count raises that by name.
         let admitted = match &plan.served.rate {
             Some(rate) => {
-                let at = rate::now().map_err(|_| Short::Python)?;
+                let at = rate::now().map_err(|_| Short::Python(Why::Clock))?;
                 let stamp = front.rates.allow(&rate.bucket, rate.limit, RATE_WINDOW_S, at);
-                Some((rate, stamp.map_err(|_| Short::Python)?))
+                Some((rate, stamp.map_err(|_| Short::Python(Why::Rate))?))
             }
             None => None,
         };
@@ -215,7 +221,7 @@ impl Adapter {
             .iter()
             .map(|field| bind(&field.template, &field.run, &variables))
             .collect::<Option<Vec<_>>>()
-            .ok_or(Short::Python)?;
+            .ok_or(Short::Python(Why::Value))?;
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
         // may be cut is held whole. Python keeps none whose rows may pass a batch.
         let mut source = Source::new(front.batch_rows, fields.iter().any(|field| field.cut_at.is_some()));
@@ -331,7 +337,7 @@ impl Adapter {
             if let Some(recorder) = recorder {
                 match record(recorder, pending) {
                     Ok(()) => {}
-                    Err(Short::Python) if sending.begun => whole = false,
+                    Err(Short::Python(_)) if sending.begun => whole = false,
                     Err(short) => return Err(short),
                 }
             }
@@ -366,10 +372,10 @@ impl Adapter {
     /// The caller `headers` name, as the core takes them: the anonymous one of an unsecured
     /// deployment, or the principal kept for a bearer credential whose access stamps were read in
     /// time.
-    fn caller(&self, front: &Front, headers: &Headers<'_>) -> Option<Caller> {
+    fn caller(&self, front: &Front, headers: &Headers<'_>) -> Result<Caller, Why> {
         let Some(secured) = &front.secured else {
-            let (org, _) = front.orgs.get(&front.home)?;
-            return Some(Caller {
+            let (org, _) = front.orgs.get(&front.home).ok_or(Why::NotKept)?;
+            return Ok(Caller {
                 org: org.clone(),
                 user_id: front.anonymous.clone(),
                 // As it was sent: what Python makes of it is the plan's.
@@ -378,20 +384,23 @@ impl Adapter {
                 session: Arc::new([]),
             });
         };
-        let header = headers.authorization?;
+        let header = headers.authorization.ok_or(Why::Caller)?;
         let credential = header
             .get(..BEARER.len())
             .filter(|scheme| scheme.eq_ignore_ascii_case(BEARER))
-            .map(|_| &header[BEARER.len()..])?;
-        let org = self.named_org(headers)?;
-        let found = secured.principals.find(&PrincipalKey::new(credential, org.as_deref(), headers.roles, None))?;
-        let (org, model) = front.orgs.get(found.org_id()?)?;
+            .map(|_| &header[BEARER.len()..])
+            .ok_or(Why::Caller)?;
+        let org = self.named_org(headers).ok_or(Why::Caller)?;
+        let key = PrincipalKey::new(credential, org.as_deref(), headers.roles, None);
+        let found = secured.principals.find(&key).ok_or(Why::Caller)?;
+        let (org, model) = found.org_id().and_then(|org| front.orgs.get(org)).ok_or(Why::NotKept)?;
         // None when the watcher has not read them in time: Python reads them, for this request and the next.
-        let reading = secured.watch.current(found.planes(), Moment::now())?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
+        let reading = secured.watch.current(found.planes(), Moment::now()).ok_or(Why::Access)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Why::Clock)?;
+        let now = now.as_secs().try_into().map_err(|_| Why::Clock)?;
         let serving = Serving { rules: secured.rules, model: *model };
-        let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now)?;
-        Some(Caller {
+        let principal: Arc<Principal> = secured.principals.settle(found, reading, serving, now).ok_or(Why::Caller)?;
+        Ok(Caller {
             org: org.clone(),
             user_id: principal.user_id.clone(),
             role: principal.role_id.clone(),

@@ -397,6 +397,7 @@ impl PyLender {
                         ("PoolTimeout", format!("couldn't get a connection after {timeout:.2} sec"))
                     }
                     Refused::Closed => ("PoolClosed", "the pool is already closed".into()),
+                    Refused::Unopened => unreachable!("only a borrower another opens for is told so"),
                 };
                 Err(PyErr::from_value(py.import("psycopg_pool")?.getattr(name)?.call1((words,))?))
             }

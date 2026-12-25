@@ -104,7 +104,7 @@ mod here {
     use ops_bind::Value;
     use ops_freshness::python::{PyRule, PyTable};
     use ops_freshness::{Copied, Read as FactsRead, Verdict};
-    use ops_pgexec::lender::{Grant, Place};
+    use ops_pgexec::lender::{Grant, Place, Refused};
     use ops_pgexec::python::{Owner, PyLender};
     use ops_pgexec::{After, Cancelled, Failure, Lent, RawResult};
     use ops_plans::python::PyEpochs;
@@ -119,10 +119,11 @@ mod here {
     use tokio::sync::mpsc;
 
     use super::{PyRates, PySessions};
+    use crate::core::Stopped;
     use crate::{
         json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
         FieldStats, FileRead, Front, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
-        Started, Statement, Statements, StatsPiece, Surface, Tracer, Unwritten, Writing,
+        Started, Statement, Statements, StatsPiece, Surface, Thrown, Tracer, Unwritten, Why, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -157,6 +158,7 @@ mod here {
     struct Lends {
         lender: Py<PyLender>,
         returned: Arc<Returned>,
+        cancels: Arc<Cancels>,
     }
 
     impl Lends {
@@ -197,32 +199,83 @@ mod here {
         fn lend(self: Arc<Self>) -> crate::core::Lending {
             Box::pin(async move {
                 let lender = &self.lender.get().0;
-                let grant = match lender.line_up().ok()? {
-                    Ok(grant) => grant,
-                    Err(place) => {
-                        let waiting = Waiting { lends: &self, place };
-                        poll_fn(|cx| lender.poll(&waiting.place, cx)).await.ok()?
-                    }
+                let failure = Arc::new(Mutex::new(None));
+                let refused = |why| match why {
+                    // Kept by the time the place is told (`PyOpening::failed`).
+                    Refused::Unopened => match locked(&failure).take() {
+                        Some((said, error)) => Stopped::Raised(said, error),
+                        None => unreachable!("a read told of no failure"),
+                    },
+                    Refused::NoConnection | Refused::Closed => Stopped::Python(Why::Closed),
                 };
-                match grant {
-                    Grant::Lent(lent) => {
-                        let session = lent.owner.session.get().0.clone();
-                        let lends = self.clone();
-                        Some(Connection::new(session, Box::new(move |after| lends.give_back(lent, after))))
-                    }
-                    open @ Grant::Open => {
-                        self.undo(open);
-                        None
+                let mut turn = lender.line_up().map_err(refused)?;
+                loop {
+                    let grant = match turn {
+                        Ok(grant) => grant,
+                        Err(place) => {
+                            let waiting = Waiting { lends: &self, place };
+                            poll_fn(|cx| lender.poll(&waiting.place, cx)).await.map_err(refused)?
+                        }
+                    };
+                    match grant {
+                        Grant::Lent(lent) => {
+                            let session = lent.owner.session.get().0.clone();
+                            let lends = self.clone();
+                            return Ok(Connection::new(session, Box::new(move |after| lends.give_back(lent, after))));
+                        }
+                        // Only psycopg opens one, and Python calls it: a thread of its own does,
+                        // while the read waits for that one or for any given back sooner.
+                        open @ Grant::Open => {
+                            let place = match lender.line_up_for_opened() {
+                                Ok(place) => place,
+                                Err(why) => {
+                                    self.undo(open);
+                                    return Err(refused(why));
+                                }
+                            };
+                            let (lends, place_told, failure) = (self.clone(), place.clone(), failure.clone());
+                            self.cancels.open(PyOpening { lends, place: place_told, failure });
+                            turn = Err(place);
+                        }
                     }
                 }
             })
         }
     }
 
+    fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A connection a read waits for in its lender's line, that psycopg's pool is to open.
+    #[pyclass(frozen, name = "Opening")]
+    pub struct PyOpening {
+        lends: Arc<Lends>,
+        place: Place<Owner>,
+        failure: Arc<Mutex<Option<(String, Thrown)>>>,
+    }
+
+    #[pymethods]
+    impl PyOpening {
+        /// Who is to lend it, once it is given one (`give_back`).
+        #[getter]
+        fn lender(&self, py: Python<'_>) -> Py<PyLender> {
+            self.lends.lender.clone_ref(py)
+        }
+
+        /// None was opened: the read raises `error`, as Python's own does. False when it waits no
+        /// more, and nobody is told.
+        fn failed(&self, said: String, error: Py<PyAny>) -> bool {
+            *locked(&self.failure) = Some((said, Box::new(error)));
+            self.lends.lender.get().0.unopened(&self.place)
+        }
+    }
+
     /// What Python's cancelling thread does for the adapter: end the deadlines of Python's runs
     /// whose clients left (`take_cancelled`), and tell each run no thread took in time what the
     /// source's pool says to a borrower that waited as long (`take_untaken`), with the seconds it
-    /// waited. Neither is done on the listener's thread, which never takes the GIL.
+    /// waited; and have the connections a read waits for opened (`take_openings`). None is done on
+    /// the listener's thread, which never takes the GIL.
     #[derive(Default)]
     struct Cancels {
         held: Mutex<Ended>,
@@ -233,6 +286,7 @@ mod here {
     struct Ended {
         deadlines: Vec<Py<PyAny>>,
         untaken: Vec<(Job, f64)>,
+        openings: Vec<PyOpening>,
     }
 
     impl Cancels {
@@ -250,15 +304,27 @@ mod here {
             self.any.notify_one();
         }
 
-        /// The deadlines to end, waiting at most `timeout` for one or a run to tell.
+        fn open(&self, opening: PyOpening) {
+            self.held().openings.push(opening);
+            self.any.notify_one();
+        }
+
+        /// The deadlines to end, waiting at most `timeout` for one, a run to tell or a connection
+        /// to open.
         fn take(&self, timeout: Duration) -> Vec<Py<PyAny>> {
             let held = self.held();
-            let waited = self.any.wait_timeout_while(held, timeout, |held| held.deadlines.is_empty() && held.untaken.is_empty());
+            let waited = self.any.wait_timeout_while(held, timeout, |held| {
+                held.deadlines.is_empty() && held.untaken.is_empty() && held.openings.is_empty()
+            });
             mem::take(&mut waited.unwrap_or_else(PoisonError::into_inner).0.deadlines)
         }
 
         fn take_untaken(&self) -> Vec<(Job, f64)> {
             mem::take(&mut self.held().untaken)
+        }
+
+        fn take_openings(&self) -> Vec<PyOpening> {
+            mem::take(&mut self.held().openings)
         }
     }
 
@@ -1063,7 +1129,11 @@ mod here {
                     let field = field.get();
                     let run = match &field.runs {
                         Runner::Pg { lender, encoder } => Run::Pg {
-                            connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: adapter.1.clone() }),
+                            connections: Arc::new(Lends {
+                                lender: lender.clone_ref(py),
+                                returned: adapter.1.clone(),
+                                cancels: adapter.3.clone(),
+                            }),
                             encoder: encoder.clone(),
                         },
                         Runner::Python { line, reader, list } => Run::Python {
@@ -1408,7 +1478,8 @@ mod here {
         }
 
         /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
-        /// most `timeout_s` for one, or for a run to tell (`take_untaken`).
+        /// most `timeout_s` for one, for a run to tell (`take_untaken`), or for a connection to
+        /// open (`take_openings`).
         fn take_cancelled(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let cancels = self.3.clone();
@@ -1422,6 +1493,11 @@ mod here {
             self.3.take_untaken().into_iter().map(|(job, wait_s)| (PyJob(Mutex::new(Some(job))), wait_s)).collect()
         }
 
+        /// Each connection a read waits for, that psycopg's pool is to open.
+        fn take_openings(&self) -> Vec<PyOpening> {
+            self.3.take_openings()
+        }
+
         /// The connections to give back to psycopg's pool, waiting at most `timeout_s` for one.
         fn take_returned(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
             let timeout = seconds("timeout_s", timeout_s)?;
@@ -1431,6 +1507,11 @@ mod here {
         fn take_log(&self) -> Vec<(String, u16, &'static str, u16)> {
             let lines = self.0.take_log().into_iter();
             lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.path, line.status)).collect()
+        }
+
+        /// How many requests were Python's since the last call, by why.
+        fn take_passes(&self) -> Vec<(&'static str, u64)> {
+            self.0.take_passes()
         }
 
         fn take_cut(&self) -> Vec<(String, String)> {
@@ -1683,6 +1764,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<here::PyLine>()?;
         m.add_class::<here::PyNumbers>()?;
         m.add_class::<here::PyJob>()?;
+        m.add_class::<here::PyOpening>()?;
         m.add_class::<here::PyOrg>()?;
         m.add_class::<here::PyFront>()?;
         m.add_class::<here::PyAnswers>()?;

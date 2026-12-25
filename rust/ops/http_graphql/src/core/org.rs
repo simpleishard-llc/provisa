@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use ops_token::SessionValue;
-use ops_plans::{Digest, Epochs, Kept, KeptPlans, Key, Registry, Room, Stage};
+use ops_plans::{Digest, Epochs, Kept, KeptPlans, Key, Miss, Registry, Room, Stage};
+
+use crate::core::why::Why;
 
 /// The most documents with bound values held at a time. Past it they are learned again.
 const MAX_DOCUMENTS: usize = 4096;
@@ -75,13 +77,22 @@ impl<S: Servable + Send + Sync> Org<S> {
 
     /// The plan `named` names for `role`, when one is kept.
     pub fn find(&self, named: &impl Named, role: &str) -> Option<Arc<Kept<S>>> {
+        self.look(named, role).ok()
+    }
+
+    /// As `find`, or why there is none.
+    pub fn look(&self, named: &impl Named, role: &str) -> Result<Arc<Kept<S>>, Why> {
         let document = (named.stage(), named.document());
-        let how = locked(&self.documents).get(&document)?.clone();
+        let how = locked(&self.documents).get(&document).ok_or(Why::NotKept)?.clone();
         let (among, bound) = match &how {
             Document::Run(bound) => (&self.plans, &**bound),
             Document::Cached => (&self.cached, &[][..]),
         };
-        among.find(&key(named, document.1, named.shape(bound)?, role), SystemTime::now()).ok()
+        let shape = named.shape(bound).ok_or(Why::Value)?;
+        among.find(&key(named, document.1, shape, role), SystemTime::now()).map_err(|miss| match miss {
+            Miss::Absent => Why::NotKept,
+            Miss::Ended | Miss::Closed => Why::Ended,
+        })
     }
 
     /// Whether `named` has a plan here that can be served.

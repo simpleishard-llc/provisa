@@ -25,6 +25,8 @@ pub enum Refused {
     /// Every connection stayed out for as long as the borrower could wait.
     NoConnection,
     Closed,
+    /// The connection being opened for the borrower could not be (`unopened`).
+    Unopened,
 }
 
 struct Waiter<O> {
@@ -42,6 +44,12 @@ impl<O> Waiter<O> {
 
 /// An event loop's place among the waiters. It ends with `Lender::leave`.
 pub struct Place<O>(Arc<Waiter<O>>);
+
+impl<O> Clone for Place<O> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
 
 struct Idle<O> {
     lent: Lent<O>,
@@ -148,6 +156,22 @@ impl<O> Lender<O> {
         Ok(Err(Place(waiter)))
     }
 
+    /// For a borrower granted an `Open` that cannot take the connection itself: another does, with
+    /// that grant, and gives it here (`give_back`) or tells the place it could not (`unopened`). The
+    /// borrower waits for whichever connection comes first.
+    pub fn line_up_for_opened(&self) -> Result<Place<O>, Refused> {
+        let mut state = locked(&self.state);
+        if state.closed {
+            return Err(Refused::Closed);
+        }
+        let waiter = Waiter::new();
+        match state.idle.pop() {
+            Some(idle) => Self::give(&waiter, Ok(Grant::Lent(idle.lent))),
+            None => state.waiting.push_back(waiter.clone()),
+        }
+        Ok(Place(waiter))
+    }
+
     /// What `place` was given, once.
     pub fn poll(&self, place: &Place<O>, cx: &mut Context<'_>) -> Poll<Result<Grant<O>, Refused>> {
         // The waker first: a grant made after it was looked for wakes it.
@@ -187,7 +211,22 @@ impl<O> Lender<O> {
 
     /// A connection went back to psycopg's pool, or none was got for an `Open`: its place is free.
     pub fn returned(&self) {
+        Self::free(&mut locked(&self.state));
+    }
+
+    /// None was got for the `Open` of the borrower at `place` (`line_up_for_opened`), and the right
+    /// to take one ends. Whether that borrower still waited, and is refused.
+    pub fn unopened(&self, place: &Place<O>) -> bool {
         let mut state = locked(&self.state);
+        let at = state.waiting.iter().position(|w| Arc::ptr_eq(w, &place.0));
+        if let Some(waiter) = at.and_then(|at| state.waiting.remove(at)) {
+            Self::give(&waiter, Err(Refused::Unopened));
+        }
+        Self::free(&mut state);
+        at.is_some()
+    }
+
+    fn free(state: &mut State<O>) {
         match state.waiting.pop_front() {
             Some(waiter) => Self::give(&waiter, Ok(Grant::Open)),
             None => state.held -= 1,
@@ -229,6 +268,48 @@ mod tests {
 
     fn lent(owner: u32) -> Lent<u32> {
         Lent { owner, expires: Instant::now() + Duration::from_secs(60) }
+    }
+
+    /// What `place` has been given by now.
+    fn given(lender: &Lender<u32>, place: &Place<u32>) -> Option<Result<Grant<u32>, Refused>> {
+        match lender.poll(place, &mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(given) => Some(given),
+            Poll::Pending => None,
+        }
+    }
+
+    #[test]
+    fn a_borrower_whose_connection_another_opens_is_lent_the_first_that_comes() {
+        let lender = Lender::new(1, 2);
+        assert!(opened(&lender) && opened(&lender)); // one is out, and one is to be opened
+        let place = lender.line_up_for_opened().unwrap();
+        assert!(given(&lender, &place).is_none());
+        assert!(lender.give_back(lent(1), After::Keep).is_none());
+        assert!(matches!(given(&lender, &place), Some(Ok(Grant::Lent(l))) if l.owner == 1));
+        // The one opened for it is idle, for the next: both places are held.
+        assert!(lender.give_back(lent(2), After::Keep).is_none());
+        assert!(matches!(lender.lend(), Ok(Some(Grant::Lent(l))) if l.owner == 2));
+        assert!(matches!(lender.lend(), Ok(None)));
+        // One given back before the borrower was in the line is its own at once.
+        assert!(lender.give_back(lent(2), After::Keep).is_none());
+        let place = lender.line_up_for_opened().unwrap();
+        assert!(matches!(given(&lender, &place), Some(Ok(Grant::Lent(l))) if l.owner == 2));
+    }
+
+    #[test]
+    fn a_connection_that_could_not_be_opened_is_told_to_who_waits_for_it_alone() {
+        let lender = Lender::new(1, 2);
+        assert!(opened(&lender) && opened(&lender));
+        let own = lender.line_up().unwrap().err().unwrap();
+        let place = lender.line_up_for_opened().unwrap();
+        assert!(lender.unopened(&place));
+        assert!(matches!(given(&lender, &place), Some(Err(Refused::Unopened))));
+        // Its place is the next borrower's to open one with.
+        assert!(matches!(given(&lender, &own), Some(Ok(Grant::Open))));
+        assert!(!lender.unopened(&place)); // it waits no more
+        assert!(opened(&lender));
+        lender.close();
+        assert!(matches!(lender.line_up_for_opened(), Err(Refused::Closed)));
     }
 
     fn opened(lender: &Lender<u32>) -> bool {

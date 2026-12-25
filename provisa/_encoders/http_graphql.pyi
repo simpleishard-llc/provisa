@@ -396,6 +396,17 @@ class Front:
     ) -> Front: ...
 
 @final
+class Opening:
+    """A connection a read waits for in its lender's line, that psycopg's pool is to open."""
+
+    @property
+    def lender(self) -> Lender[Any]:
+        """Who is to lend it, once it is given one (``give_back``)."""
+
+    def failed(self, said: str, error: BaseException) -> bool:
+        """None was opened: the read raises ``error``, as Python's own does. False when it waits no
+        more, and nobody is told."""
+
 class Adapter:
     """One worker's adapter. ``secret`` begins the name of each failure it hands to Python."""
 
@@ -435,6 +446,9 @@ class Adapter:
         wait, with the seconds it waited: Python tells it what the pool says to such a borrower
         (:meth:`Job.raised`)."""
 
+    def take_openings(self) -> list[Opening]:
+        """Each connection a read waits for, that psycopg's pool is to open."""
+
     def take_returned(self, timeout_s: float) -> list[Any]:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
         one."""
@@ -464,6 +478,9 @@ class Adapter:
         how long it took in nanoseconds, how long each root field's read did, the rows its audit
         record counts, and for an answer the response cache gave how long finding it and writing
         it took, without the time it was being sent."""
+
+    def take_passes(self) -> list[tuple[str, int]]:
+        """How many requests were left to Python since the last call, by why."""
 
     def take_cut(self) -> list[tuple[str, str]]:
         """Each root field whose rows failed part way since the last call, and why."""

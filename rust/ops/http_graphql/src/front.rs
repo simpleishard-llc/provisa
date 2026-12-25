@@ -15,7 +15,7 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
@@ -320,6 +320,8 @@ pub struct Adapter {
     failures: Mutex<HashMap<u64, (usize, Fault)>>,
     failed: AtomicU64,
     served: AtomicU64,
+    /// The requests that were Python's, by why.
+    pub(crate) passes: Passes,
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
@@ -339,6 +341,7 @@ impl Adapter {
             failures: Mutex::default(),
             failed: AtomicU64::new(0),
             served: AtomicU64::new(0),
+            passes: Passes::default(),
             log: Mutex::default(),
             cut: Mutex::default(),
             egress: Meter::default(),
@@ -408,6 +411,11 @@ impl Adapter {
     /// The requests answered here since the start.
     pub fn served(&self) -> u64 {
         self.served.load(Ordering::Relaxed)
+    }
+
+    /// The requests that were Python's since the last call, by why.
+    pub fn take_passes(&self) -> Vec<(&'static str, u64)> {
+        self.passes.take()
     }
 
     /// The requests answered since the last call, for the access log.

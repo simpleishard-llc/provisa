@@ -411,9 +411,9 @@ class _Serving:
 
     def _cancel(self) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
-        cancelled through its driver, as Python's own request's is (``ClientWatch``), and each run
-        no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), off the
-        listener's thread."""
+        cancelled through its driver, as Python's own request's is (``ClientWatch``), each run
+        no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), and
+        each connection a read waits for is opened, off the listener's thread."""
         from provisa.core.request_deadline import CLIENT_DISCONNECTED
 
         while True:
@@ -422,14 +422,26 @@ class _Serving:
                 deadline.expire(CLIENT_DISCONNECTED)
             for job, wait_s in self.adapter.take_untaken():
                 kept_reads.untaken(job, wait_s)
+            for opening in self.adapter.take_openings():
+                # A thread each: one source slow to connect holds up no other's.
+                threading.Thread(
+                    target=kept_reads.open_for,
+                    args=(opening,),
+                    name="http-graphql-opens",
+                    daemon=True,
+                ).start()
             if last:
                 return
 
     def _settle(self, state: Any) -> None:
         """The access log, the metered bytes, the spans and the metrics of the requests answered,
-        and the sources they read, each in use as one Python reads is (REQ-2404)."""
+        and the sources they read, each in use as one Python reads is (REQ-2404); and why the others
+        were left to Python."""
         from provisa.api.otel_setup import record_served
         from provisa.core import egress, source_indexes
+        from provisa.observability import kept_plan_reasons
+
+        kept_plan_reasons.count(self.adapter.take_passes())
 
         for org_id, sent in self.adapter.take_egress().items():
             egress.report(org_id, sent)
@@ -534,6 +546,15 @@ async def stop() -> None:
 def served() -> int:
     """The requests this process's adapter has answered."""
     return 0 if _serving is None else _serving.adapter.served
+
+
+def passed() -> dict[str, int]:
+    """The requests this process's adapter has left to Python, by why."""
+    from provisa.observability import kept_plan_reasons
+
+    if _serving is not None:
+        kept_plan_reasons.count(_serving.adapter.take_passes())
+    return kept_plan_reasons.passed()
 
 
 # -- one request, observed ------------------------------------------------------------------------
