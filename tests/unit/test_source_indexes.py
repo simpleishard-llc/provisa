@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import psycopg
+import psycopg_pool
 import pytest
 import sqlglot
 from psycopg.rows import dict_row
@@ -31,8 +32,10 @@ from sqlalchemy import insert, select, update
 
 from provisa.api import model_reload
 from provisa.api.org_runtime import OrgRuntime
-from provisa.core import config_stamp, config_watch, source_indexes
+from provisa.core import config_stamp, config_watch, source_indexes, sync_pool
 from provisa.core.schema_org import mv_build_state
+from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.postgresql import PostgreSQLDriver
 from provisa.federation import replica_indexes, replica_state
 from provisa.federation.engine import build_duckdb_engine, build_pg_engine
 from provisa.federation.replica_indexes import IndexSpec
@@ -290,6 +293,7 @@ class _Driver:
         self.indexes = indexes
         self.values: dict = {}
         self.reads = 0
+        self.unanswered = PostgreSQLDriver.unanswered
 
     async def fetch_values(self) -> dict:
         return self.values
@@ -378,6 +382,7 @@ class _Answers:
     def __init__(self, rows: list[tuple[str, str, str]] | Exception) -> None:
         self.rows = rows
         self.asked: list[str] = []
+        self.unanswered = DirectDriver.unanswered
 
     async def execute(self, statement) -> SimpleNamespace:
         self.asked.append(statement.text)
@@ -467,6 +472,63 @@ async def test_they_are_read_again_every_five_minutes_in_every_worker(worker, mo
     monkeypatch.setattr("provisa.api.app.state", worker.state)
     await job.func()
     assert source_indexes.of_source(worker.state, "a") == _TRIPS
+
+
+@pytest.mark.parametrize(
+    "error", [psycopg_pool.PoolTimeout("no connection"), psycopg.errors.QueryCanceled("cancelled")]
+)
+async def test_what_was_known_stands_where_the_source_did_not_answer(worker, ticks, caplog, error):
+    """REQ-2404: a read of the facts that got no connection, the source's readers holding them all,
+    or whose statement was cancelled, learned nothing of the source: its plans keep their form."""
+    values = {("public", "trips"): source_indexes.TableValues({"fare": "number"}, {})}
+    worker.register("a", _TRIPS)
+    worker.drivers["a"].values = values
+    await ticks()
+    turn = source_indexes.turn(worker.state, "a")
+    worker.drivers["a"].indexes = error
+    await ticks()
+    assert worker.drivers["a"].reads == 2
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.values_of(worker.state, "a") == values
+    assert source_indexes.unread(worker.state, "a") is None
+    assert worker.runtime.source_indexes.turns["a"] == turn
+    assert f"the indexes of source a could not be read; those read before stand: {error}" in (
+        caplog.text
+    )
+    # The next scheduled read asks again, with no query of the source between.
+    changed = {("public", "trips"): (("zone",),)}
+    worker.drivers["a"].indexes = changed
+    await ticks()
+    assert source_indexes.of_source(worker.state, "a") == changed
+    # One that was refused is still a source with none.
+    source_indexes.turn(worker.state, "a")
+    worker.drivers["a"].indexes = PermissionError("denied")
+    await ticks()
+    assert source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.unread(worker.state, "a") == "denied"
+
+
+async def test_a_source_that_never_answered_has_none_and_is_asked_again(worker, ticks):
+    worker.register("a", psycopg_pool.PoolTimeout("no connection"))
+    await ticks()
+    assert source_indexes.of_source(worker.state, "a") == {}
+    assert source_indexes.unread(worker.state, "a") == "no connection"
+    worker.drivers["a"].indexes = _TRIPS
+    await ticks()
+    assert source_indexes.of_source(worker.state, "a") == _TRIPS
+    assert source_indexes.unread(worker.state, "a") is None
+
+
+async def test_not_null_columns_stand_where_the_source_did_not_answer(worker, ticks):
+    source = worker.drivers["a"] = _Answers([("s", "trips", "id")])
+    worker.runtime.source_types["a"] = worker.runtime.source_dialects["a"] = "mysql"
+    await ticks()
+    turn = source_indexes.turn(worker.state, "a")
+    source.rows = sync_pool.PoolTimeout("all 10 checked out")
+    await ticks()
+    assert len(source.asked) == 2
+    assert source_indexes.required_of(worker.state, "a") == {("s", "trips"): {"id"}}
+    assert worker.runtime.source_indexes.turns["a"] == turn
 
 
 # --- Only a source in use is read again ----------------------------------------------------------

@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
-from provisa.core.sync_pool import SOURCE_POOL_MAX
+from provisa.core.sync_pool import SOURCE_POOL_MAX, PoolTimeout
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
@@ -121,6 +121,11 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     #: statement of a driver whose :meth:`execute` registers no cancel with the request's
     #: deadline, or None: it registers one.
     no_cancel: str | None = None
+
+    #: REQ-2404: what a statement raises that the source did not answer: none of the pool's
+    #: connections was returned in time; of PostgreSQL, a cancelled statement too. It tells nothing of the
+    #: source (``core.source_indexes``).
+    unanswered: tuple[type[Exception], ...] = (PoolTimeout,)
 
     #: REQ-2404: whether the driver runs a kept read's statement for the compiled adapter
     #: (``kept_reads.run_by_python``): its call was measured to leave room under a request's budget.
