@@ -39,6 +39,7 @@ import httpx
 import pytest
 
 from demo.named.perf.bench import ui_query_time as bench
+from tests.launched_server import launch_server
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import REPO, UI, Instance
 
@@ -99,13 +100,12 @@ def _vite(instance: Instance) -> Iterator[str]:
         "PROVISA_API_PORT": str(instance.api),
         "PROVISA_UI_PORT": str(instance.ui),
     }
-    vite = subprocess.Popen(
+    vite = launch_server(
         [str(UI / "node_modules" / ".bin" / "vite"), "--strictPort", "--host", "127.0.0.1"],
         cwd=UI,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
     url = f"http://127.0.0.1:{instance.ui}"
     try:
