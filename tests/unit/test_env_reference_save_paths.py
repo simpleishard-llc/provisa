@@ -87,6 +87,7 @@ _CONNECTION: dict[str, tuple[tuple[str, ...], str]] = {
     "read_alone": ((), "through _execute_core, in autocommit outside a transaction"),
     "execute_core_many": (("guard_statement", "guard_rows"), "the values travel beside it"),
     "bulk_copy": (("guard_rows",), "a bulk load's rows"),
+    "copy_binary": ((), "an org's entity keys (REQ-2394): an entity's name, UUIDs and numbers"),
     "_bulk_load_singlestore": ((), "bulk_copy's SingleStore path, after its guard"),
     "upsert": (("guard_statement",), "its INSERT; its UPDATE goes through _execute_core"),
     "upsert_returning": ((), "through upsert and _execute_core"),

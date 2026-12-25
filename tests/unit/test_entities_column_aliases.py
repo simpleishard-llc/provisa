@@ -96,7 +96,7 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     import asyncio
 
     from provisa.api import _entity_tables, _entity_text
-    from provisa.entities import groundings, runner, store
+    from provisa.entities import groundings, hub_keys, runner, store
     from provisa.entities.text import builtin
     from provisa.entities.text import patterns as pl
 
@@ -123,6 +123,9 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
             {"alias": "big co", "canonical": "big company", "conflict": False},
         ]
 
+    async def of_names(conn, entity, names):
+        return {name: f"key of {entity} {name}" for name in names}
+
     built: list[list[pl.EntityValues]] = []
 
     def build(entities, terms, tables):
@@ -145,10 +148,16 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     monkeypatch.setattr(_entity_tables, "entity_store", lambda state, reason: object())
     monkeypatch.setattr(builtin, "TYPES", ())
     monkeypatch.setattr(pl, "build", build)
+    monkeypatch.setattr(hub_keys, "of_names", of_names)
     asyncio.run(_entity_text.load_patterns(object(), _Conn()))  # type: ignore[arg-type]
     assert asked == [("party", ["ap", "crm"])]
     [[party]] = built
     assert party.aliases == {
         "ibm": "international business machines",
         "big co": "bigco holdings",
+    }
+    # REQ-2394: no hub row holds either name, so each is keyed by the key held for it.
+    assert party.unheld == {
+        name: f"key of party {name}"
+        for name in ("bigco holdings", "international business machines")
     }

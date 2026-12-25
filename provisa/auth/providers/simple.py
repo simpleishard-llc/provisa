@@ -18,7 +18,7 @@ import datetime
 import bcrypt
 import jwt
 
-from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.models import NO_END, AuthIdentity, AuthProvider
 from provisa.auth.token_check import proven_until, session_claims
 
 # Requirements: REQ-120, REQ-124
@@ -62,6 +62,17 @@ class SimpleAuthProvider(AuthProvider):  # REQ-120, REQ-124
         if user is None:
             raise ValueError("Invalid credentials")
         return await self._identity(username, user)
+
+    async def owner_now(self, user_id: str) -> AuthIdentity:  # REQ-1263
+        """The configured user whose stored id is ``user_id``. The configuration, or a write of the
+        stored ids, ends what was read (REQ-2404)."""
+        username = await self._user_ids.username_of(user_id)
+        user = None if username is None else self._users.get(username)
+        if username is None or user is None:
+            raise ValueError("Invalid credentials")
+        now = await self._identity(username, user)
+        now.proven_until = NO_END
+        return now
 
     async def login(self, username: str, password: str) -> str:  # REQ-124
         """Verify credentials and return a signed JWT naming the user's stored id."""
