@@ -27,13 +27,21 @@ from provisa.events.lineage import derive_output_schema
 from tests.helpers import stand_in_plan
 
 _COLUMNS = [
-    {"column_name": "id", "data_type": "integer", "is_primary_key": True},
-    {"column_name": "amt", "data_type": "numeric(20,5)"},
-    {"column_name": "rate", "data_type": "numeric"},
+    {
+        "column_name": "id",
+        "data_type": "integer",
+        "is_primary_key": True,
+        "embedding": False,
+        "native_type": None,
+    },
+    {"column_name": "amt", "data_type": "numeric(20,5)", "embedding": False, "native_type": None},
+    {"column_name": "rate", "data_type": "numeric", "embedding": False, "native_type": None},
 ]
 
 
-async def _kept_types(monkeypatch, store_dialect: str, engine_dialect: str) -> list:
+async def _kept_types(
+    monkeypatch, store_dialect: str, engine_dialect: str, columns=_COLUMNS, row=(1, 2, 3), kept=None
+) -> list:
     """The (name, type) columns an UPDATE of a table holding ``_COLUMNS`` is kept in the log by."""
     import provisa.api.app as app
     from provisa.core import env_changes, environments, request_context
@@ -47,10 +55,12 @@ async def _kept_types(monkeypatch, store_dialect: str, engine_dialect: str) -> l
         return stand_in_plan()
 
     async def _execute(plan, state):
-        return QueryResult(rows=[(1, 2, 3)], column_names=["id", "amt", "rate"])
+        return QueryResult(rows=[row], column_names=[c["column_name"] for c in columns])
 
     async def _keep(conn, schema, table_id, types, op, rows, *, by):
         typed.extend(types)
+        if kept is not None:
+            kept.extend(rows)
         return len(rows)
 
     async def _rebuild():
@@ -68,7 +78,7 @@ async def _kept_types(monkeypatch, store_dialect: str, engine_dialect: str) -> l
     monkeypatch.setattr(request_context, "require_current_org", lambda: "org")
     monkeypatch.setattr(request_context, "active_env", lambda: "dev")
     state = SimpleNamespace(
-        tables=[{"id": 7, "table_name": "orders", "columns": _COLUMNS}],
+        tables=[{"id": 7, "table_name": "orders", "columns": columns}],
         tenant_db=SimpleNamespace(
             acquire=_acquire, capabilities=SimpleNamespace(dialect=store_dialect)
         ),
@@ -102,6 +112,39 @@ async def test_a_store_that_holds_no_unsized_decimal_logs_it_as_a_double(monkeyp
     decimal with no size as a double there, as a replica landed on that store would."""
     types = dict(await _kept_types(monkeypatch, "mysql", "postgresql"))
     assert types == {"id": "integer", "amt": "numeric(20,5)", "rate": "double"}
+
+
+_EMBEDDED = [
+    {
+        "column_name": name,
+        "data_type": dtype,
+        "native_type": None,
+        "is_primary_key": name == "id",
+        "embedding": name == "amt",
+    }
+    for name, dtype in (("id", "integer"), ("amt", "json"), ("rate", "numeric"))
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("engine", "typed", "held"),
+    [
+        ("postgres", "vector", [1.0, 0.5]),
+        ("duckdb", "vector", [1.0, 0.5]),
+        ("trino", "text", "[1.0, 0.5]"),
+    ],
+)
+async def test_a_kept_embedding_is_typed_as_the_engines_replica_holds_it(
+    monkeypatch, engine, typed, held
+):
+    """REQ-424: a read unites the log's rows with the replica's, whose embedding is a vector."""
+    rows: list = []
+    types = await _kept_types(
+        monkeypatch, "postgresql", engine, columns=_EMBEDDED, row=(1, [1.0, 0.5], 3), kept=rows
+    )
+    assert dict(types)["amt"] == typed
+    assert rows[0]["amt"] == held
 
 
 _INPUTS = {"orders": {"id": "bigint", "amt": "numeric(20,5)"}}

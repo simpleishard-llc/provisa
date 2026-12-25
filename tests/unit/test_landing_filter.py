@@ -183,6 +183,15 @@ def test_a_changed_filter_asks_for_a_rebuild_and_none_keeps_the_digest():
     a = definition_hash(src, address, columns, key, landing_filter="cvss >= 7")
     b = definition_hash(src, address, columns, key, landing_filter="cvss >= 9")
     assert len({plain, a, b}) == 3
+    # REQ-2062: what rows the copy holds is told apart from any other change.
+    from provisa.federation.replica_converge import built_filter, filter_digest, still_answers
+
+    assert [built_filter(d) for d in (plain, a)] == [None, filter_digest("cvss >= 7")]
+    held = [["cve_id", "text"]]
+    assert still_answers(a, held, columns, filter_digest("cvss>=7"))
+    assert not still_answers(b, held, columns, filter_digest("cvss >= 7"))
+    assert not still_answers(plain, held, columns, filter_digest("cvss >= 7"))
+    assert not still_answers(a, held, columns, None)
     import hashlib
     import json
 

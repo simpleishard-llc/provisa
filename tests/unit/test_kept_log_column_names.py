@@ -209,3 +209,38 @@ async def test_a_column_registered_after_the_log_was_created_is_added_when_the_m
         ]
     await state_db.close()
     await model.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given", [[1.0, 0.5], "[1.0, 0.5]"])
+async def test_a_kept_embedding_is_read_with_a_replicas_rows(control_plane, given):
+    """REQ-424: a PostgreSQL replica holds an embedding as REAL[]. A log that held it as JSON could
+    not be united with it, so every read of the table after a kept write failed."""
+    from provisa.core import env_changes
+    from provisa.pgwire.kept_mutations import log_types
+
+    db = _db(control_plane)
+    state = SimpleNamespace(federation_engine=SimpleNamespace(dialect="postgres"))
+    columns = [
+        {"column_name": n, "data_type": t, "native_type": None, "embedding": n == "vec"}
+        for n, t in (("id", "integer"), ("vec", "json"))
+    ]
+    async with db.acquire() as conn:
+        await conn.execute_core(sa.text(f'CREATE SCHEMA IF NOT EXISTS "{_SCHEMA}"'))
+        await env_changes.keep(
+            conn,
+            _SCHEMA,
+            8,
+            log_types(columns, db, state),
+            env_changes.UPSERT,
+            [{"id": 1, "vec": given}, {"id": 2, "vec": None}],
+            by="w",
+        )
+        rows = await conn.execute_core(
+            sa.text(
+                "SELECT 0 AS id, CAST(ARRAY[0.25] AS REAL[]) AS vec UNION ALL "
+                f'SELECT id, vec FROM "{_SCHEMA}"."{env_changes.log_name(8)}" ORDER BY id'
+            )
+        )
+        assert [tuple(r) for r in rows.fetchall()] == [(0, [0.25]), (1, [1.0, 0.5]), (2, None)]
+    await db.close()

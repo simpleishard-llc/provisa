@@ -246,8 +246,9 @@ async def _move_replicas(
     ``was`` to as it is ``now`` (each ``registry_view.placed_sources``). Its rows are the demo's,
     the same at either address: only where they were read from has moved. The definition is the one
     a build records (``replica_converge.replica_definition``), over the registered table as a build
-    lands it. A replica whose record is not of the template's model is refused by name: no sandbox
-    could be given it (demo_replicas). ``records`` is the settling transaction, guarded as the
+    lands it. A replica the template's own convergence would build again for its model
+    (``replica_converge.needs_build``) is refused by name: no sandbox could be given it
+    (demo_replicas). ``records`` is the settling transaction, guarded as the
     org's state store (REQ-1922); ``model`` the environment's model store."""
     from sqlalchemy import select, update
 
@@ -262,6 +263,7 @@ async def _move_replicas(
     )
     from provisa.federation.replica_converge import (
         built_at_place,
+        needs_build,
         replica_definition,
         same_place,
     )
@@ -279,6 +281,7 @@ async def _move_replicas(
                 state.c.schema_name,
                 state.c.table_name,
                 state.c.definition_hash,
+                state.c.built_columns,
             ).where(state.c.source_id.in_(sorted(moved)), state.c.completed_at.is_not(None))
         )
     ).fetchall()
@@ -300,9 +303,9 @@ async def _move_replicas(
             replica_table_name(row.source_id, row.schema_name, row.table_name),
         )
         built = replica_definition(before, address, args)
-        if built != row.definition_hash:
+        if needs_build(row.definition_hash, row.built_columns, built, args.columns):
             differs = (
-                "its table's columns, key or landing filter have changed"
+                "its table's columns or landing filter have changed"
                 if built_at_place(built) == built_at_place(row.definition_hash)
                 else "it was read from another address"
             )

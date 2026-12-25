@@ -1596,17 +1596,17 @@ class TrinoBackend(EngineBackend):
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
         from provisa.federation.native_backend import rebuild_emptied
-        from provisa.federation.replica_routing import kept_replicas, landing_worklist
+        from provisa.federation.replica_routing import landing_worklist, standing_replicas
 
         reconciled: list[tuple[str, str]] = []
         worklist = await landing_worklist(self.engine, state)
-        kept = await kept_replicas(state) if worklist else {}
+        standing = await standing_replicas(state) if worklist else {}
         for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
             key = (src.id, schema_name, table_name)
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
-            if key in kept and await self.landed_table_exists(
+            if key in standing and await self.landed_table_exists(
                 state, schema=address.schema, table=address.table
             ):
                 reconciled.append((src.id, table_name))
@@ -1619,8 +1619,8 @@ class TrinoBackend(EngineBackend):
                 pk_columns=pk_columns,
                 key_after_landing=True,
             )
-            if outcome == "recreated" or (outcome == "created" and key in kept):
-                # The table's rows were dropped with it, or a kept one was gone from the store: its
+            if outcome == "recreated" or (outcome == "created" and key in standing):
+                # The table's rows were dropped with it, or a landed one was gone from the store: its
                 # record no longer describes it, and a build is asked for.
                 await rebuild_emptied(state, key)
             reconciled.append((src.id, table_name))

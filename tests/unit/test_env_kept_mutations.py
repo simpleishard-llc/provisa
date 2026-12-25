@@ -246,8 +246,8 @@ async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
     monkeypatch.setattr(request_context, "require_current_org", lambda: "org")
     monkeypatch.setattr(request_context, "active_env", lambda: "dev")
     columns = [
-        {"column_name": "id", "data_type": "integer", "is_primary_key": True},
-        {"column_name": "region", "data_type": "varchar"},
+        {"column_name": "id", "data_type": "integer", "is_primary_key": True, "embedding": False},
+        {"column_name": "region", "data_type": "varchar", "embedding": False},
     ]
     state = SimpleNamespace(
         tables=[{"id": 7, "table_name": "orders", "columns": columns}],

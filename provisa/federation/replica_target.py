@@ -791,7 +791,7 @@ class SqlAlchemyStoreTarget:
         await asyncio.to_thread(self._abort)
 
 
-def _vector_text(value: Any) -> Any:
+def vector_text(value: Any) -> Any:
     """An embedding held as text: its JSON text. A value that is already text is the source's
     own JSON text of it."""
     import json
@@ -1238,7 +1238,7 @@ class PostgresStoreTarget:
                 [
                     _vector_list(row.get(n))
                     if n in vectors
-                    else _vector_text(row.get(n))
+                    else vector_text(row.get(n))
                     if n in text_vectors_
                     else Json(row.get(n))
                     if n in json_columns and isinstance(row.get(n), (dict, list))

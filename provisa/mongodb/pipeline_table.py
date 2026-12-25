@@ -37,12 +37,23 @@ class PipelineRead:
 def landed_columns(state: Any, columns: Iterable[dict]) -> list[tuple[str, str]]:
     """The (name, type) each value column of the registered ``columns`` lands as on the bound
     engine: what a replica of the table lands it as (REQ-826, A COPY KEEPS A DECIMAL'S SIZE). A
-    parameter is an argument of the read, no column of its rows."""
-    from provisa.core.ir_types import landing_type
+    parameter is an argument of the read, no column of its rows. An embedding is a vector where
+    the engine searches one (REQ-424: PostgreSQL casts no JSON to a vector); on any other engine
+    it stays the JSON its search casts to an array."""
+    from provisa.federation.residency import EMBEDDING_INDEX_PLATFORMS, landed_type
 
     dialect = state.federation_engine.dialect
+    searches = dialect in EMBEDDING_INDEX_PLATFORMS
     return [
-        (c["column_name"], landing_type(c["data_type"], dialect, c.get("native_type")))
+        (
+            c["column_name"],
+            landed_type(
+                c["data_type"],
+                dialect,
+                native_type=c.get("native_type"),
+                embedding=searches and c["embedding"],
+            ),
+        )
         for c in columns
         if not is_parameter(c)
     ]

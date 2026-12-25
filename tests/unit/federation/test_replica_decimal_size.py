@@ -614,7 +614,11 @@ async def test_trino_rebuilds_a_replica_its_reconcile_recreated(monkeypatch):
     async def _rebuild(_state, key):
         rebuilt.append(key)
 
+    async def _none_recorded(_state):
+        return {}
+
     monkeypatch.setattr("provisa.federation.replica_routing.landing_worklist", _work)
+    monkeypatch.setattr("provisa.federation.replica_routing.standing_replicas", _none_recorded)
     monkeypatch.setattr("provisa.federation.store_writer.reconcile_table", _reconcile)
     monkeypatch.setattr("provisa.federation.native_backend.rebuild_emptied", _rebuild)
     await backend.reconcile_landed_tables(SimpleNamespace(org_id="acme"))

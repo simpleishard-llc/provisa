@@ -28,7 +28,7 @@ from provisa.federation.replica_converge import (
     converge_replicas,
     definition_hash,
     drop_retired,
-    still_answers,
+    has_columns,
 )
 from provisa.federation.replica_locks import BuildLocks
 from provisa.federation.replica_state_view import view_for
@@ -111,6 +111,7 @@ class _Model:
         self.row_level: set[tuple] = set()  # replicated row by row
         self.parameters: dict[tuple, tuple] = {}  # key -> its parameter columns
         self.regions: dict[tuple, str] = {}  # key -> the region the table names (REQ-1921)
+        self.filters: dict[tuple, str] = {}  # key -> its landing filter (REQ-2062)
         self.attaches: set[str] = set()  # source types the engine reads in place
         self.withdrawn: set[tuple] = set()  # withdrawn: out of the registry (REQ-1921)
         self.live: set[tuple] = set()  # registered, read live: no replica of its own
@@ -169,7 +170,7 @@ class _Model:
 
         async def landing_worklist(engine, state):
             return [
-                (src, key[1], key[2], cols, pk, None)
+                (src, key[1], key[2], cols, pk, model.filters.get(key))
                 for key, (src, cols, pk) in model.tables.items()
                 if key not in model.unresolved
                 and key not in model.withdrawn
@@ -194,7 +195,7 @@ class _Model:
     def wanted_hash(self, key) -> str:
         src, cols, pk = self.tables[key]
         address = ReplicaAddress("org_org1_replicas", replica_table_name(*key))
-        return definition_hash(src, address, cols, pk, landing_filter=None)
+        return definition_hash(src, address, cols, pk, landing_filter=self.filters.get(key))
 
     async def build(self, key, *, stamp_hash=True) -> None:
         """Complete the requested build of ``key`` as the runner would."""
@@ -302,10 +303,10 @@ async def test_a_parameterized_table_is_declared_and_never_built(model):
 
 def test_the_standing_replica_serves_only_while_it_can_answer_the_model():
     built = [["id", "bigint"], ["name", "text"], ["old", "text"]]
-    assert still_answers(built, [("id", "bigint"), ("name", "text")])  # a column removed
-    assert not still_answers(built, [("id", "bigint"), ("added", "text")])  # a column added
-    assert not still_answers(built, [("id", "text")])  # a column retyped
-    assert not still_answers(None, [("id", "bigint")])
+    assert has_columns(built, [("id", "bigint"), ("name", "text")])  # a column removed
+    assert not has_columns(built, [("id", "bigint"), ("added", "text")])  # a column added
+    assert not has_columns(built, [("id", "text")])  # a column retyped
+    assert not has_columns(None, [("id", "bigint")])
 
 
 async def test_a_replica_that_can_no_longer_answer_is_not_served_until_rebuilt(model):
@@ -323,10 +324,10 @@ async def test_a_replica_that_can_no_longer_answer_is_not_served_until_rebuilt(m
     await model.build(key)  # the rebuild of the model's definition lands
     assert view.serves(org, key, await model.record(key))
 
-    # a column removed: the old rows can answer everything, and are served until the swap
+    # a column removed: the old rows can answer everything, and are served
     model.declare("orders", columns=[("id", "bigint")])
     done = await converge_replicas(model.state)
-    assert done.requested == [key] and done.not_serving == []
+    assert done.requested == [] and done.not_serving == []
     assert view.serves(org, key, await model.record(key))
 
 
@@ -439,8 +440,10 @@ async def test_a_table_kept_for_good_that_gains_or_retypes_a_column_is_built_aga
         assert (done.requested, done.not_serving) == ([], [])
 
 
-async def test_a_table_kept_for_good_that_loses_a_column_is_not_built_again(model):
-    source = _source(cache_ttl=-1)
+@pytest.mark.parametrize("cache_ttl", [-1, 60, None])
+async def test_a_replica_that_loses_a_column_is_not_built_again(model, cache_ttl):
+    """Whether it expires or not: its copy answers the model, and is there."""
+    source = _source(cache_ttl=cache_ttl)
     key = model.declare("orders", source=source)
     await converge_replicas(model.state)
     await model.build(key)
@@ -449,7 +452,7 @@ async def test_a_table_kept_for_good_that_loses_a_column_is_not_built_again(mode
     assert (done.requested, done.not_serving) == ([], [])
 
 
-async def test_a_demo_served_from_kept_replicas_opens_after_a_column_is_added(model, monkeypatch):
+async def test_a_demo_served_from_its_replicas_opens_after_a_column_is_added(model, monkeypatch):
     """REQ-2006: a sandbox is refused a template replica not built from the template's model. With
     no rebuild ever asked for, a column added to one that never expires refused every open."""
     from contextlib import asynccontextmanager
@@ -466,9 +469,6 @@ async def test_a_demo_served_from_kept_replicas_opens_after_a_column_is_added(mo
     async def _copied(_conn, rows):
         copied.extend(rows)
 
-    async def _kept(_state):
-        return {key: None}
-
     @asynccontextmanager
     async def _acquire():
         async with model.db.acquire() as conn:
@@ -476,7 +476,6 @@ async def test_a_demo_served_from_kept_replicas_opens_after_a_column_is_added(mo
 
     monkeypatch.setattr("provisa.api.app.state", model.state)
     monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _nothing)
-    monkeypatch.setattr("provisa.federation.replica_routing.kept_replicas", _kept)
     monkeypatch.setattr(demo_region_seed, "regional", lambda: False)
     monkeypatch.setattr(materialize_broker, "copy_schema", lambda *_a: None)
     monkeypatch.setattr(demo_replicas, "_template_data", lambda _org: [])
@@ -936,9 +935,67 @@ async def test_a_table_kept_for_good_is_built_again_when_its_source_moves(model)
     assert (await model.record(key)).requested_reason == "definition"
 
 
-async def test_a_table_kept_for_good_is_not_built_again_for_a_changed_definition(model):
-    key = model.declare("orders", source=_source(cache_ttl=-1))
+@pytest.mark.parametrize("cache_ttl", [-1, 60, None])
+async def test_a_replica_is_not_built_again_for_a_changed_key(model, cache_ttl):
+    key = model.declare("orders", source=_source(cache_ttl=cache_ttl))
     await converge_replicas(model.state)
     await model.build(key)
-    model.declare("orders", source=_source(cache_ttl=-1), pk=("name",))
+    model.declare("orders", source=_source(cache_ttl=cache_ttl), pk=("name",))
+    assert (await converge_replicas(model.state)).requested == []
+
+
+@pytest.mark.parametrize("cache_ttl", [-1, 60])
+@pytest.mark.parametrize("before", [None, "id > 9"])
+@pytest.mark.parametrize("after", [None, "id > 5"])
+async def test_a_landing_filter_that_keeps_other_rows_is_built_again_once(
+    model, cache_ttl, before, after
+):
+    """REQ-2062: a copy landed under another filter lacks rows the table now has, or holds rows it
+    has not. It is not read, and one build is asked for."""
+    org = current_org.get()
+    key = model.declare("orders", source=_source(cache_ttl=cache_ttl))
+    model.filters = {key: before} if before else {}
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.filters = {key: after} if after else {}
+    done = await converge_replicas(model.state)
+    changed = [key] if before != after else []
+    assert (done.requested, done.not_serving) == (changed, changed)
+    view = view_for(model.state)
+    assert view.serves(org, key, await model.record(key)) is not bool(changed)
+    assert (await converge_replicas(model.state)).requested == []
+    if changed:
+        await model.build(key)
+        done = await converge_replicas(model.state)
+        assert (done.requested, done.not_serving) == ([], [])
+        assert view.serves(org, key, await model.record(key))
+
+
+async def test_a_landing_filter_laid_out_otherwise_keeps_the_same_rows(model):
+    key = model.declare("orders")
+    model.filters = {key: "id > 5 and name = 'x'"}
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.filters = {key: "id>5   AND name='x'"}
+    done = await converge_replicas(model.state)
+    assert (done.requested, done.not_serving) == ([], [])
+
+
+async def test_a_source_that_begins_to_keep_commit_times_has_its_copy_built_again(
+    model, monkeypatch
+):
+    """REQ-1163: its column was landed empty. The copy is read meanwhile."""
+    from provisa.federation import commit_time
+
+    keeps = False
+    monkeypatch.setattr(commit_time, "tracks_commit_time", lambda _source: keeps)
+    columns = [*COLUMNS, (commit_time.SOURCE_COMMITTED_AT, "timestamp")]
+    key = model.declare("orders", columns=columns)
+    await converge_replicas(model.state)
+    await model.build(key)
+    keeps = True
+    done = await converge_replicas(model.state)
+    assert (done.requested, done.not_serving) == ([key], [])
+    await model.build(key)
+    keeps = False  # or it could not be asked: the copy holds what it was given
     assert (await converge_replicas(model.state)).requested == []

@@ -397,6 +397,21 @@ async def test_a_retyped_column_is_not_served_and_a_removed_one_is(wiring, plane
 
 
 @pytest.mark.asyncio
+async def test_a_copy_landed_under_another_filter_is_not_served(wiring, plane):
+    """REQ-2062: a widened filter must not answer with rows missing, on a worker where no
+    convergence runs."""
+    pets = _pets("id")
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets)
+    assert (await _residency(state, {"pets-db"})).built == []
+    view, org = view_for(state), current_org.get(None)
+    filtered = _pets("id")
+    filtered.landing_filter = "id > 1"
+    view.model_declares(org, _key(pets), _source("pets-db"), filtered, platform="postgres", stamp=2)
+    assert not view.serves(org, _key(pets), await _record(plane, pets))
+
+
+@pytest.mark.asyncio
 async def test_a_table_with_a_column_of_no_resolved_type_is_not_judged(wiring, plane):
     """As convergence does: no build can be made of it until its types are resolved."""
     pets = _pets("id")

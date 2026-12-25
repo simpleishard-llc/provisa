@@ -430,10 +430,8 @@ async def test_a_replica_re_created_empty_is_recorded_unbuilt_and_built_again(mo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stands", [True, False])
-async def test_a_landed_replica_that_never_expires_is_left_for_the_build_that_replaces_it(
-    monkeypatch, stands
-):
-    """REQ-2031: a column added or removed re-created it empty at the next model load, with a
+async def test_a_landed_replica_is_left_for_the_build_that_replaces_it(monkeypatch, stands):
+    """Whether it expires or not (these declare no TTL): a column added or removed re-created it empty at the next model load, with a
     build asked for: a removed column cost a read of the source, and an added one left nothing
     to serve when the source could not be read. Its rebuild swaps the new copy in instead. Keys and
     descriptions declared for a column it does not have yet are not applied to it. One that is
@@ -449,9 +447,17 @@ async def test_a_landed_replica_that_never_expires_is_left_for_the_build_that_re
         _rtbl("api", "other", [pk]),
     ]
 
-    async def _kept(_state):
+    async def _records(_conn):
         built = [["id", "bigint"], ["removed", "text"]]
-        return {("api", "default", name): built for name in ("gained", "lost")}
+        return [
+            SimpleNamespace(
+                key=("api", "default", name),
+                built_columns=built,
+                exists=True,
+                exists_in=lambda store: store == "here",
+            )
+            for name in ("gained", "lost")
+        ]
 
     async def _exists(_state, *, schema, table):
         return stands
@@ -465,10 +471,12 @@ async def test_a_landed_replica_that_never_expires_is_left_for_the_build_that_re
         return []
 
     monkeypatch.setattr("provisa.core.repositories.relationship.list_all", _rels)
-    monkeypatch.setattr("provisa.federation.replica_routing.kept_replicas", _kept)
+    monkeypatch.setattr("provisa.federation.replica_state.read_all", _records)
     monkeypatch.setattr("provisa.federation.native_backend.rebuild_emptied", _emptied)
     monkeypatch.setattr(backend, "landed_table_exists", _exists)
-    reconciled = await backend.reconcile_landed_tables(_state(cfg, registered, monkeypatch))
+    state = _state(cfg, registered, monkeypatch)
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda _state: "here")
+    reconciled = await backend.reconcile_landed_tables(state)
 
     names = ["gained", "lost", "other"]
     assert reconciled == [("api", name) for name in names]

@@ -82,6 +82,7 @@ def _table(sid, name, schema="pet_store", row_materialize=False, columns=None, c
         replicate=None,
         load_protected=None,
         region=None,  # REQ-1921
+        landing_filter=None,  # REQ-2062
     )
 
 

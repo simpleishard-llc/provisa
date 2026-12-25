@@ -70,6 +70,15 @@ class Embedding(UserDefinedType):  # REQ-424
         del kw
         return "TEXT"
 
+    def bind_processor(self, dialect: Any) -> Any:
+        """A source gives an embedding as its floats or as its JSON text; the store is given the
+        one its column holds."""
+        import json
+
+        if dialect.name in ("postgresql", "duckdb"):
+            return lambda v: json.loads(v) if isinstance(v, str) else v
+        return lambda v: v if v is None or isinstance(v, str) else json.dumps(v)
+
 
 @compiles(Embedding, "postgresql")
 def _embedding_postgresql(type_: Embedding, compiler: Any, **kw: Any) -> str:

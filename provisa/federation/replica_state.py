@@ -1443,17 +1443,23 @@ async def unbuild(conn: "Connection", key: ReplicaKey) -> bool:
 async def distrust(conn: "Connection", key: ReplicaKey, *, now: datetime) -> None:
     """The source of the replica ``key`` changed connection as the replica was built: the rows it
     holds are of where the source was, whichever of its settings changed (REQ-1914). What it was
-    built from is forgotten, so the next build copies the table whole and swaps it in whatever it
+    built from is forgotten, but for the rows its landing filter left out
+    (``replica_converge.forget_built_from``), so the next build copies the table whole and swaps it in whatever it
     reads: no delta from the cursor kept, no "unchanged" by the hash kept. That build is asked for
     here, and the failure recorded after this (:func:`record_failed`) does not drop it: a runner
     makes it once the wait has passed, and the convergence of the model read with the change,
-    finding no definition recorded, at once. Until then the replica stays readable, as that of a
+    finding no place recorded, at once. Until then the replica stays readable, as that of a
     source moved between two builds does."""
+    from provisa.federation.replica_converge import forget_built_from
+
+    built_from = (
+        await conn.execute_core(select(_t.definition_hash).where(_is(key)))
+    ).scalar_one_or_none()
     await conn.execute_core(
         update(replica_state)
         .where(_is(key))
         .values(
-            definition_hash=None,
+            definition_hash=forget_built_from(built_from),
             content_hash=None,
             delta_cursor=None,
             requested_at=now,

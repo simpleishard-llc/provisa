@@ -1066,16 +1066,17 @@ class NativeEngineBackend(EngineBackend):
     async def reconcile_landed_tables(self, state: Any) -> list[tuple[str, str]]:
         """Reconcile the store's replica of every REGISTERED table that is served from one
         (REQ-846/932) — the schema-currency controller. DDL only: no data is copied (that is the
-        refresh's job); an existing matching table is KEPT (survives restart), a drifted one
-        RECREATED, unless it never expires (``kept_replicas``, REQ-2031). Convergent + idempotent.
+        refresh's job); an existing matching table is KEPT (survives restart), and so is a drifted one
+        a build has landed (``standing_replicas``): its rebuild replaces it. Any other drifted one is
+        RECREATED. Convergent + idempotent.
 
         The work list (which registered tables own a replica, with what shape) is the shared
         ``landing_worklist``; what this adds is the native terminal — converge the table at its
         replica address (REQ-1912). Nothing is created at the table's registered name: a read
         reaches the replica by its address. Returns the (source_id, table_name) reconciled."""
         from provisa.federation.landed_keys import LandedTable, key_plan_for
-        from provisa.federation.replica_converge import still_answers
-        from provisa.federation.replica_routing import kept_replicas, landing_worklist
+        from provisa.federation.replica_converge import has_columns
+        from provisa.federation.replica_routing import landing_worklist, standing_replicas
         from provisa.federation.store_connection import holds_columns
 
         runtime = self._runtime_for(state)
@@ -1093,7 +1094,7 @@ class NativeEngineBackend(EngineBackend):
         held: dict[tuple[str, str], list[tuple[str, str]]] = {}
         held_read = False
         worklist = await landing_worklist(self.engine, state)
-        kept = await kept_replicas(state) if worklist else {}
+        standing = await standing_replicas(state) if worklist else {}
         for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
             key = (src.id, schema_name, table_name)
             address = self.replica_address(
@@ -1106,7 +1107,7 @@ class NativeEngineBackend(EngineBackend):
                     held_read = True
                 in_store = held.get((address.schema, address.table))
                 if holds_columns(in_store, columns) or (
-                    key in kept
+                    key in standing
                     and (
                         in_store is not None
                         or await self.landed_table_exists(
@@ -1155,13 +1156,13 @@ class NativeEngineBackend(EngineBackend):
                     exc_info=exc,
                 )
                 continue
-            if outcome == "recreated" or (outcome == "created" and key in kept):
-                # The table's rows were dropped with it, or a kept one was gone from the store: its
+            if outcome == "recreated" or (outcome == "created" and key in standing):
+                # The table's rows were dropped with it, or a landed one was gone from the store: its
                 # build record no longer describes it, and a build is asked for.
                 await rebuild_emptied(state, key)
             self._unreconciled.pop((src.id, table_name), None)
             reconciled.append((src.id, table_name))
-            if outcome == "kept" and key in kept and not still_answers(kept[key], columns):
+            if outcome == "kept" and key in standing and not has_columns(standing[key], columns):
                 # It stands with the columns of before until its rebuild lands: the keys and
                 # descriptions declared now name columns it does not have.
                 continue

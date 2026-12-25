@@ -30,7 +30,6 @@ import contextvars
 import functools
 import asyncio
 import logging
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
@@ -291,8 +290,6 @@ class _Registry(NamedTuple):
     kept_for_good: frozenset[tuple[str, str, str]] = frozenset()
     #: REQ-2031: the sources every registered table of which is kept for good.
     kept_sources: frozenset[str] = frozenset()
-    #: The columns each replica of ``kept_for_good`` was built with, as its record has them.
-    kept_columns: Mapping[tuple[str, str, str], list | None] = MappingProxyType({})
 
 
 class _OneModelRead:
@@ -376,12 +373,10 @@ async def _registry(state: Any) -> _Registry:
     }
     async with tdb.acquire() as conn:
         promoted, serving = await promotion(conn, lambda: store_identity(state))
-        kept_columns: dict[tuple[str, str, str], list | None] = {}
+        kept: frozenset[tuple[str, str, str]] = frozenset()
         if never:  # the store is asked only then: a deployment with none may have no store
             here = store_identity(state)
-            built = {r.key: r.built_columns for r in await read_all(conn) if r.exists_in(here)}
-            kept_columns = {key: built[key] for key in never if key in built}
-    kept = frozenset(kept_columns)
+            kept = frozenset(never & {r.key for r in await read_all(conn) if r.exists_in(here)})
     by_source: dict[str, set[tuple[str, str, str]]] = {}
     for reg in registered:
         by_source.setdefault(reg["source_id"], set()).add(_replica_key(reg))
@@ -395,7 +390,6 @@ async def _registry(state: Any) -> _Registry:
         bound,
         kept,
         kept_sources,
-        kept_columns,
     )
 
 
@@ -406,12 +400,20 @@ async def kept_sources(state: Any) -> frozenset[str]:
     return (await _registry(state)).kept_sources
 
 
-async def kept_replicas(state: Any) -> Mapping[tuple[str, str, str], list | None]:
-    """The tables that never expire and are recorded landed in this engine's store (REQ-2031), each
-    with the columns it was built with. A reconcile leaves the copy of one as it stands: whether the
-    model asks for another is convergence's to say (``replica_converge.needs_build``), and until
-    that one lands this is the only copy there is."""
-    return (await _registry(state)).kept_columns
+async def standing_replicas(state: Any) -> Mapping[tuple[str, ...], list | None]:
+    """The replicas recorded landed in this engine's store, each with the columns it was built
+    with. A reconcile leaves the copy of one as it stands: whether the model asks for another is
+    convergence's to say (``replica_converge.needs_build``), and until that one lands this is the
+    only copy there is."""
+    from provisa.federation.replica_builds import store_identity
+    from provisa.federation.replica_state import read_all
+
+    async with state.tenant_db.acquire() as conn:
+        built = [r for r in await read_all(conn) if r.exists]
+    if not built:
+        return {}  # the store is asked only of a build to place: a deployment may have none
+    here = store_identity(state)
+    return {r.key: r.built_columns for r in built if r.exists_in(here)}
 
 
 def _replica_key(reg: dict) -> tuple[str, str, str]:

@@ -122,6 +122,16 @@ async def test_a_replica_whose_source_moved_as_it_was_built_is_built_again_whole
     )
 
 
+async def test_a_distrusted_copy_is_still_known_by_its_landing_filter(conn):
+    """REQ-2062: what rows it lacks stays true wherever they were read from."""
+    from provisa.federation.replica_converge import built_at_place, built_filter
+
+    await _complete(conn, KEY, definition_hash="place:rest:filter")
+    await build_state.distrust(conn, KEY, now=datetime.now(UTC))
+    forgotten = (await build_state.read(conn, KEY)).definition_hash
+    assert (built_filter(forgotten), built_at_place(forgotten)) == ("filter", "")
+
+
 async def test_a_read_does_not_ask_again_inside_the_retry_interval(conn):
     failed_at = datetime.now(UTC)
     await build_state.request_build(conn, KEY, build_state.REASON_MODEL)
@@ -195,7 +205,14 @@ async def _stamp(conn) -> int:
     return int(rows[0]["stamp"])
 
 
-async def _complete(conn, key, *, store: str = "store-a", kept_for_good: bool = False) -> None:
+async def _complete(
+    conn,
+    key,
+    *,
+    store: str = "store-a",
+    kept_for_good: bool = False,
+    definition_hash: str | None = None,
+) -> None:
     now = datetime.now(UTC)
     await build_state.record_completed(
         conn,
@@ -206,6 +223,7 @@ async def _complete(conn, key, *, store: str = "store-a", kept_for_good: bool = 
         store=store,
         next_refresh_at=None,
         now=now,
+        definition_hash=definition_hash,
         kept_for_good=kept_for_good,
     )
 

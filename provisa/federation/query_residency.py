@@ -472,6 +472,7 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
     reached refuses the read naming the region (``query.home_region_unavailable``)."""
     from provisa.core import process_region, request_deadline
     from provisa.federation import replica_state
+    from provisa.federation.replica_converge import filter_digest
 
     region = state.foreign_regions[home]  # bound with the org: a table names a selected region
     # REQ-1921: the replica this calling region reads, its own in the home region's store.
@@ -482,7 +483,11 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
         for_region=process_region.region(),
     )
     asked = _HomeAsk(
-        key, _home_columns(state, region, table), state.model_stamp, replica_state.retry_policy()
+        key,
+        _home_columns(state, region, table),
+        filter_digest(table.landing_filter),
+        state.model_stamp,
+        replica_state.retry_policy(),
     )
     record = await _ask_home(region, table, home, asked)
     if _home_answers(record, asked):
@@ -527,6 +532,9 @@ class _HomeAsk:
     key: ReplicaKey
     #: The columns a build there would land for this model; None while one has no resolved type.
     columns: list[tuple[str, str]] | None
+    kept_by: (
+        str | None
+    )  #: the landing filter it would land under (``replica_converge.filter_digest``)
     stamp: int | None  #: the stamp of the model the read runs under
     retry: RetryPolicy
 
@@ -554,7 +562,7 @@ def _home_answers(record: Any, asked: _HomeAsk) -> bool:
         and record.exists
         and record.retired_at is None
         and record.last_error is None
-        and answers_model(record, asked.columns, stamp=asked.stamp)
+        and answers_model(record, asked.columns, asked.kept_by, stamp=asked.stamp)
     )
 
 

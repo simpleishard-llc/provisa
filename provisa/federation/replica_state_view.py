@@ -120,6 +120,9 @@ class _Declared:
     stamp: int | None  #: the stamp of the model
     #: The columns a build would land now; None while one has no resolved type.
     columns: list[tuple[str, str]] | None
+    kept_by: (
+        str | None
+    )  #: the landing filter it would land under (``replica_converge.filter_digest``)
 
 
 def _at(value: Any) -> float | None:
@@ -316,9 +319,17 @@ class ReplicaStateView:
             and held.stamp == stamp
         ):
             return
+        from provisa.federation.replica_converge import filter_digest
         from provisa.federation.residency import declared_columns
 
-        declared = _Declared(source, table, platform, stamp, declared_columns(table, platform))
+        declared = _Declared(
+            source,
+            table,
+            platform,
+            stamp,
+            declared_columns(table, platform),
+            filter_digest(table.landing_filter),
+        )
         with self._guard:
             self._declared[(scope, key)] = declared
         facts = self._table(org_id)
@@ -332,7 +343,7 @@ class ReplicaStateView:
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
         loaded: it is not waiting for a definition, or the record is of that definition; and it
-        has the columns the model declares (:func:`answers_model`)."""
+        has the columns and rows the model declares (:func:`answers_model`)."""
         with self._guard:
             wanted = self._awaited.get((org_id, key))
             declared = self._declared.get(((org_id, current_env.get()), key))
@@ -341,7 +352,7 @@ class ReplicaStateView:
         return (
             record is None
             or declared is None
-            or answers_model(record, declared.columns, stamp=declared.stamp)
+            or answers_model(record, declared.columns, declared.kept_by, stamp=declared.stamp)
         )
 
     def forget(self, org_id: str | None) -> None:
@@ -575,10 +586,15 @@ class ReplicaStateView:
 
 
 def answers_model(
-    record: ReplicaRecord, columns: list[tuple[str, str]] | None, *, stamp: int | None
+    record: ReplicaRecord,
+    columns: list[tuple[str, str]] | None,
+    kept_by: str | None,
+    *,
+    stamp: int | None,
 ) -> bool:
     """Whether the copy ``record`` describes can answer what the model loaded at ``stamp``, which
-    declares ``columns`` of it (None: one has no resolved type), asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
+    declares ``columns`` of it (None: one has no resolved type) and the landing filter of digest
+    ``kept_by``, asks of it, by the rule convergence keeps (``replica_converge.still_answers``). A table with a column of
     no resolved type is not judged, as convergence does not judge it, and one that declares no
     column asks nothing of its copy.
 
@@ -593,7 +609,7 @@ def answers_model(
         return True
     if record.build_state == IDLE and behind(record, stamp):
         return True
-    return still_answers(record.built_columns, columns)
+    return still_answers(record.definition_hash, record.built_columns, columns, kept_by)
 
 
 _ATTR = "_req_1915_replica_state_view"

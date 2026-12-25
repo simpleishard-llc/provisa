@@ -357,28 +357,21 @@ async def _bound_definitions(
 
 async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
     """Which of the template's replicas ``rows`` its own convergence would build again for the model
-    as it is (``replica_converge.needs_build``): one that never expires is kept through a change its
-    copy still answers (REQ-2031), and is a sandbox's as it is the template's."""
+    as it is (``replica_converge.needs_build``): one is kept through a change its copy still answers,
+    and is a sandbox's as it is the template's."""
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.federation.replica_converge import needs_build, wanted_shapes
-    from provisa.federation.replica_routing import kept_replicas
 
     token = set_current_org(template_org)
     try:
         shapes = await wanted_shapes(state, {_key(row) for row in rows}, address_org=template_org)
-        kept = await kept_replicas(state)
     finally:
         reset_current_org(token)
     return [
         ".".join(_key(row))
         for row in rows
-        if needs_build(
-            row["definition_hash"],
-            row["built_columns"],
-            *shapes[_key(row)],
-            kept_for_good=_key(row) in kept,
-        )
+        if needs_build(row["definition_hash"], row["built_columns"], *shapes[_key(row)])
     ]
 
 

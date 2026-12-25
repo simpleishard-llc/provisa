@@ -45,6 +45,7 @@ def _table(*columns: str, read_wait: int | None = None) -> SimpleNamespace:
         schema_name="public",
         table_name="orders",
         read_wait=read_wait,
+        landing_filter=None,
         columns=[
             SimpleNamespace(
                 name=name,
@@ -162,6 +163,15 @@ async def test_a_home_replica_that_lacks_a_column_of_the_model_is_asked_for_agai
     assert (record.build_state, record.model_stamp) == (replica_records.REQUESTED, 2)
     await _built(eu_state, columns=("id", "added"), stamp=2)
     assert (await require_home_replica(_state(eu_state, stamp=2), wider, "eu")).exists
+
+
+async def test_a_home_replica_landed_under_another_filter_is_asked_for_again(eu_state):
+    """REQ-2062: it holds other rows than the table now has."""
+    await _built(eu_state, stamp=1)
+    filtered = _table("id", read_wait=0)
+    filtered.landing_filter = "id > 1"
+    with pytest.raises(replica_records.ReplicaBuilding):
+        await require_home_replica(_state(eu_state, stamp=2), filtered, "eu")
 
 
 async def test_a_home_replica_without_a_column_hidden_from_the_region_or_removed_answers(
