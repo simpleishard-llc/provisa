@@ -1112,7 +1112,7 @@ async def read_stored_view_tree(
             # Governance admitted the reference, so the reader's table map holds the view.
             raise RuntimeError(f"view {view!r} is read but registered for no table")
         definition = views[view]
-        history = histories[view][1] if view in histories else None
+        history = view in histories
         # A view keeping its history that names a region stays under REQ-1921: its region's copy
         # is read under its own rules.
         if history and (
@@ -1141,6 +1141,7 @@ async def read_stored_view_tree(
             commands,
             held,
             history=history,
+            key=histories[view][1].key if history else (),
             without=withheld,
         )
         alias = node.alias_or_name

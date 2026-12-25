@@ -919,7 +919,8 @@ def reader_rows(
     commands: Mapping[str, dict],
     stored: frozenset[str] | None,
     *,
-    history: "BitemporalSpec | None" = None,
+    history: bool = False,
+    key: Collection[str] = (),
     without: Collection[str] = (),
 ) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
@@ -944,7 +945,7 @@ def reader_rows(
     to a code command with no relationship to the view, or read by a view whose rows fold its
     inputs together -- is refused naming the table: those rows cannot be filtered by it.
 
-    ``history``: how the view keeps its history, where the stored rows are a bitemporal view's
+    ``history``: the stored rows are a bitemporal view's kept history, its business key ``key``
     (REQ-2131, amended 2026-12-13), written with no input column beside the view's own. A row rule on an input is
     read over the view's output that holds its column (:func:`stored_beside`), and refused by
     name where no output does; ``stored`` is not read. A history that groups one table read
@@ -1005,13 +1006,12 @@ def reader_rows(
     if grouped is not None and grouped.table_id not in whole:
         rule = gov.rls_rules.get(grouped.table_id)
         if rule is not None:
-            assert history is not None  # grouped only for one
             merged = _merged_keys(grouped, state)
             why = (
                 "it reads more than the group keys the view's kept history holds"
                 if not grouped.holds(rule)
                 else "its kept history is keyed on other columns than its group keys"
-                if not grouped.keyed(history.key)
+                if not grouped.keyed(key)
                 else f"unequal values of its group key {', '.join(merged)} may be one group's"
                 if merged
                 else None
@@ -1041,7 +1041,7 @@ def reader_rows(
     for table_id in sorted(inputs - whole):
         if not held_names(gov, table_id):
             continue
-        rows = _named_rows(definition, table_id, gov, views, commands, history is not None)
+        rows = _named_rows(definition, table_id, gov, views, commands, history)
         rule = next(
             (r for (tid, _), (r, _) in gov.masking_rules.items()
              if tid == table_id and r.only_from is not None),

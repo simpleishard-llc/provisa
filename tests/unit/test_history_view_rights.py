@@ -632,9 +632,18 @@ def _demo_read(
         role_build_inputs={"rls_rules": [], "tables": [postings]},
     )
     reference = exp.to_table("banking.view_eod_totals")
-    history = None if key is None else BitemporalSpec(key=key)
     read = reader_rows(
-        "view_eod_totals", 2, reference, view["sql"], gov, state, {}, {}, None, history=history
+        "view_eod_totals",
+        2,
+        reference,
+        view["sql"],
+        gov,
+        state,
+        {},
+        {},
+        None,
+        history=key is not None,
+        key=key or (),
     )
     names = ", ".join(c["name"] for c in view["columns"])
     kept = f"(SELECT * FROM banking.transactions WHERE {rule})"
