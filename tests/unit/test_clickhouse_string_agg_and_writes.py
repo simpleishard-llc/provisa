@@ -8,12 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2167: an ordered string_agg on ClickHouse, run on the embedded engine (GitHub #384: it was
+"""REQ-2167, REQ-2474: an ordered string_agg or array_agg on ClickHouse, run on the embedded engine (GitHub #384: it was
 written as groupConcat(sep)(x ORDER BY ...), a syntax error there), a runtime's write sent as
 a command (REQ-913: its tree says it is one), and the system's UPDATE, which an entity's hub is
 brought up to date by (REQ-2281)."""
 
-# Requirements: REQ-2167, REQ-913, REQ-2281
+# Requirements: REQ-2167, REQ-913, REQ-2281, REQ-2474
 
 from __future__ import annotations
 
@@ -93,6 +93,45 @@ def test_an_ordered_string_agg_answers_as_postgresql_does(chdb, call: str) -> No
 )
 def test_an_order_with_no_form_is_refused_by_name(call: str) -> None:
     with pytest.raises(RowRefused, match="string_agg"):
+        _lowered(call)
+
+
+#: As ANSWERS, of array_agg: a null value is kept, and no row is NULL.
+LISTS = {
+    "array_agg(v ORDER BY v)": ["a", "b", "c", None],
+    "array_agg(v ORDER BY v DESC)": [None, "c", "b", "a"],
+    "array_agg(v ORDER BY k)": ["b", "c", None, "a"],
+    "array_agg(v ORDER BY k DESC NULLS LAST)": [None, "c", "b", "a"],
+    "array_agg(k ORDER BY g, v)": [None, 1, 3, 2],
+    "array_agg(lower(upper(v)) ORDER BY v)": ["a", "b", "c", None],
+    'pg_catalog."array_agg"(v ORDER BY v)': ["a", "b", "c", None],
+    "array_agg(v ORDER BY v) FILTER (WHERE k > 0)": ["b", "c", None],
+    'pg_catalog."array_agg"(v ORDER BY v) FILTER (WHERE k > 0)': ["b", "c", None],
+    "array_agg(v ORDER BY v) FILTER (WHERE k > 9)": None,
+    "array_agg(DISTINCT g ORDER BY g DESC)": ["y", "x"],
+    "array_agg(DISTINCT v ORDER BY v) FILTER (WHERE g = 'x')": ["a", "b", None],
+}
+
+
+@pytest.mark.parametrize("call", LISTS)
+def test_an_ordered_array_agg_answers_as_postgresql_does(chdb, call: str) -> None:
+    rows, _ = chdb._backend.query(_lowered(call))
+    assert rows == [(LISTS[call],)]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "array_agg(v ORDER BY g, k DESC)",
+        "array_agg(v ORDER BY v) OVER ()",
+        'pg_catalog."array_agg"(v ORDER BY v) OVER ()',
+        "array_agg(v ORDER BY v) FILTER (WHERE k > 0) OVER ()",
+        "array_agg(ARRAY[k] ORDER BY k)",
+        "array_agg(ARRAY[k] ORDER BY k) FILTER (WHERE k > 0)",
+    ],
+)
+def test_an_ordered_array_agg_with_no_form_is_refused_by_name(call: str) -> None:
+    with pytest.raises(RowRefused, match="array_agg"):
         _lowered(call)
 
 

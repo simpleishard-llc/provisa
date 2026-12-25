@@ -62,8 +62,8 @@ def test_array_agg_keeps_its_nulls_and_is_null_of_no_rows(sql):
     ],
 )
 def test_array_agg_of_distinct_a_filter_or_a_window_keeps_its_form(sql):
-    """Only the plain call is this row's: the others keep what they had (an ordered one is
-    refused by name: test_polyfill_clickhouse_remaining)."""
+    """Only the plain call is this row's: the others keep what they had (an ordered one has
+    its own form: test_clickhouse_string_agg_and_writes)."""
     assert "groupArray(tuple(" not in _clickhouse(sql)
 
 
@@ -100,9 +100,15 @@ def test_current_schemas_on_duckdb_is_unchanged():
     )
 
 
-def test_array_agg_of_an_order_is_refused_by_name():
-    with pytest.raises(RowRefused, match="array_agg"):
-        _clickhouse("SELECT array_agg(x ORDER BY y) AS v FROM t")
+def test_array_agg_of_an_order_answers_in_its_order():
+    """REQ-2474: refused by name until the sorted form string_agg has was given to it."""
+    rows = "(VALUES (1, 3), (2, 1), (NULL, 2)) t(x, y)"
+    assert _on_chdb(f"SELECT array_agg(x ORDER BY y) AS v FROM {rows}") == "[2,NULL,1]"
+
+
+def test_array_agg_of_arrays_in_an_order_is_refused_by_name():
+    with pytest.raises(RowRefused, match="arrays in an order"):
+        _clickhouse("SELECT array_agg(ARRAY[x] ORDER BY y) AS v FROM t")
 
 
 _OF_ARRAYS = [

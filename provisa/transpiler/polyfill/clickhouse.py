@@ -13,8 +13,9 @@ run 43361055823, REQ-2171).
 
 array_agg: ClickHouse's groupArray skips a NULL, and answers an empty array of no rows, where
 PostgreSQL keeps each NULL and answers NULL of no rows. Its form aggregates each value in a tuple,
-which groupArray keeps whatever it holds, and answers NULL where the aggregate counted no row. Of an
-order (array_agg(x ORDER BY y)) it is refused by name: ClickHouse takes no ORDER BY in a call.
+which groupArray keeps whatever it holds, and answers NULL where the aggregate counted no row. An
+order (array_agg(x ORDER BY y)), which ClickHouse takes in no call, is written after the walk
+(provisa.transpiler.clickhouse_ordered_aggregates), but of arrays, which is refused by name here.
 
 A NULL array: ClickHouse has no NULL of an array (an Array is never Nullable), so a call PostgreSQL
 answers NULL for its NULL array argument is that NULL, read before any rule's pattern: a function
@@ -95,6 +96,9 @@ _ARRAY_AGG = "array_agg($a)"
 _KEEPS_NULLS = "if(count() = 0, NULL, arrayMap(_t -> _t.1, groupArray(tuple($a))))"
 
 
+_ORDERED_ARRAYS = Refusal("0A000", "array_agg() of arrays in an order has no form on clickhouse")
+
+
 def _aggregated(node: exp.Expr) -> exp.Expr | None:
     """The value a plain array_agg call aggregates; None for any other node, and for a call of an
     order, of DISTINCT, under a FILTER or over a window, whose form is not this row's."""
@@ -105,12 +109,10 @@ def _aggregated(node: exp.Expr) -> exp.Expr | None:
     else:
         return None
     if isinstance(value, exp.Order):
-        raise Refused(
-            Refusal(
-                "0A000",
-                "array_agg() of an order has no form on clickhouse: its aggregate takes none",
-            )
-        )
+        held = value.this
+        if _an_array(held.expressions[0] if isinstance(held, exp.Distinct) else held):
+            raise Refused(_ORDERED_ARRAYS)
+        return None
     if value is None or isinstance(value, exp.Distinct):
         return None
     outer = node.parent.parent if isinstance(node.parent, exp.Dot) else node.parent
@@ -197,6 +199,11 @@ ARRAY_AGG = Feature(
                     "Of arrays, no rows have no answer: ClickHouse holds no NULL of an array, "
                     "so the call raises.",
                     Refusal("0A000", "array_agg of no rows does not read this value"),
+                ),
+                Limitation("Of arrays in an ORDER BY, refused by name.", _ORDERED_ARRAYS),
+                Limitation(
+                    "Of an ORDER BY both ascending and descending, or over a window, refused by "
+                    "name."
                 ),
             )
         },
