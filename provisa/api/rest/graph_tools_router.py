@@ -52,11 +52,9 @@ async def imputed_reads(
     """The reads that find every relationship among the nodes ``ids``, each as its relationship
     type and its statement, returning ``returning`` of ``(a)-[r]->(b)``: the model's (``label_map``,
     the role's own), one for each relationship whose two labels are among the nodes; and those of
-    the graph session bound now, one for each type it holds, whatever its ends are. A type the
-    model holds too is read by both: each relationship is known by its ``identity``."""
+    the graph session bound now (:func:`_session_reads`). A type the model holds too is read by
+    both: each relationship is known by its ``identity``."""
     from provisa.compiler import temp_tables
-    from provisa.ephemeral import store
-    from provisa.graph_analytics.projection import quoted
 
     if not ids or state.model_db is None:
         return [], []
@@ -72,33 +70,71 @@ async def imputed_reads(
         if row["label"] in labels:
             by_label.setdefault(row["label"], []).append(row["id"])
 
-    def among(numbers: list[int]) -> str:
-        return ", ".join(str(i) for i in numbers)
-
     model: list[tuple[str, str]] = []
     for rel in label_map.relationships.values():
         src = label_map.nodes[rel.source_label].label
         tgt = label_map.nodes[rel.target_label].label
         if src in by_label and tgt in by_label:
-            model.append(
-                (
-                    rel.rel_type,
-                    f"MATCH (a:{src})-[r:{rel.rel_type}]->(b:{tgt})"
-                    f" WHERE id(a) IN [{among(by_label[src])}] AND id(b) IN [{among(by_label[tgt])}]"
-                    f" RETURN {returning}",
-                )
-            )
+            statement = _among(rel.rel_type, f":{src}", by_label[src], f":{tgt}", by_label[tgt])
+            model.append((rel.rel_type, f"{statement} RETURN {returning}"))
     session = temp_tables.current()
-    types = {t for t, *_ in store.graph(session).rel_ends.values()} if session is not None else ()
-    own = [
-        (
-            rel_type,
-            f"MATCH (a)-[r:{quoted(rel_type)}]->(b)"
-            f" WHERE id(a) IN [{among(ids)}] AND id(b) IN [{among(ids)}] RETURN {returning}",
-        )
-        for rel_type in sorted(types)
+    own = [] if session is None else _session_reads(ids, by_label, label_map, session)
+    return model, [(rel_type, f"{statement} RETURN {returning}") for rel_type, statement in own]
+
+
+def _among(rel_type: str, source: str, sources: list[int], target: str, targets: list[int]) -> str:
+    """The pattern of the relationships of ``rel_type`` from a node of ``sources`` to one of
+    ``targets``, each end with the label it is named by (``:Label``, or none)."""
+    return (
+        f"MATCH (a{source})-[r:{rel_type}]->(b{target})"
+        f" WHERE id(a) IN [{', '.join(map(str, sources))}]"
+        f" AND id(b) IN [{', '.join(map(str, targets))}]"
+    )
+
+
+def _session_reads(
+    ids: list[int], by_label: dict[str, list[int]], label_map: Any, session: Any
+) -> list[tuple[str, str]]:  # REQ-2176
+    """Each type of relationship ``session`` holds and the pattern of those among the nodes shown,
+    one for each two kinds of node it was written between. A node is named as a MATCH may name it
+    whatever else the type relates: one of the session's by a label it carries now, a model row by
+    its own (``by_label``) -- a hop of no label reads every table the type reaches at once, which
+    the relationship guard refuses (REQ-603)."""
+    from provisa.ephemeral import store
+    from provisa.graph_analytics.projection import quoted
+
+    graph = store.graph(session)
+    # Each kind of node shown: its label as the session holds it and as a statement names it, its
+    # ids, and the anchor tables of the session's.
+    kinds: list[tuple[str, str, list[int], set[str]]] = [
+        (key, f":{nm.label}", by_label[nm.label], set())
+        for key, nm in label_map.nodes.items()
+        if nm.label in by_label
     ]
-    return model, own
+    of_session: dict[str, list[int]] = {}
+    for i in ids:
+        carried = graph.node_keys.get(f"{store.NODE_ID_PREFIX}:{-i}") if i < 0 else None
+        if carried is not None:
+            of_session.setdefault(carried[0], []).append(i)
+    for label, numbers in of_session.items():
+        named = f":{quoted(label)}" if label else ""
+        kinds.append((label, named, numbers, graph.label_anchors[label]))
+
+    def written_as(key: str, anchors: set[str], end: str) -> bool:
+        # A relationship is held by the labels its ends had when it was written; a node of the
+        # session given or left another since is in the same anchor table.
+        return key == end or bool(anchors & graph.label_anchors.get(end, set()))
+
+    return [
+        (rel_type, _among(quoted(rel_type), source, sources, target, targets))
+        for rel_type in sorted({t for t, *_ in graph.rel_ends.values()})
+        for a, source, sources, a_anchors in kinds
+        for b, target, targets, b_anchors in kinds
+        if any(
+            t == rel_type and written_as(a, a_anchors, s) and written_as(b, b_anchors, e)
+            for t, s, e in graph.rel_pairs
+        )
+    ]
 
 
 def _as_shown(value: dict[str, Any], shown: dict[int, list[str]]) -> dict[str, Any]:
@@ -192,7 +228,9 @@ async def _imputed(request: Request, body: ImputeRequest) -> JSONResponse:
                 Exception
             ) as exc:  # allow-ble: any failure of one relationship's read is said below
                 log.warning("impute-relationships: %s not read: %s", statement, exc)
-                unread.append({"type": rel_type, "error": client_text(str(exc))})
+                said = {"type": rel_type, "error": client_text(str(exc))}
+                if said not in unread:  # a type read by several statements, refused as one
+                    unread.append(said)
                 continue
             for value in (v for row in rows for v in row.values() if isinstance(v, dict)):
                 if "identity" in value:

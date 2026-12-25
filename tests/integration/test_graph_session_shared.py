@@ -844,19 +844,18 @@ def test_the_sessions_relationships_are_imputed_among_the_nodes_shown(server, im
     assert [e[1:3] for e in of_model] == [(bo, ann)]
     try:
         for statement in (
-            "CREATE (:Person {name: 'x'})-[:KNOWS {since: 1}]->(:Person {name: 'y'})",
+            "CREATE (:Chum {name: 'x'})-[:KNOWS {since: 1}]->(:Chum {name: 'y'})",
             "CREATE ({name: 'u'})-[:KNOWS {since: 5}]->({name: 'v'})",
-            "MATCH (x:Person {name: 'x'}), (p:People {id: 1}) CREATE (x)-[:KNOWS {since: 2}]->(p)",
+            "MATCH (x:Chum {name: 'x'}), (p:People {id: 1}) CREATE (x)-[:KNOWS {since: 2}]->(p)",
             "MATCH (a:People {id: 1}), (b:People {id: 2}) CREATE (a)-[:KNOWS {since: 3}]->(b)",
             # A type the model holds too.
-            "MATCH (x:Person {name: 'x'}), (p:People {id: 2}) "
-            "CREATE (x)-[:IS_BOSS {since: 4}]->(p)",
+            "MATCH (x:Chum {name: 'x'}), (p:People {id: 2}) CREATE (x)-[:IS_BOSS {since: 4}]->(p)",
         ):
             status, made = _cypher(server, statement)
             assert status == 200, made
-        own = _node_ids(server, "MATCH (n:Person) RETURN n")
+        own = _node_ids(server, "MATCH (n:Chum) RETURN n")
         x, y = own["x"], own["y"]
-        shown = [{"label": "Person", "id": i} for i in (x, y)]
+        shown = [{"label": "Chum", "id": i} for i in (x, y)]
         assert _edges(imputed(server, shown)) == [("KNOWS", x, y, 1)]
         assert _edges(imputed(server, model)) == sorted([*of_model, ("KNOWS", ann, bo, 3)])
         assert _edges(imputed(server, shown + model)) == sorted(
