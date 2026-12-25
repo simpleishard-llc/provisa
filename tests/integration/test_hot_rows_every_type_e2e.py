@@ -10,16 +10,21 @@
 
 """A small table whose columns are a uuid, a bytea, times and an interval is held hot, and a statement
 answers the same over HTTP SQL, GraphQL and pgwire with it held as with the hot tier holding nothing
-(REQ-230, REQ-232), on the DuckDB engine and on the PostgreSQL one. Each table is read joined to one
-of another source, so the engine runs the read (REQ-236)."""
+(REQ-230, REQ-232), on the DuckDB engine and on the PostgreSQL one. Its money and JSON are read over
+gRPC, Bolt, SPARQL and Flight SQL as well. Each table is read joined to one of another source, so
+the engine runs the read (REQ-236). A money column configured as its plain numeric is money on every
+one of them (REQ-2171, REQ-2320)."""
 
-# Requirements: REQ-230, REQ-232, REQ-236, REQ-1965
+# Requirements: REQ-230, REQ-232, REQ-236, REQ-1965, REQ-2171, REQ-2320
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
+import urllib.parse
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -60,6 +65,9 @@ _SPANS = {
     "cjson": ("json", "json", '{"b": 1.50, "a": null}'),
 }
 _TABLES = {"typed": _TYPED, "spans": _SPANS}
+#: The columns of each table read over gRPC, Bolt, SPARQL and Flight SQL too: its money and JSON.
+_OVER_WIRES = {"typed": ("cjsonb",), "spans": ("cmoney", "cprice", "cjson")}
+_PUBLIC_URL = "http://hot-rows.test"
 #: What each table is joined to: one of its own, since with it hot a table read of its source is the
 #: statement's one source, which is sent straight there and held for nothing (REQ-236).
 _LABELS = {table: f"{table}_labels" for table in _TABLES}
@@ -122,6 +130,7 @@ def _booted(engine: tuple[str, str, int], threshold: int) -> Iterator[WorkerBoot
         pg_port=port,
         engine=name,
         app="tests.settled_main:app",  # it says when the model has settled
+        env={"PROVISA_PUBLIC_URL": _PUBLIC_URL},  # what SPARQL's vocabulary is named under
         extra_config={
             "hot_tables": {"auto_threshold": threshold},
             "tables": [
@@ -233,7 +242,147 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
         "sql": by_http["data"]["sql"],
         "graphql": sorted(by_graphql["data"][f"s__{table}"], key=lambda r: r["id"]),
         "pgwire": by_pgwire,
+        "grpc": _over_grpc(boot, table),
+        "bolt": _over_bolt(boot, table),
+        "sparql": _over_sparql(boot, table),
+        "flight": _over_flight_sql(boot, table),
     }
+
+
+def _over_grpc(boot: WorkerBoot, table: str) -> dict[str, Any]:
+    """The rows by the role's published proto, with the row each is joined to: each column's proto
+    type and its values."""
+    import grpc
+    from google.protobuf.descriptor import FieldDescriptor
+    from google.protobuf.message_factory import GetMessageClass
+
+    from tests.grpc_proto_client import role_descriptor_pool
+
+    _pool, service = role_descriptor_pool(f"http://127.0.0.1:{boot.ports['http']}", "org_admin")
+    (method,) = [
+        m
+        for m in service.methods
+        if m.name.lower().replace("_", "") in (f"query{table}", f"querys{table}")
+    ]
+    kinds = {
+        value: name for name, value in vars(FieldDescriptor).items() if name.startswith("TYPE_")
+    }
+    asked = GetMessageClass(method.input_type)()
+    asked.read_mask.paths.extend(["id", *_OVER_WIRES[table], "label.name"])
+    with grpc.insecure_channel(f"127.0.0.1:{boot.ports['grpc']}") as channel:
+        call = channel.unary_stream(
+            f"/{service.full_name}/{method.name}",
+            request_serializer=type(asked).SerializeToString,
+            response_deserializer=GetMessageClass(method.output_type).FromString,
+        )
+        rows = sorted(
+            call(asked, metadata=(("x-provisa-role", "org_admin"),), timeout=60),
+            key=lambda row: row.id,
+        )
+    assert [row.label.name for row in rows] == ["one", "two"], rows
+    return {
+        c: (
+            kinds[method.output_type.fields_by_name[c].type],
+            [getattr(row, c) if row.HasField(c) else None for row in rows],
+        )
+        for c in _OVER_WIRES[table]
+    }
+
+
+def _vocabulary(boot: WorkerBoot, table: str) -> tuple[dict, dict[str, str]]:
+    """The edge from ``table`` to what it is joined to, as the role's graph names it, and its
+    columns' predicates."""
+    asked = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/sparql/vocabulary",
+        headers={"X-Provisa-Role": "org_admin"},
+    )
+    with urllib.request.urlopen(asked, timeout=60) as resp:
+        told = json.loads(resp.read())
+    (edge,) = [
+        e
+        for e in told["edges"]
+        if e["source"].lower().endswith(table) and e["target"].lower().endswith(f"{table}labels")
+    ]
+    ends = {edge["source"], edge["target"]}
+    predicates = {
+        p["iri"].rsplit("#", 1)[1]: p["iri"]
+        for p in told["predicates"]
+        if p.get("label") in ends and (p["label"] == edge["source"] or p["property"] == "name")
+    }
+    return edge, predicates
+
+
+def _over_bolt(boot: WorkerBoot, table: str) -> list[dict]:
+    from neo4j import GraphDatabase
+
+    edge, _predicates = _vocabulary(boot, table)
+    source, target = (edge[end].replace(":", "`:`") for end in ("source", "target"))
+    values = ", ".join(f"t.{c} AS {c}" for c in _OVER_WIRES[table])
+    asked = (
+        f"MATCH (t:`{source}`)-[:`{edge['type']}`]->(l:`{target}`) "
+        f"RETURN t.id AS id, l.name AS name, {values} ORDER BY id"
+    )
+    address = f"bolt://127.0.0.1:{boot.ports['bolt']}"
+    with GraphDatabase.driver(address, auth=("org_admin", "")) as driver:
+        with driver.session() as session:
+            rows = [r.data() for r in session.run(asked)]  # pyright: ignore[reportArgumentType]
+    assert [(r["id"], r["name"]) for r in rows] == [(1, "one"), (2, "two")], rows
+    return rows
+
+
+def _over_sparql(boot: WorkerBoot, table: str) -> list[dict]:
+    """The rows as SPARQL's JSON results: each value with its datatype, a null left out."""
+    edge, predicates = _vocabulary(boot, table)
+    values = " ".join(f"OPTIONAL {{ ?t <{predicates[c]}> ?{c} }}" for c in _OVER_WIRES[table])
+    asked = (
+        f"SELECT * WHERE {{ ?t <{edge['iri']}> ?l . ?l <{predicates['name']}> ?name . {values} }} "
+        "ORDER BY ?name"
+    )
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/sparql",
+        data=urllib.parse.urlencode({"query": asked}).encode(),
+        headers={"X-Provisa-Role": "org_admin", "Accept": "application/sparql-results+json"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as resp:
+        rows = json.loads(resp.read())["results"]["bindings"]
+    assert [r["name"]["value"] for r in rows] == ["one", "two"], rows
+    return [{c: v for c, v in r.items() if c in _OVER_WIRES[table]} for r in rows]
+
+
+def _over_flight_sql(boot: WorkerBoot, table: str) -> dict[str, Any]:
+    """Each column's Arrow type and its values, by a Flight SQL driver."""
+    import adbc_driver_flightsql.dbapi as flight_sql
+
+    with (
+        flight_sql.connect(
+            f"grpc://127.0.0.1:{boot.ports['flight']}",
+            db_kwargs={"adbc.flight.sql.rpc.call_header.x-provisa-role": "org_admin"},
+        ) as conn,
+        conn.cursor() as cursor,
+    ):
+        cursor.execute(_sql(table))
+        read = cursor.fetch_arrow_table()
+    return {c: (str(read.schema.field(c).type), read[c].to_pylist()) for c in _OVER_WIRES[table]}
+
+
+def _money_and_json(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What each surface answered of the money and JSON columns, by surface and column."""
+    typed, spans = answers["typed"], answers["spans"]
+    out: dict[str, Any] = {}
+    for table, of in (("typed", typed), ("spans", spans)):
+        described, rows = of["pgwire"]
+        places = {name: at for at, (name, _oid) in enumerate(described)}
+        for c in _OVER_WIRES[table]:
+            for surface in ("sql", "graphql", "bolt"):
+                out[f"{surface} {c}"] = [row[c] for row in of[surface]]
+            out[f"pgwire {c}"] = (
+                described[places[c]][1],
+                [row[places[c]] for row in rows],
+            )
+            out[f"sparql {c}"] = [row.get(c) for row in of["sparql"]]
+            for surface in ("grpc", "flight"):
+                out[f"{surface} {c}"] = of[surface][c]
+    return out
 
 
 def _held(worker: Worker) -> set[str]:
@@ -260,6 +409,8 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
         of_the_source = {t: _answers(boot, worker, t) for t in _TABLES}
         assert _held(worker) == set()
         worker.conn.close()
+    first = _money_and_json(of_the_source)
+    print("OBSERVED", first)
 
     with _booted(engine, threshold=1000) as boot:
         worker = Worker(boot.ports["http"])
@@ -272,6 +423,7 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
             _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
             assert _answers(boot, worker, table) == of_the_source[table]
         worker.conn.close()
+    assert first == {}
 
 
 def test_a_json_column_is_json_over_pgwire_whichever_reads_it(engine):

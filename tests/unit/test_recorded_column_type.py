@@ -11,9 +11,11 @@
 """REQ-2320: the type a source itself gives a column is recorded in the control plane, apart from
 the type the model gives it. The first check its source answers records it for a table loaded from a
 configuration; a save records it again and clears a drift; a check never records over it. Every
-worker reads what is recorded from the store."""
+worker reads what is recorded from the store. A column configured as money's plain base that
+PostgreSQL holds as money is recorded as money by that check, the one case the model is built again
+for (REQ-2171)."""
 
-# Requirements: REQ-2320
+# Requirements: REQ-2320, REQ-2171
 
 from __future__ import annotations
 
@@ -70,6 +72,8 @@ class _Plane:
         self.lister: str | None = None
         self.asked: list[tuple[str, str, str]] = []
         self.working: Any = None
+        self.kind = "postgresql"
+        self.rebuilds: list[dict] = []
         monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", self._listing)
         monkeypatch.setattr(app, "_rebuild_schemas", self._rebuild)
 
@@ -81,7 +85,8 @@ class _Plane:
             listed.append(SimpleNamespace(name=name, listed_by=self.lister, **vars(typing)))
         return listed
 
-    async def _rebuild(self, **_asked):
+    async def _rebuild(self, **asked):
+        self.rebuilds.append(asked)
         await self.build(self.working)
 
     async def build(self, worker: Any) -> None:
@@ -94,7 +99,7 @@ class _Plane:
         made = SimpleNamespace(
             runtime=runtime,
             _active_runtime=lambda: runtime,
-            source_types={"shop": "postgresql"},
+            source_types={"shop": self.kind},
             source_pools=SimpleNamespace(has=lambda _source_id: self.lister is None),
             model_db=self.db,
         )
@@ -287,6 +292,129 @@ async def test_the_first_record_is_no_edit_of_the_table_no_reason_to_build_and_i
     assert await config_stamp.read(plane.db) == recorded
     async with plane.db.acquire() as conn:
         await require_current(conn, TABLE, table_id, read_at)
+
+
+# --- money configured as its plain base ---------------------------------------------------------
+
+
+async def _typed(plane) -> dict[tuple[str, str], tuple]:
+    """Each column's registered type and subtype, by its table and name."""
+    async with plane.db.acquire() as conn:
+        return {
+            (table["table_name"], c["column_name"]): (c["data_type"], c["subtype"])
+            for table in await fetch_tables(conn)
+            for c in table["columns"]
+        }
+
+
+async def _build_stamp(plane) -> int:
+    return (await config_stamp.read(plane.db))[config_stamp.BUILD]
+
+
+async def test_money_under_its_plain_base_is_recorded_as_money_and_built_once(plane) -> None:
+    await plane.save(_orders(amount=("numeric(21,4)", None)))
+    plane.source |= {"amount": "money"}
+    before, built = await _typed(plane), await _build_stamp(plane)
+    worker = await plane.worker()
+    await plane.check(worker)
+    assert await _typed(plane) == before | {("orders", "amount"): ("numeric(21,4)", "money")}
+    assert await plane.recorded() == {
+        _ID: Listed("integer"),
+        _AMOUNT: Listed("money"),
+        _TAGS: Listed("text[]"),
+    }
+    # This worker's build, and the stamp every other worker builds for.
+    assert plane.rebuilds == [{"if_stale": True}]
+    assert await _build_stamp(plane) > built
+    [table] = worker.runtime.tables
+    assert {c["column_name"]: c["subtype"] for c in table["columns"]}["amount"] == "money"
+    # The check that build starts, another worker's and the next scheduled one.
+    settled = await config_stamp.read(plane.db)
+    for checking in (worker, await plane.worker(), worker):
+        await plane.check(checking)
+        assert _refused(checking) == {}
+    assert len(plane.rebuilds) == 1
+    assert await config_stamp.read(plane.db) == settled
+
+
+@pytest.mark.parametrize("spelling", ["numeric(21,4)", "decimal(21, 4)", "NUMERIC(21,4)"])
+async def test_the_next_start_keeps_the_money_recorded_and_builds_nothing_for_it(
+    plane, spelling
+) -> None:
+    """Each start applies the configuration again, which still says the plain base."""
+    configured = _orders(amount=(spelling, None))
+    await plane.save(configured)
+    plane.source |= {"amount": "money"}
+    await plane.check(await plane.worker())
+    assert len(plane.rebuilds) == 1
+    await plane.save(configured)
+    assert (await _typed(plane))["orders", "amount"] == ("numeric(21,4)", "money")
+    started = await config_stamp.read(plane.db)
+    await plane.check(await plane.worker())
+    assert len(plane.rebuilds) == 1
+    assert await config_stamp.read(plane.db) == started
+
+
+async def test_only_the_table_that_holds_the_money_is_changed(plane) -> None:
+    from sqlalchemy import select
+
+    await plane.save(_orders(amount=("numeric(21,4)", None)))
+    refunds = _orders()
+    refunds.table_name = "refunds"
+    await plane.save(refunds)
+    plane.source |= {"amount": "money"}
+
+    async def versions() -> dict[str, int]:
+        async with plane.db.acquire() as conn:
+            rows = await conn.execute_core(
+                select(registered_tables.c.table_name, version_of(TABLE, registered_tables.c.id))
+            )
+        return {r[0]: r[1] for r in rows.fetchall()}
+
+    before, read_at = await _typed(plane), await versions()
+    await plane.check(await plane.worker())
+    after = await _typed(plane)
+    assert {k for k in after if after[k] != before[k]} == {("orders", "amount")}
+    now = await versions()
+    assert now["refunds"] == read_at["refunds"]
+    assert now["orders"] > read_at["orders"]
+    assert len(plane.rebuilds) == 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "configured", "source"),
+    [
+        ("postgresql", "money", "money"),  # registered as money already
+        ("postgresql", "numeric(20,5)", "money"),  # a type of the configuration's own
+        ("postgresql", "text", "money"),
+        ("postgresql", "numeric(21,4)", "numeric(21,4)"),  # no money at the source
+        ("postgresql", "text", "inet"),  # another subtype under its base
+        ("sqlserver", "numeric(21,4)", "money"),  # not PostgreSQL's
+    ],
+)
+async def test_no_other_first_type_changes_the_model_or_has_it_built(
+    plane, kind, configured, source
+) -> None:
+    plane.kind = kind
+    await plane.save(_orders(amount=(configured, None)))
+    plane.source |= {"amount": source}
+    before, built = await _typed(plane), await _build_stamp(plane)
+    await plane.check(await plane.worker())
+    assert (await plane.recorded())[_AMOUNT] == Listed(source)
+    assert await _typed(plane) == before
+    assert plane.rebuilds == []
+    assert await _build_stamp(plane) == built
+
+
+async def test_two_first_checks_at_once_have_one_worker_say_it_retyped_the_money(plane) -> None:
+    await plane.save(_orders(amount=("numeric(21,4)", None)))
+
+    async def record() -> bool:
+        async with plane.db.acquire() as conn:
+            return await table_repo.record_first_listed(conn, {_AMOUNT: Listed("money")}, {_AMOUNT})
+
+    assert sorted(await asyncio.gather(record(), record())) == [False, True]
+    assert (await _typed(plane))["orders", "amount"] == ("numeric(21,4)", "money")
 
 
 async def test_a_source_bound_to_a_synthetic_store_is_not_asked(plane, monkeypatch) -> None:

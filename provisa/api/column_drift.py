@@ -14,7 +14,10 @@ json-columns-design section 5.4).
 The source's own type of each column is recorded (``table_columns.listed_type``) apart from the
 type the model gives it, which a steward or a configuration may set to another. Registering or
 saving the table records it; a table loaded from a configuration states none, and the first check
-its source answers records it. A change made before that check is not seen.
+its source answers records it. A change made before that check is not seen. The model is built
+again for none of the types so recorded but one: a column configured as money's plain base,
+``numeric(21,4)``, that PostgreSQL holds as money is recorded as money (REQ-2171), and the model is
+built once more with it, so it is one type whether the engine, the source or the rows held answer.
 
 After a model build, and every :data:`MINUTES` minutes, the sources of the registered tables list
 their columns again (:func:`found`); where a listed type differs from the recorded one the finding
@@ -171,6 +174,19 @@ def driver_down(state: Any, source_id: str) -> bool:
     return kind is not None and kind_takes_pool(kind) and not state.source_pools.has(source_id)
 
 
+def _money_of(state: Any, first: Mapping[ColumnKey, Listed]) -> set[ColumnKey]:
+    """The columns of ``first`` that a PostgreSQL source holds as its money."""
+    from provisa.core.ir_types import subtype_of
+    from provisa.core.source_type_descriptor import dialects
+
+    return {
+        key
+        for key, listed in first.items()
+        if subtype_of(listed.type) == "money"
+        and dialects().get(state.source_types[key[0]]) == "postgres"
+    }
+
+
 def _asked(state: Any) -> list[Mapping[str, Any]]:
     """The bound runtime's tables whose source states their columns' types."""
     types = state.source_types
@@ -184,7 +200,8 @@ def _asked(state: Any) -> list[Mapping[str, Any]]:
 
 async def settle_column_drift(state: Any) -> None:
     """Ask the bound runtime's sources, record each type none is recorded of, keep what has
-    drifted, and build the model again where that is not what it was built with."""
+    drifted, and build the model again where that, or a column now known to be money, is not what it
+    was built with."""
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import _rebuild_schemas
     from provisa.core import model_change
@@ -205,14 +222,18 @@ async def settle_column_drift(state: Any) -> None:
     )
     # Such a source's types are recorded by the first check that finds its driver up.
     first = {key: listed for key, listed in first.items() if key[0] not in down}
+    retyped = False
     if first:
         # REQ-1524: the check is detached, so what it writes of the model is a change of its own.
         async with (
             model_change.scope("the types the sources give their columns"),
             state.model_db.acquire() as conn,
         ):
-            await record_first_listed(conn, first)
+            retyped = await record_first_listed(conn, first, _money_of(state, first))
     if now == runtime.column_drift:
+        if retyped:
+            # The other workers build it when they see its stamp; so may this one's watcher have.
+            await _rebuild_schemas(if_stale=True)
         return
     for (source, schema, table, name), drift in now.items():
         log.warning(
@@ -226,7 +247,7 @@ async def settle_column_drift(state: Any) -> None:
             drift.current,
         )
     runtime.column_drift = now
-    await _rebuild_schemas(announce=False)
+    await _rebuild_schemas(announce=retyped)
 
 
 async def _check_logged(state: Any) -> None:
