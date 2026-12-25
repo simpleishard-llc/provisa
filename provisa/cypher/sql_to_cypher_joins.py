@@ -103,9 +103,25 @@ def bind_names(tree: exp.Select, sources: list[Source]) -> None:
             col.set("table", exp.to_identifier(aliases[0]))
             continue
         owners = [s.alias for s in sources if col.name in (s.columns or ())]
+        if not owners and isinstance(col.parent, exp.Group) and col.name in selected:
+            col.replace(selected[col.name].copy())
+            continue
         if len(owners) != 1 or any(s.columns is None for s in sources):
             raise UntranslatableSubquery(f"{col.name} is a column of no one table")
         col.set("table", exp.to_identifier(owners[0]))
+
+
+def groups_by_unselected(tree: exp.Select) -> bool:
+    """Whether ``tree`` groups by an expression its select list does not hold: a RETURN has no
+    other statement of its groups."""
+    group = tree.args.get("group")
+    if group is None:
+        return False
+    selected = [e.unalias() for e in tree.expressions]
+    return any(
+        key not in selected and not (isinstance(key, exp.Literal) and not key.is_string)
+        for key in group.expressions
+    ) or any(group.args.get(k) for k in ("grouping_sets", "cube", "rollup"))
 
 
 def _bind_qualifier(

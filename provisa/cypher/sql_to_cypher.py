@@ -44,6 +44,7 @@ from provisa.cypher.sql_to_cypher_joins import (
     bind_names,
     condition_of,
     conjuncts,
+    groups_by_unselected,
     keyed_join,
 )
 from provisa.cypher.sql_to_cypher_junction import (
@@ -80,6 +81,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     params: list | None = None,
     flat: bool = False,
     node_only: bool = False,
+    rows: bool = False,
 ) -> str | None:
     """Convert semantic SQL to an equivalent Cypher query.
 
@@ -94,6 +96,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         override_limit: When set, replaces the SQL LIMIT (used when sql_gen emits a
                         safety-cap LIMIT instead of the user-supplied value, e.g. when
                         lateral ops joins are present).
+        rows:           Answer the statement's own rows: a LEFT joined table is a row for each of
+                        its matches, never the list of its values beside its source's row.
 
     Returns:
         Cypher string, or None if the SQL cannot be translated.
@@ -165,6 +169,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         bind_names(tree, _sources(tables, junctions, domain_to_label, label_map, ctx))
     except UntranslatableSubquery:
         return None
+    if groups_by_unselected(tree):
+        return None  # a RETURN groups its aggregates by what else it returns
     if junctions:
         junction, rels = junctions[0]
         return _junction_root_cypher(
@@ -322,7 +328,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
                 alias_prop_map.get(_col.table, {}).get(_col.name, _col.name)
             )
     call_vars: dict[str, dict[str, str]] = {}
-    as_rows = _read_as_rows(tree, join_segments)
+    as_rows = {seg[3] for seg in join_segments} if rows else _read_as_rows(tree, join_segments)
     _emit_optional_matches(
         join_segments,
         alias_map,

@@ -553,8 +553,8 @@ def _junction_root_cypher(
     value, and every other column an attribute of ``r``. A table joined to one of those keys
     (``joined``) is that end node, its columns read off it (REQ-2377). None when a join is any
     other, when the statement's condition does not keep only types the role's graph declares (a
-    row of another type is no relationship), or when an ORDER BY or LIMIT would have to apply
-    across several types."""
+    row of another type is no relationship), or when an ORDER BY, LIMIT, DISTINCT or aggregate
+    would have to apply across several types."""
     table_alias = from_tbl.alias or from_tbl.name
     select_exprs = tree.args.get("expressions") or []
     conditions = _inner_conditions(tree)
@@ -589,7 +589,9 @@ def _junction_root_cypher(
     distinct = tree.args.get("distinct")
     if distinct is not None and distinct.args.get("on") is not None:
         return None
-    if len(rels) > 1 and (order or distinct or tree.args.get("limit") or override_limit):
+    grouped = tree.args.get("group") or any(e.find(exp.AggFunc) for e in select_exprs)
+    across = order or distinct or grouped or tree.args.get("limit") or override_limit
+    if len(rels) > 1 and across:
         return None
     names = _output_names(select_exprs)
     branches = []

@@ -274,6 +274,14 @@ async def test_convert_answers_the_reported_statement_on_every_surface(monkeypat
     _same_rows(_REPORTED, body["cypher"]["query"], con, demo.lm, demo.ctx)
 
 
+async def test_convert_answers_a_row_for_each_left_joined_one(monkeypatch, joined, store):
+    sql = _NODE_JOINS["left_join_to_many"]
+    types = column_types_of(joined.lm, joined.ctx)
+    async with api.serving(monkeypatch, joined, types) as client:
+        body = await api._convert(client, sql)
+    _same_rows(sql, body["cypher"]["query"], store, joined.lm, joined.ctx)
+
+
 # --- Joins of nodes --------------------------------------------------------------------------
 
 
@@ -343,13 +351,17 @@ _NODE_JOINS = {
     "left join shelter.assignments a on a.breed_name = b.name "
     "left join shelter.employees e on a.employee_id = e.id",
     "distinct": f"select distinct e.name {_A_E}",
+    "left_join_to_many": "select b.name, a.id from shelter.breeds b "
+    "left join shelter.assignments a on a.breed_name = b.name",
+    "grouped_by_a_selected_name": f"select e.name as employee, count(*) {_A_E} group by employee",
+    "grouped_by_a_place": f"select e.name, count(*) {_A_E} group by 1",
 }
 
 
 @pytest.mark.parametrize("name", _NODE_JOINS)
 def test_a_joins_cypher_answers_the_statements_rows(joined, store, name):
     sql = _NODE_JOINS[name]
-    cypher = semantic_sql_to_cypher(sql, joined.lm, joined.ctx)
+    cypher = semantic_sql_to_cypher(sql, joined.lm, joined.ctx, rows=True)
     _same_rows(sql, cypher, store, joined.lm, joined.ctx)
 
 
@@ -369,11 +381,12 @@ def test_a_joins_cypher_answers_the_statements_rows(joined, store, name):
         f"select x.name {_A_E}",
         f"select id {_A_E}",
         f"select distinct on (e.name) e.name, a.id {_A_E}",
+        f"select count(*) {_A_E} group by e.name",
     ],
 )
 def test_a_join_with_no_exact_pattern_has_no_cypher(joined, sql):
     try:
-        cypher = semantic_sql_to_cypher(sql, joined.lm, joined.ctx)
+        cypher = semantic_sql_to_cypher(sql, joined.lm, joined.ctx, rows=True)
     except UnresolvedRelationship:
         return  # REQ-464: the caller names the pair
     assert cypher is None, json.dumps(cypher)

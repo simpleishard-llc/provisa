@@ -84,7 +84,7 @@ def _cypher(
     from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
 
     try:
-        cypher = semantic_sql_to_cypher(tree.sql(dialect="postgres"), label_map, ctx)
+        cypher = semantic_sql_to_cypher(tree.sql(dialect="postgres"), label_map, ctx, rows=True)
     except UnresolvedRelationship as exc:
         # REQ-464: a join no one relationship type resolves has no Cypher form.
         return Equivalent(None, "JOIN", str(exc))
