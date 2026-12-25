@@ -2507,6 +2507,7 @@ def served(monkeypatch, plane):
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
     return plane

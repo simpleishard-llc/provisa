@@ -535,7 +535,7 @@ describe("GlossaryTab", () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-2");
     expect(screen.getByTestId("glossary-review-1")).toHaveAccessibleName(t("glossaryTab.toReview"));
-    fireEvent.click(screen.getByTestId("glossary-to-review-only"));
+    fireEvent.click(within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox"));
     await waitFor(() => expect(screen.queryByTestId("glossary-item-2")).toBeNull());
     expect(screen.getByTestId("glossary-item-1")).toBeInTheDocument();
   });

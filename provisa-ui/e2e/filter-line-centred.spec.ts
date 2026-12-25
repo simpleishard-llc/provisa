@@ -20,7 +20,13 @@ test.describe.configure({ timeout: 240_000 });
 
 // The glossary with the filter line and its status pills is the curation view (GlossaryTab), at
 // /context/ontology; /context/glossary is the read-only book, its filter alone.
-const HEADER_PAGES: string[] = ["/tables", "/sources", "/metrics", "/context/ontology"];
+const HEADER_PAGES: string[] = [
+  "/tables",
+  "/sources",
+  "/metrics",
+  "/data-products",
+  "/context/ontology",
+];
 
 for (const width of [1280, 1900]) {
   test(`the filter line stands on the header's centre at ${width}px`, async ({
@@ -61,7 +67,9 @@ for (const width of [1280, 1900]) {
         JSON.stringify(m),
       );
       expect(m.overflow, `${route}: page wider than the window`).toBeLessThanOrEqual(0);
-      expect(m.headOverflow, `${route}: header content wider than the header`).toBeLessThanOrEqual(0);
+      expect(m.headOverflow, `${route}: header content wider than the header`).toBeLessThanOrEqual(
+        0,
+      );
       expect(
         Math.abs(m.lineCenter - m.headCenter),
         `${route}: filter line centred on the header`,

@@ -15,7 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useLocation } from "react-router-dom";
-import { fireEvent, render, screen, waitFor } from "../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import type { ListedGlossaryTerm } from "../api/glossary";
 
@@ -136,6 +136,9 @@ const TERMS = [
 const listed = () =>
   TERMS.map((t) => t.id).filter((id) => screen.queryByTestId(`glossary-item-${id}`) !== null);
 
+const toReviewPill = () =>
+  within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox");
+
 function Where() {
   const location = useLocation();
   return <output data-testid="where">{location.search}</output>;
@@ -169,6 +172,7 @@ describe("the term list filtered by its URL", () => {
     ["/context/ontology?panel=terms&status=approved&grounding=grounded", [1, 2]],
     ["/context/ontology?panel=terms&status=approved&grounding=not_grounded", [3]],
     ["/context/ontology?panel=terms&status=draft", [4, 5, 6]],
+    ["/context/ontology?panel=terms&status=draft,deprecated", [4, 5, 6, 7]],
     ["/context/ontology?panel=terms&toReview=1", [4]],
   ])("%s lists exactly %j", async (url, ids) => {
     await open(url);
@@ -178,7 +182,7 @@ describe("the term list filtered by its URL", () => {
   it("shows the filters the link names", async () => {
     await open("/context/ontology?panel=terms&agentVisible=1&toReview=1");
     expect(screen.getByTestId("glossary-agent-visible-only")).toBeChecked();
-    expect(screen.getByTestId("glossary-to-review-only")).toBeChecked();
+    expect(toReviewPill()).toBeChecked();
     expect(screen.getByTestId("glossary-related-to-only")).not.toBeChecked();
   });
 
