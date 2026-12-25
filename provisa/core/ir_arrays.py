@@ -30,7 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from dateutil.relativedelta import relativedelta
@@ -39,6 +39,9 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.types import ARRAY, TypeDecorator, TypeEngine
 
 from provisa.core.json_refusal import JsonRefused, NonFiniteNumber
+
+if TYPE_CHECKING:
+    from provisa.core.ir_types import CalendarText
 
 ARRAY_SUFFIX = "[]"
 
@@ -147,9 +150,13 @@ def _infinity(value: Any) -> int:  # object-ok: a date or timestamp element
 
 
 def _temporal_text(value: Any) -> str:  # object-ok: a date or timestamp element
+    from provisa.core.ir_types import CalendarText
+
     sign = _infinity(value)
     if sign:
         return "infinity" if sign > 0 else "-infinity"
+    if isinstance(value, CalendarText):
+        return value.iso_text
     return value.isoformat()
 
 
@@ -208,11 +215,13 @@ def _decode_date(text: str) -> date:
     return date.fromisoformat(text)
 
 
-def _decode_timestamp(text: str, *, aware: bool) -> datetime:
-    from provisa.core.ir_types import infinite_timestamp
+def _decode_timestamp(text: str, *, aware: bool) -> datetime | CalendarText:
+    from provisa.core.ir_types import calendar_text, infinite_timestamp
 
     if text in ("infinity", "-infinity"):
         return infinite_timestamp(-1 if text[0] == "-" else 1, aware=aware)
+    if text.endswith(" BC"):  # past Python's calendar: PostgreSQL's text of it, +00 its UTC
+        return calendar_text(text.replace("T", " ").replace("+00:00 BC", "+00 BC"))
     parsed = datetime.fromisoformat(text)
     return parsed.astimezone(timezone.utc) if aware else parsed
 
@@ -291,6 +300,28 @@ def from_json_form(value: Any, array: ArrayType) -> list[Any]:  # object-ok: an 
     return _walk(value, array, _DECODERS[_codec_key(array.element)])
 
 
+def _as_given(value: Any) -> Any:  # object-ok: an array element
+    return value
+
+
+def _duckdb_bound(value: Any) -> Any:  # object-ok: an array element
+    """An element as DuckDB reads it: a BC date or timestamp with its era after the date
+    (``0044-03-15 (BC) 10:20:30``). DuckDB drops an era at the end, and holds the year as AD."""
+    from provisa.core.ir_types import CalendarText
+
+    if isinstance(value, CalendarText) and value.endswith(" BC"):
+        day, *clock = value.removesuffix(" BC").split(" ")
+        return " ".join([day, "(BC)", *clock])
+    return value
+
+
+# How each store with an array type of its own is given an element.
+_BOUND_NATIVELY: dict[str, Callable[[Any], Any]] = {
+    "postgresql": _as_given,
+    "duckdb": _duckdb_bound,
+}
+
+
 class TypedArray(TypeDecorator):
     """A typed array in a store: the store's own array type where it has one that holds every
     value (``NATIVE_ARRAY_DIALECTS``), JSON elsewhere. A value is the typed list in and out on
@@ -321,7 +352,7 @@ class TypedArray(TypeDecorator):
         if isinstance(value, str):
             value = from_json_form(value, self.array)
         if dialect.name in NATIVE_ARRAY_DIALECTS:
-            return _walk(value, self.array, lambda v: v)
+            return _walk(value, self.array, _BOUND_NATIVELY[dialect.name])
         return to_json_form(value, self.array)
 
     def process_result_value(self, value: Any, dialect: Dialect) -> Any:  # object-ok: a read array

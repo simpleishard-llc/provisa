@@ -5,7 +5,7 @@
 # found in the LICENSE file in the root directory of this source tree.
 
 """REQ-1965 on a real Trino: a native array, row or map is handed over as JSON by the expression
-Trino executes -- with exact decimals, timestamps at their instant, hex binary, and a non-finite
+Trino executes -- with exact decimals, timestamps at their instant and in their era, hex binary, and a non-finite
 float refused."""
 
 from __future__ import annotations
@@ -48,6 +48,25 @@ _CASES = [
         "array(timestamp(6) with time zone)",
         "ARRAY[TIMESTAMP '2026-10-09 12:34:56.123456 +02:00']",
         ["2026-10-09T10:34:56.123456+00:00"],  # the same instant, in UTC
+    ),
+    # A year BC, Trino's 0 and before, ends with its era, as the scalar column's does.
+    (
+        "array(timestamp(6))",
+        "ARRAY[TIMESTAMP '-0043-03-15 10:20:30.5', TIMESTAMP '0000-01-01 00:00:00', "
+        "TIMESTAMP '2024-11-03 06:00:10', NULL]",
+        ["0044-03-15T10:20:30.5 BC", "0001-01-01T00:00:00 BC", "2024-11-03T06:00:10", None],
+    ),
+    (
+        "array(timestamp(6) with time zone)",
+        # The era is the instant's in UTC, whatever the value's own zone says.
+        "ARRAY[TIMESTAMP '-0043-03-15 10:20:30.5 +00:00', TIMESTAMP '0000-12-31 23:30:00 -05:00', "
+        "TIMESTAMP '0001-01-01 01:00:00 +05:00', NULL]",
+        [
+            "0044-03-15T10:20:30.5+00:00 BC",
+            "0001-01-01T04:30:00+00:00",
+            "0001-12-31T20:00:00+00:00 BC",
+            None,
+        ],
     ),
     ("array(varbinary)", "ARRAY[X'00FF']", ["\\x00ff"]),
     ("array(double)", "ARRAY[1.5E0, NULL]", [1.5, None]),

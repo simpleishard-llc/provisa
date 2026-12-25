@@ -34,8 +34,16 @@ from provisa.core.ir_arrays import (
     TypedArray,
     array_of,
     column_ir_type,
+    from_json_form,
+    to_json_form,
 )
-from provisa.core.ir_types import column_typing, to_physical, to_sqlalchemy
+from provisa.core.ir_types import (
+    CalendarText,
+    calendar_text,
+    column_typing,
+    to_physical,
+    to_sqlalchemy,
+)
 from provisa.core.json_refusal import NonFiniteNumber
 from provisa.grpc.proto_gen import typed_array_proto
 
@@ -123,6 +131,64 @@ def test_an_engine_with_arrays_holds_the_typed_array_natively():
     raw, read = _round_trip(sa.create_engine("duckdb:///:memory:"), "integer[][]", [[1, None], [3]])
     assert raw == [[1, None], [3]]
     assert read == [[1, None], [3]]
+
+
+# A BC element as the JSON form writes it, and the PostgreSQL text of its IR value.
+_BC = [
+    ("timestamp", "0044-03-15T10:20:30.5 BC", "0044-03-15 10:20:30.5 BC"),
+    ("timestamptz", "0044-03-15T10:20:30.5+00:00 BC", "0044-03-15 10:20:30.5+00 BC"),
+]
+
+
+@pytest.mark.parametrize(("element", "written", "text"), _BC)
+def test_a_bc_element_round_trips_through_the_json_form(element, written, text):
+    array = ArrayType(element, 2)
+    form = [[written, None], ["2020-01-02T03:04:05" + "+00:00" * (element == "timestamptz")]]
+    read = from_json_form(json.dumps(form), array)
+    assert isinstance(read[0][0], CalendarText)
+    assert (read[0][0], read[0][0].iso_text) == (text, written)
+    assert read[0][0].ir_type == element
+    assert to_json_form(read, array) == form
+
+
+@pytest.mark.parametrize(("element", "written", "text"), _BC)
+def test_a_json_text_with_a_bc_element_is_bound_to_a_json_store(element, written, text):
+    raw, read = _round_trip(sa.create_engine("sqlite://"), f"{element}[]", json.dumps([written]))
+    assert json.loads(raw) == [written]
+    assert read == [calendar_text(text)]
+
+
+def _stored_text(engine: sa.Engine, ir: str, value: object) -> list[str]:
+    """Each element of ``value`` bound to a column of ``ir``, as the store writes it."""
+    table = sa.Table("bc_arrays", sa.MetaData(), sa.Column("a", to_sqlalchemy(ir)))
+    with engine.connect() as conn:  # never committed: the table goes with the transaction
+        conn.execute(sa.text("SET TIME ZONE 'UTC'"))
+        table.create(conn)
+        conn.execute(table.insert(), [{"a": value}])
+        rows = conn.execute(
+            sa.text("SELECT CAST(x AS VARCHAR) FROM (SELECT unnest(a) AS x FROM bc_arrays) AS u")
+        )
+        return [row[0] for row in rows]
+
+
+@pytest.mark.parametrize(("element", "written", "text"), _BC)
+def test_a_bc_element_is_bound_to_duckdb_with_its_era(element, written, text):
+    zoned = element == "timestamptz"
+    value = json.dumps([written, "2020-01-02T03:04:05" + "+00:00" * zoned, None])
+    stored = _stored_text(sa.create_engine("duckdb:///:memory:"), f"{element}[]", value)
+    zone = "+00" * zoned
+    assert stored == [f"0044-03-15 (BC) 10:20:30.5{zone}", f"2020-01-02 03:04:05{zone}", None]
+
+
+@pytest.mark.parametrize(("element", "written", "text"), _BC)
+def test_a_bc_element_is_bound_to_postgresql_with_its_era(
+    embedded_postgres, element, written, text
+):
+    zoned = element == "timestamptz"
+    value = json.dumps([written, "2020-01-02T03:04:05" + "+00:00" * zoned, None])
+    url = embedded_postgres.dsn().replace("postgresql://", "postgresql+psycopg2://", 1)
+    stored = _stored_text(sa.create_engine(url), f"{element}[]", value)
+    assert stored == [text, "2020-01-02 03:04:05" + "+00" * zoned, None]
 
 
 def test_a_value_deeper_than_the_array_is_refused_by_name():
