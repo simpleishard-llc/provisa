@@ -28,7 +28,8 @@ transport and the setting. A tighter budget inside it (a role's ``max_query_time
 :func:`within`.
 
 WHAT ENDS A REQUEST AT EXPIRY. Two things the request's own thread cannot do for itself, both
-done by the watchdog. A blocking driver call is cancelled through its driver. Inline work —
+done by the watchdog. A blocking driver call is cancelled through its driver, and again while it
+runs on, since a server drops a cancel that reaches it before the statement does. Inline work —
 rows being shaped, a response being encoded — is ended by RAISING THE TIMEOUT IN THE REQUEST'S
 OWN THREAD (``PyThreadState_SetAsyncExc``; one request, one thread, REQ-1882), again every
 :data:`_RAISE_AGAIN_S` until the request's deadline scope has ended, because a raise that lands
@@ -197,6 +198,8 @@ _RAISE_SOON_S = 0.002
 # time its driver's cancel is given to end it; without one, enough for a wait that was bounded
 # by this same deadline to report its own timeout.
 _CANCEL_GRACE_S = 0.25
+# A statement that still runs after that is cancelled again, each time after twice as long, up to:
+_CANCEL_AGAIN_MOST_S = 5.0
 _EXPIRY_GRACE_S = 0.05
 # How long a statement's scope, as it ends, waits for a cancel sent for it to return. Each cancel
 # bounds its own work (a side connection's connect timeout); past this the connection is closed
@@ -500,9 +503,10 @@ class Deadline:
         self._lock = threading.Lock()
         self._cancels: dict[int, Callable[[], None]] = {}
         self._next = 0
-        # The statements of ``_cancels`` already cancelled: none is cancelled again.
-        self._sent: set[int] = set()
-        # The cancels of ``_sent`` by statement, each set once its call has returned: the
+        # The statements of ``_cancels`` a cancel was sent for: when each is due another, should it
+        # still run then, and how long after that the next one is.
+        self._sent: dict[int, tuple[float, float]] = {}
+        # The last cancel of each of ``_sent``, set once its call has returned: the
         # statement's scope does not end before (``_registered``).
         self._firing: dict[int, threading.Event] = {}
         self._stopped = False
@@ -538,17 +542,26 @@ class Deadline:
         return max(0.0, self.expires - time.monotonic())
 
     def _take_cancels(self) -> list[tuple[Callable[[], None], threading.Event]]:
-        """The cancels of the statements in flight not cancelled yet, each given once: a driver's
-        cancel names the connection, and a second one can reach what runs there next. Called with
-        the lock held, as the budget is found to have ended: a statement begun after the clock
-        restarts (``_restart_clock``) is not among them. Each comes with what is set once its call
-        has returned, which the statement's scope waits for as it ends."""
+        """The cancels due: of each statement in flight not cancelled yet, and of each that still
+        runs after the time its last cancel was given to end it. A server drops a cancel that finds
+        its session between statements (PostgreSQL, DuckDB, MySQL's ``KILL QUERY``), so one sent
+        as the statement was about to begin ended nothing, and the statement would run on for as
+        long as it takes. Another reaches no other statement: a connection a cancel was sent on is
+        closed, never lent again (:func:`spoiled`), and the statement's scope does not end before
+        the cancel's call has returned.
+
+        Called with the lock held, as the budget is found to have ended: a statement begun after
+        the clock restarts (``_restart_clock``) is not among them. Each comes with what is set once
+        its call has returned."""
+        now = time.monotonic()
         due: list[tuple[Callable[[], None], threading.Event]] = []
         for key, cancel in self._cancels.items():
-            if key not in self._sent:
-                self._sent.add(key)
-                done = self._firing[key] = threading.Event()
-                due.append((cancel, done))
+            at, wait = self._sent.get(key, (now, _CANCEL_GRACE_S))
+            if at > now or (key in self._firing and not self._firing[key].is_set()):
+                continue
+            self._sent[key] = (now + wait, min(2 * wait, _CANCEL_AGAIN_MOST_S))
+            done = self._firing[key] = threading.Event()
+            due.append((cancel, done))
         return due
 
     @staticmethod
@@ -583,10 +596,13 @@ class Deadline:
         if first:
             self._fire(cancels)
             return _CANCEL_GRACE_S if in_statement else _EXPIRY_GRACE_S
+        # ... and again while the statement runs on: the cancel before may have been dropped.
+        self._fire(cancels)
         # 2. Inline work, by raising the timeout in the request's own thread.
         shield = self._working
         if shield is None:
-            return None  # no thread is inside the scope; one that enters later is seen then
+            # No thread is inside the scope; one that enters later is seen then.
+            return _RAISE_AGAIN_S if in_statement else None
         now = time.monotonic()
         if self._raise_due == math.inf:
             self._raise_due = now
@@ -702,10 +718,9 @@ class Deadline:
         """End this budget NOW for ``reason``: the statement in flight is cancelled through its
         driver and every later statement of the request is refused with ``reason``. A tighter
         budget inside this one (:func:`within`, a role's ``max_query_time_ms``) ends with it: the
-        statement in flight is registered there. A budget that has cancelled its statement, by its
-        clock or by an earlier call, does not cancel it again: a driver's cancel names the
-        connection, and a second one can reach what runs there next. False when the request
-        already finished."""
+        statement in flight is registered there. A budget that has just cancelled its statement, by
+        its clock or by an earlier call, does not cancel it again: that cancel has its grace to
+        end it (:meth:`_take_cancels`). False when the request already finished."""
         with self._lock:
             if self._stopped:
                 return False
@@ -762,7 +777,7 @@ class Deadline:
         with self._lock:
             self._cancels.pop(key, None)
             sent = key in self._sent
-            self._sent.discard(key)
+            self._sent.pop(key, None)
             firing = self._firing.pop(key, None)
         if firing is not None and not firing.wait(_CANCEL_SETTLE_S):
             log.warning(

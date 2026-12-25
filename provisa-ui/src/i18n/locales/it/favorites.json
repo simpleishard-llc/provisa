@@ -3,12 +3,13 @@
     "add": "Aggiungi ai preferiti",
     "added": "{{label}} aggiunto ai preferiti",
     "title": "Preferiti",
-    "empty": "Ancora nessun preferito. Aggiungi una query, una vista, una metrica o un report con il relativo pulsante stella.",
+    "empty": "Ancora nessun preferito. Aggiungi una query, una vista, una metrica, un report o un diagramma con il relativo pulsante stella.",
     "kind": {
       "query": "Query",
       "view": "Viste",
       "metric": "Metriche",
-      "report": "Report"
+      "report": "Report",
+      "diagram": "Diagrammi"
     },
     "unavailable": "Non disponibile",
     "unavailableHint": "Non puoi più aprire questo elemento: è stato rimosso oppure è fuori dal tuo accesso.",
