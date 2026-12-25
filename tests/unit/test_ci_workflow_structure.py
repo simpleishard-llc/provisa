@@ -3517,7 +3517,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (

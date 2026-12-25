@@ -228,29 +228,26 @@ jobs:
         timeout-minutes: 15
         run: .venv/bin/python scripts/conformance/statement_values.py --engine "$PROVISA_ENGINE"
 
-      # The Trino leg alone mounts the pinned plugin jars, so it primes them itself: a cache hit,
-      # or one fetch from Maven Central, checksum-verified (.github/actions/trino-plugins). The
-      # stack script below fetches nothing.
+      # The Trino leg alone mounts the pinned plugin jars, so each of its shards has them itself: a
+      # cache hit, or one fetch from Maven Central, checksum-verified (.github/actions/trino-plugins).
+      # `keep`, not `prime`: no other job reads them, and each shard's prime would replace the run's
+      # artifact another shard uploaded. The stack script below fetches nothing.
       - name: Trino plugins
         if: matrix.engine == 'trino'
         uses: ./.github/actions/trino-plugins
         with:
-          phase: prime
+          phase: keep
 
-      # The stack script builds zaychik only when absent: primed here (pulled, or one build)
-      # and loaded, so Maven Central is not asked for it on every run. The image is public and
-      # pulled without a sign-in, so no push-token is given: only a warehouse leg reads a secret.
-      - name: Prime the zaychik image
+      # The stack script builds zaychik only when absent: put on this runner here (pulled, or one
+      # build), so Maven Central is not asked for it on every run. `keep`, with no artifact between:
+      # a shard that downloaded the artifact it had just uploaded was told there is none (run
+      # 51707165734). The image is public and pulled without a sign-in, so no push-token is given:
+      # only a warehouse leg reads a secret.
+      - name: The zaychik image
         if: matrix.engine == 'trino'
         uses: ./.github/actions/zaychik-image
         with:
-          phase: prime
-
-      - name: Restore the zaychik image
-        if: matrix.engine == 'trino'
-        uses: ./.github/actions/zaychik-image
-        with:
-          phase: restore
+          phase: keep
 
       # scripts/ci/lanes/trino-stack-prepare.sh, the Trino lanes' one copy; no catalog here reads
       # the certificate. The app runs on this host and Trino in a container, so each is told the
