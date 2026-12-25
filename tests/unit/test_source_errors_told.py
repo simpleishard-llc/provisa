@@ -447,6 +447,16 @@ _OFFLOAD = (
             ),
             "out of memory (SQLSTATE 53200)",
         ),
+        # libpq's own, of the memory of the process that reads the answer: it has no SQLSTATE.
+        *(
+            (kind(message), "out of memory")
+            for kind in (psycopg.DatabaseError, _of("psycopg2", "DatabaseError"))
+            for message in (
+                "out of memory for query result",
+                "out of memory\n",
+                "cannot allocate memory for input buffer",
+            )
+        ),
     ],
 )
 def test_an_error_of_memory_is_told_by_its_condition(raised, said):
@@ -480,6 +490,8 @@ def test_an_error_of_memory_is_told_by_its_condition(raised, said):
             _Operational(1038, "Out of sort memory: 331"),
             "the source refused the statement (error 1038)",
         ),
+        # libpq's words are an error's whole message: one that goes on may hold a value.
+        (psycopg.DatabaseError("out of memory: 331"), "the source refused the statement"),
         # Another database's words of a value start as ClickHouse's error does.
         (
             _database("DatabaseError")("Code: 241. 331"),
