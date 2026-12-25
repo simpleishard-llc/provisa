@@ -885,13 +885,17 @@ def _each_row_once(union: "exp.Select | exp.Union") -> exp.Select:
 
 
 def _answered_names(query: exp.Expression) -> list[exp.Identifier]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """The name of each column ``query`` answers, as its first SELECT that names them writes it:
-    a part with modifiers of its own is a SELECT * over one that does (_as_union_part)."""
-    while isinstance(query, (exp.Union, exp.Subquery)) or isinstance(
-        query.expressions[0], exp.Star
-    ):
-        query = query.args["from_"].this if isinstance(query, exp.Select) else query.this
-    return [_projected_name(item) for item in query.expressions]
+    """The name of each column ``query`` answers, as the SELECT that names it writes it: a part
+    with modifiers of its own is a SELECT * over one that does (_as_union_part)."""
+    while isinstance(query, (exp.Union, exp.Subquery)):
+        query = query.this
+    names: list[exp.Identifier] = []
+    for item in query.expressions:
+        if isinstance(item, exp.Star):
+            names += _answered_names(query.args["from_"].this)
+        else:
+            names.append(_projected_name(item))
+    return names
 
 
 #: What a returned node, relationship or path is.

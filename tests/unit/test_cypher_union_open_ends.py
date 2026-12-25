@@ -31,10 +31,11 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.core import engine_memory
 from provisa.cypher.parser import parse_cypher
-from provisa.gql.assembler import Edge, Node, Path, assemble_rows
+from provisa.gql.assembler import Edge, Node, Path, assemble_rows, take_overrun
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import PathDepthExceeded
 from provisa.transpiler.transpile import transpile
 from tests.unit import test_cypher_untyped_distinct_pg as shapes
 from tests.unit.ephemeral_harness import Session
@@ -154,7 +155,7 @@ def _run(con: Any, query: str, label_map: CypherLabelMap) -> list[dict]:
     semantic, kinds = _compiled(query, label_map)
     cur = con.execute(transpile(semantic, "duckdb", generated=True))
     names = [d[0] for d in cur.description]
-    return assemble_rows([dict(zip(names, r)) for r in cur.fetchall()], kinds)
+    return assemble_rows(take_overrun([dict(zip(names, r)) for r in cur.fetchall()]), kinds)
 
 
 def _answer(query: str) -> Counter:
@@ -193,6 +194,24 @@ def test_three_branches_each_of_its_own_kind(union):
 def test_each_branch_with_modifiers_of_its_own_is_kept_once():
     part = "MATCH (n:Terms) RETURN n AS Held ORDER BY n.id LIMIT 2"
     assert _answer(f"{part} UNION {part}") == _nodes({"Terms|1", "Terms|2"})
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["as listed", "reversed"])
+@pytest.mark.parametrize("modifiers", ["", " ORDER BY n.id LIMIT 3"])
+@pytest.mark.parametrize("union", ["UNION ALL", "UNION"])
+def test_a_walk_cut_at_the_maximum_depth_fails_the_union_by_name(
+    monkeypatch, union, modifiers, order
+):
+    parts = [
+        f"MATCH (n:Terms) RETURN n{modifiers}",
+        "MATCH (:Terms {id: 3})-[:KIND_OF|PART_OF*]->(n:Terms) RETURN n",
+    ][::order]
+    query = f" {union} ".join(parts)
+    reached = _nodes({"Terms|1", "Terms|2"})
+    assert _answer(query) == (_nodes(NODES) if union == "UNION" else _nodes(NODES) + reached)
+    monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", "1")
+    with pytest.raises(PathDepthExceeded):
+        _answer(query)
 
 
 def test_two_relationships_between_one_pair_are_two_rows():
