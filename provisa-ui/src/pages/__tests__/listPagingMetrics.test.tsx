@@ -11,6 +11,7 @@
 // REQ-2367: the Metrics page holds 10,000 metrics and draws one page of rows; its filter and sort
 // run over all of them.
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -110,6 +111,7 @@ const METRICS: Metric[] = Array.from({ length: COUNT }, (_, i) => ({
   domains: ["sales"],
   owners: [],
   public: false,
+  ...noMetricLinks("SUM(orders.amount)"),
 }));
 
 const TABLES: RegisteredTable[] = [
@@ -122,7 +124,7 @@ const TABLES: RegisteredTable[] = [
 ];
 
 vi.mock("../../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"], capabilities: [] }),
 }));
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({

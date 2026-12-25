@@ -191,6 +191,21 @@ async def test_a_public_metric_of_finance_is_listed_to_a_user_of_sales_as_public
     assert (listed.name, listed.domains, listed.public) == ("billed", ["finance"], True)
 
 
+async def test_a_listed_metric_links_only_to_what_its_reader_is_answered(plane):
+    """REQ-2259, REQ-1958: the sales reader is served none of finance's invoices, so the metric it
+    is granted carries no id of theirs."""
+    (listed,) = await schema_query.Query().metrics(_info(SAL))
+    assert [(p.text, p.table_id) for p in listed.expression_parts] == [
+        ("SUM(invoices.amount)", None)
+    ]
+    assert (listed.listed_domains, listed.dimension_columns) == ([], [])
+    whole = {m.name: m for m in await schema_query.Query().metrics(_info(ROOT))}["billed"]
+    linked = [p for p in whole.expression_parts if p.table_id is not None]
+    assert [(p.text, p.column) for p in linked] == [("invoices", None), ("amount", "amount")]
+    assert whole.listed_domains == ["finance"]
+    assert [d.name for d in whole.dimension_columns] == whole.dimensions != []
+
+
 async def test_the_mark_grants_nothing(plane):
     """Who reads a metric stays its own grant's to say, as a public column's does."""
     await _update("payroll", public=True)

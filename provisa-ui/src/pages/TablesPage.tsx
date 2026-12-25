@@ -77,7 +77,13 @@ import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestio
 import { useDialogParam } from "../components/modal/useDialogParam";
 import { ParameterizedBadge } from "./tables/ParameterizedBadge";
 import { DerivedTagFilter } from "./tables/DerivedTagFilter";
-import { generatedTagsOf, TAG_PARAM, tagNarrowing } from "./tables/derivedTags";
+import {
+  generatedTagsOf,
+  PARAMETERIZED_TAG,
+  requiresParameters,
+  TAG_PARAM,
+  tagNarrowing,
+} from "./tables/derivedTags";
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import {
   countOf,
@@ -240,6 +246,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       t.withdrawn || t.sourceWithdrawn ? translate("tablesPage.withdrawn") : "",
       t.modelingRole ? translate(`tablesPage.modelingRole.${t.modelingRole}`) : "",
       ...generatedTagsOf(t).map((tag) => translate(`tablesPage.tagName.${tag}`)),
+      requiresParameters(t) ? translate(`tablesPage.tagName.${PARAMETERIZED_TAG}`) : "",
       t.businessKey.length > 0 ? translate("tablesPage.history.badge") : "",
       checker === "soda" || checker === "great_expectations"
         ? translate(`tablesPage.checker.${checker}`)
@@ -1609,9 +1616,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                             >
                               <Group gap="0.35rem">
                                 {t.alias || t.tableName}
-                                {/* REQ-1986: a parameterized table, and whether a read must give
-                                any of its parameters. */}
-                                <ParameterizedBadge tableName={t.tableName} columns={t.columns} />
+                                {/* REQ-1986, REQ-1443: a table with parameters, by its derived tag
+                                where a read must give any of them. */}
+                                <ParameterizedBadge table={t} />
                                 <SuggestionsBadge
                                   count={countOf(suggestionCounts, t)}
                                   table={t}

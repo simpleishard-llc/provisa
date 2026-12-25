@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from provisa.api.mcp import model_tools
+from provisa.api.mcp import model_tools, tag_edit
 from provisa.api.mcp.prompt_guide import CUT, about
 
 _TABLE_ID = {"type": "integer", "description": "From find_table_id."}
@@ -706,20 +706,7 @@ SYSTEM_SECTION = (
 _OBJECT = {
     "object_kind": {
         "type": "string",
-        "enum": [
-            "source",
-            "table",
-            "column",
-            "relationship",
-            "command",
-            "product",
-            "term",
-            "rls_rule",
-            "role",
-            "metric",
-            "document",
-            "section",
-        ],
+        "enum": list(tag_edit.KINDS),
     },
     "object_key": {
         "type": "string",

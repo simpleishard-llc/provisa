@@ -96,27 +96,33 @@ async function getSplunkSessionKey(): Promise<string> {
       },
     );
     req.on("error", reject);
-    // Per-request timeout: if Splunk TCP connects but hangs on HTTP, destroy after 5s
-    // so waitForSplunk()'s poll loop can advance rather than blocking indefinitely.
+    // Per-request timeout: if Splunk TCP connects but hangs on HTTP, fail after 5s
+    // rather than blocking until the test's own timeout.
     req.setTimeout(5000, () => req.destroy(new Error("getSplunkSessionKey: request timeout")));
     req.write(body);
     req.end();
   });
 }
 
-/** Poll Splunk management HTTPS endpoint until it responds (200 or 401 = server up). */
+/** Wait until the container's own readiness check passes, as the compose fixtures do
+ * (docker-compose.test.yml's splunk healthcheck).
+ *
+ * A login is not readiness: Splunk accepts one some 20 s before the image has finished
+ * provisioning it, and in that time it takes 1 to 2 of the runner's 4 CPUs. A page opened then loaded in
+ * 6.5 s and drew its header 4.6 to 6.6 s later, against 2.9 s and 2.4 to 3.1 s once ready (run
+ * 51660803081, two boots each way); in run 50926852644 the header took over 15 s. */
 async function waitForSplunk(timeoutMs = 420_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  let last = "";
   while (Date.now() < deadline) {
-    try {
-      await getSplunkSessionKey();
-      return; // login success → Splunk is up and accepting auth
-    } catch {
-      // not ready — ECONNREFUSED, login not yet available, etc.
-    }
-    await new Promise((r) => setTimeout(r, 10_000));
+    const check = spawnSync("docker", ["exec", CONTAINER_NAME, "/sbin/checkstate.sh"], {
+      encoding: "utf8",
+    });
+    if (check.status === 0) return;
+    last = `exit ${check.status}: ${check.stdout}${check.stderr}`.trim();
+    await new Promise((r) => setTimeout(r, 5_000));
   }
-  throw new Error(`Splunk container did not become ready within ${timeoutMs}ms`);
+  throw new Error(`Splunk container did not become ready within ${timeoutMs}ms (${last})`);
 }
 
 async function getDomainId(): Promise<string> {
@@ -134,7 +140,7 @@ async function getDomainId(): Promise<string> {
 
 test.beforeAll(async () => {
   // Splunk's cold start (image pull + first boot) dominates this spec: up to 420 s before the
-  // management port accepts a login. Doing it here rather than in the test body keeps it off the
+  // container is ready. Doing it here rather than in the test body keeps it off the
   // test clock, so a slow boot no longer expires the test wall on whichever assertion the timer
   // happened to reach — it fails the hook with waitForSplunk's own explicit message instead.
   test.setTimeout(600_000);

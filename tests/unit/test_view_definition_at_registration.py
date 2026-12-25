@@ -10,21 +10,23 @@
 
 """A registered view's definition row (``materialized_views``) is written by the schema build that
 registers the view, before it reads the model stamp, so the view's first build writes only its
-build row and the runtime stays at the stamp the control plane holds (REQ-1914, REQ-1922). A real
-control plane, whose own triggers move the stamp."""
+build row and the runtime stays at the stamp the control plane holds (REQ-1914, REQ-1922). The row
+follows the view when it is redefined, so it holds back no table the view stopped reading
+(REQ-1918). A real control plane, whose own triggers move the stamp."""
 
-# Requirements: REQ-1914, REQ-1922, REQ-2281
+# Requirements: REQ-1914, REQ-1918, REQ-1922, REQ-2281
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from provisa.api import app_rebuild
 from provisa.codesource.columns import COLUMN_TRANSFORM
 from provisa.core import config_stamp
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     domains,
     materialized_views,
@@ -191,4 +193,94 @@ async def test_the_next_build_writes_no_definition_again(model, state):
     stamp = await _model_stamp(model)
     async with model.acquire() as conn:
         await app_rebuild.register_view_definitions(conn, state)
+    assert await _model_stamp(model) == stamp
+
+
+async def _pass(db, state) -> None:
+    async with db.acquire() as conn:
+        await app_rebuild.register_view_definitions(conn, state)
+
+
+async def _redefine(db, name: str, **saved) -> None:
+    t = registered_tables.c
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables).where(t.table_name == name).values(**saved)
+        )
+
+
+@pytest.fixture
+async def invoices(model) -> int:
+    """A table one materialized view, ``billed``, reads."""
+    async with model.acquire() as conn:
+        await conn.execute_core(insert(sources).values(id="py", type="python"))
+        await conn.execute_core(
+            insert(registered_tables).values(
+                source_id="py", domain_id="sales", schema_name="public", table_name="invoices"
+            )
+        )
+        await _view(
+            conn,
+            "views",
+            "billed",
+            "SELECT id FROM invoices",
+            materialize=True,
+            mv_refresh_interval=60,
+        )
+        return (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "invoices")
+            )
+        ).scalar_one()
+
+
+@pytest.mark.parametrize("still_built", [True, False])
+async def test_a_table_a_redefined_view_stopped_reading_is_deleted(
+    model, state, invoices, still_built
+):
+    await _pass(model, state)
+    async with model.acquire() as conn:
+        with pytest.raises(table_repo.TableDeleteRefused):
+            await table_repo.delete(conn, invoices)
+    await _redefine(model, "billed", view_sql="SELECT id FROM receipts", materialize=still_built)
+    await _pass(model, state)
+    async with model.acquire() as conn:
+        await table_repo.delete(conn, invoices)
+        retired = await conn.execute_core(
+            select(registered_tables.c.retired).where(registered_tables.c.id == invoices)
+        )
+        assert retired.scalar_one() is True
+
+
+async def test_a_definition_row_follows_its_view_and_is_then_left_alone(model, state):
+    await _pass(model, state)
+    await _redefine(
+        model,
+        "big_orders",
+        view_sql="SELECT id FROM receipts;",
+        mv_refresh_interval=88,
+        withdrawn=True,
+    )
+    await _pass(model, state)
+    row = (await _definitions(model))["view-views.big_orders"]
+    assert (row["custom_sql"], row["refresh_interval"], row["enabled"]) == (
+        "SELECT id FROM receipts",
+        88,
+        False,
+    )
+    stamp = await _model_stamp(model)
+    await _pass(model, state)
+    assert await _model_stamp(model) == stamp
+
+
+async def test_a_process_with_another_store_and_default_interval_rewrites_no_definition(
+    model, state, monkeypatch
+):
+    await _pass(model, state)
+    stamp = await _model_stamp(model)
+    monkeypatch.setattr(
+        state.federation_engine, "materialize_store_target", lambda org: ("elsewhere", "views")
+    )
+    monkeypatch.setattr(app_rebuild, "_default_ttl", lambda: 12345)
+    await _pass(model, state)
     assert await _model_stamp(model) == stamp
