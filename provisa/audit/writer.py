@@ -102,8 +102,8 @@ from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSour
     Limits,
     Queue,
 )
-from provisa.audit import gap_files as kept_files
-from provisa.audit.control_clock import ControlClock, server_now
+from provisa.audit import control_clock, gap_files as kept_files
+from provisa.audit.control_clock import ControlClock
 from provisa.audit.gaps import Drops, Gap
 from provisa.audit.query_log import committing
 from provisa.audit.store_call import CALL_S as _CALL_S, store_call
@@ -722,7 +722,9 @@ class StoreWriter:
     def put(self, record: AuditRecord, event: Event | None) -> bool:
         """Take ``record``, as :meth:`AuditWriter.enqueue` says. False: this writer was let go."""
         wake = record.appends_row
-        if record.waits:  # few do; the server's clock may be put right before it is written
+        # Few wait; the server's clock may be put right before it is written. An event has a time of
+        # its own.
+        if record.waits and event is None:
             record = replace(record, made_at=self._control_time(record.logged_at))
         shield = request_deadline.shielded()
         settled = False
@@ -894,7 +896,11 @@ class StoreWriter:
         if self._landed_names and (draining or time.monotonic() >= self._names_at):
             await self._name_landed()
         return not (
-            self._held_rows or self._held_meters or self._held_usage or self._drops.records_missing
+            self._held_rows
+            or self._held_meters
+            or self._held_usage
+            or self._drops.records_missing
+            or (draining and self._landed_names)
         )
 
     async def _meter_held(self, most: int | None) -> None:
@@ -1116,8 +1122,13 @@ class StoreWriter:
         first, last = left.period
         with self._store_call(plane):
             users = await users_named(self.record_db, left.org_id, first, last)
-            names = {(left.org_id, user_id): (first, last) for user_id in users}
-            await self._name_removed(plane, names, left.ahead_as_made)
+            erased = await self._erased(plane, users)
+            names = {(left.org_id, user_id): (first, last) for user_id in erased}
+            ahead = left.ahead_as_made
+            # Not known: a file of a version that did not say, or of a process that had not read the
+            # control database's clock. The two clocks are taken for one, as that version took them:
+            # to give the token whatever the time would take it from who registered again, for good.
+            await self._name_removed(erased, names, timedelta(0) if ahead is None else ahead)
 
     async def _name_landed(self) -> None:
         """Take out of the log who was removed as rows of theirs were being written: the removal
@@ -1129,7 +1140,9 @@ class StoreWriter:
             return
         try:
             with self._store_call(plane):
-                await self._name_removed(plane, names, self._ahead())
+                erased = await self._erased(plane, {user_id for _tenant, user_id in names})
+                if erased:
+                    await self._name_removed(erased, names, await self._ahead_by(plane))
         except Exception as exc:
             if await self._drop_gone(exc):
                 return
@@ -1146,22 +1159,30 @@ class StoreWriter:
 
     def _ahead(self) -> timedelta | None:
         """How far the control database's clock is ahead of this server's; None: not known."""
-        now = server_now()
+        now = control_clock.server_now()
         there = self._control_time(now)
         return None if there is None else there - now
 
-    async def _name_removed(self, plane: Any, names: _Names, ahead: timedelta | None) -> None:
-        """Give the log's entries of ``names`` the tombstones of the accounts removed after they were
-        made. ``ahead``: how far the control database's clock is ahead of the one they were timed by;
-        None: not known, and every one of a removed account's is given it (:func:`_user_now`)."""
+    async def _ahead_by(self, plane: Any) -> timedelta:
+        """:meth:`_ahead`, asked of ``plane`` now when its clock has not been read yet."""
+        ahead = self._ahead()
+        if ahead is None:
+            ahead = await control_clock.control_now(plane) - control_clock.server_now()
+        return ahead
+
+    async def _name_removed(
+        self, erased: dict[str, datetime], names: _Names, ahead: timedelta
+    ) -> None:
+        """Give the log's entries of ``names`` the tombstones of the accounts removed (``erased``)
+        after they were made. ``ahead``: how far the control database's clock is ahead of the one
+        they were timed by."""
         from provisa.audit.query_log import name_erased
 
-        erased = await self._erased(plane, {user_id for _tenant, user_id in names})
         for (tenant_id, user_id), (first, last) in names.items():
             at = erased.get(user_id)
             if at is None:
                 continue
-            until = last if ahead is None else min(last, at - ahead)
+            until = min(last, at - ahead)
             if first <= until:
                 await name_erased(self.record_db, tenant_id, user_id, first, until)
 
@@ -1284,13 +1305,18 @@ class StoreWriter:
         """The user each of ``records`` is to name now (REQ-1312): one may have been held for long
         while its store was away, and its account removed meanwhile."""
         users = [rec.user_id for rec in records]
-        now = server_now()
+        now = control_clock.server_now()
         # Either way: a clock that was put back makes a record that was held look new.
         age = max(abs((now - rec.logged_at).total_seconds()) for rec in records)
         if plane is None or age <= _FRESH_S:
             return users
         erased = await self._erased(plane, set(users))
-        return [_user_now(rec.user_id, self._made_at(rec), erased) for rec in records]
+        if not erased:
+            return users
+        ahead = await self._ahead_by(plane)
+        return [
+            _user_now(rec.user_id, rec.made_at or rec.logged_at + ahead, erased) for rec in records
+        ]
 
     def _made_at(self, rec: AuditRecord) -> datetime | None:
         """When ``rec`` was made, by the control database's clock."""

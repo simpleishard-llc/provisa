@@ -239,7 +239,7 @@ def test_ten_thousand_denials_of_one_removed_person_are_entered(control_plane, t
     assert _GONE not in named
 
 
-def test_ten_thousand_removed_people_are_asked_about_and_entered(control_plane, tmp_path):
+def test_the_denials_of_ten_thousand_people_are_entered(control_plane, tmp_path):
     asyncio.run(_seed(control_plane))
     db = control_plane.org()
     denials = [dataclasses.replace(_of_gone(db, n), user_id=f"person-{n}") for n in range(10_000)]
@@ -390,6 +390,96 @@ def test_a_removal_as_a_batch_is_being_written_reaches_its_rows(
         removed.set()
         writer.close(1.0)
     assert _whom(db)[tombstone_id(_GONE)] == 2
+
+
+@pytest.fixture
+def clock_not_read(monkeypatch):
+    """A process whose control database was away as it was to read its clock."""
+
+    async def reads_nothing(_self: Any) -> None:
+        return None
+
+    monkeypatch.setattr(AuditWriter, "_read_clock", reads_nothing)
+
+
+@pytest.mark.parametrize("held_s", [0.0, 1.1])
+def test_who_registered_again_is_recorded_as_herself_before_the_clock_is_read(
+    control_plane, clock_not_read, tmp_path, held_s
+):
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    _remove(control_plane, db)
+    time.sleep(0.1)
+    ends = time.monotonic() + held_s
+
+    async def insert(record_db: Any, rows: list[dict[str, Any]]) -> None:
+        from provisa.audit.query_log import log_queries
+
+        if time.monotonic() < ends:
+            raise _AWAY
+        await log_queries(record_db, rows)
+
+    writer = _writer(control_plane, tmp_path, lambda _schema: None, insert=insert)
+    try:
+        writer.enqueue(dataclasses.replace(_record(1, db=db), user_id=_GONE))
+        writer.enqueue(_of_gone(db, 2))
+        assert writer.flush(10.0)
+    finally:
+        writer.close(1.0)
+    assert _whom(db)[_GONE] == 2
+
+
+def test_a_file_that_does_not_say_by_which_clock_leaves_who_registered_again(
+    control_plane, tmp_path
+):
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    _remove(control_plane, db)
+    time.sleep(0.1)
+    read = dataclasses.replace(_record(1, db=db), user_id=_GONE)
+    _land_late(db, [read])
+    path = _kept(tmp_path, 3, db=db)
+    said = json.loads(path.read_text())
+    said.pop("ahead_s", None)
+    said["gaps"][0]["started_at"] = read.logged_at.isoformat()
+    path.write_text(json.dumps(said))
+    _enter(control_plane, tmp_path, db)
+    assert _whom(db)[_GONE] == 1
+
+
+def test_a_removal_is_looked_for_again_at_a_stop_that_got_no_answer(control_plane, tmp_path):
+    from provisa.core.org_membership import erased_accounts
+
+    asyncio.run(_seed(control_plane))
+    db = control_plane.org()
+    under_way, removed = threading.Event(), threading.Event()
+    asked: list[int] = []
+
+    async def insert(record_db: Any, rows: list[dict[str, Any]]) -> None:
+        from provisa.audit.query_log import log_queries
+
+        under_way.set()
+        assert removed.wait(10)
+        await log_queries(record_db, rows)
+
+    async def erased(plane: Any, users: set[str]) -> dict[str, datetime]:
+        asked.append(1)
+        if len(asked) <= 2:  # as the batch lands, and at the stop's first try
+            raise _AWAY
+        return await erased_accounts(plane, users)
+
+    writer = _writer(control_plane, tmp_path, lambda _schema: None, insert=insert, erased=erased)
+    try:
+        writer.enqueue(dataclasses.replace(_record(1, db=db), user_id=_GONE))
+        assert under_way.wait(5)
+        _remove(control_plane, db)
+        stopping = threading.Thread(target=writer.close, args=(5.0,))
+        stopping.start()
+        time.sleep(0.1)
+    finally:
+        removed.set()
+    stopping.join(15)
+    assert len(asked) == 3 and _GONE not in _whom(db)
 
 
 def test_a_control_plane_that_does_not_say_who_was_removed_holds_no_file_up(a, make, tmp_path):  # noqa: F811
