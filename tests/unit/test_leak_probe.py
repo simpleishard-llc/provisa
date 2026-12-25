@@ -756,6 +756,53 @@ def test_runtimes_answers_the_after_answer_passes_not_ended(monkeypatch):
     assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before
 
 
+def test_runtimes_answers_the_ones_whose_build_is_due_or_running(monkeypatch):
+    """REQ-1914: a save is answered before the rebuild it asks for begins, and that build's pass is
+    published at its end: until then no pass and no old model says the process is not settled."""
+    import asyncio
+
+    from provisa.api import app as app_module
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.core import config_stamp
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    registry = OrgRegistry()
+    monkeypatch.setattr(app_module.state, "org_registry", registry)
+    stored = {config_stamp.BUILD: 7}
+
+    async def read(_db):
+        return dict(stored)
+
+    monkeypatch.setattr(config_stamp, "read", read)
+    runtime = OrgRuntime("duebytest")
+    runtime.model_db = object()
+    runtime.build_stamp = 7
+    registry.set("duebytest", runtime)
+    client = TestClient(_app())
+
+    def due() -> list[str]:
+        return client.get("/debug/leak-probe?runtimes=true").json()["builds_due"]
+
+    assert due() == []
+    stored[config_stamp.BUILD] = 8  # saved, and not built yet
+    assert due() == ["duebytest/prod"]
+    runtime.build_stamp = 8
+    assert due() == []
+
+    async def while_it_builds() -> list[str]:
+        async with lock:  # its stamp is set before the build ends
+            return await asyncio.to_thread(due)
+
+    token = set_current_org("duebytest")
+    try:
+        lock = app_module._rebuild_lock()
+    finally:
+        reset_current_org(token)
+    assert asyncio.run(while_it_builds()) == ["duebytest/prod"]
+    assert due() == []
+
+
 def test_jobs_that_came_due_together_once_do_not_read_as_growth(monkeypatch):
     """Jobs of a scheduler come due in the same second now and then, more of them than ever
     before: the workers and loops they leave idle are bounded, and no leak (run 51693665469: two

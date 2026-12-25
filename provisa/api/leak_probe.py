@@ -454,7 +454,11 @@ def mount(app: Any) -> None:
             read = _counted if objects == "count" else functools.partial(_mark, marked)
             return await _asked(request, worker, lambda _gone: read())
         if runtimes:
-            return await _asked(request, worker, _runtimes)
+            from provisa.api.app import builds_due
+
+            # Read before the passes are counted: a build not due has published its own.
+            due = await builds_due()
+            return {**await _asked(request, worker, _runtimes), "builds_due": due}
 
         # Garbage first: cyclic garbage awaiting its collection is not held, and counted as if it
         # were it looked like growth (a SPARQL request's vocabulary is freed only by a full pass).
