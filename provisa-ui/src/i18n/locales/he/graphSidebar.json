@@ -17,6 +17,7 @@
     "sessionEmpty": "לא נוצר דבר במפגש זה.",
     "sessionClear": "נקה מפגש",
     "sessionDownload": "הורדת המפגש כסקריפט Cypher",
+    "sessionNoScript": "אין סקריפט Cypher להורדה: במפגש זה לא נשמרה אף הצהרת Cypher.",
     "sessionLabelTip": "{{nodes}} צמתים במפגש, {{tagged}} צמתי מודל מתויגים",
     "sessionTypeTip": "{{count}} קשרים במפגש",
     "noStatement": "אין מה להריץ עבור {{name}}: התחומים שנבחרו אינם מכילים דבר שניתן לקרוא ללא ארגומנטים.",

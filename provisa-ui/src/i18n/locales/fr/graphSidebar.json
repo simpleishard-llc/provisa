@@ -17,6 +17,7 @@
     "sessionEmpty": "Rien n'a été créé dans cette session.",
     "sessionClear": "Effacer la session",
     "sessionDownload": "Télécharger la session sous forme de script Cypher",
+    "sessionNoScript": "Aucun script Cypher à télécharger : cette session ne conserve aucune instruction Cypher.",
     "sessionLabelTip": "{{nodes}} nœuds dans la session, {{tagged}} nœuds du modèle étiquetés",
     "sessionTypeTip": "{{count}} relations dans la session",
     "noStatement": "Rien à exécuter pour {{name}} : les domaines sélectionnés ne contiennent rien qui puisse être lu sans arguments.",

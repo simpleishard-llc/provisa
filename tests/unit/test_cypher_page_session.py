@@ -187,18 +187,20 @@ async def test_a_statement_made_within_one_is_in_its_session_already(dbs):
     assert temp_tables.current() is None
 
 
-async def test_what_a_failed_statement_landed_is_kept(dbs, monkeypatch):
+async def test_what_a_failed_statement_landed_is_undone(dbs, monkeypatch):
+    # REQ-2176, amended 2026-12-25: a statement that fails leaves the graph session as it was.
     h = Session(monkeypatch, _MODEL)
     state = _state(dbs, h)
+    await _run(state, h, "CREATE (:Note {text: 'before'})")
     with pytest.raises(RuntimeError, match="after landing"):
         async with graph_session.session_for(state, "ada", ["analyst"], writes=True) as held:
             h.session = held.session
             await seam.write(
-                "CREATE (:Note {text: 'kept'})", {}, h.model, h.session, h.state, h.read, h.write
+                "CREATE (:Note {text: 'gone'})", {}, h.model, h.session, h.state, h.read, h.write
             )
             raise RuntimeError("after landing")
     texts, _ = await _run(state, h, "MATCH (n:Note) RETURN n.text AS t")
-    assert texts == [{"t": "kept"}]
+    assert texts == [{"t": "before"}]
 
 
 # --- the lock -----------------------------------------------------------------------------------
@@ -577,6 +579,7 @@ async def test_the_page_reads_its_labels_and_types_with_their_counts(dbs, monkey
             {"label": "Starred", "nodes": 0, "tagged_model_nodes": 1},
         ],
         "types": [{"type": "NEXT", "relationships": 1}],
+        "statements": 0,  # made by the ephemeral layer alone, which keeps none
         "empty": False,
     }
 
@@ -588,6 +591,7 @@ async def test_a_new_principal_reads_an_empty_session(dbs, monkeypatch):
     assert _body(await cypher_session.describe(_request("new"))) == {
         "labels": [],
         "types": [],
+        "statements": 0,
         "empty": True,
     }
 
@@ -604,7 +608,7 @@ async def test_a_session_that_holds_only_a_projection_is_not_empty(dbs, monkeypa
     async with graph_session.session_for(state, "ada", ["analyst"], writes=True):
         await catalog.add(state, catalog.Projection("g", nx.MultiDiGraph(), {}, {}, {}))
     held = _body(await cypher_session.describe(_request()))
-    assert held == {"labels": [], "types": [], "empty": False}
+    assert held == {"labels": [], "types": [], "statements": 0, "empty": False}
     assert _body(await cypher_session.describe(_request("bo")))["empty"] is True
     assert _body(await cypher_session.clear(_request())) == {"cleared": True}
     assert _body(await cypher_session.describe(_request()))["empty"] is True

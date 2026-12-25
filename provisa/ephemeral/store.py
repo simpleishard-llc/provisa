@@ -40,7 +40,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from typing import Any, TypeGuard, get_args, get_origin, get_type_hints
 
-from provisa.compiler.temp_tables import TempSession
+from provisa.compiler.temp_tables import TempSession, TempTable
 from provisa.ephemeral import types
 
 NODES = "cypher__nodes"
@@ -390,6 +390,209 @@ def note_written(session: TempSession) -> None:
     session.extensions[_WRITTEN] = written(session) + 1
 
 
+def load(session: TempSession, held: dict[str, Any]) -> None:
+    """Make the session's graph the one :func:`graph_to_json` gave ``held`` for."""
+    now, loaded = graph(session), graph_from_json(held)
+    for f in fields(now):
+        setattr(now, f.name, getattr(loaded, f.name))
+
+
+# --- a statement that fails leaves the session as it was ------------------------------------------
+
+
+@dataclass
+class Journal:
+    """What the running statement found in the session, noted before each write of it, so that the
+    statement is undone when it fails (:func:`undo`)."""
+
+    tables: dict[str, TempTable]
+    graph: dict[str, Any]
+    stored: bool
+    # Each table the statement touched: the key of each row it touched -> the row (column ->
+    # value) before it, None for one it added.
+    rows: dict[str, dict[tuple, dict[str, Any] | None]] = field(default_factory=dict)
+    # Each table whose every row it changed (a column retyped, the table landed again or dropped):
+    # its columns' names and its rows before that.
+    whole: dict[str, tuple[list[str], list[tuple]]] = field(default_factory=dict)
+    # Each table it added a column to in place.
+    grown: set[str] = field(default_factory=set)
+
+
+_JOURNAL = "cypher.journal"
+
+
+def _journal(session: TempSession) -> Journal | None:
+    """The running statement's journal; None for a session no statement was begun in."""
+    return session.extensions.get(_JOURNAL)
+
+
+def begin(session: TempSession, held: dict[str, Any] | None = None) -> None:
+    """A statement of the session begins: what it writes from here is undone if it fails.
+    ``held``: the session's graph as JSON, where the caller has it."""
+    session.extensions[_JOURNAL] = Journal(
+        dict(session.tables),
+        graph_to_json(graph(session)) if held is None else held,
+        session.stored,
+    )
+
+
+def _row_key(table: str, columns: Sequence[tuple[str, str]], row: dict[str, Any]) -> tuple:
+    # A key's empty text is NULL in a store that holds no empty text (Oracle).
+    return tuple("" if row[k] is None else row[k] for k in key_of(table, columns))
+
+
+def _note_added(
+    session: TempSession,
+    table: str,
+    keys: tuple[tuple[str, str], ...],
+    rows: list[dict[str, Any]],
+) -> None:
+    """Note that ``rows`` are about to be added to ``table``, or that it is about to be made."""
+    journal = _journal(session)
+    if journal is None:
+        return
+    noted = journal.rows.setdefault(table, {})
+    if table in journal.tables and table not in journal.whole:
+        for row in rows:
+            noted.setdefault(_row_key(table, keys, row), None)
+
+
+def _note_whole(session: TempSession, table: str, held_rows: list[tuple]) -> None:
+    """Note every row ``table`` holds, about to be changed whole."""
+    journal = _journal(session)
+    if journal is not None and table in journal.tables and table not in journal.whole:
+        journal.whole[table] = ([n for n, _ in session.tables[table].columns], held_rows)
+
+
+def _notes_rows(session: TempSession, table: str) -> bool:
+    """Whether a change of ``table``'s rows is still to be noted: it stood before the statement,
+    and is not noted whole."""
+    journal = _journal(session)
+    return journal is not None and table in journal.tables and table not in journal.whole
+
+
+async def _note_removed(
+    state: Any,
+    session: TempSession,
+    table: str,
+    key_columns: tuple[str, ...],
+    keys: list[tuple],
+    held: list[dict[str, Any]] | None,
+) -> None:
+    """Note the rows of ``table`` whose ``key_columns`` hold one of ``keys``, about to be removed:
+    ``held`` where the caller read them."""
+    from provisa.pgwire import temp_exec
+
+    if not _notes_rows(session, table):
+        return
+    columns = session.tables[table].columns
+    if held is None:
+        names = tuple(n for n, _ in columns)
+        first = list(dict.fromkeys(k[0] for k in keys))
+        gone = set(keys)
+        read = await temp_exec.keyed_rows(state, session, table, key_columns[0], first, names)
+        rows = [dict(zip(names, r, strict=True)) for r in read]
+        held = [r for r in rows if tuple("" if r[k] is None else r[k] for k in key_columns) in gone]
+    journal = _journal(session)
+    assert journal is not None
+    noted = journal.rows.setdefault(table, {})
+    for row in held:
+        noted.setdefault(_row_key(table, columns, row), row)
+
+
+async def clear(state: Any, session: TempSession) -> None:
+    """Drop everything the session holds, by a statement of its own."""
+    from provisa.pgwire import temp_exec
+
+    for table in session.tables:
+        if _notes_rows(session, table):
+            _note_whole(session, table, await temp_exec.held_rows(state, session, table))
+    journal = _journal(session)
+    await temp_exec.end(session, state)
+    if journal is not None:
+        session.extensions[_JOURNAL] = journal
+
+
+async def undo(state: Any, session: TempSession) -> None:
+    """Leave the session as it was when its running statement began (:func:`begin`): its tables,
+    their rows and indexes, and its graph. The generation only advances: a plan or an answer kept
+    while the statement ran is of no later state."""
+    from provisa.pgwire import temp_exec
+
+    journal = _journal(session)
+    if journal is None:
+        return
+    del session.extensions[_JOURNAL]
+    indexes = dict(graph(session).indexes)
+    touched = journal.rows.keys() | journal.whole.keys()
+    ended = not journal.stored and (session.stored or bool(touched))
+    if ended:
+        # Its schema was the statement's own, one whose first landing failed included.
+        session.stored = True
+        await temp_exec.end(session, state)
+    load(session, journal.graph)
+    session.tables.clear()
+    session.tables.update(journal.tables)
+    if touched or indexes != graph(session).indexes:
+        session.generation += 1
+    if ended:
+        return
+    for table in sorted(touched):
+        if table in journal.tables:
+            await _put_back(state, session, table, journal)
+    for table in sorted(touched - journal.tables.keys()):
+        await temp_exec.drop(state, session, table)
+    session.stored = journal.stored
+    await _put_back_indexes(state, session, indexes)
+
+
+async def _put_back(state: Any, session: TempSession, table: str, journal: Journal) -> None:
+    """The session's ``table`` with the columns and rows it had before the statement: its changed
+    rows alone where its shape is the same and the store writes them in place, else landed whole."""
+    from provisa.pgwire import temp_exec
+
+    columns = session.tables[table].columns
+    names = [n for n, _ in columns]
+    noted = journal.rows.get(table, {})
+    before = [tuple(row[n] for n in names) for row in noted.values() if row is not None]
+    writer = temp_exec.in_place(state)
+    if writer is not None and table not in journal.whole and table not in journal.grown:
+        await temp_exec.delete_keys(session, table, key_of(table, columns), list(noted), writer)
+        if before:
+            await temp_exec.append(state, session, table, before, writer)
+        return
+    if table in journal.whole:
+        read, rows = journal.whole[table]
+    else:
+        # A column added in place stands after those before it.
+        read, rows = names, await temp_exec.held_rows(state, session, table)
+    held = [dict(zip(read, row)) for row in rows]
+    kept = [
+        tuple(row[n] for n in names) for row in held if _row_key(table, columns, row) not in noted
+    ]
+    await _reland(state, session, table, tuple(columns), [*kept, *before], [], writer)
+
+
+async def _put_back_indexes(
+    state: Any, session: TempSession, made: dict[str, tuple[str, str, tuple[str, ...]]]
+) -> None:
+    """Drop each session index of ``made``, those the statement left, the session did not hold
+    before it, and make again each it dropped."""
+    from provisa.pgwire import temp_exec
+
+    writer = temp_exec.in_place(state)
+    if writer is None:
+        return
+    g = graph(session)
+    held = set(g.indexes.values())
+    for kind, of, props in set(made.values()) - held:
+        table = index_table(g, kind, of)
+        if table in session.tables:
+            await temp_exec.drop_lookup_index(session, table, props, writer)
+    for kind, of, _props in held - set(made.values()):
+        await build_indexes(session, index_table(g, kind, of), writer)
+
+
 @dataclass
 class Tag:
     """A session label on a model node: its graph identity and its model type name."""
@@ -505,6 +708,8 @@ async def _reland(
     grown and widened; indexed on its key where the store indexes a session's tables."""
     from provisa.pgwire import temp_exec
 
+    if table not in session.tables:
+        _note_added(session, table, keys, [])
     held = session.tables[table].columns if table in session.tables else []
     columns, all_rows = types.relanded(held, keys, held_rows, rows, _engine(state))
     await temp_exec.reland(state, session, table, columns, all_rows)
@@ -528,9 +733,11 @@ async def _add(
     from provisa.pgwire import temp_exec
 
     note_written(session)
+    _note_added(session, table, keys, rows)
     writer = temp_exec.in_place(state)
     if writer is None or table not in session.tables:
         held_rows = await temp_exec.held_rows(state, session, table)
+        _note_whole(session, table, held_rows)
         await _reland(state, session, table, keys, held_rows, rows, writer)
         return
     held = session.tables[table].columns
@@ -542,8 +749,15 @@ async def _add(
     changes = types.alteration(held, wanted)
     if changes is None:
         held_rows = await temp_exec.held_rows(state, session, table)
+        _note_whole(session, table, held_rows)
         await _reland(state, session, table, keys, held_rows, rows, writer)
         return
+    if any(change == "retype" for change, _, _ in changes) and _notes_rows(session, table):
+        # A widened value is not narrowed back exactly.
+        _note_whole(session, table, await temp_exec.held_rows(state, session, table))
+    journal = _journal(session)
+    if changes and journal is not None:
+        journal.grown.add(table)
     await temp_exec.alter(session, table, changes, wanted, writer)
     converted = [tuple(types.as_type(r.get(k), kind, None) for k, kind in wanted) for r in rows]
     await temp_exec.append(state, session, table, converted, writer)
@@ -573,10 +787,11 @@ async def _remove(
     table: str,
     key_columns: tuple[str, ...],
     keys: list[tuple],
+    held: list[dict[str, Any]] | None = None,
 ) -> None:
     """Remove the rows of the session's ``table`` whose ``key_columns`` hold one of ``keys``:
     deleted in place where the store writes a session's tables so, else the table landed again
-    whole without them."""
+    whole without them. ``held``: those rows, where the caller read them."""
     from provisa.pgwire import temp_exec
 
     if table not in session.tables or not keys:
@@ -584,16 +799,15 @@ async def _remove(
     note_written(session)
     writer = temp_exec.in_place(state)
     if writer is not None:
+        await _note_removed(state, session, table, key_columns, keys, held)
         await temp_exec.delete_keys(session, table, key_columns, keys, writer)
         return
     columns = session.tables[table].columns
     at = [[c for c, _ in columns].index(k) for k in key_columns]
     gone = set(keys)
-    kept = [
-        r
-        for r in await temp_exec.held_rows(state, session, table)
-        if tuple(r[i] for i in at) not in gone
-    ]
+    held_rows = await temp_exec.held_rows(state, session, table)
+    _note_whole(session, table, held_rows)
+    kept = [r for r in held_rows if tuple(r[i] for i in at) not in gone]
     await temp_exec.reland(state, session, table, columns, kept)
 
 
@@ -737,7 +951,7 @@ async def set_properties(
         rows = [{**row, **updates[row[key]]} for row in held]
         rows += [{key: k, **values} for k, values in updates.items() if k not in found]
         note_zones(g, table, list(updates.values()))
-        await _remove(state, session, table, (key,), [(row[key],) for row in held])
+        await _remove(state, session, table, (key,), [(row[key],) for row in held], held)
         await _add(state, session, table, ((key, _TEXT),), rows)
     g.model_props.update(type_name for type_name, _ in model_nodes or {})
     resolve(session)

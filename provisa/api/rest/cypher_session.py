@@ -41,6 +41,24 @@ async def statement(request: Request, query: str) -> AsyncGenerator[GraphSession
         yield held
 
 
+async def settled(response: Response) -> Response:
+    """A statement's answer, ``response``. One answered with an error failed: what it wrote in the
+    graph session is undone."""
+    if response.status_code >= 400:
+        from provisa.api.app import state
+
+        await graph_session.undo(state)
+    return response
+
+
+def model_part_said(response: Response) -> Response:
+    """``response``, the error of a statement that had written model data, saying that this stays
+    written and that what it wrote in the graph session does not."""
+    content = loads(bytes(response.body))
+    content["detail"] = f"{content['detail']} {graph_session.MODEL_PART_KEPT}"
+    return JSONResponse(content=content, status_code=response.status_code)
+
+
 def answered(response: Response, held: GraphSession) -> Response:
     """The statement's answer, saying it wrote to the graph session when it did."""
     if not held.changed or not isinstance(response, JSONResponse):

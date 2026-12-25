@@ -101,7 +101,7 @@ async def test_mcps_clear_tool_ends_the_session_for_every_client(served, ended):
         ]
     assert ended == [graph_session.session_id("ada")]
     body = json.loads(bytes((await cypher_session.describe(_request())).body))
-    assert body == {"labels": [], "types": [], "empty": True}
+    assert body == {"labels": [], "types": [], "statements": 0, "empty": True}
 
 
 async def test_a_local_caller_is_the_principal_its_operator_named_and_a_remote_one_its_identity(

@@ -17,6 +17,7 @@
     "sessionEmpty": "In deze sessie is niets aangemaakt.",
     "sessionClear": "Sessie wissen",
     "sessionDownload": "Sessie downloaden als Cypher-script",
+    "sessionNoScript": "Geen Cypher-script om te downloaden: deze sessie bewaart geen Cypher-instructie.",
     "sessionLabelTip": "{{nodes}} knooppunten in de sessie, {{tagged}} modelknooppunten getagd",
     "sessionTypeTip": "{{count}} relaties in de sessie",
     "noStatement": "Niets uit te voeren voor {{name}}: de geselecteerde domeinen bevatten niets dat zonder argumenten kan worden gelezen.",

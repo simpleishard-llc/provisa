@@ -24,9 +24,10 @@ const FULL: GraphSession = {
     { label: "Scratch", nodes: 1, tagged_model_nodes: 0 },
   ],
   types: [{ type: "LINKS", relationships: 4 }],
+  statements: 2,
   empty: false,
 };
-const EMPTY: GraphSession = { labels: [], types: [], empty: true };
+const EMPTY: GraphSession = { labels: [], types: [], statements: 0, empty: true };
 
 let current: GraphSession;
 const calls: { url: string; method: string }[] = [];
@@ -137,6 +138,16 @@ describe("the session pills", () => {
       expect(screen.getByTestId("graph-session-error")).toHaveTextContent("no script"),
     );
     expect(saved).toEqual([]);
+  });
+
+  it("say so, and offer no download, where the session keeps no statement", async () => {
+    current = { ...FULL, statements: 0 };
+    mount();
+    expect(await screen.findByTestId("graph-session-no-script")).toHaveTextContent(
+      "No Cypher script to download: this session keeps no Cypher statement.",
+    );
+    expect(screen.queryByTestId("graph-session-download")).toBeNull();
+    expect(screen.getByTestId("graph-session-clear")).toBeInTheDocument();
   });
 
   it("offer no script of an empty session", async () => {

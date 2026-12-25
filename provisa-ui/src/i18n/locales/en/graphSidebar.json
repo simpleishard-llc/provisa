@@ -17,6 +17,7 @@
     "sessionEmpty": "Nothing created in this session.",
     "sessionClear": "Clear session",
     "sessionDownload": "Download the session as a Cypher script",
+    "sessionNoScript": "No Cypher script to download: this session keeps no Cypher statement.",
     "sessionLabelTip": "{{nodes}} nodes in the session, {{tagged}} model nodes tagged",
     "sessionTypeTip": "{{count}} relationships in the session",
     "noStatement": "Nothing to run for {{name}}: the selected domains hold nothing it reads without arguments.",

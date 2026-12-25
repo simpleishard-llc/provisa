@@ -13,7 +13,8 @@
 // each with its count, drawn with a dashed outline; a label's click runs the same MATCH a model pill
 // runs, a type's returns its relationships with both ends, whatever they are;
 // "Clear session" drops them all; the icon beside it saves the Cypher script that rebuilds the
-// session (REQ-2446, GET /data/cypher/session/script). The session is the user's, the same in every tab and client, so
+// session (REQ-2446, GET /data/cypher/session/script), and a line in its place says so where no
+// statement is kept (a session SPARQL alone built). The session is the user's, the same in every tab and client, so
 // it is read from the server (GET /data/cypher/session) and read again only when a statement
 // answers that it changed it.
 
@@ -29,6 +30,8 @@ import { Tip } from "../Tip";
 export interface GraphSession {
   labels: { label: string; nodes: number; tagged_model_nodes: number }[];
   types: { type: string; relationships: number }[];
+  /** How many statements its script holds. */
+  statements: number;
   empty: boolean;
 }
 
@@ -72,6 +75,7 @@ export function SessionPills({
     if (
       !Array.isArray(body.labels) ||
       !Array.isArray(body.types) ||
+      typeof body.statements !== "number" ||
       typeof body.empty !== "boolean"
     )
       throw new Error("the answer is not a graph session");
@@ -177,18 +181,25 @@ export function SessionPills({
             <Button size="xs" variant="default" onClick={clear} data-testid="graph-session-clear">
               {t("graphSidebar.sessionClear")}
             </Button>
-            <Tip text={t("graphSidebar.sessionDownload")} named>
-              <ActionIcon
-                variant="subtle"
-                size={30}
-                onClick={download}
-                aria-label={t("graphSidebar.sessionDownload")}
-                data-testid="graph-session-download"
-              >
-                <Download size={14} />
-              </ActionIcon>
-            </Tip>
+            {session.statements > 0 && (
+              <Tip text={t("graphSidebar.sessionDownload")} named>
+                <ActionIcon
+                  variant="subtle"
+                  size={30}
+                  onClick={download}
+                  aria-label={t("graphSidebar.sessionDownload")}
+                  data-testid="graph-session-download"
+                >
+                  <Download size={14} />
+                </ActionIcon>
+              </Tip>
+            )}
           </Group>
+          {session.statements === 0 && (
+            <div className="graph-schema-empty" data-testid="graph-session-no-script">
+              {t("graphSidebar.sessionNoScript")}
+            </div>
+          )}
         </>
       )}
     </div>

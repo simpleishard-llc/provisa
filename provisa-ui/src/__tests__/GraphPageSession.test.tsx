@@ -53,6 +53,7 @@ let schema: { node_labels: unknown[]; relationship_types: unknown[] };
 let session = {
   labels: [{ label: "Draft", nodes: 2, tagged_model_nodes: 0 }],
   types: [{ type: "LINKS", relationships: 1 }],
+  statements: 2,
   empty: false,
 };
 

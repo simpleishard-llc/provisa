@@ -45,19 +45,20 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, nullcontext
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api import graph_session_cache as cache
 from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
+from provisa.core.request_deadline import to_its_end
 from provisa.core.schema_org import graph_session_statements as statements
 from provisa.core.schema_org import graph_sessions as rows
 from provisa.ephemeral import store
@@ -91,6 +92,11 @@ class GraphSession:
     ran: list[tuple[str, dict[str, str]]] = field(default_factory=list)
     # Whether it was cleared within this binding: what was kept before it goes too.
     cleared: bool = False
+    # What a statement that fails puts back (:func:`undo`): ``wrote``, ``cleared`` and ``ran`` as
+    # its running statement found them, and each projected graph (REQ-2448) it added, changed or
+    # dropped, by name: its row before that, None where there was none.
+    found: tuple[bool, bool, list[tuple[str, dict[str, str]]]] = (False, False, [])
+    projections: dict[str, dict[str, Any] | None] = field(default_factory=dict)
 
 
 # The graph session the statements of the current context belong to.
@@ -101,6 +107,57 @@ _bound: contextvars.ContextVar[GraphSession | None] = contextvars.ContextVar(
 
 def bound() -> GraphSession | None:
     return _bound.get()
+
+
+def _begun(held: GraphSession, graph: dict[str, Any] | None = None) -> None:
+    held.found = (held.wrote, held.cleared, list(held.ran))
+    held.projections = {}
+    if held.exclusive:
+        store.begin(held.session, graph)
+
+
+def begin() -> None:
+    """A statement of the graph session bound now begins, one of several sent together: if it
+    fails, what the statements before it did stays."""
+    held = _bound.get()
+    if held is not None:
+        _begun(held)
+
+
+async def undo(state: Any) -> None:
+    """The running statement of the graph session bound now failed: leave the session as the
+    statement found it -- its nodes, relationships, labels, properties, indexes, projected graphs
+    and kept statements. Done whatever becomes of the request, its deadline passed included."""
+    held = _bound.get()
+    if held is not None:
+        await to_its_end(_undone(state, held))
+
+
+async def _undone(state: Any, held: GraphSession) -> None:
+    from provisa.graph_analytics import catalog
+
+    await store.undo(state, held.session)
+    if held.projections:
+        await catalog.put_back(state, held.user_id, held.projections)
+    held.wrote, held.cleared, held.ran = held.found
+    _begun(held)
+
+
+#: What the answer of a statement that failed after it wrote model data says of its two parts.
+MODEL_PART_KEPT = (
+    "The model data this statement wrote before it failed is kept; "
+    "what it wrote in the graph session is undone."
+)
+
+
+def say_model_part(exc: Exception) -> None:
+    """Add :data:`MODEL_PART_KEPT` to ``exc``'s message, its type and so its code left as it is."""
+    from starlette.exceptions import HTTPException
+
+    if isinstance(exc, HTTPException):
+        exc.detail = f"{exc.detail} {MODEL_PART_KEPT}"
+    elif exc.args and isinstance(exc.args[0], str):
+        exc.args = (f"{exc.args[0]} {MODEL_PART_KEPT}", *exc.args[1:])
 
 
 async def write(
@@ -117,27 +174,63 @@ async def write(
     (REQ-2446) when it wrote to the session, or when it creates and found nothing to create from:
     whoever replays it may. One the layer refuses is not kept, nor one that wrote governed rows
     alone, nor a SET, REMOVE or DELETE that reached nothing: replayed, either would write the
-    model's rows."""
+    model's rows. One that fails leaves the session as it was (:func:`undo`); model data it wrote
+    before that stays written, and its error says so."""
+    governed = done = False
+
+    async def governed_write(text: str, values: dict[str, Any]) -> None:
+        nonlocal governed, done
+        governed = True
+        await run_write(text, values)
+        done = True
+
+    try:
+        return await _write(
+            statement,
+            params,
+            model,
+            session,
+            state,
+            run_read,
+            governed_write,
+            lambda: governed,
+        )
+    except BaseException as exc:
+        await undo(state)
+        if done and isinstance(exc, Exception):
+            say_model_part(exc)
+        raise
+
+
+async def _write(
+    statement: str,
+    params: dict[str, Any],
+    model: Any,
+    session: TempSession,
+    state: Any,
+    run_read: Any,
+    run_write: Any,
+    governed: Callable[[], bool],
+) -> Any:
+    """:func:`write`; ``governed``: whether ``run_write`` was called."""
     from provisa.cypher.script import creates, literals
     from provisa.ephemeral import seam
     from provisa.cypher.parser import has_write_clause
     from provisa.ephemeral.indexes import Indexed
 
-    governed = False
-
-    async def governed_write(text: str, values: dict[str, Any]) -> None:
-        nonlocal governed
-        governed = True
-        await run_write(text, values)
-
     before = store.written(session)
-    made = await seam.write(statement, params, model, session, state, run_read, governed_write)
+    made = await seam.write(statement, params, model, session, state, run_read, run_write)
     if made is None:
         return None
     # Rows changed in place leave the shapes as they were: its generation is advanced all the same.
     changed = any(seam.counters(made).values())
     built = store.written(session) != before
-    if not built and not governed and not isinstance(made, Indexed) and has_write_clause(statement):
+    if (
+        not built
+        and not governed()
+        and not isinstance(made, Indexed)
+        and has_write_clause(statement)
+    ):
         built = creates(statement)
     if changed or built:
         held = _bound.get()
@@ -270,10 +363,7 @@ def _session_of(user_id: str, row: Any) -> TempSession:
         generation=row.generation,
         kept=True,
     )
-    held = store.graph(session)
-    loaded = store.graph_from_json(row.graph)
-    for f in fields(held):
-        setattr(held, f.name, getattr(loaded, f.name))
+    store.load(session, row.graph)
     return session
 
 
@@ -420,6 +510,9 @@ async def _read_in(state: Any, user_id: str, held: cache.Held) -> AsyncGenerator
     temp = temp_tables.bind(session.session)
     try:
         yield session
+    except BaseException:
+        await undo(state)
+        raise
     finally:
         temp_tables.unbind(temp)
         _bound.reset(token)
@@ -497,31 +590,27 @@ async def _locked(
                 wrote_row = True
             held = GraphSession(user_id, _session_of(user_id, row), exclusive=writes, locked=True)
             before = _held(held.session)
+            _begun(held, before["graph"])
             token = _bound.set(held)
             temp = temp_tables.bind(held.session)
             try:
                 yield held
-            except BaseException as exc:  # noqa: BLE001 — written back first, then raised
+            except BaseException as exc:  # noqa: BLE001 — undone and written back, then raised
                 failure = exc
+                await undo(state)
             finally:
                 temp_tables.unbind(temp)
                 _bound.reset(token)
-            await _keep_statements(conn, held)
             after = _held(held.session)
-            if after != before or held.wrote:
-                # What a failed statement landed before it failed is the session's too.
+            held.changed = after != before or held.wrote
+            # One undone passed through generations a plan or an answer was kept under: the row
+            # moves past them, though it holds what it held.
+            wrote_row = wrote_row or held.changed or held.session.generation != row.generation
+            if held.changed or held.session.generation != row.generation:
                 assert held.exclusive, "a statement with no write clause changed the graph session"
-                # Past every generation the statement passed through: each table it made or
-                # dropped advanced it, and a plan it kept between was keyed by that one.
-                generation = max(row.generation, held.session.generation) + 1
-                await conn.execute_core(
-                    update(rows)
-                    .where(rows.c.user_id == user_id)
-                    .values(**after, generation=generation, used_at=datetime.now(UTC))
-                )
-                await conn.execute_core(_written(state, user_id, generation))
-                wrote_row = True
-                held.changed = True
+                await to_its_end(_write_back(state, conn, held, after, row.generation))
+            else:
+                await to_its_end(_keep_statements(conn, held))
         if wrote_row:
             # This worker's copy is dropped at once: its next statement reads what this wrote.
             cache.of(state.tenant_db).invalidate(_key(state, user_id))
@@ -534,6 +623,24 @@ async def _locked(
             await conn.execute_core(
                 update(rows).where(rows.c.user_id == user_id).values(used_at=now)
             )
+
+
+async def _write_back(
+    state: Any, conn: Any, held: GraphSession, after: dict[str, Any], generation: int
+) -> None:
+    """Write what the session holds, ``after``, and the statements it keeps to its rows, in
+    ``conn``'s transaction, past ``generation``, the row's. To its end: the store holds the
+    statement's writes already."""
+    await _keep_statements(conn, held)
+    # Past every generation the statement passed through: each table it made or dropped advanced
+    # it, and a plan it kept between was keyed by that one.
+    generation = max(generation, held.session.generation) + 1
+    await conn.execute_core(
+        update(rows)
+        .where(rows.c.user_id == held.user_id)
+        .values(**after, generation=generation, used_at=datetime.now(UTC))
+    )
+    await conn.execute_core(_written(state, held.user_id, generation))
 
 
 # --- what it holds ------------------------------------------------------------------------------
@@ -550,7 +657,8 @@ async def _rows_of(state: Any, session: TempSession, name: str) -> list[dict[str
 
 async def contents(state: Any, session: TempSession) -> dict[str, Any]:
     """The session's labels, each with how many of its ephemeral nodes carry it and how many
-    model nodes it tags; its relationship types, each with how many relationships it has; and
+    model nodes it tags; its relationship types, each with how many relationships it has; how
+    many statements are kept for its script (REQ-2446), none for one built by SPARQL alone; and
     whether it holds nothing, a gds projection (REQ-2448) included."""
     from provisa.graph_analytics import catalog
 
@@ -560,11 +668,17 @@ async def contents(state: Any, session: TempSession) -> dict[str, Any]:
     nodes = Counter(label for keys in g.node_keys.values() for label in keys)
     rels = Counter(r["type"] for r in await _rows_of(state, session, store.RELS))
     labels = sorted(g.labels | set(g.tag_types) | set(tagged))
+    held = _bound.get()
+    assert held is not None, "what a graph session holds is read in it"
+    counted = select(func.count()).where(statements.c.user_id == held.user_id)
+    async with state.tenant_db.acquire() as conn:
+        kept = (await conn.read_alone(counted)).scalar_one()
     return {
         "labels": [
             {"label": x, "nodes": nodes[x], "tagged_model_nodes": tagged[x]} for x in labels
         ],
         "types": [{"type": t, "relationships": rels[t]} for t in sorted(g.types | set(rels))],
+        "statements": kept,
         "empty": g.empty and not session.tables and not await catalog.names(state),
     }
 
@@ -599,10 +713,9 @@ async def clear(state: Any, user_id: str) -> None:
     if held is not None and held.user_id == user_id:
         assert held.exclusive, "a graph session is cleared under its exclusive lock"
         from provisa.graph_analytics import catalog
-        from provisa.pgwire import temp_exec
 
         await catalog.free(state, user_id)
-        await temp_exec.end(held.session, state)
+        await store.clear(state, held.session)
         held.ran.clear()
         held.cleared = True
         return

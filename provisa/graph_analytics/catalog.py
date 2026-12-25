@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import networkx as nx
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from provisa.api.errors import ApiError, refuse_shared_visitor
@@ -194,6 +194,7 @@ async def add(state: Any, projection: Projection) -> None:
         )
         if made.first() is None:
             raise _exists(projection.name)
+    held.projections.setdefault(projection.name, None)
 
 
 @asynccontextmanager
@@ -207,6 +208,7 @@ async def _changing(state: Any, held: Projection) -> AsyncIterator[tuple[Any, An
         if row is None or row.created_at != held.created:
             # Dropped, or projected anew, since its nodes were read.
             raise _not_found(held.name)
+        bound_session().projections.setdefault(held.name, dict(row._mapping))
         yield conn, row
 
 
@@ -279,12 +281,36 @@ async def drop(state: Any, name: str) -> Projection | None:
     """Let go of the projection ``name``: the one held, or None when there is none."""
     async with state.tenant_db.acquire() as conn:
         row = (await conn.execute_core(delete(rows).where(_named(name)).returning(*rows.c))).first()
-    return None if row is None else _projection(row)
+    if row is None:
+        return None
+    bound_session().projections.setdefault(name, dict(row._mapping))
+    return _projection(row)
 
 
 async def free(state: Any, user_id: str) -> None:
     """Let go of every projection of ``user_id``, whose graph session ends. Committed at once, on a
     connection of its own: the statement that ended the session may project a graph of the same
     name in the one that begins."""
+    from provisa.api import graph_session
+
+    freed = delete(rows).where(rows.c.user_id == user_id)
+    held = graph_session.bound()
     async with state.tenant_db.acquire() as conn:
-        await conn.execute_core(delete(rows).where(rows.c.user_id == user_id))
+        if held is None or held.user_id != user_id:
+            await conn.execute_core(freed)
+            return
+        # By a statement of the session, which puts them back if it fails.
+        for row in (await conn.execute_core(freed.returning(*rows.c))).fetchall():
+            held.projections.setdefault(row.name, dict(row._mapping))
+
+
+async def put_back(state: Any, user_id: str, found: dict[str, dict[str, Any] | None]) -> None:
+    """Hold for ``user_id``, of each name of ``found``, the projection a statement that failed
+    found there: its row, or None for none."""
+    async with state.tenant_db.acquire() as conn, conn.transaction():
+        await conn.execute_core(
+            delete(rows).where((rows.c.user_id == user_id) & rows.c.name.in_(list(found)))
+        )
+        before = [row for row in found.values() if row is not None]
+        if before:
+            await conn.execute_core(insert(rows).values(before))

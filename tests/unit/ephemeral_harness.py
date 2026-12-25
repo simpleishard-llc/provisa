@@ -168,9 +168,24 @@ class Session:
         #: Each SQL statement the governed write path sent, in order.
         self.sent: list[str] = []
         self.state = SimpleNamespace(
-            federation_engine=SimpleNamespace(engine=SimpleNamespace(name="duckdb"))
+            federation_engine=SimpleNamespace(
+                engine=SimpleNamespace(name="duckdb", materialize_store=lambda: "duck")
+            )
         )
         duck = self.duck
+
+        async def drop_table(_dsn, _schema, table):
+            duck.execute(f'DROP TABLE IF EXISTS "{table}"')
+
+        async def drop_schema(_dsn, _schema):
+            # The session's tables are the ones outside the model's schema ``s``.
+            for (table,) in duck.execute(
+                "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
+            ).fetchall():
+                duck.execute(f'DROP TABLE "{table}"')
+
+        monkeypatch.setattr("provisa.federation.store_scope.drop_temp_table", drop_table)
+        monkeypatch.setattr("provisa.federation.store_scope.drop_temp_schema", drop_schema)
 
         async def land(state, session, name, batch, columns):
             ddl = ", ".join(f'"{c}" {_duck_type(k)}' for c, k in columns)

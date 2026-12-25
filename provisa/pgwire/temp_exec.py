@@ -489,11 +489,7 @@ async def apply(
     assert session is not None, "a temporary-table statement is planned inside its session"
     name = action.name
     if action.kind == "drop":
-        from provisa.federation.store_scope import drop_temp_table
-
-        await drop_temp_table(
-            state.federation_engine.engine.materialize_store(), _schema(session), name
-        )
+        await drop(state, session, name)
         del session.tables[name]
         session.generation += 1
         return QueryResult(rows=[], column_names=[], rowcount=0)
@@ -597,6 +593,15 @@ async def held_rows(state: Any, session: TempSession, name: str) -> list[tuple]:
     at = await _store_address(state, session, name)
     _, rows = await asyncio.to_thread(_system_rows, state, _all_of(at), name)
     return rows
+
+
+async def drop(state: Any, session: TempSession, name: str) -> None:
+    """Drop the session's table ``name`` from the store, where it stands."""
+    from provisa.federation.store_scope import drop_temp_table
+
+    await drop_temp_table(
+        state.federation_engine.engine.materialize_store(), _schema(session), name
+    )
 
 
 async def end(session: TempSession, state: Any) -> None:

@@ -17,6 +17,7 @@
     "sessionEmpty": "Nulla è stato creato in questa sessione.",
     "sessionClear": "Cancella sessione",
     "sessionDownload": "Scarica la sessione come script Cypher",
+    "sessionNoScript": "Nessuno script Cypher da scaricare: questa sessione non conserva alcuna istruzione Cypher.",
     "sessionLabelTip": "{{nodes}} nodi nella sessione, {{tagged}} nodi del modello etichettati",
     "sessionTypeTip": "{{count}} relazioni nella sessione",
     "noStatement": "Niente da eseguire per {{name}}: i domini selezionati non contengono nulla che si possa leggere senza argomenti.",

@@ -4162,6 +4162,7 @@
   "pt/graphSidebar.json::graphSidebar.sessionEmpty": "Nothing created in this session.",
   "pt/graphSidebar.json::graphSidebar.sessionFailed": "Could not read the session: {{error}}",
   "pt/graphSidebar.json::graphSidebar.sessionLabelTip": "{{nodes}} nodes in the session, {{tagged}} model nodes tagged",
+  "pt/graphSidebar.json::graphSidebar.sessionNoScript": "No Cypher script to download: this session keeps no Cypher statement.",
   "pt/graphSidebar.json::graphSidebar.sessionTypeTip": "{{count}} relationships in the session",
   "pt/graphSidebar.json::graphSidebar.tabDatabase": "Database",
   "pt/graphSidebar.json::graphSidebar.tabExport": "Export to Neo4j",

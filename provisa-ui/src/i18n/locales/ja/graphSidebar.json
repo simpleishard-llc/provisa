@@ -17,6 +17,7 @@
     "sessionEmpty": "このセッションで作成されたものはありません。",
     "sessionClear": "セッションをクリア",
     "sessionDownload": "セッションを Cypher スクリプトとしてダウンロード",
+    "sessionNoScript": "ダウンロードできる Cypher スクリプトはありません。このセッションには Cypher ステートメントが保存されていません。",
     "sessionLabelTip": "セッション内のノード {{nodes}} 件、タグ付けされたモデルノード {{tagged}} 件",
     "sessionTypeTip": "セッション内のリレーションシップ {{count}} 件",
     "noStatement": "{{name}} で実行するものがありません: 選択したドメインには、引数なしで読み取れるものがありません。",

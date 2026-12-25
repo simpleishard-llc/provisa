@@ -17,6 +17,7 @@
     "sessionEmpty": "In dieser Sitzung wurde nichts angelegt.",
     "sessionClear": "Sitzung leeren",
     "sessionDownload": "Sitzung als Cypher-Skript herunterladen",
+    "sessionNoScript": "Kein Cypher-Skript zum Herunterladen: Diese Sitzung enthält keine gespeicherte Cypher-Anweisung.",
     "sessionLabelTip": "{{nodes}} Knoten in der Sitzung, {{tagged}} Modellknoten markiert",
     "sessionTypeTip": "{{count}} Beziehungen in der Sitzung",
     "noStatement": "Für {{name}} gibt es nichts auszuführen: Die ausgewählten Domänen enthalten nichts, das ohne Argumente gelesen werden kann.",
