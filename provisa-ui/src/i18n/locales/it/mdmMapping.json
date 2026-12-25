@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}: {{rows}}",
     "name": "Nome della vista",
     "nameHint": "Creata nel dominio {{domain}}.",
-    "create": "Crea vista"
+    "create": "Crea vista",
+    "unread": "Non è stato possibile leggere queste tabelle, quindi non vi sono state cercate le chiavi di un MDM esterno"
   }
 }

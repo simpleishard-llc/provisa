@@ -78,7 +78,7 @@ async function serve(page: Page): Promise<unknown[]> {
     kept_at: 0.7,
     score_filter: null,
   });
-  await at("/runs/7/mdm-mappings", { suggestions: [SUGGESTION] });
+  await at("/runs/7/mdm-mappings", { suggestions: [SUGGESTION], unread: [] });
   await at("/mdm-mappings/sql", { sql: SQL_BOTH, preview: PREVIEW_BOTH });
   await page.route(
     (url) => url.pathname.endsWith("/admin/discover/mdm-mappings"),

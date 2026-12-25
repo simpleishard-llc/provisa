@@ -13132,5 +13132,6 @@
   "he/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "he/yourData.json::yourData.rest": "REST",
   "he/yourData.json::yourData.sql": "SQL",
-  "he/yourData.json::yourData.title": "Your data"
+  "he/yourData.json::yourData.title": "Your data",
+  "he/mdmMapping.json::mdmMapping.unread": "These tables could not be read, so they were not checked for the keys of an external MDM"
 }

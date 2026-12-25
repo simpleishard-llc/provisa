@@ -22,6 +22,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
@@ -29,9 +30,14 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from provisa.api.admin import discovery
 from provisa.api.admin import mdm_mapping as mm
+from provisa.api.admin._table_ops import _annotate_view_output_types
+from provisa.api.admin.schema_mutation import Mutation
+from provisa.api.admin.types import MutationResult
 from provisa.api.errors import ApiError
 from provisa.discovery import gather
+from provisa.discovery import mdm_readings as mdm
 from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, type_groups
 from provisa.entities.crosswalk import (
     COLUMNS,
@@ -459,6 +465,91 @@ async def test_a_system_of_no_registered_table_is_listed_and_a_later_one_too():
     assert len(w.linked(found["sql"], fed)) == 24
 
 
+async def test_a_system_few_things_have_a_record_in_is_mapped_too():
+    """One row per real thing: a column mostly empty still holds one system's keys."""
+    w = _world()
+    w.table(
+        "mdm.company_ids",
+        "golden_id VARCHAR, sfdc VARCHAR, desk VARCHAR, ns VARCHAR",
+        [
+            (
+                f"M-{i}",
+                str(1007 + i) if i < 12 else None,
+                str(4400 + i) if i < 12 else None,
+                "{}/{}".format(*_vendor(i)) if i < 4 else None,
+            )
+            for i in range(40)
+        ],
+        ("golden_id",),
+    )
+    found = await w.found("mdm.company_ids", w.feeding(*_ALL))
+    assert found is not None
+    assert _tables(found) == [
+        ("crm_db.accounts", 12, 12),
+        ("desk_db.customers", 12, 12),
+        ("erp_db.vendors", 4, 4),
+    ]
+
+
+async def test_an_mdm_of_many_systems_two_of_them_registered_is_found():
+    """Each real thing has a record in nine systems, so few rows hold a different master id and
+    few keys are any registered table's."""
+    w = _world()
+    w.table(
+        "mdm.xref",
+        "mid VARCHAR, src VARCHAR, src_key VARCHAR",
+        [(f"M-{i}", "a", str(1007 + i)) for i in _N]
+        + [(f"M-{i}", "b", str(4400 + i)) for i in _N]
+        + [(f"M-{i}", f"other{n}", f"q{n}x{i}y") for n in range(7) for i in _N],
+    )
+    fed = w.feeding(*_ALL)
+    found = await w.found("mdm.xref", fed)
+    assert found is not None and found["mapping"]["master"] == "mid"
+    assert _tables(found) == [("crm_db.accounts", 12, 12), ("desk_db.customers", 12, 12)]
+    assert len(found["preview"]["uncovered"]) == 7
+
+
+async def test_an_mdm_whose_first_rows_are_all_of_a_system_registered_nowhere_is_found():
+    w = _world()
+    w.table(
+        "mdm.xref",
+        "mid VARCHAR, src VARCHAR, src_key VARCHAR",
+        [(f"M-{i:04d}", "legacy", f"q{i}y") for i in range(mm.PROBED + 100)]
+        + [(f"M-{i:04d}", "a", str(1007 + i)) for i in _N]
+        + [(f"M-{i:04d}", "b", str(4400 + i)) for i in _N],
+    )
+    found = await w.found("mdm.xref", w.feeding(*_ALL))
+    assert found is not None
+    assert _tables(found) == [("crm_db.accounts", 12, 12), ("desk_db.customers", 12, 12)]
+    assert [(u["location"], u["rows"]) for u in found["preview"]["uncovered"]] == [
+        ("legacy", mm.PROBED + 100)
+    ]
+
+
+@pytest.mark.parametrize("engine", ["trino", "duckdb"])
+def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(engine):
+    """Past a text's last part Trino answers no value where DuckDB answers an empty text: a row of
+    this form is covered on both."""
+    w = _world()
+    fed = w.feeding(*_ALL)
+    vendors = w.facts["erp.vendors"].table_id
+    rule = mm.Rule(column="k", separator="|", order=[0, 1], table_id=vendors)
+    mapping = mm.Mapping_(
+        table_id=1, entity="company", master="m", by_column=False, locations=[], rules=[rule]
+    )
+    sql = mm.view_sql(mapping, ('"mdm"."x"', {"k": "k", "m": "m"}), fed.tables)
+    written = transpile(sqlglot.parse_one(sql, read="postgres"), engine, generated=False)
+    assert re.search(r"COALESCE\(SPLIT_PART\(", written)
+
+
+async def test_the_columns_of_the_view_are_typed_from_its_sql_so_its_mark_is_kept():
+    """A view is saved with the columns its SQL gives (REQ-1426); the mark's check asks for them."""
+    w, _, sql = await _simple()
+    [facts] = [f for f in w.facts.values() if f.table_name == "xref"]
+    held = {"xref": {c.name: c.data_type for c in facts.columns}}
+    assert set(_annotate_view_output_types(sql, held)) == set(COLUMNS)
+
+
 # -- what is never suggested -----------------------------------------------------------------------
 
 
@@ -506,13 +597,24 @@ async def test_parent_and_subsidiary_companies_are_not_suggested():
     assert await w.found("crm.owned", fed) is None
 
 
+def test_an_identifier_of_several_columns_agrees_by_any_and_conflicts_within_its_domain():
+    def record(domain: str, *emails: str) -> mdm.Record:
+        held = frozenset(("email_address", e) for e in emails)
+        return mdm.Record(frozenset({"acme"}), held, "Acme", domain)
+
+    assert mdm.agree(record("crm", "a@x", "b@x"), record("crm", "b@x", "c@x")) is True
+    assert mdm.agree(record("crm", "a@x"), record("crm", "c@x")) is False
+    # REQ-2373: an identifier is stable only within its domain; across two the name decides.
+    assert mdm.agree(record("crm", "a@x"), record("desk", "c@x")) is True
+
+
 async def test_companies_of_like_names_and_different_identifiers_are_not_suggested():
     w = World()
-    for domain, start in (("crm", 100), ("desk", 900)):
+    for name, start in (("companies", 100), ("clients", 900)):
         w.table(
-            f"{domain}.companies",
+            f"crm.{name}",
             "id INTEGER, name VARCHAR, email VARCHAR",
-            [(start + i, NAMES[i], f"{domain}{i}@example.com") for i in _N],
+            [(start + i, NAMES[i], f"{name}{i}@example.com") for i in _N],
             ("id",),
         )
     w.table(
@@ -520,8 +622,8 @@ async def test_companies_of_like_names_and_different_identifiers_are_not_suggest
         "master_id VARCHAR, src VARCHAR, src_key VARCHAR",
         [(f"M-{i}", "a", str(100 + i)) for i in _N] + [(f"M-{i}", "b", str(900 + i)) for i in _N],
     )
-    assert await w.found("mdm.xref", w.feeding("crm.companies", "desk.companies")) is not None
-    fed = w.feeding("crm.companies", "desk.companies", email=True)
+    assert await w.found("mdm.xref", w.feeding("crm.companies", "crm.clients")) is not None
+    fed = w.feeding("crm.companies", "crm.clients", email=True)
     assert await w.found("mdm.xref", fed) is None
 
 
@@ -601,6 +703,74 @@ async def test_the_customer_hub_of_the_saas_demo_is_found():
     # Jira names its customer in words, which is no key of a registered table.
     assert [u["location"] for u in found["preview"]["uncovered"]] == ["jira"]
     assert found["checks"]["agreeing"] < found["checks"]["compared"]  # its two swapped links
+
+
+# -- the endpoint's own work -----------------------------------------------------------------------
+
+
+async def test_a_table_that_cannot_be_read_is_named_with_why_and_the_rest_are_suggested(
+    monkeypatch,
+):
+    w = _world()
+    rows = [(f"M-{i}", "a", str(1007 + i)) for i in _N]
+    rows += [(f"M-{i}", "b", str(4400 + i)) for i in _N]
+    for name in ("mdm.gone", "mdm.xref"):
+        w.table(name, "master_id VARCHAR, src VARCHAR, src_key VARCHAR", rows)
+    w.con.execute("DROP TABLE mdm.gone")
+    fed = w.feeding(*_ALL)
+
+    async def entities(_conn):
+        return [fed]
+
+    async def candidates(*_):
+        return [w.facts["mdm.gone"], w.facts["mdm.xref"]]
+
+    async def reads(table: str, statement: exp.Query) -> list[tuple]:
+        return await World.caller_rows(w, table, statement)
+
+    monkeypatch.setattr(mm, "feeding", entities)
+    monkeypatch.setattr(mm, "_candidates", candidates)
+    w.rows = reads  # type: ignore[method-assign]
+    answer = await mm.suggest(None, None, [], w)  # type: ignore[arg-type]
+    assert [s["table"] for s in answer["suggestions"]] == ["mdm.xref"]
+    assert [u["table"] for u in answer["unread"]] == ["mdm.gone"]
+    assert "gone" in answer["unread"][0]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("code", "status"), [(None, "created"), ("schema.creation_request_queued", "queued")]
+)
+async def test_accepting_is_one_save_of_a_marked_view_through_the_view_creating_path(
+    monkeypatch, code, status
+):
+    saved: list[Any] = []
+
+    async def register_table(_self, info, table_input):
+        saved.append((info, table_input))
+        return MutationResult(success=True, message="ok", code=code)
+
+    monkeypatch.setattr(Mutation, "register_table", register_table)
+    info = SimpleNamespace(context={})
+    made = await mm.accept(info, "xref_map", "mdm", "SELECT 1 AS entity")
+    assert (made["name"], made["status"]) == ("xref_map", status)
+    [(given, view)] = saved
+    assert given is info
+    assert (view.view_sql, view.domain_id, view.mdm_mapping) == ("SELECT 1 AS entity", "mdm", True)
+
+
+async def test_accepting_needs_the_right_creating_any_view_needs(monkeypatch):
+    asked: list[str] = []
+
+    def require(_request, capability: str) -> None:
+        asked.append(capability)
+        if capability == "create_view":
+            raise ApiError(403, "auth.missing_capability", "create_view")
+
+    monkeypatch.setattr(discovery, "require_capability_request", require)
+    body = discovery.MdmAccept(name="v", domain_id="mdm", sql="SELECT 1 AS entity")
+    with pytest.raises(ApiError, match="create_view"):
+        await discovery.accept_mdm_mapping(SimpleNamespace(), body)  # type: ignore[arg-type]
+    assert asked == ["create_relationship", "create_view"]
 
 
 # -- what a view gives -----------------------------------------------------------------------------

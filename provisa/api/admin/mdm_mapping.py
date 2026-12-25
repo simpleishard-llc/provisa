@@ -72,15 +72,17 @@ PROBED = 500
 WORKED = 2_000
 #: The literals of one lookup's IN list.
 _CHUNK = 1_000
-#: The share of a column's values that must be a key somewhere for it to be read further: one of
-#: several systems' keys in one column, or a whole column of one system's.
-_SOME_KEYS = 0.3
+#: The share of a column's values that must differ for it to be looked up as keys: each key
+#: appears about once, and a status or a quantity does not.
+_DIFFERENT = 0.3
 #: The most different values a column naming a location holds.
 _LOCATIONS = 50
 #: The most columns tried as naming a location.
 _LOCATION_COLUMNS = 6
-#: The most columns tried as the master id of one table.
+#: The most columns tried as the master id of one table, and the most its rows are read again by
+#: when the first rows hold no key.
 _MASTERS = 4
+_REPROBED = 2
 #: The most sources, tables and column sets one preview counts.
 _MOST_SETS = 200
 
@@ -201,9 +203,10 @@ def _covers(rule: Rule, by_column: bool, exposed: Mapping[str, str]) -> list[exp
         tests.append(st.eq(start, st.lit(rule.prefix)))
     if rule.separator is not None:
         # A text of more parts than the key is not of this form.
-        more = _part(rule, len(rule.order), exposed)
+        # Past the last part some engines answer no value and some an empty text.
+        more = st.func("coalesce", _part(rule, len(rule.order), exposed), st.lit(""))
         tests.append(st.eq(more, st.lit("")))
-    if by_column and not tests:
+    if by_column and not rule.prefix:
         tests.append(st.is_not_null(_text(rule.column, exposed)))
     return tests
 
@@ -473,7 +476,7 @@ async def _records(
             normal = st.value_expr(fed.entity, role, kind, own, st.cast(raw.copy(), "TEXT"))
             extra.append((f"n{i}", normal))
         for key, values in await _rows_with_keys(reader, targets[table_id], wanted, extra):
-            names, identifiers, shown = set(), [], ""
+            names, identifiers, shown = set(), set(), ""
             for i, (_column, role, kind, _own) in enumerate(columns):
                 raw, normal = values[2 * i], values[2 * i + 1]
                 if normal is None:
@@ -482,9 +485,12 @@ async def _records(
                     names.add(str(normal))
                     shown = shown or str(raw)
                 else:
-                    identifiers.append((str(kind), str(normal)))
-            shown = shown or ", ".join(v for _, v in identifiers)
-            out[(table_id, key)] = mdm.Record(frozenset(names), tuple(identifiers), shown)
+                    identifiers.add((str(kind), str(normal)))
+            shown = shown or ", ".join(sorted(v for _, v in identifiers))
+            domain = fed.tables[table_id].domain_id
+            out[(table_id, key)] = mdm.Record(
+                frozenset(names), frozenset(identifiers), shown, domain
+            )
     return out
 
 
@@ -509,11 +515,44 @@ async def _sample(
         at = st.col(f"c{columns.index(by)}", "r")
         statement.set("where", exp.Where(this=st.is_not_null(at)))
         statement = st.ordered(statement, [at.copy()])
-    rows = await reader.rows(table.table_name, statement.limit(limit, copy=False))
+    label = f"{table.domain_id}.{table.shown}"
+    rows = await reader.rows(label, statement.limit(limit, copy=False))
     return [
         {c: None if v is None else str(v) for c, v in zip(columns, row, strict=True)}
         for row in rows
     ]
+
+
+def _different(rows: Sequence[Mapping[str, str | None]], column: str) -> float:
+    """The share of the column's values that differ, of the rows that hold one."""
+    values = _values(rows, column)
+    return len(set(values)) / len(values) if values else 0.0
+
+
+def _masters(rows: Sequence[Mapping[str, str | None]], columns: Sequence[str]) -> list[str]:
+    """The columns that could hold the master id, the likeliest first: by its name, then by how
+    many real things it tells apart. The rows decide (``mdm_readings.judged``)."""
+    apart = {c: len(set(_values(rows, c))) for c in columns}
+    return sorted(
+        (c for c in columns if apart[c] >= mdm.LEAST),
+        key=lambda c: (_MASTER_NAMED.search(c) is None, -apart[c], columns.index(c)),
+    )
+
+
+async def _holding(
+    rows: Sequence[Mapping[str, str | None]], columns: Sequence[str], keys: _Keys
+) -> list[str]:
+    """The columns whose texts are keys of the entity's tables. A few are enough: most systems of
+    an MDM may be registered nowhere, and each location's keys are judged on their own."""
+    out: list[str] = []
+    for column in columns:
+        texts = set(_values(rows, column))
+        if len(texts) < mdm.LEAST or _different(rows, column) < _DIFFERENT:
+            continue
+        read = await keys.readings(texts)
+        if sum(1 for t in texts if read.of(t)) >= mdm.LEAST:
+            out.append(column)
+    return out
 
 
 def _values(rows: Sequence[Mapping[str, str | None]], column: str) -> list[str]:
@@ -541,19 +580,17 @@ async def read_table(
     columns = _columns(table, held[1])
     if len(columns) < 2:
         return None
-    rows = await _sample(reader, table, columns, PROBED)
-    if len(rows) < mdm.LEAST:
-        return None
     keys = _Keys(reader, targets)
-    apart = {c: len(set(_values(rows, c))) / len(rows) for c in columns}
-    holding: list[str] = []
-    for column in columns:
-        texts = set(_values(rows, column))
-        if apart[column] < _SOME_KEYS or len(texts) < mdm.LEAST:
-            continue
-        read = await keys.readings(texts)
-        if sum(1 for t in texts if read.of(t)) >= _SOME_KEYS * len(texts):
-            holding.append(column)
+    rows = await _sample(reader, table, columns, PROBED)
+    holding = await _holding(rows, columns, keys)
+    if not holding and len(rows) == PROBED:
+        # The rows first read may all be one system's, and one no registered table holds. Read by
+        # what looks like the master id, the systems of each real thing come together.
+        for master in _masters(rows, columns)[:_REPROBED]:
+            rows = await _sample(reader, table, columns, PROBED, by=master)
+            holding = await _holding(rows, columns, keys)
+            if holding:
+                break
     if not holding:
         return None
 
@@ -567,8 +604,7 @@ async def read_table(
     locations.sort(key=lambda c: _LOCATION_NAMED.search(c) is None)
     found: list[tuple[mdm.Verdict, list[str]]] = []
     for key in holding:
-        masters = [c for c in columns if c != key and apart[c] * 5 >= 1]
-        masters.sort(key=lambda c: (_MASTER_NAMED.search(c) is None, (c,) == table.primary_key))
+        masters = [c for c in _masters(rows, columns) if c != key]
         for master in masters[:_MASTERS]:
             worked = await _sample(reader, table, columns, WORKED, by=master)
             read = await keys.readings(_values(worked, key))
@@ -646,25 +682,31 @@ async def _candidates(
 
 async def suggest(
     state: Any, conn: "Connection", ids: Sequence[int], reader: Reader
-) -> list[dict[str, Any]]:
-    """Every table of ``ids`` that looks like an external MDM's crosswalk of an entity, with the
-    view that would translate it, what that view gives and the evidence. A table that cannot be
-    read is not one; the run it belongs to names it."""
+) -> dict[str, list[dict[str, Any]]]:
+    """``suggestions``: every table of ``ids`` that looks like an external MDM's crosswalk of an
+    entity, with the view that would translate it, what that view gives and the evidence.
+    ``unread``: each table that could not be read (one of ``ids``, or one feeding an entity), with
+    why, so nothing is left unlooked at in silence."""
+    out: list[dict[str, Any]] = []
+    unread: dict[str, str] = {}
     entities = await feeding(conn)
     if not entities:
-        return []
-    out: list[dict[str, Any]] = []
+        return {"suggestions": out, "unread": []}
     for table in await _candidates(state, conn, ids, reader):
         for fed in entities:
             if table.table_id in fed.tables:
                 continue  # its rows are records of the entity
             try:
                 found = await read_table(reader, table, fed)
-            except gather.TableUnreadable:
-                break  # the run lists each table it could not read, with why (tables_unread)
+            except gather.TableUnreadable as exc:
+                unread[exc.table] = exc.reason
+                continue
             if found is not None:
                 out.append(await _described(reader, table, fed, *found))
-    return out
+    return {
+        "suggestions": out,
+        "unread": [{"table": t, "reason": unread[t]} for t in sorted(unread)],
+    }
 
 
 def _rule(place: mdm.Place, option: mdm.Option) -> Rule:

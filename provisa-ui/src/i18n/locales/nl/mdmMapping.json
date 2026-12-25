@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}: {{rows}}",
     "name": "Naam van de view",
     "nameHint": "Wordt gemaakt in het domein {{domain}}.",
-    "create": "View maken"
+    "create": "View maken",
+    "unread": "Deze tabellen konden niet worden gelezen en zijn dus niet gecontroleerd op sleutels van een extern MDM"
   }
 }

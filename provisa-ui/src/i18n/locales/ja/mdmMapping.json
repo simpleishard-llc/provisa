@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}: {{rows}}",
     "name": "ビュー名",
     "nameHint": "ドメイン {{domain}} に作成されます。",
-    "create": "ビューを作成"
+    "create": "ビューを作成",
+    "unread": "これらのテーブルは読み取れなかったため、外部 MDM のキーの確認は行われていません"
   }
 }

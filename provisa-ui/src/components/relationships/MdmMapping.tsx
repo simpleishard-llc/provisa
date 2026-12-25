@@ -23,6 +23,7 @@ import {
   chooseMdmReadings,
   fetchMdmMappings,
   previewMdmMapping,
+  type MdmFound,
   type MdmOption,
   type MdmPlace,
   type MdmPreview,
@@ -47,7 +48,7 @@ export function MdmMapping({ runId }: { runId: number }) {
   const domains = useViewDomains();
   // The selection by value: the set is made again on a render that changes nothing in it.
   const within = domains === null ? null : JSON.stringify([...domains].sort());
-  const [found, setFound] = useState<MdmSuggestion[]>([]);
+  const [found, setFound] = useState<MdmFound>({ suggestions: [], unread: [] });
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [accepted, setAccepted] = useState<ReadonlyMap<number, Accepted>>(new Map());
@@ -69,7 +70,7 @@ export function MdmMapping({ runId }: { runId: number }) {
     };
   }, [runId, within]);
 
-  const reviewed = open === null ? null : found[open];
+  const reviewed = open === null ? null : found.suggestions[open];
   return (
     <>
       {error && (
@@ -77,7 +78,22 @@ export function MdmMapping({ runId }: { runId: number }) {
           {error}
         </Alert>
       )}
-      {found.map((s, i) => {
+      {found.unread.length > 0 && (
+        <Alert
+          color="yellow"
+          mb="md"
+          style={{ flexShrink: 0 }}
+          title={t("mdmMapping.unread")}
+          data-testid="mdm-mapping-unread"
+        >
+          {found.unread.map((u) => (
+            <Text key={u.table} fz="sm">
+              {t("discoverDialog.unreadTable", u)}
+            </Text>
+          ))}
+        </Alert>
+      )}
+      {found.suggestions.map((s, i) => {
         const done = accepted.get(i);
         const said = { table: s.table, entity: s.mapping.entity, view: done?.view };
         return (

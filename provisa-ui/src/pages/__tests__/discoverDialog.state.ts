@@ -80,7 +80,7 @@ export const adminApi = (original: typeof import("../../api/admin")) => ({
   stopDiscoveryRun: vi.fn(),
   fetchRunProposals: vi.fn(),
   // REQ-2371: no table looks like an external MDM's crosswalk (MdmMapping.test.tsx has one).
-  fetchMdmMappings: () => Promise.resolve([]),
+  fetchMdmMappings: () => Promise.resolve({ suggestions: [], unread: [] }),
   applyRunDecisions: vi.fn(),
   fetchDiscoverySettings: vi.fn(),
   saveDiscoveryThreshold: vi.fn(),

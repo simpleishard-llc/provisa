@@ -55,7 +55,9 @@ async function chooseStripe() {
 }
 
 beforeEach(() => {
-  vi.mocked(fetchMdmMappings).mockReset().mockResolvedValue([SUGGESTION]);
+  vi.mocked(fetchMdmMappings)
+    .mockReset()
+    .mockResolvedValue({ suggestions: [SUGGESTION], unread: [] });
   vi.mocked(chooseMdmReadings)
     .mockReset()
     .mockResolvedValue({ sql: SQL_BOTH, preview: PREVIEW_BOTH });
@@ -67,7 +69,7 @@ beforeEach(() => {
 
 describe("MdmMapping", () => {
   it("shows nothing where no table looks like an external MDM's", async () => {
-    vi.mocked(fetchMdmMappings).mockResolvedValue([]);
+    vi.mocked(fetchMdmMappings).mockResolvedValue({ suggestions: [], unread: [] });
     renderWithProviders(<MdmMapping runId={7} />);
     await waitFor(() => expect(fetchMdmMappings).toHaveBeenCalledWith(7, new Set(["mdm"])));
     expect(screen.queryByTestId("mdm-mapping-0")).toBeNull();
@@ -78,6 +80,17 @@ describe("MdmMapping", () => {
     vi.mocked(fetchMdmMappings).mockRejectedValue(new Error("no answer"));
     renderWithProviders(<MdmMapping runId={7} />);
     expect(await screen.findByTestId("mdm-mapping-error")).toHaveTextContent("no answer");
+  });
+
+  it("names each table that could not be read, with why", async () => {
+    vi.mocked(fetchMdmMappings).mockResolvedValue({
+      suggestions: [],
+      unread: [{ table: "mdm.gone", reason: "no connection" }],
+    });
+    renderWithProviders(<MdmMapping runId={7} />);
+    expect(await screen.findByTestId("mdm-mapping-unread")).toHaveTextContent(
+      "mdm.gone: no connection",
+    );
   });
 
   it("shows the counts, the rows not applied and the systems left out", async () => {

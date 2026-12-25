@@ -1164,18 +1164,23 @@ export type MdmSuggestion = MdmView & {
   };
 };
 
+/** What was looked at for an external MDM's crosswalk: what looks like one, and the tables that
+ *  could not be read, with why. */
+export interface MdmFound {
+  suggestions: MdmSuggestion[];
+  unread: { table: string; reason: string }[];
+}
+
 /** The tables of an ended run's sets that look like an external MDM's crosswalk, read now as the
  *  signed-in person: a run keeps no row it read. */
-export async function fetchMdmMappings(
+export function fetchMdmMappings(
   runId: number,
   domains: ReadonlySet<string> | null,
-): Promise<MdmSuggestion[]> {
-  return (
-    await discoveryRequest<{ suggestions: MdmSuggestion[] }>(
-      `/runs/${runId}/mdm-mappings${selectedDomainsQuery(domains)}`,
-      "MDM mappings",
-    )
-  ).suggestions;
+): Promise<MdmFound> {
+  return discoveryRequest(
+    `/runs/${runId}/mdm-mappings${selectedDomainsQuery(domains)}`,
+    "MDM mappings",
+  );
 }
 
 /** The view for the readings chosen, and what it gives. */

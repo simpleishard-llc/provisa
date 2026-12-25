@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}：{{rows}}",
     "name": "檢視名稱",
     "nameHint": "在網域 {{domain}} 中建立。",
-    "create": "建立檢視"
+    "create": "建立檢視",
+    "unread": "無法讀取這些資料表，因此未檢查其中是否有外部 MDM 的鍵"
   }
 }

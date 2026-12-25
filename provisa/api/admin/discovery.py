@@ -747,7 +747,7 @@ async def suggest_mdm_mappings(
 ):  # REQ-2371, REQ-2281, REQ-2253
     """The tables of an ended run's sets that look like an external MDM's crosswalk, each with the
     view that would translate it into the canonical MDM crosswalk table, what that view gives and
-    the evidence. Read now, as the caller: a run is seen by everyone who may run discovery, so no
+    the evidence, and the tables that could not be read, with why. Read now, as the caller: a run is seen by everyone who may run discovery, so no
     row is kept with it. ``domains`` is the navbar filter's selection."""
     require_capability_request(request, "create_relationship")
     within = selected_domains_request(request, domains)
@@ -768,7 +768,7 @@ async def suggest_mdm_mappings(
         source, target = await table_sets(conn, spec)
         ids = sorted(set(source) | set(target or []))
         reader = mdm_mapping.governed_reader(state, role)
-        return {"suggestions": await mdm_mapping.suggest(state, conn, ids, reader)}
+        return await mdm_mapping.suggest(state, conn, ids, reader)
 
 
 class MdmSql(BaseModel):  # REQ-2371

@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}: {{rows}}",
     "name": "Name der View",
     "nameHint": "Wird in der Domäne {{domain}} erstellt.",
-    "create": "View erstellen"
+    "create": "View erstellen",
+    "unread": "Diese Tabellen konnten nicht gelesen werden und wurden daher nicht auf Schlüssel eines externen MDM geprüft"
   }
 }

@@ -331,11 +331,13 @@ def by_column(
 @dataclass(frozen=True)
 class Record:
     """What a record of a table is called, as the entity's own rules compare it: its normalized
-    names, its normalized identifiers by kind, and a name as it is written."""
+    names, its normalized identifiers (each its kind and value), a name as it is written, and the
+    domain that holds it."""
 
     names: frozenset[str] = frozenset()
-    identifiers: tuple[tuple[str, str], ...] = ()
+    identifiers: frozenset[tuple[str, str]] = frozenset()
     shown: str = ""
+    domain: str = ""
 
 
 #: Each record read, by its table and key.
@@ -343,15 +345,17 @@ Records = Mapping[tuple[int, Key], Record]
 
 
 def agree(a: Record, b: Record) -> bool | None:
-    """Whether two records are one thing by the entity's rules: an identifier of one kind decides,
-    equal or not; else a name of one is equal to, or near, a name of the other. None: neither can
-    be compared."""
-    ours, theirs = dict(a.identifiers), dict(b.identifiers)
-    shared = [kind for kind in ours if kind in theirs]
-    if shared:
-        return any(ours[kind] == theirs[kind] for kind in shared)
+    """Whether two records are one thing by the entity's rules: a shared identifier says so; two
+    of one domain holding a kind and sharing no value of it are two things whatever they are called
+    (REQ-2373); else a name of one is equal to, or near, a name of the other. None: neither can be
+    compared."""
+    if a.identifiers & b.identifiers:
+        return True
+    apart = {kind for kind, _ in a.identifiers} & {kind for kind, _ in b.identifiers}
+    if apart and a.domain == b.domain:
+        return False
     if not a.names or not b.names:
-        return None
+        return False if apart else None
     far = NEAR_BANDS[-1][0]
     return any(x == y or near_band(similarity(x, y))[0] != far for x in a.names for y in b.names)
 

@@ -44,6 +44,7 @@
     "otherRow": "{{entity}}：{{rows}}",
     "name": "视图名称",
     "nameHint": "在域 {{domain}} 中创建。",
-    "create": "创建视图"
+    "create": "创建视图",
+    "unread": "无法读取这些表，因此未检查其中是否有外部 MDM 的键"
   }
 }
