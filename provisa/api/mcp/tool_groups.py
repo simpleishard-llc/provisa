@@ -530,9 +530,12 @@ CATALOG_DESCRIPTION = (
 )
 
 
-def mode_of_address(query_string: bytes) -> str:
+def mode_of_address(query_string: bytes, *, of_agent: bool = False) -> str:
     """The mode the MCP address's query string names (``?tools=sip``), or the setting's when it
-    names none. A word that is not a mode, or two words, are refused."""
+    names none. A word that is not a mode, or two words, are refused.
+
+    ``of_agent``: the address is an agent's, which is listed the short list whatever the setting
+    says (REQ-2465); one that asks for the full list is refused."""
     from urllib.parse import parse_qs
 
     words = parse_qs(query_string.decode("latin-1"), keep_blank_values=True).get(MODE_PARAMETER)
@@ -540,4 +543,10 @@ def mode_of_address(query_string: bytes) -> str:
         raise ValueError(
             f"the MCP address names {MODE_PARAMETER} {len(words)} times: name one mode"
         )
-    return mode_named(words[0] if words else None)
+    if not of_agent:
+        return mode_named(words[0] if words else None)
+    if words is not None and mode_named(words[0]) != SIP:
+        raise ValueError(
+            f"an agent's address lists the short tool list: name {MODE_PARAMETER}={SIP} or none"
+        )
+    return SIP

@@ -36,13 +36,9 @@ from sqlalchemy.pool import QueuePool
 from sqlalchemy.util.queue import Queue
 
 from provisa.core import request_deadline
+from provisa.core.source_pool_size import SOURCE_POOL_MAX as SOURCE_POOL_MAX  # re-exported
 
 C = TypeVar("C")
-
-#: The most connections a source's pool opens in each worker when the source sets no ``pool_max``
-#: (REQ-1882, amended 2026-12-14: five held one worker to about 4.7 of PostgreSQL's CPUs). The one
-#: definition; provisa/core/schema.sql repeats it (tests/unit/test_source_pool_default.py).
-SOURCE_POOL_MAX = 10
 
 #: How long a pooled connection may sit unused before it is closed, down to its pool's least
 #: (REQ-1895, amended 2026-12-14; psycopg_pool's ``max_idle``). Every pool keeps each connection it
