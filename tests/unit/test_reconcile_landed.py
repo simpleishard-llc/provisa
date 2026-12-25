@@ -36,6 +36,7 @@ def _rcol(name, data_type: str | None = "bigint", pk=False, nf=None):
         "data_type": data_type,
         "is_primary_key": pk,
         "native_filter_type": nf,
+        "embedding": False,
     }
 
 
@@ -425,6 +426,31 @@ async def test_a_replica_re_created_empty_is_recorded_unbuilt_and_built_again(mo
         ("unbuild", ("api", "default", "events")),
         ("request", ("api", "default", "events"), "model"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_landed_replica_that_never_expires_is_left_for_the_build_that_replaces_it(
+    monkeypatch,
+):
+    """REQ-2031: a column added or removed re-created it empty at the next model load, with a
+    build asked for: a removed column costs a read of the source, and an added one leaves nothing
+    to serve when the source cannot be read. Its rebuild swaps the new copy in instead."""
+    backend = DuckDBBackend(build_duckdb_engine())
+    rt = _FakeRuntime()
+    backend._runtime = rt
+    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    kept, other = (
+        _rtbl("api", name, [_rcol("id", "bigint", pk=True)]) for name in ("kept", "other")
+    )
+
+    async def _kept(_state):
+        return frozenset({("api", "default", "kept")})
+
+    monkeypatch.setattr("provisa.federation.replica_routing.kept_replicas", _kept)
+    reconciled = await backend.reconcile_landed_tables(_state(cfg, [kept, other], monkeypatch))
+
+    assert reconciled == [("api", "kept"), ("api", "other")]
+    assert [table for _, table, _, _ in rt.landed] == ["api__default__other"]
 
 
 @pytest.mark.asyncio

@@ -392,6 +392,13 @@ async def kept_sources(state: Any) -> frozenset[str]:
     return (await _registry(state)).kept_sources
 
 
+async def kept_replicas(state: Any) -> frozenset[tuple[str, str, str]]:
+    """The tables that never expire and have landed in this engine's store (REQ-2031). A reconcile
+    leaves the copy of one as it stands: whether the model asks for another is convergence's to say
+    (``replica_converge.needs_build``), and until that one lands this is the only copy there is."""
+    return (await _registry(state)).kept_for_good
+
+
 def _replica_key(reg: dict) -> tuple[str, str, str]:
     return (reg["source_id"], reg["schema_name"], reg["table_name"])
 
@@ -614,8 +621,8 @@ async def landing_worklist(
 def _worklist(
     engine: Any, tables: list[tuple[Any, dict]]
 ) -> list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]]:
-    from provisa.core.ir_types import landing_type
     from provisa.federation.replica_converge import row_level
+    from provisa.federation.residency import landed_type
 
     work: list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]] = []
     for src, reg in tables:
@@ -638,7 +645,12 @@ def _worklist(
                 [
                     (
                         c["column_name"],
-                        landing_type(c["data_type"], engine.dialect, c.get("native_type")),
+                        landed_type(
+                            c["data_type"],
+                            engine.dialect,
+                            native_type=c.get("native_type"),
+                            embedding=c["embedding"],
+                        ),
                     )
                     for c in data_cols
                 ],

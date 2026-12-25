@@ -695,6 +695,24 @@ async def test_a_move_this_worker_has_not_heard_of_attaches_and_swaps_nothing(wi
     assert "swap" in backend.log and watched.distrusted == [key]
 
 
+async def test_a_kept_source_is_connected_before_its_table_is_built_again(
+    wiring, watched, monkeypatch
+):
+    """REQ-2031: a source whose tables never expire and have all landed has no pool and no engine
+    catalog here. A build of one its model outgrew reads that source once more."""
+    connected: list = []
+    backend = _Backend()
+
+    async def _connect(_state, source_id):
+        assert backend.log == []
+        connected.append(source_id)
+
+    monkeypatch.setattr("provisa.api.model_reload.connect_kept_source", _connect)
+    watched.rt.kept_unconnected = {"s1"}
+    await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert connected == ["s1"] and "swap" in backend.log
+
+
 @pytest.mark.parametrize("step", ["write", "swap"])
 async def test_a_move_stored_as_the_build_writes_fails_it(wiring, watched, monkeypatch, step):
     """REQ-1914: before the swap it swaps nothing; while the swap runs the build is failed."""

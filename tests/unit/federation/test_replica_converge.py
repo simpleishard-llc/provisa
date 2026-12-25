@@ -419,6 +419,67 @@ async def test_a_table_declared_again_while_its_replica_is_dropped_is_built_agai
     assert (await model.record(key)).retired_at is None
 
 
+async def test_a_table_kept_for_good_that_gains_or_retypes_a_column_is_built_again_once(model):
+    """The copy cannot answer the model any more, on any worker, and nothing else would ever ask
+    for another: its expiry never comes. One build is asked for, and none after it lands."""
+    source = _source(cache_ttl=-1)
+    key = model.declare("orders", source=source)
+    await converge_replicas(model.state)
+    await model.build(key)
+    for columns in (
+        COLUMNS + [("added", "text")],
+        [("id", "bigint"), ("name", "numeric(10,2)"), ("added", "text")],
+    ):
+        model.declare("orders", source=source, columns=columns)
+        done = await converge_replicas(model.state)
+        assert (done.requested, done.not_serving) == ([key], [key])
+        assert (await converge_replicas(model.state)).requested == []
+        await model.build(key)
+        done = await converge_replicas(model.state)
+        assert (done.requested, done.not_serving) == ([], [])
+
+
+async def test_a_table_kept_for_good_that_loses_a_column_is_not_built_again(model):
+    source = _source(cache_ttl=-1)
+    key = model.declare("orders", source=source)
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.declare("orders", source=source, columns=[("id", "bigint")])
+    done = await converge_replicas(model.state)
+    assert (done.requested, done.not_serving) == ([], [])
+
+
+@pytest.mark.parametrize("ttl", [None, -1])
+async def test_a_node_with_an_older_model_asks_for_no_build_of_a_newer_models_replica(
+    plane, monkeypatch, ttl
+):
+    """Asked for by both, the two models' builds would replace each other until the node behind
+    had reloaded. It reads the newer copy meanwhile."""
+    newer = _Model(plane, monkeypatch, stamp=11)
+    key = newer.declare("orders", source=_source(cache_ttl=ttl), columns=[("id", "bigint")])
+    await converge_replicas(newer.state)
+    await newer.build(key)
+    older = _Model(plane, monkeypatch, stamp=10)
+    older.declare("orders", source=_source(cache_ttl=ttl))  # with the column removed since
+    done = await converge_replicas(older.state)
+    assert (done.requested, done.not_serving) == ([], [])
+    assert view_for(older.state).serves(current_org.get(), key, await older.record(key))
+    assert (await older.record(key)).model_stamp == 11
+
+
+async def test_a_build_requested_under_an_older_model_is_asked_for_under_the_newer(
+    plane, monkeypatch
+):
+    older = _Model(plane, monkeypatch, stamp=10)
+    key = older.declare("orders")
+    await converge_replicas(older.state)
+    newer = _Model(plane, monkeypatch, stamp=11)
+    newer.declare("orders", columns=COLUMNS + [("added", "text")])
+    await converge_replicas(newer.state)
+    record = await newer.record(key)
+    assert (record.build_state, record.model_stamp) == ("requested", 11)
+
+
 async def test_a_node_with_an_older_model_does_not_retire_a_newer_tables_replica(
     plane, monkeypatch
 ):

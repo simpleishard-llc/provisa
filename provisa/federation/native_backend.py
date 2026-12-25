@@ -1066,14 +1066,14 @@ class NativeEngineBackend(EngineBackend):
         """Reconcile the store's replica of every REGISTERED table that is served from one
         (REQ-846/932) — the schema-currency controller. DDL only: no data is copied (that is the
         refresh's job); an existing matching table is KEPT (survives restart), a drifted one
-        RECREATED. Convergent + idempotent.
+        RECREATED, unless it never expires (``kept_replicas``, REQ-2031). Convergent + idempotent.
 
         The work list (which registered tables own a replica, with what shape) is the shared
         ``landing_worklist``; what this adds is the native terminal — converge the table at its
         replica address (REQ-1912). Nothing is created at the table's registered name: a read
         reaches the replica by its address. Returns the (source_id, table_name) reconciled."""
         from provisa.federation.landed_keys import LandedTable, key_plan_for
-        from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.replica_routing import kept_replicas, landing_worklist
         from provisa.federation.store_connection import holds_columns
 
         runtime = self._runtime_for(state)
@@ -1090,9 +1090,9 @@ class NativeEngineBackend(EngineBackend):
         # the next table reads again.
         held: dict[tuple[str, str], list[tuple[str, str]]] = {}
         held_read = False
-        for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
-            self.engine, state
-        ):
+        worklist = await landing_worklist(self.engine, state)
+        kept = await kept_replicas(state) if worklist else frozenset()
+        for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
@@ -1101,7 +1101,9 @@ class NativeEngineBackend(EngineBackend):
                     if hasattr(runtime, "replica_column_lists"):
                         held = runtime.replica_column_lists()
                     held_read = True
-                if holds_columns(held.get((address.schema, address.table)), columns):
+                if (src.id, schema_name, table_name) in kept or holds_columns(
+                    held.get((address.schema, address.table)), columns
+                ):
                     outcome = "kept"
                 else:
                     outcome = await runtime.reconcile_replica(
@@ -1145,7 +1147,7 @@ class NativeEngineBackend(EngineBackend):
                 continue
             if outcome == "recreated":
                 # The table's rows were dropped with it: its build record no longer describes it,
-                # and a build is asked for (a TTL -1 replica is never refreshed otherwise).
+                # and a build is asked for.
                 await rebuild_emptied(state, (src.id, schema_name, table_name))
             self._unreconciled.pop((src.id, table_name), None)
             reconciled.append((src.id, table_name))

@@ -40,7 +40,12 @@ from provisa.federation.data_replicator import (
 from provisa.federation.replica_runner import ReplicaRunner, engine_job_key
 from provisa.federation.data_replicator import Method, SourceCaps, SourceRead, TargetLoad
 from provisa.federation.replica_errors import BuildFailure
-from provisa.federation.replica_converge import drop_retired, replica_definition, whole_copy
+from provisa.federation.replica_converge import (
+    converge_logged,
+    drop_retired,
+    replica_definition,
+    whole_copy,
+)
 from provisa.federation.replica_source import BATCH_ROWS
 from provisa.federation.replica_state import ReplicaKey
 
@@ -230,6 +235,16 @@ async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> Buil
         raise
 
 
+async def _connected(state: Any, read: "SourcesRead | None", source_id: str) -> None:
+    """Connect ``source_id`` when this process kept it unconnected because its tables never expire
+    and have all landed (REQ-2031): a build of one of them is asked for again when its copy cannot
+    answer the model any more. A state under no model (``read`` None) keeps none so."""
+    from provisa.api.model_reload import connect_kept_source
+
+    if read is not None and source_id in read.runtime.kept_unconnected:
+        await connect_kept_source(state, source_id)
+
+
 async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """:func:`build_replica` for a table's own replica."""
     from provisa.api.org_runtime import sources_of
@@ -238,6 +253,7 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
     read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
     source, table, sources = await _model_row(state, key)
     await refuse_moved_source(read, source.id)
+    await _connected(state, read, source.id)
     if not gated_by_probe(source):
         return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
@@ -844,6 +860,7 @@ async def build_group(
         # bound here, where the build runs.
         async with org_vault(state, sources):
             await refuse_moved_source(read, source.id)
+            await _connected(state, read, source.id)
             by_table = {table.table_name: key for key, (_s, table, _a, _d) in prepared.items()}
             if await _kept_in_place(state, loader, prepared):
                 async with AsyncExitStack() as held:
@@ -1293,6 +1310,8 @@ def make_runner(state: Any, org_id: str, platform_url: str) -> ReplicaRunner:
         deferred_until=_deferred_until(state),
         build_indexes=lambda item: build_indexes(state, item),
         changed=lambda key: table_changed(state, key),  # REQ-2054
+        model_stamp=lambda: state.model_stamp,
+        converge=lambda: converge_logged(state),
     )
 
 

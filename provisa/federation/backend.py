@@ -1521,12 +1521,15 @@ class TrinoBackend(EngineBackend):
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
         from provisa.federation.native_backend import rebuild_emptied
-        from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.replica_routing import kept_replicas, landing_worklist
 
         reconciled: list[tuple[str, str]] = []
-        for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
-            self.engine, state
-        ):
+        worklist = await landing_worklist(self.engine, state)
+        kept = await kept_replicas(state) if worklist else frozenset()
+        for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
+            if (src.id, schema_name, table_name) in kept:
+                reconciled.append((src.id, table_name))
+                continue
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
@@ -1540,7 +1543,7 @@ class TrinoBackend(EngineBackend):
             )
             if outcome == "recreated":
                 # The table's rows were dropped with it: its record no longer describes it, and a
-                # build is asked for (a TTL -1 replica is never refreshed otherwise).
+                # build is asked for.
                 await rebuild_emptied(state, (src.id, schema_name, table_name))
             reconciled.append((src.id, table_name))
         return reconciled
