@@ -50,6 +50,7 @@ from provisa.codesource.manifest import (
 )
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.python.source import HOST
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -269,7 +270,7 @@ class Host:
         }
         if self.has_manifest:
             env["PROVISA_MANIFEST_FILE"] = str(self.manifest)
-        self.process = subprocess.Popen(  # noqa: S603 -- the test's interpreter, Provisa's front end
+        self.process = launch_server(
             [
                 sys.executable,
                 front.__file__,
