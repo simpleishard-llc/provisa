@@ -28,9 +28,11 @@ from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
 from provisa.auth import kept_principals
 from provisa.auth.models import (
+    DIRECTORY_NOT_ASKED,
     REGISTERED_SCHEME,
     AuthIdentity,
     AuthProvider,
+    DirectoryUnreachable,
     RoleAssignment,
     public_visitor_id,
     verified_email,
@@ -691,7 +693,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             return await read_assignments(self._db_pool, identity, self._default_assignments)
 
     async def _served_binding(
-        self, request: Request, org_id: str, identity: AuthIdentity | None
+        self,
+        request: Request,
+        org_id: str,
+        identity: AuthIdentity | None,
+        capabilities: set[str] | None = None,
     ) -> tuple[str, str] | JSONResponse | None:
         """The runtime a request in ``org_id`` is served from, made ready: the environment the
         request names (X-Provisa-Env), resolved as _OrgRoutingMiddleware resolves it and binds the
@@ -699,7 +705,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         runs. None for the default org's prod: the runtime the process serves unbound, where a
         meta-role built with no binding already is. A name the org has no environment by is
         refused as the routing middleware refuses it; the right to be served by it is judged
-        there."""
+        by ``capabilities`` where given, before anything is built, and there."""
         from provisa.api.app import ensure_org_runtime
         from provisa.api.env_routing import (
             EnvironmentRightError,
@@ -711,7 +717,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
 
         requested = env_header_value(request.scope.get("headers") or [])
         try:
-            env = await resolve_selected_env(self._admin_pool, org_id, identity, requested, None)
+            env = await resolve_selected_env(
+                self._admin_pool, org_id, identity, requested, capabilities
+            )
         except EnvironmentSelectionError as exc:
             return JSONResponse(
                 {"error": {"code": "env.unknown", "message": str(exc)}}, status_code=404
@@ -744,9 +752,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         return AuthMiddleware._in_org(org_binding, build)
 
     @staticmethod
-    def _in_org(org_binding: tuple[str, str | None] | None, build: Callable[[], str]) -> str:
-        """``build()`` run with the request's org (and environment) bound, where the role it
-        resolves is built."""
+    def _in_org[T](org_binding: tuple[str, str | None] | None, build: Callable[[], T]) -> T:
+        """``build()`` run with the request's org (and environment) bound: where the role it
+        resolves is built, or what it reads of the person is recorded."""
         from provisa.core.request_context import (
             reset_current_env,
             reset_current_org,
@@ -1212,6 +1220,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             response = _deny(request, 429, str(locked))
             response.headers["Retry-After"] = str(locked.retry_after)
             return response
+        except DirectoryUnreachable as down:
+            # REQ-2440: what the caller holds is unknown, which is neither a bad token nor nothing
+            # held: refused by name, never served as the default role.
+            return _deny(request, 503, DIRECTORY_NOT_ASKED, cause=str(down))
         except (ValueError, jwt.PyJWTError) as exc:
             # Only genuine token-validation failures map to 401; infra/unexpected
             # errors (DB down, JWKS fetch failure, misconfig) must propagate.
@@ -1306,8 +1318,6 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if not self._multitenancy:
             active_org_id = self._default_org_id
             assignments = platform_assignments
-            org_attributes = _loaded_user_attributes(identity.user_id)
-            role_attributes = _loaded_derived_roles()
         else:
             # REQ-1327: EVERYONE is confined to orgs they belong to — including platform admins.
             # platform_admin is a control-plane role (org lifecycle, infra, audited recovery
@@ -1520,16 +1530,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     assignments = await self._read_assignments(identity)
                     # The org's own role definitions decide what its assignments carry (below).
                     tenant_roles = _loaded_roles()
-                    org_attributes = _loaded_user_attributes(identity.user_id)
-                    role_attributes = _loaded_derived_roles()
                 finally:
                     if env_token is not None:
                         reset_current_env(env_token)
                     reset_current_org(org_token)
             else:
                 assignments = platform_assignments
-                org_attributes = _loaded_user_attributes(identity.user_id)
-                role_attributes = _loaded_derived_roles()
 
             # REQ-1297: platform_admin is actively ignored in a tenant org. The role is seeded into
             # every org schema (it is the FK target for the retired-id rewrite), so a tenant schema
@@ -1583,6 +1589,30 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 if _org_binding[1] != named_env[1]:
                     await ensure_org_runtime(active_org_id, _org_binding[1])
 
+        if (
+            _org_binding is None
+            and active_org_id is not None
+            and (request.headers.get("x-provisa-env") or identity.credential_env)
+        ):
+            # An environment is named, in an org whose assignments are the platform read's.
+            bound = await self._served_binding(
+                request,
+                active_org_id,
+                identity,
+                await org_env_capabilities(
+                    identity, active_org_id, _assignments_to_claims(assignments)
+                ),
+            )
+            if isinstance(bound, JSONResponse):
+                return bound
+            _org_binding = bound
+        # REQ-1382, REQ-2057: what the environment serving the request records of the person and
+        # declares, as each wire protocol reads it (derived_roles.principal_of) and as a stream's
+        # owner check reads it again.
+        org_attributes, role_attributes = self._in_org(
+            _org_binding,
+            lambda: (_loaded_user_attributes(identity.user_id), _loaded_derived_roles()),
+        )
         identity.org_attributes = org_attributes
         from provisa.auth.derived_roles import principal_bindings
 

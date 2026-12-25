@@ -40,7 +40,8 @@ export interface LibraryDocument {
   index_step: string | null;
   index_done: number | null;
   index_total: number | null;
-  /** Why its terms were not looked for once it was ready. */
+  /** Why its terms were not looked for once it was ready; its panel reads it with what came of the
+   * search (`fetchDocumentTerms`). */
   terms_note: string | null;
   domains: string[];
   passages: number;
@@ -280,6 +281,36 @@ export interface LibraryCitedBy {
 
 export async function fetchCitedBy(id: number): Promise<LibraryCitedBy> {
   return ok(await fetch(`${BASE}/${id}/cited-by`), "Document citations");
+}
+
+/** REQ-2185 (amended 2026-12-24): a term the last finished search found in a document. */
+export interface DocumentTerm {
+  name: string;
+  state: "in_ontology" | "waiting" | "other_name";
+  /** The ontology term it is, or is another name for. */
+  term_id: number | null;
+  term: string | null;
+  /** Its draft in the review queue, while it waits for review. */
+  draft_id: number | null;
+}
+
+/** What came of a document's last search for terms, and what the last finished one found. */
+export interface DocumentTerms {
+  state: "running" | "done" | "failed" | "not_run";
+  /** Why the search failed or was not run; null when none was asked for. */
+  reason: string | null;
+  step: "reading" | "merging" | null;
+  batch: number | null;
+  batches: number | null;
+  /** The last finished search, which the counts and the terms are of. */
+  scan_id: number | null;
+  found: number;
+  waiting: number;
+  terms: DocumentTerm[];
+}
+
+export async function fetchDocumentTerms(id: number): Promise<DocumentTerms> {
+  return ok(await fetch(`${BASE}/${id}/terms`), "Document terms");
 }
 
 export async function retryLibraryDocument(id: number): Promise<LibraryDocument> {
