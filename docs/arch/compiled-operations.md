@@ -250,6 +250,8 @@ The Python pipeline writes session values into the governed statement as literal
 
 **The deadline (REQ-1905).** At the deadline, or when the client leaves, `Stop.cancel` sends the server's cancel request on a socket and a thread of its own and returns at once. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
 
+A server drops a cancel that finds the session between two statements, so one cancel can end nothing. Once cancelled, an exchange sends no further part of the caller's statement. If the server may still run what was sent, `abandoned.rs` keeps a handle on the discarded connection's socket and asks again, at intervals that double from 0.25 s to 5 s, until the server has closed the connection. That connection is never lent again, so the later requests reach no other statement.
+
 | Exchange ended by | Connection |
 |---|---|
 | a result, or the server's refusal of the statement | `Keep` |
