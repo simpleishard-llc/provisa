@@ -112,6 +112,7 @@ const NEIGHBORHOOD = {
   table_count: 0,
   edges_out: [],
   edges_in: [],
+  table_relationships: [],
   edges_rejected: [],
   uncovered: [],
   experts: [],

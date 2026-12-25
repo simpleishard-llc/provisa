@@ -576,12 +576,8 @@ async def _ask_home(region: Any, table: Any, home: str, asked: _HomeAsk) -> Any:
             if not _home_answers(record, asked) and not _build_coming(record):
                 if record is not None and record.retired_at is not None:
                     await replica_state.unretire(conn, key)
-                await replica_state.request_build(
-                    conn,
-                    key,
-                    replica_state.REASON_READ,
-                    retry=asked.retry,
-                    model_stamp=asked.stamp,
+                await replica_state.request_for_read(
+                    conn, key, record, retry=asked.retry, model_stamp=asked.stamp
                 )
                 record = await replica_state.read(conn, key)
             if not _home_answers(record, asked):
@@ -1129,10 +1125,11 @@ async def ensure_resident(
             and not view.serves(org_id, key_, record)
         )
 
-    async def _request(conn: Any, key_: ReplicaKey) -> None:
-        """Ask for the build of ``key_`` under the model this read is governed by."""
-        await replica_state.request_build(
-            conn, key_, replica_state.REASON_READ, retry=retry, model_stamp=state.model_stamp
+    async def _request(conn: Any, key_: ReplicaKey, record: Any) -> None:
+        """Ask for the build of ``key_``, whose record this read judged as ``record``, under the
+        model this read is governed by."""
+        await replica_state.request_for_read(
+            conn, key_, record, retry=retry, model_stamp=state.model_stamp
         )
 
     async def _request_if_stale(
@@ -1142,7 +1139,7 @@ async def ensure_resident(
         stands; ``record`` as it is when the copy needs none."""
         if not _stale(source, table, record) or not _may_ask(source, table, key_, record):
             return record
-        await _request(conn, key_)
+        await _request(conn, key_, record)
         return await replica_state.read(conn, key_)
 
     def _old_copy_serves(source: Any, key_: ReplicaKey, record: Any) -> bool:
@@ -1399,7 +1396,7 @@ async def ensure_resident(
                         if not _build_coming(record) and _may_ask(source, t, key, record):
                             # The build this read joined landed before the read began (its
                             # copy of the record was a moment old): none is coming, so it asks.
-                            await _request(conn, key)
+                            await _request(conn, key, record)
                             await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
                             asked_again = True
                         still.append((source, t, key))
