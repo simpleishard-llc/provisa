@@ -26,6 +26,7 @@ from psycopg.types.string import TextLoader
 from sqlglot import exp
 
 from provisa.cypher.parser import parse_cypher
+from provisa.ephemeral.read import walkable
 from provisa.gql.assembler import assemble_rows, take_overrun
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
@@ -33,6 +34,7 @@ from provisa.gql.translator_types import CypherTranslateError, PathDepthExceeded
 from provisa.transpiler.transpile import transpile
 from tests.unit import test_cypher_untyped_distinct_pg as shapes
 from tests.unit.ephemeral_harness import Session
+from tests.unit import test_far_end_served as served
 from tests.unit.test_cypher_union_open_ends import (
     COLUMNS,
     DOMAINS,
@@ -284,8 +286,8 @@ def _counted(rows: list[dict], kinds: dict) -> Counter:
     return Counter(tuple(said(v) for v in row.values()) for row in held)
 
 
-def _answer(query: str, params: dict | None = None) -> Counter:
-    label_map = shapes._label_map()
+def _answer(query: str, params: dict | None = None, label_map=None) -> Counter:
+    label_map = label_map or shapes._label_map()
     tree, ordered, kinds = cypher_to_sql(parse_cypher(query), label_map, params or {})
     semantic = apply_graph_rewrites(tree, kinds, label_map).sql(dialect="postgres")
     values = [(params or {})[name] for name in ordered]
@@ -298,6 +300,43 @@ def _answer(query: str, params: dict | None = None) -> Counter:
 def test_duckdb_answers_what_the_body_returns(name):
     query, wanted = STATEMENTS[name]
     assert _answer(query) == wanted
+
+
+#: Read where no graph session is alone: over HTTP and Bolt a walk between two open ends is refused,
+#: with a CALL or without one (test_a_served_walk_between_open_ends_is_refused).
+_UNSERVED = "open node of a walk"
+
+
+@pytest.mark.parametrize("name", [n for n in STATEMENTS if n != _UNSERVED])
+def test_the_map_http_and_bolt_serve_answers_the_same_rows(name):
+    query, wanted = STATEMENTS[name]
+    assert _answer(query, label_map=walkable(shapes._label_map())) == wanted
+
+
+def test_a_served_walk_between_open_ends_is_refused():
+    with pytest.raises(CypherTranslateError, match="require labeled source and target nodes"):
+        _answer(STATEMENTS[_UNSERVED][0], label_map=walkable(shapes._label_map()))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CALL { MATCH (o:Orders) RETURN o } MATCH (o)-[r]-(l) RETURN o, r, l",
+        "MATCH (o:Orders) WITH o MATCH (o)<-[r]-(l) RETURN r",
+        "MATCH (o:Orders) CALL { WITH o MATCH (o)<-[r]-(l) RETURN r } RETURN r",
+        "MATCH (o:Orders) CALL { WITH o MATCH (o)<-[:IS_ORDER]-(l:OrderLines) RETURN l "
+        "UNION WITH o MATCH (o)<-[]-(l) RETURN l } RETURN l",
+    ],
+)
+def test_a_carried_nodes_hop_to_any_node_is_along_its_relationship(statement):
+    """REQ-603: joined on the table's key, which the relationship guard reads, for a role held to
+    the registered relationships, over the map HTTP and Bolt serve."""
+    line_of = served._relationship(
+        "line-of", served._LINES, "order_id", served._ORDERS, "id", computed_cypher_alias="IS_ORDER"
+    )
+    role = served._surfaces(relationships=(line_of,))
+    role.graph = walkable(role.graph)
+    assert role.cypher(statement) == []
 
 
 @pytest.mark.parametrize("name", STATEMENTS)

@@ -1415,7 +1415,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 return node
             _alias, nm = self._var_table[held]
             labels = list(node.labels)
-            if self._lm.session_walk is not None and not walk:
+            if not walk and (of_session if nm is None else in_session or is_session_node(nm)):
                 return node  # a session's one relationships relation goes on from any node
             if nm is not None:
                 known = not labels or self._resolve_node_type(labels)[0] == nm.type_name
@@ -1433,6 +1433,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             tied[held] = f"__at_{held}"
             return replace(node, variable=tied[held], labels=labels)
 
+        # A graph session holding nothing reads the model's own maps (ephemeral.read.walkable).
+        of_session = any(is_session_node(nm) for nm in self._lm.nodes.values())
+        in_session = False
         matches: list[MatchClause] = []
         for clause in step.matches:
             pattern = clause.pattern
@@ -1442,6 +1445,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 continue
             walk = path is not pattern or any(r.variable_length or r.path for r in path.rels)
             typed = any(r.types for r in path.rels)
+            in_session = any(self._session_hop(r) for r in path.rels)
             nodes = [
                 anew(n, typed, walk, to_any(path, i, clause.optional))
                 for i, n in enumerate(path.nodes)
