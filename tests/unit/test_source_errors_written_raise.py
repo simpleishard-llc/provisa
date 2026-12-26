@@ -27,8 +27,11 @@ from pyexasol.exceptions import ExaRequestError
 
 from provisa.core.pg_error import END, MARK
 from provisa.federation.clickhouse_runtime import ChdbRefused
+from provisa.pgwire.catalog_route import CatalogRequest, address
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.security.source_errors import source_errors, told
 from provisa.transpiler.bind_style import BoundStatement
+from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_server_forms import marked_state
 from provisa.transpiler.transpile import transpile
 
@@ -110,6 +113,136 @@ def test_a_marked_raise_whose_message_is_a_rows_value_is_told_by_its_condition()
     assert "424243" not in str(said)
 
 
+def test_two_constant_raises_under_one_sqlstate_are_told_by_its_condition():
+    other = 'relation "conformance.other" does not exist'
+    written = _CATALOG_FORM.replace(
+        "CASE WHEN TRUE THEN",
+        f"CASE WHEN _rc.relkind = 'S' THEN provisa_raise('{marked_state('42P01')}', "
+        f"'{other.replace(chr(39), chr(39) * 2)}') WHEN TRUE THEN",
+    )
+    said = told(_postgres("42P01", _MISSING, **_RAISED_BY_PLPGSQL), _role(written))
+    assert "probe_sequence" not in str(said)
+    assert getattr(said, "sqlstate") == "42P01"
+
+
+_REQUEST = CatalogRequest(
+    role_id="reader",
+    database="sales_db",
+    facts=catalog_facts("reader", {1: {"SELECT"}}),
+    settings={"server_version": "17.0"},
+    pid=4242,
+)
+
+#: The calls of run 51885732922 a form answers with PostgreSQL's error, and that error.
+_FORM_ERRORS = [
+    (
+        "SELECT pg_catalog.\"has_sequence_privilege\"('conformance.probe_sequence'::regclass::oid,"
+        " 'USAGE'::text) AS v",
+        "42P01",
+        _MISSING,
+    ),
+    (
+        "SELECT pg_catalog.\"pg_sequence_parameters\"('conformance.probe_sequence'::regclass::oid)"
+        " AS v",
+        "42P01",
+        _MISSING,
+    ),
+    ('SELECT pg_catalog."lo_get"(424243::oid) AS v', "42704", "large object 424243 does not exist"),
+    (
+        'SELECT pg_catalog."lo_get"(424243::oid, 0::bigint, 2::integer) AS v',
+        "42704",
+        "large object 424243 does not exist",
+    ),
+    (
+        "SELECT pg_catalog.\"pg_ls_dir\"('base'::text) AS v",
+        "58P01",
+        'could not open directory "base": No such file or directory',
+    ),
+    (
+        "SELECT pg_catalog.\"pg_stat_file\"('PG_VERSION'::text) AS v",
+        "58P01",
+        'could not stat file "PG_VERSION": No such file or directory',
+    ),
+    (
+        "SELECT pg_catalog.\"pg_ls_replslotdir\"('conformance_slot'::text) AS v",
+        "42704",
+        'replication slot "conformance_slot" does not exist',
+    ),
+    (
+        "SELECT pg_catalog.\"txid_status\"('753'::bigint) AS v",
+        "22023",
+        "transaction ID 753 is in the future",
+    ),
+    (
+        "SELECT pg_catalog.\"pg_xact_status\"('753'::xid8) AS v",
+        "22023",
+        "transaction ID 753 is in the future",
+    ),
+]
+
+
+def _addressed(sql: str, dialect: str) -> BoundStatement:
+    """The catalog statement ``sql`` as the meta path addresses it, written for ``dialect``."""
+    tree, _ = address(ClientStatement(sql), _REQUEST)
+    if dialect != "postgres":
+        tree = sqlglot.parse_one(transpile(tree, dialect, generated=False), read=dialect)
+    return BoundStatement(tree.sql(dialect=dialect), (), None, lowered=tree, of_a_role=True)
+
+
+@pytest.mark.parametrize(("sql", "sqlstate", "message"), _FORM_ERRORS)
+def test_a_forms_error_on_the_control_plane_is_told_in_its_words(sql, sqlstate, message):
+    said = told(_postgres(sqlstate, message, **_RAISED_BY_PLPGSQL), _addressed(sql, "postgres"))
+    assert (str(said), getattr(said, "sqlstate")) == (message, sqlstate)
+
+
+@pytest.mark.parametrize(("sql", "sqlstate", "message"), _FORM_ERRORS)
+@pytest.mark.parametrize("dialect", ["clickhouse", "duckdb"])
+def test_a_forms_marked_error_on_an_engine_is_told_in_its_words(dialect, sql, sqlstate, message):
+    marked = f"{MARK} {sqlstate}: {message}{END}"
+    raised = (
+        _clickhouse(marked)
+        if dialect == "clickhouse"
+        else duckdb.InvalidInputException(f"Invalid Input Error: {marked}")
+    )
+    said = told(raised, _addressed(sql, dialect))
+    assert (str(said), getattr(said, "sqlstate")) == (message, sqlstate)
+
+
+#: ClickHouse's refusals by name of run 51885732922, each a constant of its form.
+_CLICKHOUSE_REFUSALS = [
+    (
+        "SELECT pg_catalog.\"timestamp\"('4713-01-01 00:00:00 BC'::timestamp without time zone,"
+        " 3::integer) AS v LIMIT 1001",
+        "timestamp_in() of a value outside 1900-01-01 00:00:00 .. 2299-12-31 23:59:59.999999 has"
+        " no exact form on clickhouse",
+    ),
+    (
+        "SELECT pg_catalog.\"timestamp_mi_interval\"('294276-12-31 23:59:59.999999'::timestamp"
+        " without time zone, '1 day 02:03:04'::interval) AS v LIMIT 1001",
+        "timestamp_mi_interval() of a timestamp past 294247-01-10 04:00:54.775806 has no exact"
+        " form on clickhouse",
+    ),
+    (
+        'SELECT pg_catalog."postgresql_fdw_validator"(\'{"",x,y}\'::text[], 12345::oid) AS v'
+        " LIMIT 1001",
+        "postgresql_fdw_validator of an option the catalog does not list has no form here",
+    ),
+    (
+        "SELECT pg_catalog.\"percentile_cont\"('{0.25,0.5}'::double precision[]) WITHIN GROUP"
+        " (ORDER BY c1) AS v FROM (VALUES (NULL::double precision), (NULL::double precision))"
+        " AS t(c1) LIMIT 1001",
+        "percentile of an array of fractions over no keys does not read this value",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "message"), _CLICKHOUSE_REFUSALS)
+def test_a_refusal_by_name_on_clickhouse_is_told_in_its_words(sql, message):
+    marked = f"{MARK} 0A000: {message}{END}"
+    said = told(_clickhouse(marked), _addressed(sql, "clickhouse"))
+    assert (str(said), getattr(said, "sqlstate")) == (message, "0A000")
+
+
 def test_a_duckdb_forms_raise_in_its_arguments_words_is_told_as_postgresql_raises_it():
     sql = transpile(
         "SELECT pg_catalog.\"timestamp\"('2020-01-01 00:00:00'::timestamp without time zone, "
@@ -141,6 +274,17 @@ class _Connection:
         return "1885548943927279616"
 
 
+def _bare_exasol(code: str, message: str) -> dbapi2.Error:
+    """The websocket DBAPI's empty Error, raised from pyexasol's, as a raw cursor raises it."""
+    try:
+        try:
+            raise ExaRequestError(_Connection(), code, message)
+        except ExaRequestError as exa:
+            raise dbapi2.Error() from exa
+    except dbapi2.Error as empty:
+        return empty
+
+
 def _exasol(code: str, message: str) -> sqlalchemy.exc.DBAPIError:
     """Exasol's error as SQLAlchemy raises it over the websocket DBAPI: its own Error is empty,
     raised from pyexasol's, which has Exasol's sqlCode and text."""
@@ -162,8 +306,9 @@ def _exasol(code: str, message: str) -> sqlalchemy.exc.DBAPIError:
         "SELECT a / 0 AS v FROM t",  # a row's
     ],
 )
-def test_exasols_error_is_told_with_its_sqlstate_and_words(sql):
-    said = told(_exasol("22012", "data exception - division by zero"), _role(sql))
+@pytest.mark.parametrize("raised", [_exasol, _bare_exasol], ids=["sqlalchemy", "dbapi"])
+def test_exasols_error_is_told_with_its_sqlstate_and_words(raised, sql):
+    said = told(raised("22012", "data exception - division by zero"), _role(sql))
     text = str(said)
     assert "division by zero" in text
     assert getattr(said, "sqlstate") == "22012"

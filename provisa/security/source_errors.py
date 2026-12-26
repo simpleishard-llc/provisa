@@ -655,16 +655,20 @@ def told(
 
 def _wrapped(exc: Exception) -> Exception | None:
     """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
-    values."""
+    values; or pyexasol's under Exasol's websocket DBAPI's, raised alone or in SQLAlchemy's."""
     under = getattr(exc, "orig", None)
     if not isinstance(under, Exception):
-        return None
-    # Exasol's websocket DBAPI raises an empty Error of its own from pyexasol's, which holds
-    # Exasol's sqlCode and its words (pg_error.driver_sqlstate).
-    cause = under.__cause__
-    if not str(under) and isinstance(cause, Exception) and exasol_error(cause) is not None:
+        return _of_exasol(exc)
+    return _of_exasol(under) or under
+
+
+def _of_exasol(exc: Exception) -> Exception | None:
+    """pyexasol's error, which holds Exasol's sqlCode and its words (pg_error.driver_sqlstate),
+    where ``exc`` is the empty Error Exasol's websocket DBAPI raises from it."""
+    cause = exc.__cause__
+    if not str(exc) and isinstance(cause, Exception) and exasol_error(cause) is not None:
         return cause
-    return under
+    return None
 
 
 def _made_around(exc: Exception, alone: Exception) -> Exception:
@@ -1265,14 +1269,16 @@ def _of_a_database(exc: Exception) -> bool:
 
 def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exception | None:
     """The error that stands for ``exc`` where a form of Provisa's raised it in words ``statement``
-    writes whole, as constants (REQ-2167): told in them, under their SQLSTATE, since they hold
-    nothing of a row whatever the statement reads. None for any other error. A raise on the control
-    plane is PL/pgSQL's, whose message has no mark: it is known by the marked SQLSTATE beside it."""
+    writes whole, as constants (REQ-2167): told in them, under their SQLSTATE, where they are the
+    only constant words the statement raises under it. Which of several it raised could be a row's
+    choice; one alone says no more than its SQLSTATE does. None for any other error. A raise on the
+    control plane is PL/pgSQL's, whose message has no mark: it is known by the marked SQLSTATE
+    beside it."""
     tree = None if statement is None else statement.lowered
     if tree is None:
         return None
     raised = from_engine(exc) or postgres_error(exc)
-    if raised is None or (raised.sqlstate, str(raised)) not in _raises_written(tree):
+    if raised is None or _raises_written(tree).get(raised.sqlstate) != {str(raised)}:
         return None
     return _told_as(exc, raised, str(raised))
 
@@ -1282,21 +1288,21 @@ def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exceptio
 _MARKED_STATE = re.compile(rf"{re.escape(MARK)} (?P<sqlstate>[0-9A-Z]{{5}})")
 
 
-def _raises_written(tree: exp.Expr) -> set[tuple[str, str]]:
-    """The SQLSTATE and message of each error a call in ``tree`` raises under the mark, where its
+def _raises_written(tree: exp.Expr) -> dict[str, set[str]]:
+    """The messages of the errors calls in ``tree`` raise under the mark, by SQLSTATE, where their
     words are constants of the statement: a marked text whole, or provisa_raise's marked SQLSTATE
     and its message."""
-    written: set[tuple[str, str]] = set()
+    written: dict[str, set[str]] = {}
     for call in tree.find_all(exp.Anonymous):
         texts = [_constant_text(argument) for argument in call.expressions]
         for text in texts:
             raised = None if text is None else raised_in(text)
             if raised is not None:
-                written.add((raised.sqlstate, str(raised)))
+                written.setdefault(raised.sqlstate, set()).add(str(raised))
         if len(texts) >= 2 and texts[0] is not None and texts[1] is not None:
             state = _MARKED_STATE.fullmatch(texts[0])
             if state is not None:
-                written.add((state["sqlstate"], without_marks(texts[1])))
+                written.setdefault(state["sqlstate"], set()).add(without_marks(texts[1]))
     return written
 
 
