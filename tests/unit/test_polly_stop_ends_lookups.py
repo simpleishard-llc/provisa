@@ -35,9 +35,9 @@ async def _response(turn, monkeypatch):
     monkeypatch.setattr(chat_mod, "run_chat", lambda *_a, **_kw: turn)
 
     async def _body():
-        return {"role": "analyst", "messages": [{"role": "user", "content": "compare them"}]}
+        return {"messages": [{"role": "user", "content": "compare them"}]}
 
-    return await status.mcp_chat(SimpleNamespace(state=SimpleNamespace(), json=_body))
+    return await status.mcp_chat(SimpleNamespace(state=SimpleNamespace(role="analyst"), json=_body))
 
 
 def _starts_a_call(message):

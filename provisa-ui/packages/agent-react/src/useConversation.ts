@@ -418,7 +418,7 @@ export function useConversation(host: ConversationHost) {
         // client tool (e.g. navigate) — omitting these from the resumed turn made the model
         // resume with no memory of them and repeat the whole sequence indefinitely.
         const rounds: RawTurn[] = [
-          ...awaiting.prior_messages,
+          ...(awaiting.prior_messages ?? []),
           { role: "assistant", content: awaiting.assistant_content },
           {
             role: "user",

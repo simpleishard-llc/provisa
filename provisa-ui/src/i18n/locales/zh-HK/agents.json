@@ -81,7 +81,7 @@
     "chatPage": "聊天頁面",
     "chatPageHelp": "有聊天頁面時，人們從「代理」頁面開啟代理。沒有時，只能透過其 MCP 位址使用。",
     "sites": "可嵌入的網站",
-    "sitesHint": "每行一個地址，例如 https://app.example.com。沒有列出任何地址時，其他網站都無法顯示它。",
+    "sitesHelp": "每行一個地址，例如 https://app.example.com。沒有列出任何地址時，其他網站都無法顯示它。",
     "openingMessage": "開場訊息",
     "suggestedQuestions": "建議的問題",
     "onePerLine": "每行一個。",

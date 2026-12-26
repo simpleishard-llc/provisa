@@ -564,7 +564,7 @@
   "de/agents.json::agents.showLatest": "Show the latest",
   "de/agents.json::agents.showThese": "Show these results",
   "de/agents.json::agents.sites": "Sites it may be embedded in",
-  "de/agents.json::agents.sitesHint": "One address on each line, such as https://app.example.com. With none listed, no other site can show it.",
+  "de/agents.json::agents.sitesHelp": "One address on each line, such as https://app.example.com. With none listed, no other site can show it.",
   "de/agents.json::agents.skillName": "Skill name",
   "de/agents.json::agents.skills": "Skills",
   "de/agents.json::agents.startLayout": "Lay the page out, starting from this one",

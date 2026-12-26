@@ -122,7 +122,8 @@ export interface AwaitingEvent {
   assistant_content: unknown;
   server_tool_results: unknown[];
   pending: PendingCall[];
-  prior_messages: RawTurn[];
+  /** The earlier rounds of this answer; left out, there are none. */
+  prior_messages?: RawTurn[];
 }
 
 export type ChatEvent =

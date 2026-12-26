@@ -738,16 +738,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-
       # The compiler and the types are the UI's: its lock file is the package's.
-      - name: Install the UI's dependencies
-        run: |
-          cd provisa-ui
-          npm ci
+      - name: Set up the UI toolchain
+        uses: ./.github/actions/setup-ui
 
       - name: Stamp the version, build and pack
         run: |

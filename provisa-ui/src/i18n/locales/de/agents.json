@@ -81,7 +81,7 @@
     "chatPage": "Chatseite",
     "chatPageHelp": "Mit einer Chatseite wird der Agent über die Seite „Agenten“ geöffnet. Ohne Chatseite wird er nur unter seiner MCP-Adresse verwendet.",
     "sites": "Websites, in die er eingebettet werden darf",
-    "sitesHint": "Eine Adresse pro Zeile, zum Beispiel https://app.example.com. Ist keine eingetragen, kann ihn keine andere Website anzeigen.",
+    "sitesHelp": "Eine Adresse pro Zeile, zum Beispiel https://app.example.com. Ist keine eingetragen, kann ihn keine andere Website anzeigen.",
     "openingMessage": "Begrüßungsnachricht",
     "suggestedQuestions": "Vorgeschlagene Fragen",
     "onePerLine": "Eine pro Zeile.",

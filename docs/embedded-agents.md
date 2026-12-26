@@ -179,7 +179,7 @@ Ignore a `type` you do not know. New ones can be added within a format.
 | `pending` | The calls to run, each with an `id`, a `name` and its `input`. |
 | `assistant_content` | What the model said, including those calls. |
 | `server_tool_results` | Results the server already has for the same turn. |
-| `prior_messages` | Earlier turns of this answer. |
+| `prior_messages` | Earlier turns of this answer. Left out when there are none. |
 
 An agent asks for two things this way.
 

@@ -81,7 +81,7 @@
     "chatPage": "Página de chat",
     "chatPageHelp": "Com uma página de chat, as pessoas abrem o agente na página Agentes. Sem ela, ele é usado apenas em seu endereço MCP.",
     "sites": "Sites em que pode ser incorporado",
-    "sitesHint": "Um endereço por linha, como https://app.example.com. Sem nenhum, nenhum outro site pode mostrá-lo.",
+    "sitesHelp": "Um endereço por linha, como https://app.example.com. Sem nenhum, nenhum outro site pode mostrá-lo.",
     "openingMessage": "Mensagem de abertura",
     "suggestedQuestions": "Perguntas sugeridas",
     "onePerLine": "Uma por linha.",

@@ -200,7 +200,7 @@ function DefinitionFields(props: FieldsProps) {
           data-testid="agent-suggested-questions"
         />
       </FormField>
-      <FormField size="long" hint={t("agents.sitesHint")}>
+      <FormField size="long" help={t("agents.sitesHelp")} docs="embedded-agents/">
         <Textarea
           label={t("agents.sites")}
           autosize

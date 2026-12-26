@@ -81,7 +81,7 @@
     "chatPage": "チャットページ",
     "chatPageHelp": "チャットページがあれば、「エージェント」ページから開けます。なければ MCP アドレスでのみ使用します。",
     "sites": "埋め込みを許可するサイト",
-    "sitesHint": "1 行に 1 つのアドレスを入力します (例: https://app.example.com)。1 つもない場合、他のサイトには表示できません。",
+    "sitesHelp": "1 行に 1 つのアドレスを入力します (例: https://app.example.com)。1 つもない場合、他のサイトには表示できません。",
     "openingMessage": "最初のメッセージ",
     "suggestedQuestions": "質問の候補",
     "onePerLine": "1 行に 1 つ。",
