@@ -129,3 +129,17 @@ def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_
     sql = "SELECT x FROM UNNEST(SEQUENCE(1, 3)) AS t(x)"
     assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "postgres") == "sequence"
     assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "trino") is None
+
+
+@pytest.mark.parametrize(
+    "sql, dialect, function",
+    [
+        # The JSON text a client's maps are bound as (REQ-347): PostgreSQL's own SQL unwinds it.
+        ("SELECT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)", "postgres", None),
+        ("SELECT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)", "sqlite", "json_items"),
+        # A property held as JSON is still the engine's.
+        ("SELECT r FROM t, UNNEST(json_items(t.p)) AS _uw0(r)", "postgres", "json_items"),
+    ],
+)
+def test_the_items_of_a_clients_maps_are_unwound_by_postgres(sql, dialect, function):
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), dialect) == function

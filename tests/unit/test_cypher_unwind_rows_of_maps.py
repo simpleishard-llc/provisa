@@ -233,6 +233,39 @@ def test_a_key_is_compared_and_returned_as_the_value_it_is(server, source, writt
     assert not _wrong(server, asked)
 
 
+def _route(boot: WorkerBoot, query: str, params: dict[str, Any]) -> tuple[str, str, str]:
+    """The route the statement takes, the dialect it is written in and why, as its EXPLAIN says."""
+    given = {"language": "cypher", "statement": query, "arguments": params}
+    status, document = _sent(boot, "/data/explain", given)
+    assert status == 200, document
+    (explained,) = document["statements"]
+    return explained["route"], explained["dialect"], explained["route_reason"]
+
+
+@pytest.mark.parametrize(
+    ("label", "written", "route"),
+    [
+        ("Trips", False, ("DIRECT", "postgres")),
+        # A map literal is MAP(...), which PostgreSQL's own SQL is not sent (REQ-345).
+        ("Trips", True, ("ENGINE", "duckdb")),
+        # SQLite is sent no JSON path.
+        ("Rides", False, ("ENGINE", "duckdb")),
+        ("Rides", True, ("ENGINE", "duckdb")),
+    ],
+    ids=["postgresql-parameter", "postgresql-literal", "sqlite-parameter", "sqlite-literal"],
+)
+def test_rows_of_maps_of_one_source_are_read_where_they_were(server, label, written, route):
+    """A PostgreSQL read over the client's rows of maps goes to that source, its maps handed it as
+    the JSON text it reads, as the engine is."""
+    rows = _rows(server, f"(n:{label})")
+    said, given = (_literal(rows), {}) if written else ("$rows", {"rows": rows})
+    for test in ("n.id = row.k", "id(n) = row.id", "n.id = row.k AND row.mix = '1'"):
+        query = (
+            f"UNWIND {said} AS row MATCH (n:{label}) WHERE {test} RETURN n.id AS v, row.name AS n"
+        )
+        assert _route(server, query, given)[:2] == route, (query, _route(server, query, given))
+
+
 def test_one_text_answers_each_clients_maps(server):
     """A translation is kept by what its maps hold: integers, then strings, then none."""
     query = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k RETURN row.k AS k ORDER BY k"
@@ -278,6 +311,64 @@ def test_a_map_and_a_list_of_maps_the_client_gives_are_read_by_key(server):
     assert not _wrong(server, asked)
 
 
+def test_the_properties_of_a_map_are_the_map(server):
+    """properties(m) of a map an UNWIND, a WITH or the client gives is that map, as in Neo4j; of a
+    node, its properties."""
+    row = {"k": 2, "name": "x"}
+    rows = [row, {"k": 1, "name": "7"}]
+    written = _literal(rows)
+    asked = [
+        ("RETURN properties($row) AS p", {"row": row}, [{"p": row}]),
+        ("RETURN properties($row).name AS p", {"row": row}, [{"p": "x"}]),
+        ("WITH $row AS m RETURN properties(m) AS p", {"row": row}, [{"p": row}]),
+    ]
+    for said, given in (("$rows", {"rows": rows}), (written, {})):
+        unwound = f"UNWIND {said} AS row "
+        asked += [
+            (
+                unwound + "RETURN properties(row) AS p ORDER BY row.k",
+                given,
+                [{"p": r} for r in rows[::-1]],
+            ),
+            (unwound + "RETURN properties(row).k AS k ORDER BY k", given, [{"k": 1}, {"k": 2}]),
+            (
+                unwound
+                + "MATCH (n:Trips) WHERE n.id = properties(row).k RETURN n.id AS v ORDER BY v",
+                given,
+                [{"v": 1}, {"v": 2}],
+            ),
+        ]
+    asked.append(("MATCH (n:Trips) WHERE n.id = 1 RETURN properties(n).id AS v", {}, [{"v": 1}]))
+    assert not _wrong(server, asked)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["given-first", "written-first"])
+def test_a_list_of_a_given_map_and_a_written_one_unwinds_to_both(server, first):
+    """UNWIND [$row, {k: 5}]: each map read by key, a key one map lacks null in the other."""
+    row = {"k": 2, "name": "x"}
+    listed = "[$row, {k: 5}]" if first else "[{k: 5}, $row]"
+    given = {"row": row}
+    asked = [
+        (f"UNWIND {listed} AS r RETURN r.k AS k ORDER BY k", given, [{"k": 2}, {"k": 5}]),
+        (
+            f"UNWIND {listed} AS r RETURN r.k + 1 AS k, r.name AS n ORDER BY k",
+            given,
+            [{"k": 3, "n": "x"}, {"k": 6, "n": None}],
+        ),
+        (
+            f"UNWIND {listed} AS r MATCH (n:Trips) WHERE n.id = r.k RETURN n.id AS v",
+            given,
+            [{"v": 2}],
+        ),
+        (
+            f"UNWIND {listed} AS r RETURN r ORDER BY r.k",
+            given,
+            [{"r": row}, {"r": {"k": 5}}],
+        ),
+    ]
+    assert not _wrong(server, asked)
+
+
 def test_a_date_and_a_uuid_are_compared_as_their_column(server):
     day, at = dt.date(2024, 1, 1), dt.datetime(2024, 1, 1, 1, 17, 43, 500000)
     read = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.{} = row.v RETURN n.id AS id"
@@ -302,8 +393,8 @@ def test_a_key_is_set_as_the_value_it_is(server, label, written):
     prop = f"{label.lower()}{'w' if written else 'p'}"
     held = "RETURN n.{0}_s AS s, n.{0}_n AS n, n.{0}_b AS b ORDER BY s".format(prop)
     values = "SET n.{0}_s = row.s, n.{0}_n = row.name, n.{0}_b = row.b".format(prop)
-    # A graph session holds a property of integers and floats as floats.
-    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2.0, "n": "x", "b": False}]
+    # Integers and floats: each written as the value it is.
+    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2, "n": "x", "b": False}]
     for match in ("id(n) = row.id", "n.id = row.k"):
         for ask in (_http, _bolt):
             unwound = f"UNWIND {said} AS row MATCH (n:{label}) WHERE {match} {values} {held}"

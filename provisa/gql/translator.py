@@ -1249,6 +1249,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # A variable an UNWIND binds to each item of a list of nulls, or of none, the client gives:
         # null, of no type (expr_context.resolve_variable).
         self._nothing_vars: set[str] = set()
+        # A variable a WITH binds to a map's key of integers (expr_context.sums_integers).
+        self._integer_vars: set[str] = set()
         # A variable a WITH binds to a parameter (WITH $expr AS expr) -> the parameter's name.
         self._param_vars: dict[str, str] = {}
         # A WITH stage's CTE -> its ORDER BY, where that orders by columns the stage projects:
@@ -2789,15 +2791,22 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and (inline or r.alias in self._var_table)
             and not (isinstance(r.expression, Variable) and r.expression.name == r.alias)
         }
+        returned_as = {r.alias: r.expression for r in returned if r.alias}
         exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for item in order_by:
             target = item.expression
+            named = returned_as.get(target.name) if isinstance(target, Variable) else None
+            key = None if named is None else self._temporal_context().map_key(named)
             if (
                 isinstance(target, Property)
                 and isinstance(target.obj, Variable)
                 and target.name in maps.get(target.obj.name, {})
             ):
                 target = maps[target.obj.name][target.name]
+            elif named is not None and key is not None and key.mixed:
+                # A key of integers and floats, answered as each was given (its JSON): ordered as
+                # the numbers they are.
+                target = named
             else:
                 target = _inlined(target, shadowing)
                 if (
@@ -3104,6 +3113,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         json_lists: set[str] = set()
         json_list_lists: set[str] = set()
         json_values: set[str] = set()
+        integers: set[str] = set()
         #: Each relationship between labelled nodes the WITH carries, as its value from here on.
         typed_carried: set[str] = set()
         nulls = {
@@ -3178,6 +3188,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if name and self._temporal_context().is_json_value(item.expression):
                 # A value an item of a list of several types is: its JSON, as the list holds it.
                 json_values.add(name)
+            if name and self._temporal_context().holds_integers(item.expression):
+                integers.add(name)
             found = self._temporal_context().temporal_kind(item.expression)
             if name and found is not None:
                 kinds[name] = found
@@ -3294,6 +3306,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_value_vars = json_values
         self._null_vars = nulls
         self._nothing_vars = nothing
+        self._integer_vars = integers
         self._param_vars = bound_params
         self._map_unwind_vars = map_vars
         self._map_key_types = map_keys

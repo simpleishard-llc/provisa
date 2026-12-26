@@ -60,6 +60,24 @@ _MENTIONED = re.compile(
 )
 
 
+def _written_for(node: exp.Expr, dialect: str) -> bool:
+    """Whether ``node`` is a call ``dialect``'s own SQL is written with: json_items of the JSON text
+    a client's maps are bound as (REQ-347), which PostgreSQL's is (transpile.postgres_list_functions),
+    so a read of one PostgreSQL source over them is still sent to that source."""
+    if dialect != "postgres" or not isinstance(node, exp.Anonymous) or len(node.expressions) != 1:
+        return False
+    (parsed,) = node.expressions
+    if isinstance(parsed, exp.Anonymous) and parsed.name.upper() == "JSON_PARSE":
+        parsed = parsed.expressions[0] if len(parsed.expressions) == 1 else None
+    elif isinstance(parsed, exp.ParseJSON):
+        parsed = parsed.this
+    else:
+        return False
+    return node.name.lower() == "json_items" and isinstance(
+        parsed, (exp.Parameter, exp.Placeholder)
+    )
+
+
 def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
     """The first engine function the statement ``tree`` (``said`` its PostgreSQL-dialect text)
     calls that a source of ``dialect`` does not compute, or None. A lambda, which only those
@@ -72,7 +90,11 @@ def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
         typed = _TYPED.get(type(node))
         if typed is not None:
             return typed
-        if isinstance(node, exp.Anonymous) and node.name.lower() in _NAMED:
+        if (
+            isinstance(node, exp.Anonymous)
+            and node.name.lower() in _NAMED
+            and not _written_for(node, dialect)
+        ):
             return node.name.lower()
         if isinstance(node, exp.Lambda):
             return "a lambda"
