@@ -15,7 +15,7 @@ import { AlertCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { ErdView } from "../components/erd/ErdView";
-import { useFavoriteOpening } from "../components/erd/useErdFavorite";
+import { useFavoriteOpening } from "../hooks/useOpenedFavorite";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaExplorerTheme";
 
