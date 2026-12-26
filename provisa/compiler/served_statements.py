@@ -56,6 +56,30 @@ def _is_statement(node: exp.Pivot) -> bool:
     return node.arg_key != "pivots"
 
 
+def _is_word_table(named: Any) -> bool:
+    """Whether ``named`` is the word TABLE, which PostgreSQL reserves: a name is written quoted."""
+    return isinstance(named, exp.Identifier) and not named.quoted and named.name.upper() == "TABLE"
+
+
+def _is_table_command(node: exp.Expr) -> bool:
+    """Whether ``node`` is PostgreSQL's ``TABLE t``, every column of ``t``, where a query stands.
+    In parentheses the parser reads it as a relation, or a column, named TABLE under the alias
+    ``t``; after INSERT, as the table whose rows are inserted or, in parentheses, as the target's
+    column list, which leaves the INSERT no rows. A MERGE's own INSERT is no statement."""
+    if isinstance(node, exp.Insert):
+        if isinstance(node.parent, exp.When):
+            return False
+        return isinstance(node.args.get("source"), exp.Table) or not (
+            node.expression or node.args.get("default")
+        )
+    if isinstance(node, exp.Table):
+        return isinstance(node.parent, exp.Subquery) and not node.db and _is_word_table(node.this)
+    if isinstance(node, exp.Paren) and isinstance(node.this, exp.Alias):
+        column = node.this.this
+        return isinstance(column, exp.Column) and _is_word_table(column.this)
+    return False
+
+
 class StatementNotServed(NotAvailableHere):
     """A statement that is neither a query nor a data write, or that holds one which is not."""
 
@@ -81,6 +105,8 @@ def refuse_unserved(tree: Any) -> None:
             if not isinstance(node.this, _SERVED):
                 raise StatementNotServed
         elif isinstance(node, exp.Into) or (isinstance(node, exp.Pivot) and _is_statement(node)):
+            raise StatementNotServed
+        elif _is_table_command(node):
             raise StatementNotServed
         elif isinstance(node, _IN_A_QUERYS_PLACE) and not isinstance(node, _SERVED):
             raise StatementNotServed
