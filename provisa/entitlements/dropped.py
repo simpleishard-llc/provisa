@@ -26,9 +26,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
-
-from provisa.core.schema_org import roles
+from provisa.core.repositories import role as role_store
 from provisa.entitlements import history, pending, store
 from provisa.entitlements.lists import PROVISA, ExpiryRule
 
@@ -101,15 +99,14 @@ async def _drop_from_expiries(conn: "Connection", agent: str, set_by: str | None
 async def drop_agent_from_role_defaults(conn: "Connection", agent: str) -> None:
     """Take ``agent`` out of the lists a role gives whoever holds it with no list of their own. The
     caller holds the transaction that deletes the agent."""
-    rows = await conn.execute_core(select(roles.c.id, roles.c.default_entitlements))
-    for role_id, defaults in rows.fetchall():
-        named = (defaults or {}).get(AGENTS_KIND)
+    for role_id, defaults in await role_store.list_default_entitlements(conn):
+        if defaults is None:
+            continue
+        named = defaults.get(AGENTS_KIND)
         if named is None:
             continue
         kept = _without(named, agent)
         if len(kept) != len(named):
-            await conn.execute_core(
-                update(roles)
-                .where(roles.c.id == role_id)
-                .values(default_entitlements={**defaults, AGENTS_KIND: kept})
+            await role_store.set_default_entitlements(
+                conn, role_id, {**defaults, AGENTS_KIND: kept}
             )

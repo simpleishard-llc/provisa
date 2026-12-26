@@ -141,6 +141,23 @@ async def update_definition(
     await conn.execute_core(_update(roles).where(roles.c.id == role_id).values(**values))
 
 
+async def list_default_entitlements(conn: "Connection") -> list[tuple[str, dict | None]]:
+    """Each role's id with the lists it gives whoever holds it with no list of their own
+    (REQ-2219)."""
+    rows = await conn.execute_core(select(roles.c.id, roles.c.default_entitlements))
+    return [(role_id, defaults) for role_id, defaults in rows.fetchall()]
+
+
+async def set_default_entitlements(
+    conn: "Connection", role_id: str, defaults: dict[str, list[str]]
+) -> None:  # REQ-2219, REQ-2465, REQ-1919
+    """Set the lists role ``role_id`` gives whoever holds it with no list of their own."""
+    model_change.name("update", model_change.uri(model_uri.role_uri, role_id))  # REQ-1524
+    await conn.execute_core(
+        _update(roles).where(roles.c.id == role_id).values(default_entitlements=defaults)
+    )
+
+
 def _default_entitlements(role: Role, stored: dict | None) -> dict[str, list[str]]:
     """What a holder of ``role`` gets with no list (REQ-2219). Stated by the save, that; left out,
     a role's domains setting writes them, each kind scoped to those domains, and a save that

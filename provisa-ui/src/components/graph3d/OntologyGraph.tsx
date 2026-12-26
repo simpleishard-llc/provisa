@@ -26,16 +26,12 @@ import { FitModal } from "../../pages/tables/profile3d/Expandable3D";
 import { ONTOLOGY_SETTINGS, type GraphKey } from "../../pages/tables/profile3d/graphSettings";
 import { useViewDomains } from "../../lib/viewDomains";
 import { GraphExplorer } from "./GraphExplorer";
+import { PRODUCT_MAP_GRAPH, expandedGraph } from "./expandedGraph";
 import type { LayerId } from "./graphModel";
 import {
-  PRODUCT_GRAPH_LAYERS,
-  PRODUCT_MAP,
-  PRODUCT_MAP_LAYERS,
   WHOLE,
-  productGraph,
   scopeOf,
   snippetLayers,
-  termGraph,
   type OntologyPreset,
   type SnippetPreset,
 } from "./ontologyPresets";
@@ -44,8 +40,6 @@ import { useFocusCatalog } from "./useFocusCatalog";
 import { useInView } from "./useInView";
 import "../../pages/tables/profile3d/profile3d.css";
 import "./graph3d.css";
-
-const PRODUCT_MAP_SETTINGS: GraphKey = { kind: "product-map", subject: null };
 
 /** A read not yet answered, failed, or the role's to make: said in place of the graph. */
 function ReadState({ read, testId }: { read: Read; testId: string }) {
@@ -78,6 +72,7 @@ export function OntologyModal({
   within,
   preset = WHOLE,
   home,
+  foci,
   layers,
   settingsKey = ONTOLOGY_SETTINGS,
 }: {
@@ -89,6 +84,9 @@ export function OntologyModal({
   within?: ReadonlySet<string> | null;
   preset?: OntologyPreset;
   home?: SnippetPreset;
+  /** The terms and products it opens focused on, where a favorite says (REQ-2425); ``home`` alone
+   * otherwise. */
+  foci?: string[];
   /** The layers it opens with, where they are not its preset's (the Product map's products). */
   layers?: LayerId[];
   /** Its remembered settings: the whole ontology's, unless it is a view of its own. */
@@ -100,6 +98,7 @@ export function OntologyModal({
         <WholeOntology
           preset={preset}
           home={home}
+          foci={foci}
           selected={selected}
           search={search}
           within={within}
@@ -114,6 +113,7 @@ export function OntologyModal({
 function WholeOntology({
   preset,
   home,
+  foci,
   selected,
   search,
   within,
@@ -122,6 +122,7 @@ function WholeOntology({
 }: {
   preset: OntologyPreset;
   home?: SnippetPreset;
+  foci?: string[];
   selected: string | null;
   search?: string;
   within?: ReadonlySet<string> | null;
@@ -129,7 +130,9 @@ function WholeOntology({
   settingsKey: GraphKey;
 }) {
   // A term's or a product's graph reads its focus until the reader asks for the rest of the model.
-  const [rest, setRest] = useState(false);
+  const [rest, setRest] = useState(
+    () => foci !== undefined && !(foci.length === 1 && foci[0] === home?.focus),
+  );
   const { read, drawn, query } = useOntology(home && !rest ? home : preset, true);
   // The Focus filter is offered where the page's search does not focus the graph.
   const catalog = useFocusCatalog(search === undefined);
@@ -143,6 +146,7 @@ function WholeOntology({
       scope={scopeOf(home ?? preset)}
       preset="ontology"
       focus={home?.focus ?? null}
+      foci={foci}
       home={home?.focus}
       onRest={setRest}
       selected={selected}
@@ -250,10 +254,7 @@ export function OntologySnippet({
     () => ({ kind: "ontology-snippet", subject: preset.focus }),
     [preset.focus],
   );
-  const expandedKey = useMemo(
-    () => ({ kind: preset.products ? "product-graph" : "term-graph", subject: preset.focus }),
-    [preset.products, preset.focus],
-  );
+  const expanded = useMemo(() => expandedGraph(preset, within), [preset, within]);
   return (
     <div ref={ref} data-testid={`${testId}-snippet`}>
       {seen && !read.error && read.all !== null ? (
@@ -271,7 +272,7 @@ export function OntologySnippet({
           snippet
           onExpand={() => setOpen(true)}
           settingsKey={settingsKey}
-          optionsKey={expandedKey}
+          optionsKey={expanded.settingsKey}
           exportName={name}
           testId={testId}
         />
@@ -286,28 +287,13 @@ export function OntologySnippet({
           </div>
         </div>
       )}
-      {/* Expanded, its focus alone at a product graph's depth, the rest on asking: a term's, the
-          rest of the ontology; a product's, the Product map. */}
       <OntologyModal
         key={`expanded-${preset.focus}`}
         opened={open}
         onClose={() => setOpen(false)}
         title={t("graph3d.expandTitle", { product: name })}
         selected={preset.focus}
-        {...(preset.products
-          ? {
-              preset: PRODUCT_MAP,
-              home: productGraph(preset),
-              layers: PRODUCT_GRAPH_LAYERS,
-              settingsKey: expandedKey,
-            }
-          : {
-              preset: WHOLE,
-              home: termGraph(preset),
-              within,
-              layers: snippetLayers(preset),
-              settingsKey: expandedKey,
-            })}
+        {...expanded}
       />
     </div>
   );
@@ -337,9 +323,7 @@ export function ProductMapButton() {
         onClose={() => setOpen(false)}
         title={t("graph3d.productMap")}
         selected={null}
-        preset={PRODUCT_MAP}
-        layers={PRODUCT_MAP_LAYERS}
-        settingsKey={PRODUCT_MAP_SETTINGS}
+        {...PRODUCT_MAP_GRAPH}
       />
     </>
   );
