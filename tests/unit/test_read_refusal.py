@@ -91,7 +91,7 @@ async def test_the_cypher_route_lets_the_refusal_through_to_its_handler(monkeypa
     monkeypatch.setattr("provisa.pgwire._pipeline.require_governed_plan", lambda plan: None)
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql="SELECT 1")
     with pytest.raises(ReplicaBuildFailed, match="pets_scan"):
-        await cypher_router._run_plan(plan, types.SimpleNamespace())
+        await cypher_router._run_plan(plan, types.SimpleNamespace(), sql_shown=True)
 
 
 def test_grpc_answers_the_family_unavailable_not_internal():

@@ -148,8 +148,19 @@ def mistake_error(exc: "CypherMistake") -> JSONResponse:
     return cypher_error(400, exc.code, str(exc), **exc.params)
 
 
-def _exec_error(status: int, exc: Exception, sql: str) -> JSONResponse:
-    """Neutral execution-error response (scrubbed message + the physical SQL)."""
+def sql_shown_to(state: Any, role_id: str) -> bool:
+    """Whether the role may read the SQL its statement compiled to: it holds query_development,
+    as the physical SQL of every other surface asks (REQ-2155). The SQL holds the role's row rules
+    and its masks."""
+    from provisa.security.rights import Capability, has_capability
+
+    role = state.roles.get(role_id)
+    return role is not None and has_capability(role, Capability.QUERY_DEVELOPMENT)
+
+
+def _exec_error(status: int, exc: Exception, sql: str | None) -> JSONResponse:
+    """Neutral execution-error response (scrubbed message, and the physical SQL where the role may
+    read it)."""
     error = _federation_error(exc)
     return cypher_error(
         status, "cypher.execution_failed", f"Execution failed: {error}", sql=sql, error=error
@@ -223,7 +234,7 @@ async def _call_block(
     )
     if isinstance(plan, Response):
         return plan
-    result = await _run_plan(plan, state)
+    result = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
     if isinstance(result, Response):
         return result
     # REQ-2171: a money column is its number, typed by the statement's result shape.
@@ -394,12 +405,13 @@ async def _governed_plan(statement: Any, role_id: str, **route: Any) -> Any:
         )
 
 
-async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
+async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResult | Response:
     """Execute a governed Cypher plan through the one pipeline terminal (``_execute_plan``), under
     this transport's request timeout (REQ-1905). The terminal lands what the plan reads, holds its
     live-read permits, reads and writes the response cache, runs the statement on its route and
     audits it; this answers its failure the way Cypher over HTTP always has: the timeout as 504, a
-    lost connection as 503, a query error as 400, anything else as 500, each naming the SQL."""
+    lost connection as 503, a query error as 400, anything else as 500, each naming the SQL when
+    ``sql_shown`` (:func:`sql_shown_to`)."""
     import asyncio as _asyncio
 
     from provisa.core.limits import request_timeout_for, request_timeout_setting
@@ -407,6 +419,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
     require_governed_plan(plan)  # REQ-1176: verify at the last moment, before the engine executes
     physical_sql = plan.physical_sql or plan.exec_sql or ""
+    answered_sql = physical_sql if sql_shown else None
     _timeout = request_timeout_for("cypher_http")  # REQ-1905: this transport's own
     log.info("Cypher final SQL: %s", physical_sql)
     try:
@@ -422,14 +435,14 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
             504,
             "data.query_timeout",
             f"cypher_http request timed out after {_timeout:g}s ({setting})",
-            sql=physical_sql,
+            sql=answered_sql,
             timeout_s=f"{_timeout:g}",
             transport="cypher_http",
             setting=setting,
         )
     except OSError as exc:
         log.warning("Cypher execution: network error: %s", exc)
-        return _exec_error(503, exc, physical_sql)
+        return _exec_error(503, exc, answered_sql)
     except (PermissionError, ReadRefused, ApiError):
         raise  # a refusal is answered by its own handler, not as an execution failure
     except Exception as exc:
@@ -442,7 +455,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
         kind = state.federation_engine.classify_error(exc)
         if kind == "connection":
             log.warning("Cypher execution: engine connection failed: %s", exc)
-            return _exec_error(503, exc, physical_sql)
+            return _exec_error(503, exc, answered_sql)
         if kind == "query":
             log.warning("Cypher execution: engine query error: %s", exc)
             # REQ-778: a statement the engine refused, after the translation took it: the
@@ -452,7 +465,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
                 400,
                 "cypher.engine_refused",
                 f"The engine refused the query: {error}",
-                sql=physical_sql,
+                sql=answered_sql,
                 error=error,
             )
 
@@ -469,9 +482,9 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
             ),
         ):
             log.warning("Cypher execution: HTTP network error: %s", exc)
-            return _exec_error(503, exc, physical_sql)
+            return _exec_error(503, exc, answered_sql)
         log.exception("Cypher execution failed: %s", physical_sql)
-        return _exec_error(500, exc, physical_sql)
+        return _exec_error(500, exc, answered_sql)
 
 
 def access_violations(semantic: exp.Expr, surface: Any, view: ModelView) -> Response | None:
@@ -906,7 +919,13 @@ async def _answer(
     if isinstance(planned, Response):
         return planned
     return await _answered_read(
-        planned, body, x_provisa_stats, state, internal=internal, for_write=written_by is not None
+        planned,
+        body,
+        x_provisa_stats,
+        state,
+        internal=internal,
+        for_write=written_by is not None,
+        sql_shown=sql_shown_to(state, _resolve_role_id(request, state)),
     )
 
 
@@ -1213,9 +1232,10 @@ async def _answered_read(
     *,
     internal: bool,
     for_write: bool,
+    sql_shown: bool,
 ) -> Response:
     """Stage 5 of a read: the planned statement run and its rows answered; ``for_write``, with the
-    values themselves (:class:`RowsAnswer`)."""
+    values themselves (:class:`RowsAnswer`); a failure names its SQL when ``sql_shown``."""
     from provisa.api import http_cypher
 
     plan, drawn = planned.plan, planned.drawn
@@ -1233,7 +1253,7 @@ async def _answered_read(
         # The statement span names the Cypher the caller sent, not the SQL it became (the ops
         # `queries` report reads it).
         plan.span_attrs["provisa.query_text"] = body.query
-    _executed = await _run_plan(plan, state)
+    _executed = await _run_plan(plan, state, sql_shown=sql_shown)
     if isinstance(_executed, Response):
         return _executed
     if _executed.redirect is not None:
@@ -1705,7 +1725,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
             # of that one read -- is that label's entry, not a 403 for every label of the page.
             log.warning("graph-counts: %s not counted: %s", cypher, exc)
             return {"count": None, "error": client_text(str(exc))}
-        executed = await _run_plan(plan, state)
+        executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
         if isinstance(executed, Response):
             # A label the engine cannot count (its catalog is not attached on this engine): said,
             # with the engine's reason.
