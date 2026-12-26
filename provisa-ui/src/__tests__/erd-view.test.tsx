@@ -1080,6 +1080,24 @@ describe("a click in the ERD on what its page's list leaves out", () => {
     expect(within(panel).getByTestId("relationship-read-target")).toHaveTextContent("sales");
   });
 
+  // REQ-2459: the other page's ERD opens on it and draws it, its own Show withdrawn left off.
+  it("draws a withdrawn relationship clicked on the Tables ERD on Relationships, Show withdrawn off", async () => {
+    open("/tables?view=erd");
+    fireEvent.click(await screen.findByTestId("erd-show-withdrawn"));
+    await diagramHolds("r:orders-staging");
+    tap("r:orders-staging");
+    await waitFor(() => expect(where()).toMatch(/^\/relationships\?/));
+    expect(param("relationship")).toBe("orders-staging");
+    expect(await screen.findByTestId("erd-show-withdrawn")).not.toBeChecked();
+    // The Relationships page's own diagram, the Tables page's gone with it.
+    await waitFor(() => {
+      const cy = drawn.cy as unknown as { container(): HTMLElement } | null;
+      expect(cy?.container().isConnected).toBe(true);
+      expect(drawnHas("r:orders-staging")).toBe(true);
+      expect(drawnHas("t:7")).toBe(true);
+    });
+  });
+
   it("opens nothing for a reader the item's page refuses", async () => {
     const held = AUTH.capabilities;
     AUTH.capabilities = ["create_relationship"];

@@ -10,13 +10,13 @@
 
 """What a Cypher statement is refused with as it runs: openCypher's own errors, which the engine
 raises where a row reaches them (REQ-345). Each is a sentence written here whole, and holds no
-value of the row, so it is told as it is (REQ-2087, ``security.source_errors``)."""
+value of the row. One that names nothing of the statement's is told as it is where the engine raises
+it; one that names a function, a kind or an operator is told by its condition
+(REQ-2087, ``security.raised_sentences``)."""
 
 # Requirements: REQ-345, REQ-2087
 
 from __future__ import annotations
-
-import re
 
 #: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step.
 RANGE_STEP_ZERO = "range() takes a step other than 0"
@@ -45,25 +45,3 @@ def conversion_refusal(name: str, kind: str) -> str:
 def arithmetic_refusal(op: str) -> str:
     """The arithmetic ``op`` of a value that is no number."""
     return f"TypeError (InvalidArgumentType): {op} takes numbers"
-
-
-_KIND = r"(?:boolean|float|list|map|node|relationship|path)"
-_REFUSALS = re.compile(
-    "|".join(
-        (
-            re.escape(RANGE_STEP_ZERO),
-            re.escape(LIST_COMPARE_TOO_DEEP),
-            r"TypeError \(InvalidArgumentType\): [-+*/%^] takes numbers",
-            *(
-                rf"TypeError \(InvalidArgumentValue\): (?i:{name})\(\) takes no {_KIND}"
-                rf"(?: or {_KIND})*; it converts {re.escape(takes)}"
-                for name, takes in _CONVERSION_TAKES.items()
-            ),
-        )
-    )
-)
-
-
-def is_refusal(message: str) -> bool:
-    """Whether ``message`` is, whole, one of the sentences above."""
-    return _REFUSALS.fullmatch(message) is not None

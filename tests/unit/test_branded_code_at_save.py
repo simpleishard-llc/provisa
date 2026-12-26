@@ -24,7 +24,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -273,44 +272,37 @@ async def test_a_branded_save_records_its_code_from_the_shipped_schema_with_a_va
 
 
 @pytest.mark.parametrize("brand_id", sorted(BRANDS))
-@respx.mock
-async def test_an_attached_read_of_a_branded_source_sends_the_token(org, brand_id, monkeypatch):
-    """The code reads its declared credential at each call (provisa_services.secrets.get, which
-    the services proxy answers from the reference the source declares): the read carries the
-    token the vault holds."""
-    import importlib
-
+async def test_an_attached_read_of_a_branded_source_sends_the_token(
+    org, brand_id, monkeypatch, tmp_path
+):
+    """The code reads its declared credential at each call (Provisa's secrets service, which the
+    services proxy answers from the reference the source declares): the read carries the token
+    the vault holds, sent by Provisa's Rust worker (REQ-2267)."""
+    from provisa.codesource import services
     from provisa.graphql_remote import discovered
-    from provisa.python.source import HOST
+    from tests.graphql_worker import Served, remote_graphql
 
     brand = BRANDS[brand_id]
-    called: list = []
-    _remote(brand.url, brand.header, brand.sent, brand.answer, called)
     source_id = f"read-{brand_id}"
-    await _add_brand(brand_id, source_id)
+    with respx.mock:
+        _remote(brand.url, brand.header, brand.sent, brand.answer, [])
+        await _add_brand(brand_id, source_id)
     declared = (await _row(org, source_id))["mapping"]["secrets"]
     vault = {name: await _vault_value(org, ref) for name, ref in declared.items()}
+    monkeypatch.setattr(services, "read_secret", lambda _grant, name: vault[name])
 
-    monkeypatch.syspath_prepend(str(HOST.parent / "services"))
-    ps = importlib.import_module("provisa_services")
-    try:
-        monkeypatch.setattr(ps.secrets, "get", staticmethod(lambda name: vault[name]))
-        _, config, _ = _code_config(source_id)
-        auth = discovered._auth(config)
-        from provisa.graphql_remote.executor import execute_remote
+    def answer(_body: dict):
+        return 200, {"data": brand.answer}, {}
 
-        before = len(called)
-        await execute_remote(
-            url=config["url"],
-            auth=auth,
-            field_name=brand.verify,
-            columns=list(brand.answer[brand.verify]),
-            limit=config["max_list_items"],
-        )
-    finally:
-        sys.modules.pop("provisa_services", None)
-    read = called[before:]
-    assert read and all(r.headers.get(brand.header) == brand.sent for r in read)
+    _, config, _ = _code_config(source_id)
+    with remote_graphql(answer) as served_at:
+        plan = discovered.plan({**config, "url": served_at.url})
+        served = Served(tmp_path, plan, dict.fromkeys(declared, ""))
+        try:
+            served.table(discovered.apply_sql_name(brand.verify))
+        finally:
+            served.stop()
+    assert served_at.headers and all(h[brand.header] == brand.sent for h in served_at.headers)
 
 
 @respx.mock
