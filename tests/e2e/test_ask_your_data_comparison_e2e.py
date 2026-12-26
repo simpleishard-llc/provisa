@@ -72,6 +72,8 @@ class _Counter:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._spent = _Spent()
+        #: Calls the model provider itself refused (out of credit, say): no comparison was made.
+        self.upstream_failures: list[str] = []
         counter = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -90,6 +92,9 @@ class _Counter:
                         body += part
                         self.wfile.write(part)
                         self.wfile.flush()
+                if got.status_code != 200:
+                    counter.refused_upstream(got.status_code, body)
+                    return
                 counter.count(asked, body)
 
             def log_message(self, format: str, *args: Any) -> None:
@@ -114,6 +119,10 @@ class _Counter:
             if usage:  # a stream's last word on it is the whole call's
                 self._spent.input += usage[-1]["prompt_tokens"]
                 self._spent.output += usage[-1]["completion_tokens"]
+
+    def refused_upstream(self, status: int, body: bytes) -> None:
+        with self._lock:
+            self.upstream_failures.append(f"{status}: {body.decode(errors='replace')[:200]}")
 
     def taken(self) -> _Spent:
         """What was spent since this was last asked."""
@@ -293,6 +302,8 @@ def test_the_agent_answers_the_demos_questions_as_the_generator_alone_does(serve
         print("\n".join(lines))
         for way, given in answers.items():
             print(_report(way, given))
+    # A question the provider would not answer was asked of neither way: the figures say nothing.
+    assert not counter.upstream_failures, counter.upstream_failures
     right = {way: sum(a.right for a in given) for way, given in answers.items()}
     # A live model does not answer alike twice, so the two are held to within two questions.
     assert right["agent"] >= right["generator"] - 2, right
