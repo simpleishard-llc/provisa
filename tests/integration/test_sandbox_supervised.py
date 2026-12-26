@@ -220,12 +220,17 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
             "supervised",
             engine="duckdb",
             config=str(config),
+            # A data directory, and so a master key, of its own: on the session's shared plane it
+            # refuses to start once another deployment has stored a secret there (REQ-918).
+            control_plane="own",
             auth=_AUTH,
             app="provisa.sandbox_supervisor:deployment_app",
             factory=True,
             health="/live",
             env={
                 "PROVISA_SANDBOX_TIER": "true",
+                # The session's Redis, not the in-process one "own" selects: the children share it.
+                "PROVISA_REDIS_EMBEDDED": "0",
                 # The demos listed in the order their templates are prepared, one at a time, so
                 # the second is prepared while the first's sandboxes open.
                 "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",

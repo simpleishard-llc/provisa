@@ -147,11 +147,12 @@ def _cloud_tier_config(path: Path) -> None:
 
 @contextlib.contextmanager
 def _plain_tier(
-    demo: str, bundle: Path, work: Path, *, control_plane: str | ControlPlane = "postgres"
+    demo: str, bundle: Path, work: Path, *, control_plane: str | ControlPlane = "own"
 ) -> Iterator[tuple[Any, Path]]:
-    """``control_plane``: IsolatedServer's; "own" for a tier restarted on its own record of what
-    it built (a template another test recorded in the shared one has no folder here), a
-    ControlPlane for a tier started outside a test session (demo_tour_tier.py)."""
+    """``control_plane``: IsolatedServer's; "own" by default: the tier has a data directory, and so
+    a master key, of its own, and on the session's shared plane it refuses to start once another
+    deployment has stored a secret there under another key (REQ-918). A ControlPlane for a tier
+    started outside a test session (demo_tour_tier.py)."""
     from tests.integration.demo_registry import DemoRegistry
     from tests.integration.isolated_server import IsolatedServer
 
