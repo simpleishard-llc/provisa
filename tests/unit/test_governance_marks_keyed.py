@@ -317,8 +317,8 @@ _NOT_A_NODE = {
 }
 #: Methods that read a node's metadata by the key they are given first (or as ``key=``).
 _KEYED_READS = ("get", "pop", "setdefault")
-#: Methods that read every key of a node's metadata, so no key the guard can name.
-_WHOLE_READS = ("items", "keys", "values", "copy")
+#: Methods that read or write keys of a node's metadata the guard cannot name.
+_WHOLE_READS = ("items", "keys", "values", "copy", "update", "popitem")
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -361,7 +361,14 @@ class _Module:
             and value.args[1].value == "meta"
         ):
             return True
-        return isinstance(value, ast.Name) and value.id in self.aliases.get(scope, set())
+        if not isinstance(value, ast.Name):
+            return False
+        while True:  # a name bound in this function or one it is nested in
+            if value.id in self.aliases.get(scope, set()):
+                return True
+            if scope is None:
+                return False
+            scope = self.scope[scope]
 
     def keys_read(self, node: ast.AST) -> list[ast.expr]:
         """The key expressions ``node`` reads or writes a node's metadata under. Raises when it
@@ -384,9 +391,12 @@ class _Module:
             return []
         method, owner = node.func.attr, node.func.value
         if method == "meta_get" or (method in _KEYED_READS and self.is_meta(owner, scope)):
-            return [_argument(node, 0, "key", self.name)]
+            key = _argument(node, 0, "key", self.name)
+            if key is None:
+                raise AssertionError(f"{self.name}:{node.lineno}: a .meta read with no key named")
+            return [key]
         if method in _WHOLE_READS and self.is_meta(owner, scope):
-            raise AssertionError(f"{self.name}:{node.lineno}: reads every key, cannot name them")
+            raise AssertionError(f"{self.name}:{node.lineno}: names keys this guard cannot name")
         return []
 
 
@@ -394,6 +404,8 @@ def _bindings(node: ast.AST) -> list[tuple[ast.expr, ast.expr]]:
     """Each (name, value) ``node`` binds: an assignment, element by element, or a walrus."""
     if isinstance(node, ast.NamedExpr):
         return [(node.target, node.value)]
+    if isinstance(node, ast.AnnAssign):
+        return [] if node.value is None else [(node.target, node.value)]
     if not isinstance(node, ast.Assign):
         return []
     pairs = []
@@ -409,18 +421,23 @@ def _line(node: ast.AST) -> int:
     return getattr(node, "lineno", 0) or getattr(getattr(node, "target", None), "lineno", 0)
 
 
-def _argument(call: ast.Call, index: int | None, keyword: str, module: str) -> ast.expr:
-    """The argument ``call`` passes at ``index`` (None: keyword only) or as ``keyword``."""
-    if (
-        index is not None
-        and len(call.args) > index
-        and not any(isinstance(a, ast.Starred) for a in call.args[: index + 1])
-    ):
-        return call.args[index]
+def _argument(call: ast.Call, index: int | None, keyword: str, module: str) -> ast.expr | None:
+    """The argument ``call`` passes at ``index`` (None: keyword only) or as ``keyword``; None
+    when it passes none. Raises when ``*args`` or ``**kwargs`` may carry it."""
+    unnamed = AssertionError(f"{module}:{call.lineno}: a .meta key this guard cannot name")
+    if index is not None:
+        if any(isinstance(a, ast.Starred) for a in call.args[: index + 1]):
+            raise unnamed
+        if len(call.args) > index:
+            return call.args[index]
     for passed in call.keywords:
         if passed.arg == keyword:
             return passed.value
-    raise AssertionError(f"{module}:{call.lineno}: a .meta key this guard cannot name")
+    if any(passed.arg is None for passed in call.keywords) or (
+        index is not None and any(isinstance(a, ast.Starred) for a in call.args)
+    ):
+        raise unnamed
+    return None
 
 
 class _Marks:
@@ -486,18 +503,18 @@ class _Marks:
         values: set[str] = set()
         calls = 0
         for caller in self.modules:
+            called = {function.name} | _imported_as(caller, function.name)
             for node in caller.scope:
-                if not isinstance(node, ast.Call) or _called(node) != function.name:
+                if not isinstance(node, ast.Call) or _called(node) not in called:
                     continue
                 calls += 1
-                try:
-                    passed = _argument(node, index, name, caller.name)
-                except AssertionError:
-                    if name not in defaults:
-                        raise
+                passed = _argument(node, index, name, caller.name)
+                if passed is not None:
+                    values |= self.resolve(caller, passed, seen)
+                elif name in defaults:  # the call passes none: the parameter's default is read
                     values |= self.resolve(module, defaults[name], seen)
-                    continue
-                values |= self.resolve(caller, passed, seen)
+                else:
+                    raise AssertionError(f"{caller.name}:{node.lineno}: passes no {name}")
         if not calls:
             raise AssertionError(
                 f"{module.name}:{function.lineno}: {function.name}({name}) reads a .meta key no "
@@ -512,6 +529,17 @@ def _parameters(function: _Function, module: _Module) -> list[str]:
     if function in module.methods and names and names[0] in ("self", "cls"):
         names = names[1:]
     return names + [a.arg for a in function.args.kwonlyargs]
+
+
+def _imported_as(module: _Module, name: str) -> set[str]:
+    """The other names ``module`` imports a function named ``name`` under."""
+    return {
+        alias.asname
+        for imp in ast.walk(module.tree)
+        if isinstance(imp, ast.ImportFrom)
+        for alias in imp.names
+        if alias.name == name and alias.asname
+    }
 
 
 def _called(call: ast.Call) -> str | None:
@@ -575,6 +603,24 @@ _PLANTED = {
         "def f(node):\n    return (meta := node.meta).get('provisa_planted')\n"
     ),
     "getattr": "def f(node):\n    return getattr(node, 'meta').get('provisa_planted')\n",
+    "meta named with a type": (
+        "def f(node):\n    meta: dict = node.meta\n    return meta['provisa_planted']\n"
+    ),
+    "meta named outside a nested function": (
+        "def f(node):\n    meta = node.meta\n\n"
+        "    def g():\n        return meta.get('provisa_planted')\n\n    return g()\n"
+    ),
+}
+#: A helper read from another module under another name: two modules, two callers.
+_PLANTED_ACROSS = {
+    "provisa.helper": (
+        "def _read(node, key):\n    return node.meta.get(key)\n\n"
+        "def g(node):\n    return _read(node, 'provisa_other')\n"
+    ),
+    "provisa.planted": (
+        "from provisa.helper import _read as read\n\n"
+        "def f(node):\n    return read(node, 'provisa_planted')\n"
+    ),
 }
 
 
@@ -584,6 +630,10 @@ def test_a_plain_mark_planted_each_way_is_found(way):
     assert "provisa_planted" in found, f"{way}: not seen ({sorted(found)})"
 
 
+def test_a_plain_mark_passed_to_a_helper_imported_under_another_name_is_found():
+    assert "provisa_planted" in _marks_read(_PLANTED_ACROSS)
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -591,6 +641,16 @@ def test_a_plain_mark_planted_each_way_is_found(way):
         "def f(node):\n    return [k for k in node.meta]\n",
         "def f(node, key):\n    return node.meta_get(key)\n",
         "def f(node, mark):\n    return node.meta.get(mark())\n",
+        "def f(node, marks):\n    node.meta.update(marks)\n",
+        "def f(node):\n    return node.meta.popitem()\n",
+        (
+            "def _read(node, key='provisa_keyed'):\n    return node.meta_get(key)\n\n"
+            "def f(node, opts):\n    return _read(node, **opts)\n"
+        ),
+        (
+            "def _read(node, key='provisa_keyed'):\n    return node.meta_get(key)\n\n"
+            "def f(args):\n    return _read(*args)\n"
+        ),
     ],
 )
 def test_a_read_whose_key_the_guard_cannot_name_fails(source):
