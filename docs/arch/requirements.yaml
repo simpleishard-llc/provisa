@@ -33618,38 +33618,7 @@
   feature: mcp-server-tools
   priority: SHOULD
   type: behavioral
-  description: Provisa exposes a Model Context Protocol (MCP) server so external AI agents (Claude Desktop,
-    claude.ai connectors, Claude Code) can discover catalog metadata and execute SQL through the same
-    governed pipeline as every other client. The server is a protocol adapter with zero new governance logic. Every SQL path routes through the existing choke point _govern_and_route(sql, role_id) in
-    provisa/pgwire/_pipeline.py, and catalog reads reuse build_catalog_tables(state). It runs in-process
-    in the FastAPI app (shared state) via the official mcp Python SDK (FastMCP). Two transports remote
-    Streamable HTTP with OAuth (token→provisa role via existing pgwire OIDC) and local stdio with a pinned
-    role for development. A role is REQUIRED on every call; the server never defaults to admin. Tools
-    list_schemas, list_tables(schema), describe_table(schema,table), run_sql(sql) (row-limited/paged),
-    explain_sql(sql) (plan-only), and search_catalog(nl_text). Structured drill-down (list_schemas → list_tables
-    → describe_table) is deterministic over the meta views (registered_tables_meta, table_columns_meta)
-    and needs no vector store. search_catalog is semantic bottom-up detail search using small-to-big retrieval
-    embed narrow column-leaf chunks, match on the detail, then resolve up through deterministic drill-down
-    to return the parent table branch (all columns + FKs) plus schema breadcrumb. Three chunk tiers schema
-    (schema+desc+table names), table (table+desc+column names), column (column+desc+table+schema); all
-    columns embedded. A single formatter get_chunk(schema, table?, column?) is the sole chunk-text contract
-    address depth selects the tier (schema | schema+table | schema+table+column), column requires table,
-    and it returns embed-text as labeled plain prose (NOT markdown, since markdown chrome is token noise to the embedder; the pretty structured view is describe_table's job for a different consumer). A separate
-    iter_entities() enumerator walks the meta views yielding addresses that drive get_chunk, keeping the
-    formatter pure (address in, text out). The address IS the provenance the args (schema, table, column)
-    equal the {level, schema_id, table_id, column_id} stored on the vector row, so a hit resolves straight
-    back through get_chunk/describe_table with no separate chunk-id→entity mapping. Schema questions are
-    never answered from stale chunk text. Because one formatter serves both initial index and incremental
-    reindex, indexed and re-indexed text cannot drift. Vector store is DuckDB VSS, full stop, with no second backend. The index runs in-process with the always-running Provisa server, alongside the meta views
-    and pg_duckdb it derives from, so there is no external vector store to provision. DuckDB's HNSW index
-    is memory-resident (disk persistence is still experimental), so it is treated as a server-lifetime
-    artifact rebuilt/loaded at startup by the same walk-the-meta-views code path as incremental reindex
-    (a cold build is just the full case). Sizing the index scales with schema cardinality, not row volume,
-    and the catalog is curated, so it stays single-node across the range (fed ~10K, enterprise ~140K,
-    largest curated+transaction ~1.4M column chunks), well inside DuckDB VSS's range, which is why no
-    pgvector/multi-million fallback is needed. Phase 2 (search_catalog semantic explore) is implemented
-    with full rebuild-on-reload; incremental re-embed (keyed off MV/catalog refresh) remains a future
-    optimization. (Amended 2026-12-02, maintainer) Every MCP tool that reads or changes data is backed by a built-in command or table function, so the same capability is a standard database feature on every protocol (SQL, pgwire, Flight SQL, GraphQL, Cypher, REST) under the same governance, and the MCP tool only calls it. (Amended 2026-12-02, maintainer) Built-in commands, named provisa.<name> (reads SELECT * FROM provisa.<name>(...), changes CALL provisa.<name>(...)), are listed on the Commands page marked system, with definitions that cannot be edited, and are granted to roles through the same command rights as any command, so who may run each is set per role. Inside a command every read and change still runs as the caller under its own rights. Every non-UI MCP tool gets one, model reads and edits included. (Amended 2026-12-02, maintainer) The model is edited through system commands as well as the UI. provisa.register_source, provisa.update_source, provisa.remove_source, provisa.register_table, provisa.update_table, provisa.remove_table, provisa.create_relationship, provisa.update_relationship and provisa.remove_relationship are called as CALL from SQL and Cypher and through every other protocol binding, are granted through the same rights the UI checks (source registration, table registration, relationship creation), and run the same validation and schema build checks, so a change the build would refuse is refused by name before anything is stored. A credential is given only as a secret reference, never as a literal value in the call. These are model edits, not DDL, and a client DDL statement stays refused.
+  description: 'Provisa exposes a Model Context Protocol (MCP) server so external AI agents (Claude Desktop, claude.ai connectors, Claude Code) can discover catalog metadata and execute SQL through the same governed pipeline as every other client. The server is a protocol adapter with zero new governance logic. Every SQL path routes through the existing choke point _govern_and_route(sql, role_id) in provisa/pgwire/_pipeline.py, and catalog reads reuse build_catalog_tables(state). It runs in-process in the FastAPI app (shared state) via the official mcp Python SDK (FastMCP). Two transports remote Streamable HTTP with OAuth (token→provisa role via existing pgwire OIDC) and local stdio with a pinned role for development. A role is REQUIRED on every call; the server never defaults to admin. Tools list_schemas, list_tables(schema), describe_table(schema,table), run_sql(sql) (row-limited/paged), explain_sql(sql) (plan-only), and search_catalog(nl_text). Structured drill-down (list_schemas → list_tables → describe_table) is deterministic over the meta views (registered_tables_meta, table_columns_meta) and needs no vector store. search_catalog is semantic bottom-up detail search using small-to-big retrieval embed narrow column-leaf chunks, match on the detail, then resolve up through deterministic drill-down to return the parent table branch (all columns + FKs) plus schema breadcrumb. Three chunk tiers schema (schema+desc+table names), table (table+desc+column names), column (column+desc+table+schema); all columns embedded. A single formatter get_chunk(schema, table?, column?) is the sole chunk-text contract address depth selects the tier (schema | schema+table | schema+table+column), column requires table, and it returns embed-text as labeled plain prose (NOT markdown, since markdown chrome is token noise to the embedder; the pretty structured view is describe_table''s job for a different consumer). A separate iter_entities() enumerator walks the meta views yielding addresses that drive get_chunk, keeping the formatter pure (address in, text out). The address IS the provenance the args (schema, table, column) equal the {level, schema_id, table_id, column_id} stored on the vector row, so a hit resolves straight back through get_chunk/describe_table with no separate chunk-id→entity mapping. Schema questions are never answered from stale chunk text. Because one formatter serves both initial index and incremental reindex, indexed and re-indexed text cannot drift. Vector store is DuckDB VSS, full stop, with no second backend. The index runs in-process with the always-running Provisa server, alongside the meta views and pg_duckdb it derives from, so there is no external vector store to provision. DuckDB''s HNSW index is memory-resident (disk persistence is still experimental), so it is treated as a server-lifetime artifact rebuilt/loaded at startup by the same walk-the-meta-views code path as incremental reindex (a cold build is just the full case). Sizing the index scales with schema cardinality, not row volume, and the catalog is curated, so it stays single-node across the range (fed ~10K, enterprise ~140K, largest curated+transaction ~1.4M column chunks), well inside DuckDB VSS''s range, which is why no pgvector/multi-million fallback is needed. Phase 2 (search_catalog semantic explore) is implemented with full rebuild-on-reload; incremental re-embed (keyed off MV/catalog refresh) remains a future optimization. (Amended 2026-12-02, maintainer) Every MCP tool that reads or changes data is backed by a built-in command or table function, so the same capability is a standard database feature on every protocol (SQL, pgwire, Flight SQL, GraphQL, Cypher, REST) under the same governance, and the MCP tool only calls it. (Amended 2026-12-02, maintainer) Built-in commands, named provisa.<name> (reads SELECT * FROM provisa.<name>(...), changes CALL provisa.<name>(...)), are listed on the Commands page marked system, with definitions that cannot be edited, and are granted to roles through the same command rights as any command, so who may run each is set per role. Inside a command every read and change still runs as the caller under its own rights. Every non-UI MCP tool gets one, model reads and edits included. (Amended 2026-12-02, maintainer) The model is edited through system commands as well as the UI. provisa.register_source, provisa.update_source, provisa.remove_source, provisa.register_table, provisa.update_table, provisa.remove_table, provisa.create_relationship, provisa.update_relationship and provisa.remove_relationship are called as CALL from SQL and Cypher and through every other protocol binding, are granted through the same rights the UI checks (source registration, table registration, relationship creation), and run the same validation and schema build checks, so a change the build would refuse is refused by name before anything is stored. A credential is given only as a secret reference, never as a literal value in the call. These are model edits, not DDL, and a client DDL statement stays refused. (Amended 2026-12-25, maintainer: commands should have topics or sections, such as web tools and database tools. Lead, the detail:) COMMANDS ARE SHOWN IN SECTIONS. A system command''s section is the group its MCP tool already belongs to (REQ-2246), under that group''s name and one-line purpose, from the one table that names the groups; it cannot be edited. A command an org defines keeps its domain as its section, and there is no second field to fill in. The Commands page groups its list by section when it opens, with the section as a column and a filter, and wherever commands are picked (an agent''s tools, a fixed plan''s steps, a schedule) they are listed under the same sections. A section grants nothing: rights stay on each command.'
   use_case: Makes Provisa pluggable into Claude and other MCP-speaking agents for governed metadata discovery
     and SQL execution, without exposing a second ungoverned surface. Extends the governed-surface-for-AI-planners
     motivation of REQ-884 from "queryable telemetry" to an agent-facing protocol of its own. Bottom-up
@@ -87227,40 +87196,7 @@ And a cell that reads shop.orders into a DataFrame, fits a model and plots it sh
   feature: writes-write-routing
   priority: MUST
   type: constraint
-  description: 'Per-table write grants. What a role may write to a table is stated per operation, as a write
-    grant: role, operation (insert, update or delete), the columns an INSERT may list or an UPDATE may set,
-    the rows an UPDATE or DELETE may touch (a SQL predicate), the check every row an INSERT writes or an
-    UPDATE leaves must satisfy (a SQL predicate), and presets: columns the grant sets itself from a session
-    variable, a literal or the time of the write, which the statement may not supply. A table holds at most
-    one grant per role and operation. A grant that states no rows or no check takes the role''s read row
-    filter on the table, by design: a role writes the rows it reads unless its grant says otherwise; TRUE
-    is every row. The one write admission (REQ-1925) admits a write on every surface by the write right
-    (REQ-868) and the grant: an operation without its grant is refused naming the table, role and operation;
-    a column outside the grant, or a preset column the statement supplies, is refused; the presets are added
-    to the statement; the rows predicate is ANDed into an UPDATE or DELETE; the check is evaluated on the
-    new rows before anything is written, and what cannot be decided is refused. A TRUNCATE needs a delete
-    grant over every row; a MERGE an insert and an update grant over every row; an INSERT ... ON CONFLICT
-    DO UPDATE an update grant over every row with no presets; a COPY an insert grant with no presets. Mutation
-    fields, gRPC insert routes and their inputs are offered per role for exactly the operations it holds
-    grants for, with the grants'' columns. A child role takes, per table and operation, the grant of the
-    nearest role in its chain holding one; a meta role the first member''s. Grants are stored with their
-    table (rows and check encrypted at rest as row filters are), carried by environments, exported with
-    the model, block deleting the role they name and are taken off by revoking the role from the table.
-    A column''s writable_by and a table''s column_presets are refused by name. A Hasura v2 import carries
-    each insert, update and delete permission as the role''s grant (columns, filter, check, set), and Hasura''s
-    admin as org_admin''s grants over every column. (Amended 2026-11-05, a write grant may name combined
-    roles:) A write grant''s role may be a combined entry (REQ-2058): analyst+region__eu is held only by
-    a request acting as every one of the named roles. The Writes section''s role picker composes it the
-    way the column grant picker does (Combine). (Amended 2026-11-05, write grants:) In the UI a table''s
-    write grants are labelled Write grants, matching the columns'' Read grants. (Amended 2026-11-05, write
-    grants sit beside read grants:) The table''s Write grants are edited under its Columns section, as a
-    sub-tab beside Read grants, so every grant on the table is edited in one place; the editor stays per
-    role and operation, and the table no longer has a separate Writes section. The table''s Access section
-    stays the per-column summary. (Amended 2026-11-05, writes the source accepts are an API capability:)
-    The writes a table''s source accepts are shown in the table''s Query section, among what the table''s
-    API offers clients (beside Aggregates and Group By), labelled as what the source accepts, with No writes
-    when it accepts none. The Write grants sub-tab refers to it: the source sets which writes exist, the
-    grants decide which roles may use them. (Amended 2026-11-29, maintainer.) Terminology. A grant is a verb only, so a write grant is not a grant. The UI calls the table''s write entries Writes, beside Read access. Each entry is a restriction, the write counterpart of Restricted to on a read, stating which role may insert, update or delete and within what bounds, labelled Columns it may set, Rows it may change, Rows it may leave and Preset values. An empty list admits no role. A write the entry admits still needs the person''s entitlement to the table and to every column it names, and is refused otherwise. A refusal reads that the role is not permitted to write by that operation on the table. No feature changes.'
+  description: 'Per-table write grants. What a role may write to a table is stated per operation, as a write grant: role, operation (insert, update or delete), the columns an INSERT may list or an UPDATE may set, the rows an UPDATE or DELETE may touch (a SQL predicate), the check every row an INSERT writes or an UPDATE leaves must satisfy (a SQL predicate), and presets: columns the grant sets itself from a session variable, a literal or the time of the write, which the statement may not supply. A table holds at most one grant per role and operation. A grant that states no rows or no check takes the role''s read row filter on the table, by design: a role writes the rows it reads unless its grant says otherwise; TRUE is every row. The one write admission (REQ-1925) admits a write on every surface by the write right (REQ-868) and the grant: an operation without its grant is refused naming the table, role and operation; a column outside the grant, or a preset column the statement supplies, is refused; the presets are added to the statement; the rows predicate is ANDed into an UPDATE or DELETE; the check is evaluated on the new rows before anything is written, and what cannot be decided is refused. A TRUNCATE needs a delete grant over every row; a MERGE an insert and an update grant over every row; an INSERT ... ON CONFLICT DO UPDATE an update grant over every row with no presets; a COPY an insert grant with no presets. Mutation fields, gRPC insert routes and their inputs are offered per role for exactly the operations it holds grants for, with the grants'' columns. A child role takes, per table and operation, the grant of the nearest role in its chain holding one; a meta role the first member''s. Grants are stored with their table (rows and check encrypted at rest as row filters are), carried by environments, exported with the model, block deleting the role they name and are taken off by revoking the role from the table. A column''s writable_by and a table''s column_presets are refused by name. A Hasura v2 import carries each insert, update and delete permission as the role''s grant (columns, filter, check, set), and Hasura''s admin as org_admin''s grants over every column. (Amended 2026-11-05, a write grant may name combined roles:) A write grant''s role may be a combined entry (REQ-2058): analyst+region__eu is held only by a request acting as every one of the named roles. The Writes section''s role picker composes it the way the column grant picker does (Combine). (Amended 2026-11-05, write grants:) In the UI a table''s write grants are labelled Write grants, matching the columns'' Read grants. (Amended 2026-11-05, write grants sit beside read grants:) The table''s Write grants are edited under its Columns section, as a sub-tab beside Read grants, so every grant on the table is edited in one place; the editor stays per role and operation, and the table no longer has a separate Writes section. The table''s Access section stays the per-column summary. (Amended 2026-11-05, writes the source accepts are an API capability:) The writes a table''s source accepts are shown in the table''s Query section, among what the table''s API offers clients (beside Aggregates and Group By), labelled as what the source accepts, with No writes when it accepts none. The Write grants sub-tab refers to it: the source sets which writes exist, the grants decide which roles may use them. (Amended 2026-11-29, maintainer.) Terminology. A grant is a verb only, so a write grant is not a grant. The UI calls the table''s write entries Writes, beside Read access. Each entry is a restriction, the write counterpart of Restricted to on a read, stating which role may insert, update or delete and within what bounds, labelled Columns it may set, Rows it may change, Rows it may leave and Preset values. An empty list admits no role. A write the entry admits still needs the person''s entitlement to the table and to every column it names, and is refused otherwise. A refusal reads that the role is not permitted to write by that operation on the table. No feature changes. (Amended 2026-12-25, lead, under the maintainer''s standing order.) TWO UPSERT FORMS ARE SERVED UNDER THE GRANTS THEY USE. INSERT ... ON DUPLICATE KEY UPDATE needs the insert grant and what INSERT ... ON CONFLICT DO UPDATE needs. INSERT OR REPLACE needs the insert grant, and update and delete grants over every row, with no rule narrowing the role''s rows on the table. With less, each is refused and the refusal names the grants missing. A form that changes more than it is written as (INSERT OVERWRITE, TRUNCATE ... CASCADE, INSERT ... REPLACE USING and WHERE) is served to no role and names the form to use. The columns of a PARTITION clause are checked as the listed ones are. (Amended 2026-12-25, lead, under the maintainer''s standing order.) A WRITE REACHES ITS SOURCE WHOLE OR NOT AT ALL. An UPDATE, DELETE or MERGE is sent with every part that chooses its rows, or it is refused by name and nothing is sent: a JOIN on the target, tables named before FROM, ONLY, TABLESAMPLE, PARTITION, AS OF, and a RIGHT, FULL or NATURAL join in FROM or USING are refused; USING, FROM, WITH and a subquery in WHERE are served. ORDER BY and LIMIT on a plain UPDATE or DELETE are served where the source''s SQL has them, with the role''s row rules added and the ORDER BY governed as the WHERE is, and refused elsewhere, on a temporary table and on an environment''s kept changes.'
   use_case: An administrator lets a customer place orders for themselves only (insert of ship_to, with
     customer_id set from their session and status set to placed) and lets support change the status of
     placed or packed orders only, without either role gaining any other write.
@@ -103044,3 +102980,130 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2465
   - REQ-2466
   - REQ-2478
+
+- id: REQ-2481
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  value: 'A total that a join has inflated is pointed out instead of being believed.'
+  description: 'Maintainer 2026-12-25, from a comparison with AskAmerica''s MCP server. (Lead, the detail:) A JOIN THAT REPEATS ROWS UNDER AN AGGREGATE IS WARNED OF. SUM, COUNT or AVG over a join that repeats a table''s rows gives a wrong number and no error, though every join follows an approved relationship: two one-to-many children of one parent joined in one statement inflate both totals. (1) It is found from the parsed statement, the declared keys and the relationships'' cardinality, before the statement runs. (2) The statement is answered as before and carries a warning (REQ-1350) that every surface tells in its own warning channel. explain_sql gives the same warnings without running the statement; there is no new tool (REQ-2246). (3) The warning names the table whose rows repeat, the aggregate affected, and the join or the missing key column that causes it, and nothing the role may not see. (4) There is none where the total is right: COUNT(DISTINCT), MIN, MAX, an aggregate of the many side''s own columns, or a side reduced to one row for each key first. (5) Where keys or cardinality are not declared it claims nothing, and the docs say that no warning is not proof of a correct total.'
+  scenario: 'Given customers with orders and with support calls, each an approved one-to-many relationship
+
+    When a role sums order amounts in a statement that joins both
+
+    Then the rows are returned with a warning that support calls repeat each order
+
+    When the support calls are counted by customer first and then joined
+
+    Then there is no warning'
+  related_reqs:
+  - REQ-1350
+  - REQ-2090
+  - REQ-2246
+
+- id: REQ-2482
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  value: 'An agent can tell a period with nothing in it from one that was never loaded.'
+  description: 'Maintainer 2026-12-25, from the same comparison (relates to REQ-2481). (Lead, the detail:) DESCRIBE_TABLE SAYS WHICH PERIODS A TABLE HOLDS. (1) For a table with a date or time column it gives the first and last period, the missing periods between them, and when this was measured. (2) The column is the one mapped to valid_time where there is one (REQ-2109), else the table''s only date or time column; where there are several and none is mapped it says so and gives no range. (3) IT COVERS ONLY WHAT THE CALLER MAY READ: nothing for a column that is masked, faked or hidden for the role, and for a role with a row rule on the table only a range measured over that role''s rows, never the whole table''s. (4) describe_table starts no scan: it gives the last measurement, taken when the table is profiled, landed or refreshed, or says that none was made. It needs no data quality right.'
+  scenario: 'Given a sales table loaded for January, February and April
+
+    When an agent describes it
+
+    Then it is told January to April, that March is missing, and when that was measured
+
+    Given a role that may read only the rows of April
+
+    When its agent describes the table
+
+    Then it is not told of January'
+  related_reqs:
+  - REQ-2109
+  - REQ-2246
+  - REQ-2481
+
+- id: REQ-2483
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  value: 'An agent can rely on a document not saying something, and go straight to the section it needs.'
+  description: 'Maintainer 2026-12-25, from a comparison with AskAmerica''s MCP server. (Lead, the detail:) TWO OPTIONS OF search_reference_library, with no new tool (REQ-2246). (1) EXACT TEXT: given one or more terms it looks in every stored passage of the documents the caller''s role may read, or of one named document, literally, ignoring case and line breaks. Each match gives the document, the section or page and the text around it. The answer says how many documents were searched and how many matches there are in all, and says so when the list was cut short, so that none found can be relied on. A phrase that runs across two passages is found, once. not_searched names what was left out and why, as today. (2) OUTLINE: for one document, its headings in order, each with what is needed to read that part next; a document with no headings says so and gives its pages. (3) The role''s document rights are those of the search today: a document it may not read is not counted, and not named beyond what not_searched already tells. (4) It reads the passages the library already keeps (REQ-2185) and fetches nothing.'
+  scenario: 'Given a library of three contracts a role may read and one it may not
+
+    When its agent looks for the exact words of a clause that only the fourth holds
+
+    Then it is told that three documents were searched and none has them
+
+    When it asks for the outline of one contract
+
+    Then it is given that contract''s headings in order and can read any one of them next'
+  related_reqs:
+  - REQ-2185
+  - REQ-2246
+
+- id: REQ-2484
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  value: 'Any agent, with any model and with or without a chat, can read a web page within limits an administrator sets.'
+  description: 'Maintainer 2026-12-25: one vendor''s hosted tools cannot be relied on, and agents may run outside a chatbot; reading reaches approved sites only by default. (Lead, the detail:) PROVISA READS A WEB PAGE ITSELF. (1) Given an http(s) address it returns the text and the outline of a page, a PDF or an Office file, read on by section or page, with the exact-text search of REQ-2483 inside it. (2) It is one system command run on Provisa''s server, so chat, scheduled and headless agents, the steps of a fixed plan (REQ-2479) and MCP clients use the same one with any model. It is never run once for each row of a statement. (3) OFF BY DEFAULT: an administrator turns it on for the org and then each agent opts in; while it is off it is not listed. Its settings have their fields in the UI. (4) It reaches only the sites on an administrator''s list, each redirect included; an administrator may open it to any public site. (5) It only gets: no request body, no sign-in, no stored credential or cookie. (6) It never reaches a private, loopback, link-local or metadata address, on every kind of deployment, a single-organization one included, and it connects to the address that was checked. (7) Every address is audited with the person and the agent. (8) A page''s text is data and never an instruction. An answer cites the address and when it was read. (9) The docs state the risk that remains: an agent that reads private rows could put a value into an address, which the list of sites narrows and does not remove. (10) Polly on Anthropic''s models keeps the hosted tools of REQ-1796; with any other vendor she uses this one where it is on.'
+  scenario: 'Given an org whose administrator has turned page reading on for one site
+
+    When an agent that opted in reads a page of that site
+
+    Then it is given the page''s text and outline, and the audit names the address, the person and the agent
+
+    When it reads an address elsewhere, or that site redirects it elsewhere
+
+    Then it is refused by name and nothing is fetched from there'
+  related_reqs:
+  - REQ-1796
+  - REQ-2185
+  - REQ-2246
+  - REQ-2465
+  - REQ-2479
+  - REQ-2483
+
+- id: REQ-2485
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  value: 'Any agent, with any model, can search the web through a provider the organization chose.'
+  description: 'Maintainer 2026-12-25, with REQ-2484. (Lead, the detail:) PROVISA SEARCHES THE WEB THROUGH THE ORG''S OWN PROVIDER. (1) The org chooses a search provider and gives its own key, kept as its other keys are. With none configured the tool is not offered. (2) It is one system command like REQ-2484''s, used by chat, agents, fixed plans and MCP clients alike, never once for each row. It returns titles, addresses and extracts; opening one is REQ-2484''s, within its limits. (3) It has its own switch, off by default, apart from page reading''s, because the text of a search always goes to the provider; an administrator turns it on for the org and then each agent opts in. (4) Every search is audited with the person and the agent. What comes back is data and never an instruction, and an answer cites the address. (5) The docs state that the switch is the only thing that keeps a private value out of a search. (6) Polly on Anthropic''s models keeps the hosted tools of REQ-1796; with any other vendor she uses this one where it is on.'
+  scenario: 'Given an org with no search provider
+
+    When an agent''s tools are listed
+
+    Then web search is not among them
+
+    Given an administrator has set a provider and turned search on
+
+    When an agent that opted in searches
+
+    Then it is given titles, addresses and extracts, and the audit names the search, the person and the agent'
+  related_reqs:
+  - REQ-1796
+  - REQ-2246
+  - REQ-2465
+  - REQ-2484
