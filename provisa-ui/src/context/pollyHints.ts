@@ -19,6 +19,11 @@ import { useSyncExternalStore } from "react";
 import { fetchMcpChatStatus } from "../api/mcpChat";
 import { getStored, getStoredJson, setStored } from "../lib/browserStorage";
 import { uiActionsRunning } from "../mcp/uiActions";
+import {
+  POLLY_HINTS_ASKED_KEY,
+  POLLY_HINTS_OFF_KEY,
+  POLLY_HINTS_SHOWN_KEY,
+} from "../lib/pollyHintKeys";
 
 /**
  * REQ-2432: THE list of moments a hint is offered at. A new trigger is added here only. `tip` is
@@ -55,9 +60,9 @@ export interface LiveHint {
   values: Record<string, string>;
 }
 
-const OFF_KEY = "provisa.pollyHints.off";
-const SHOWN_KEY = "provisa.pollyHints.shown";
-const ASKED_KEY = "provisa.pollyHints.asked";
+const OFF_KEY = POLLY_HINTS_OFF_KEY;
+const SHOWN_KEY = POLLY_HINTS_SHOWN_KEY;
+const ASKED_KEY = POLLY_HINTS_ASKED_KEY;
 /** Saved for the browser, not per org: it is the person's preference. */
 const PREF = { global: true } as const;
 /** Kept for this tab's session: "at most once per session". */
@@ -66,6 +71,9 @@ const SESSION = { global: true, session: true } as const;
 let live: LiveHint | null = null;
 // True while Polly's closed launcher is on screen: no button, no hint, and never while she is open.
 let launcherShown = false;
+// Bumped whenever the hints in hand end (the reader left the page): an offer still waiting on the
+// status check when that happens names results no longer on screen, so it is dropped.
+let generation = 0;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -118,6 +126,7 @@ export async function offerPollyHint(
   values: Record<string, string> = {},
 ): Promise<void> {
   if (!canOffer(id)) return;
+  const asked = generation;
   let configured: boolean;
   try {
     configured = (await fetchMcpChatStatus()).configured;
@@ -128,7 +137,8 @@ export async function offerPollyHint(
     return;
   }
   // Re-checked: Polly may have opened, or hints been turned off, while the status was fetched.
-  if (!configured || !canOffer(id)) return;
+  // Re-checked too: the reader may have left the page whose results the hint names.
+  if (!configured || !canOffer(id) || generation !== asked) return;
   const trigger = POLLY_HINT_TRIGGERS.find((t) => t.id === id)!;
   setStored(SHOWN_KEY, JSON.stringify([...shownIds(), id]), SESSION);
   live = { trigger, values };
@@ -141,6 +151,7 @@ export function usePollyHint(): LiveHint | null {
 
 /** The hint ends: Polly opened, or the reader left the page whose results it names. */
 export function clearPollyHint(): void {
+  generation++;
   if (live === null) return;
   live = null;
   emit();
@@ -224,6 +235,7 @@ export class ReshapeCounter {
 /** Test seam: forget the live hint and launcher state between tests (storage is reset there). */
 export function resetPollyHintsForTest(): void {
   live = null;
+  generation = 0;
   launcherShown = false;
   emit();
 }

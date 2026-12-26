@@ -223,7 +223,8 @@ export function ChatConversation({
   useEffect(() => {
     const el = messagesScrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+    // REQ-2432: and to a request a Polly hint offers, which sits under the last message.
+  }, [messages, offered]);
 
   // REQ-1805: mic-to-text — appends the transcript to whatever's already typed, so a person can
   // dictate a follow-on clause instead of only replacing the draft.

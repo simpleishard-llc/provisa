@@ -30,6 +30,10 @@ import {
 import { runUiActions } from "../mcp/uiActions";
 import { UserProfileModal } from "../components/UserProfileModal";
 import { usePolly } from "../context/pollyState";
+import { useNavigate } from "react-router-dom";
+import { getStored, setStored } from "../lib/browserStorage";
+import { clearSessionState } from "../lib/session";
+import { POLLY_HINTS_SHOWN_KEY } from "../lib/pollyHintKeys";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
@@ -329,6 +333,98 @@ describe("Polly hints (REQ-2432)", () => {
     render(<SqlPageLike />);
     await filterPriceThenSort();
     await new Promise((r) => setTimeout(r, 20));
+    expect(mark()).toBeNull();
+  });
+
+  it("an offer still waiting on the status check when the reader leaves the page shows nothing", async () => {
+    let answer: (v: { configured: boolean; reason: string }) => void = () => {};
+    fetchMcpChatStatus.mockReturnValue(new Promise((r) => (answer = r)));
+    function Leave() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" data-testid="leave" onClick={() => navigate("/elsewhere")}>
+          leave
+        </button>
+      );
+    }
+    render(
+      <>
+        <Leave />
+        <SqlPageLike />
+      </>,
+    );
+    await filterPriceThenSort();
+    await waitFor(() => expect(fetchMcpChatStatus).toHaveBeenCalled());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("leave"));
+    });
+    await act(async () => {
+      answer({ configured: true, reason: "" });
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mark()).toBeNull();
+    // Not shown, so not used up: the hint can still show this session.
+    expect(getStored(POLLY_HINTS_SHOWN_KEY, { global: true, session: true })).toBeNull();
+  });
+
+  it("sign-out forgets the hints shown, so the next person in the tab gets them", async () => {
+    render(<SqlPageLike />);
+    await filterPriceThenSort();
+    await waitFor(() => expect(mark()).not.toBeNull());
+    expect(getStored(POLLY_HINTS_SHOWN_KEY, { global: true, session: true })).not.toBeNull();
+    act(() => clearSessionState());
+    expect(getStored(POLLY_HINTS_SHOWN_KEY, { global: true, session: true })).toBeNull();
+    expect(getStored("provisa.pollyHints.asked", { global: true, session: true })).toBeNull();
+  });
+
+  it("a server-paged grid counts acts across the refetch each one makes", async () => {
+    function ServerPaged() {
+      const [rows, setRows] = useState(ROWS_A);
+      const grid = useResultsGrid(rows, COLS, "table:pets", { hasMore: false }, TYPES);
+      return (
+        <>
+          <button type="button" data-testid="refetch" onClick={() => setRows(ROWS_B)}>
+            refetch
+          </button>
+          <ResultsGrid grid={grid} totalRowCount={rows.length} />
+          <ChatPanel />
+        </>
+      );
+    }
+    render(<ServerPaged />);
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("results-filter-price"), { target: { value: "100" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("refetch"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("results-sort-price"));
+    });
+    await waitFor(() => expect(mark()?.getAttribute("data-hint")).toBe("reshape-by-hand"));
+  });
+
+  it("filters and sorts restored from the reader's last visit are not acts", async () => {
+    setStored(
+      "provisa.grid.restored",
+      JSON.stringify({
+        sorts: [{ col: "price", dir: "asc" }],
+        columnFilters: { text: { price: "100" }, specs: {} },
+      }),
+    );
+    function Restored() {
+      const grid = useResultsGrid(ROWS_A, COLS, "restored", undefined, TYPES);
+      return (
+        <>
+          <ResultsGrid grid={grid} totalRowCount={ROWS_A.length} />
+          <ChatPanel />
+        </>
+      );
+    }
+    render(<Restored />);
+    expect(screen.getByTestId("results-filter-price")).toHaveValue("100");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMcpChatStatus).not.toHaveBeenCalled();
     expect(mark()).toBeNull();
   });
 });

@@ -163,14 +163,25 @@ export function useResultsGrid(
   );
 
   // REQ-2432: the reader's own filters and sorts on ONE result count toward a Polly hint. A result
-  // is the rows handed in; a server-paged grid refetches its rows on every filter and sort, so
-  // there it is the table the grid shows.
-  const resultKey: unknown =
-    server != null ? (storageKey ?? baseColumns.join("\u0000")) : resultRows;
+  // is known by its columns, its row count and its first and last rows: callers rebuild the rows
+  // array on each render (the profile tables), so its identity is not the result's. A server-paged
+  // grid refetches its rows on every filter and sort, so there it is the table the grid shows.
+  const isServerPaged = server != null;
+  const resultKey = useMemo(() => {
+    if (isServerPaged) return storageKey ?? baseColumns.join("\u0000");
+    const rowText = (row: Record<string, unknown> | undefined) =>
+      row ? baseColumns.map((c) => String(row[c])).join("\u0001") : "";
+    return [
+      baseColumns.join("\u0000"),
+      resultRows.length,
+      rowText(resultRows[0]),
+      rowText(resultRows[resultRows.length - 1]),
+    ].join("\u0002");
+  }, [isServerPaged, storageKey, baseColumns, resultRows]);
   const resultKeyRef = useRef(resultKey);
   const rowsPartialRef = useRef(false);
   const sortsRef = useRef(sorts);
-  const counterRef = useRef<{ key: unknown; counter: ReshapeCounter } | null>(null);
+  const counterRef = useRef<{ key: string; counter: ReshapeCounter } | null>(null);
   useEffect(() => {
     resultKeyRef.current = resultKey;
     sortsRef.current = sorts;
