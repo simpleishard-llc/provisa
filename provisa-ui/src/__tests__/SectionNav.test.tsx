@@ -107,16 +107,15 @@ describe("the section's list", () => {
     }
   });
 
-  it("groups Explore as asking, query languages, APIs and notebooks", () => {
+  it("groups Explore as query languages, APIs and notebooks", () => {
     const { list } = listAt("/graph");
     const groups = within(list).getAllByRole("group");
     expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
-      "Ask",
       "Query languages",
       "APIs",
       "Notebooks",
     ]);
-    expect(hrefs(groups[1])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
+    expect(hrefs(groups[0])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
   });
 
   // REQ-1559 (amended 2026-12-19, DATA RAIL DIVIDERS): Sources, Tables and Relations; Views,

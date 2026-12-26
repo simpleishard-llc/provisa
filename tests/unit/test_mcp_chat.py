@@ -168,7 +168,10 @@ def _state():
     return grant_system_commands(
         RoleState(
             contexts={"analyst": ctx},
-            config=SimpleNamespace(roles=[SimpleNamespace(id="analyst", domain_access=["sales"])]),
+            config=SimpleNamespace(
+                roles=[SimpleNamespace(id="analyst", domain_access=["sales"])],
+                nl=SimpleNamespace(rate_limit=None),
+            ),
         ),
         "analyst",
     )

@@ -89,7 +89,14 @@ function routeCapabilities(): Record<string, string> {
 
 describe("guided tour route gates", () => {
   const caps = orgAdminCapabilities();
-  const gates = routeCapabilities();
+  const declared = routeCapabilities();
+  /** The gate of the route that serves `path`, a route with a parameter (/agents/:name) among them. */
+  const gateOf = (path: string): string | undefined =>
+    declared[path] ??
+    Object.entries(declared).find(
+      ([route]) =>
+        route.includes(":") && new RegExp(`^${route.replace(/:\w+/g, "[^/]+")}$`).test(path),
+    )?.[1];
 
   it("reads the org_admin seed", () => {
     expect(caps.has("table_registration")).toBe(true);
@@ -98,7 +105,7 @@ describe("guided tour route gates", () => {
   });
 
   it.each(tourRoutes())("an org_admin may reach %s", (route) => {
-    const capability = gates[route];
+    const capability = gateOf(route);
     // A route with no gate, or one every member opens, is reachable by anyone signed in.
     if (capability === undefined || capability === EVERY_MEMBER_GATE) return;
     expect(caps.has(capability)).toBe(true);
@@ -122,7 +129,7 @@ describe("guided tour route gates", () => {
     (_key, route, capability) => {
       // REQ-1327: a route every member opens admits any step; the right a step names there is
       // stricter than the gate, and must be one the seeds grant.
-      const gate = gates[route.split("?")[0]];
+      const gate = gateOf(route.split("?")[0]);
       if (gate === EVERY_MEMBER_GATE) {
         expect(caps.has(capability!)).toBe(true);
         return;

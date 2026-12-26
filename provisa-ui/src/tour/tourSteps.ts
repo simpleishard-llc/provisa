@@ -465,7 +465,8 @@ export const TOUR_STEPS: TourStep[] = [
   {
     // The queries it shows, and the narration names, are drawn for a query developer.
     route: "/agents/ask_your_data",
-    capability: "query_development",
+    capability: "chat",
+    requires: "query_development",
     prep: "seedNl",
     element: '[data-testid="agent-question"]',
     key: "step13",

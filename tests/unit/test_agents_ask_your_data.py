@@ -121,6 +121,9 @@ async def _page(role: str) -> dict:
 
 @pytest.fixture
 async def shipped(org):  # noqa: F811
+    # A role reads data by a right that reads (REQ-870).
+    for role in ("viewer", "chatter"):
+        org.state.roles[role]["capabilities"] = ["chat", "glossary_read"]
     org.state.agent_refs = (ask_your_data.ref(org.state.roles), *org.state.agent_refs)
     return org
 
@@ -166,7 +169,7 @@ async def test_whoever_defines_agents_reads_it_to_copy_it(shipped):
     shipped.state.roles["definer"] = {
         **shipped.state.roles["viewer"],
         "id": "definer",
-        "capabilities": ["agent_rw"],
+        "capabilities": ["agent_rw", "glossary_read"],
         "domain_access": ["sales"],
         "own_domain_access": ["sales"],
     }
@@ -190,7 +193,7 @@ async def test_whoever_defines_agents_reads_it_to_copy_it(shipped):
 @pytest.mark.parametrize("explores", [True, False])
 async def test_only_who_may_open_explore_is_laid_out_the_queries(shipped, explores):
     role = shipped.state.roles["chatter"]
-    role["capabilities"] = ["chat", *(["query_development"] if explores else [])]
+    role["capabilities"] = ["chat", "glossary_read", *(["query_development"] if explores else [])]
     page = await _page("chatter")
     about = [
         b

@@ -76,7 +76,9 @@ describe("the chat and the Explore pages", () => {
   it("chat opens the chat page, which is in Agents, and no page of Explore (REQ-2465)", () => {
     expect(explorePages(ASKER)).toEqual([]);
     expect(meetsRequirement(ASKER, pageRequirement("/explore")!)).toBe(true);
-    expect(barPage("/agents")).toMatchObject({ pages: [{ to: "/explore" }] });
+    expect(barPage("/agents")).toMatchObject({
+      pages: [{ to: "/agents/ask_your_data" }, { to: "/explore" }],
+    });
   });
 
   it("query_development opens every page of Explore and not the chat", () => {

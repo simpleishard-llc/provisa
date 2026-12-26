@@ -198,7 +198,7 @@ def test_the_standard_roles_hold_chat():
 # -- what Polly is told, and may open ----------------------------------------------------------
 
 _EXPLORE = re.compile(
-    r"(?<![\w/}.])/(?:query|schema|graph|sparql|sql|nl|grpc|jsonapi|odata|openapi|python|notebook"
+    r"(?<![\w/}.])/(?:query|schema|graph|sparql|sql|grpc|jsonapi|odata|openapi|python|notebook"
     r"|science)\b(?!/)"
 )
 

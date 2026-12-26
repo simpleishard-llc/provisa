@@ -394,7 +394,7 @@ async def answer_with_rows(
     if by is None:
         unanswered = {"how": None, "elapsed_ms": None, "route": None}
         return {
-            "answer": {"error": languages["sql"]["error"]},
+            "answer": {"error": client_value(branches["sql"].error)},
             "detail": {"queries": languages, **unanswered},
         }
     how, page = branches[by].how, languages[by]["result"]

@@ -477,7 +477,17 @@ async def _mcp(state, domains):
             return _Store.job
 
     async def fake_run_nl_job(
-        job_id, question, role, app_state, job_store, llm, strict=False, *, deliver, scope
+        job_id,
+        question,
+        role,
+        app_state,
+        job_store,
+        llm,
+        strict=False,
+        *,
+        deliver,
+        scope,
+        languages,
     ):
         seen.append(scope)
 

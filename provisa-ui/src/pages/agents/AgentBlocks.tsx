@@ -534,10 +534,10 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
   conversation: ConversationBlock,
 };
 
-/** The widgets that draw what the agent keeps up to date. */
-const PRESENTS_RESULTS = new Set(["text", "table", "chart", "estimates"]);
+/** The widgets that draw an answer: what the agent keeps up to date, and how it came to it. */
+const PRESENTS_RESULTS = new Set(["text", "table", "chart", "estimates", "explanation", "queries"]);
 
-/** The blocks of a layout that show its results, for the results inline in Chat. */
+/** The blocks of a layout that show its answer, for the whole answer inline in Chat (REQ-2465). */
 // eslint-disable-next-line react-refresh/only-export-components -- the one list of widgets is here
 export const resultBlocks = (layout: AgentBlock[]): AgentBlock[] =>
   layout.filter((b) => PRESENTS_RESULTS.has(b.widget));
