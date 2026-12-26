@@ -102,7 +102,7 @@ def server():
                 {
                     "description": "Reads under a row cap of its own.",
                     "id": _ROLE,
-                    "capabilities": ["query_development", "catalog_read"],
+                    "capabilities": ["query_development", "catalog_read", "command_execution"],
                     # The gds procedures are meta commands granted to viewer, developer's parent.
                     "parents": ["developer"],
                     "domain_access": ["*"],
