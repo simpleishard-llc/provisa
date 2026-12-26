@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} listet hier keine Modelle auf; geben Sie den Modellnamen ein.",
       "answer_unreadable": "Die Antwort des Modells enthielt keine lesbare Liste.",
       "source_tables_outside_domains": "Die gewählten Quelltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}.",
-      "target_tables_outside_domains": "Die gewählten Zieltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}."
+      "target_tables_outside_domains": "Die gewählten Zieltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}.",
+      "defined_table_field_required": "{{field}} ist erforderlich.",
+      "defined_table_key_pattern_unreadable": "Diese Engine liest die Redis-Tabelle {{table}} nur aus den Schlüsseln {{expected}}, nicht aus {{pattern}}. Benennen Sie die Tabelle nach ihrem Schlüsselpräfix.",
+      "defined_table_value_type_unreadable": "Redis-Werte vom Typ {{value_type}} können auf dieser Engine nicht gelesen werden, hash und string schon.",
+      "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
+      "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
+      "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert."
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",

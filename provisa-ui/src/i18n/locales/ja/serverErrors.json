@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} はここではモデルを一覧表示しません。モデル名を入力してください。",
       "answer_unreadable": "モデルの回答に読み取れるリストがありませんでした。",
       "source_tables_outside_domains": "選択したソーステーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
-      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。"
+      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
+      "defined_table_field_required": "{{field}} は必須です。",
+      "defined_table_key_pattern_unreadable": "このエンジンは Redis テーブル {{table}} をキー {{expected}} からのみ読み取り、{{pattern}} からは読み取りません。テーブルにはキーのプレフィックスと同じ名前を付けてください。",
+      "defined_table_value_type_unreadable": "このエンジンでは {{value_type}} 型の Redis の値を読み取れません。hash と string は読み取れます。",
+      "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
+      "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
+      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",

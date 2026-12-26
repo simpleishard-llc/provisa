@@ -177,6 +177,9 @@ const PANELS: Readonly<Record<string, Panel>> = {
       "pages/tables/RecurrenceBuilder.tsx",
       "pages/tables/ViewDefinitionForm.tsx",
       "pages/tables/RegisterTableForm.tsx",
+      "pages/tables/RegisterSchemaField.tsx",
+      "pages/tables/RegisterWatermarkField.tsx",
+      "pages/tables/FilesGlobFields.tsx",
       "pages/tables/FilesGlobFieldset.tsx",
       // REQ-2234: Register Table's fields its detail panel edits too.
       "pages/tables/ImportSetField.tsx",

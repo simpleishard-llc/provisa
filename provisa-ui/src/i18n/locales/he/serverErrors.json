@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} אינו מציג כאן מודלים; הזינו את שם המודל.",
       "answer_unreadable": "תשובת המודל לא הכילה רשימה קריאה.",
       "source_tables_outside_domains": "טבלאות המקור שנבחרו נמצאות מחוץ לדומיינים שנבחרו במסנן הדומיינים: {{names}}.",
-      "target_tables_outside_domains": "טבלאות היעד שנבחרו נמצאות מחוץ לדומיינים שנבחרו במסנן הדומיינים: {{names}}."
+      "target_tables_outside_domains": "טבלאות היעד שנבחרו נמצאות מחוץ לדומיינים שנבחרו במסנן הדומיינים: {{names}}.",
+      "defined_table_field_required": "נדרש {{field}}.",
+      "defined_table_key_pattern_unreadable": "מנוע זה קורא את טבלת Redis {{table}} רק מהמפתחות {{expected}}, ולא מ-{{pattern}}. תנו לטבלה את השם של קידומת המפתח שלה.",
+      "defined_table_value_type_unreadable": "מנוע זה אינו יכול לקרוא ערכי Redis מסוג {{value_type}}; הוא יכול לקרוא hash ו-string.",
+      "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
+      "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
+      "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה."
     },
     "llm": {
       "request_failed": "הבקשה למודל נכשלה: {{reason}}",

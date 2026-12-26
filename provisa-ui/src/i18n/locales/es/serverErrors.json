@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} no lista modelos aquí; escriba el nombre del modelo.",
       "answer_unreadable": "La respuesta del modelo no contenía ninguna lista legible.",
       "source_tables_outside_domains": "Las tablas de origen elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}.",
-      "target_tables_outside_domains": "Las tablas de destino elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}."
+      "target_tables_outside_domains": "Las tablas de destino elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}.",
+      "defined_table_field_required": "Se requiere {{field}}.",
+      "defined_table_key_pattern_unreadable": "Este motor lee la tabla de Redis {{table}} solo de las claves {{expected}}, no de {{pattern}}. Dé a la tabla el nombre de su prefijo de clave.",
+      "defined_table_value_type_unreadable": "Este motor no puede leer valores de Redis de tipo {{value_type}}; sí puede leer hash y string.",
+      "defined_table_range_invalid": "El intervalo de tiempo {{range}} no es un número seguido de s, m, h o d, como 1h.",
+      "defined_table_engine_reads_live": "Este motor lee {{source_type}} con su propio conector, que no admite tablas definidas. Elija la tabla de la lista.",
+      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada."
     },
     "llm": {
       "request_failed": "La solicitud al modelo falló: {{reason}}",

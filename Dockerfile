@@ -29,6 +29,7 @@ COPY pyproject.toml MANIFEST.in README.md ./
 COPY rust/encoders/ ./rust/encoders/
 COPY rust/pgwire/ ./rust/pgwire/
 COPY rust/ops/ ./rust/ops/
+COPY rust/connectors/ ./rust/connectors/
 COPY vendor/buenavista/ ./vendor/buenavista/
 COPY provisa/ ./provisa/
 # --plat-name names the wheel's platform; a cross-compiled module is named _encoders.so, which
@@ -125,7 +126,8 @@ COPY --from=provisa-wheel-build /wheels/ /tmp/provisa-wheel/
 RUN pip install --no-cache-dir --no-deps /tmp/provisa-wheel/provisa-*.whl \
  && python -c "import provisa._encoders.pgwire" \
  && mkdir -p /encoders \
- && mv /usr/local/lib/python3.12/site-packages/provisa/_encoders.* /encoders/ \
+ && mv /usr/local/lib/python3.12/site-packages/provisa/_encoders.* \
+      /usr/local/lib/python3.12/site-packages/provisa/provisa-connectors /encoders/ \
  && rm -rf /usr/local/lib/python3.12/site-packages/provisa /tmp/provisa-wheel
 
 # Stage 3: render_graph's renderer (REQ-1990) — the UI's own Cytoscape stylesheet and layouts,
@@ -205,9 +207,10 @@ COPY --from=installer /usr/local/lib/python3.12/site-packages /usr/local/lib/pyt
 COPY --from=installer /usr/local/bin /usr/local/bin
 COPY main.py pyproject.toml ./
 COPY provisa/ ./provisa/
-# REQ-2194: provisa's compiled encoders and their notices, from provisa's wheel (stage 2).
+# REQ-2194, REQ-2267: provisa's compiled encoders, its connectors' worker and their notices, from
+# provisa's wheel (stage 2).
 COPY --from=installer /encoders/ ./provisa/
-RUN python -c "import provisa._encoders.pgwire"
+RUN python -c "import provisa._encoders.pgwire" && test -x provisa/provisa-connectors
 # REQ-1993: code sources build with the uv wheel's executable; no image is built without it.
 RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # REQ-294: the image is built with its assets inside it: every DuckDB extension and connector bundle

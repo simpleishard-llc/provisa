@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} यहाँ कोई मॉडल सूचीबद्ध नहीं करता; मॉडल का नाम दर्ज करें।",
       "answer_unreadable": "मॉडल के उत्तर में कोई पढ़ने योग्य सूची नहीं थी।",
       "source_tables_outside_domains": "चुनी गई स्रोत तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।",
-      "target_tables_outside_domains": "चुनी गई लक्ष्य तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।"
+      "target_tables_outside_domains": "चुनी गई लक्ष्य तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।",
+      "defined_table_field_required": "{{field}} आवश्यक है।",
+      "defined_table_key_pattern_unreadable": "यह इंजन Redis टेबल {{table}} को केवल {{expected}} कुंजियों से पढ़ता है, {{pattern}} से नहीं। टेबल का नाम उसके कुंजी उपसर्ग पर रखें।",
+      "defined_table_value_type_unreadable": "यह इंजन {{value_type}} प्रकार के Redis मान नहीं पढ़ सकता; hash और string पढ़ सकता है।",
+      "defined_table_range_invalid": "समय सीमा {{range}} ऐसी संख्या नहीं है जिसके बाद s, m, h या d हो, जैसे 1h।",
+      "defined_table_engine_reads_live": "यह इंजन {{source_type}} को अपने कनेक्टर से पढ़ता है, जिसमें परिभाषित टेबल नहीं होतीं। सूची से टेबल चुनें।",
+      "defined_table_registered": "इस स्रोत की टेबल {{table}} पहले से पंजीकृत है।"
     },
     "llm": {
       "request_failed": "मॉडल को भेजा गया अनुरोध विफल रहा: {{reason}}",

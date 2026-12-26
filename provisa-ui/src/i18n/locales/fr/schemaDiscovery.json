@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Découverte de schéma : {{sourceId}}",
-    "close": "Fermer",
     "collection": "Collection",
     "collectionPlaceholder": "p. ex. users",
-    "indexPattern": "Motif d'index",
-    "indexPatternPlaceholder": "p. ex. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "p. ex. analytics",
     "table": "Table",
     "tablePlaceholder": "p. ex. user_events",
-    "metricName": "Nom de la métrique",
-    "metricNamePlaceholder": "p. ex. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "p. ex. orders",
     "kafkaSchemaRegistryUrl": "URL du Schema Registry (facultatif)",
@@ -20,12 +14,8 @@
     "kafkaBootstrapServers": "Serveurs d'amorçage (facultatif)",
     "kafkaBootstrapServersPlaceholder": "p. ex. localhost:9092",
     "kafkaBootstrapServersDescription": "Utilisé uniquement lors de l'échantillonnage (URL du Schema Registry laissée vide) ; par défaut, l'hôte:port propre à la source",
-    "discover": "Découvrir le schéma",
-    "discovering": "Découverte...",
     "addColumn": "+ Ajouter une colonne",
     "noColumnsDiscovered": "Aucune colonne découverte. La source peut nécessiter des données de connexion en direct, ou vous pouvez ajouter des colonnes manuellement.",
-    "selectColumnRequired": "Sélectionnez au moins une colonne avec un nom",
-    "domainTableRequired": "L'ID du domaine et le nom de la table sont requis",
     "selectAllColumns": "Sélectionner toutes les colonnes",
     "selectedOfAll": "{{selected}} colonnes sélectionnées sur {{total}}, toutes pages confondues",
     "selectColumn": "Sélectionner la colonne {{name}}",
@@ -42,13 +32,7 @@
     "aliasOptional": "facultatif",
     "descriptionOptional": "facultatif",
     "removeColumn": "Supprimer la colonne {{name}}",
-    "registerTableHeading": "Enregistrer la table",
-    "domainId": "ID du domaine",
-    "domainIdPlaceholder": "p. ex. analytics",
-    "schema": "Schéma",
-    "tableName": "Nom de la table",
-    "tableNamePlaceholder": "p. ex. user_events",
-    "register": "Enregistrer la table",
-    "registering": "Enregistrement..."
+    "rowColumns": "Chaque ligne contient aussi : {{columns}}.",
+    "readColumns": "Lire les colonnes"
   }
 }

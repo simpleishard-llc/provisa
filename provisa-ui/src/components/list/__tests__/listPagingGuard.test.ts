@@ -98,7 +98,6 @@ const NEEDS_NO_PAGER: Record<string, string> = {
  *  takes it off this list; nothing is added to it. */
 const NOT_YET_PAGED: Record<string, string> = {
   "components/PersonalAccessTokens.tsx": "a person's access tokens",
-  "components/TableMappingBuilder.tsx": "the columns mapped from a document source",
   "components/UserProfileModal.tsx": "a person's roles and organizations",
   "components/admin/ColumnRules.tsx": "a tag's column rules",
   "components/admin/CommandColumnTags.tsx": "every command's output columns",

@@ -535,7 +535,7 @@ def clients(monkeypatch):
 @pytest.mark.parametrize(
     ("type_", "words"),
     [
-        ("money", "invalid input syntax for type money"),
+        ("money", "invalid text representation (SQLSTATE 22P02)"),
         ("double precision", "a value could not be converted to DOUBLE"),
     ],
 )

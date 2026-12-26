@@ -210,7 +210,13 @@
       "vendor_unknown": "{{vendor}} 在此處不列出模型；請輸入模型名稱。",
       "answer_unreadable": "模型的回答中沒有可讀取的清單。",
       "source_tables_outside_domains": "所選來源表不在域篩選器中選定的域內：{{names}}。",
-      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。"
+      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。",
+      "defined_table_field_required": "{{field}} 為必填項。",
+      "defined_table_key_pattern_unreadable": "此引擎只從鍵 {{expected}} 讀取 Redis 表格 {{table}},不從 {{pattern}} 讀取。請以鍵前綴為該表格命名。",
+      "defined_table_value_type_unreadable": "此引擎無法讀取 {{value_type}} 類型的 Redis 值;可以讀取 hash 和 string。",
+      "defined_table_range_invalid": "時間範圍 {{range}} 不是數字後接 s、m、h 或 d 的形式,例如 1h。",
+      "defined_table_engine_reads_live": "此引擎透過自己的連接器讀取 {{source_type}},不支援已定義的表格。請從清單中選擇表格。",
+      "defined_table_registered": "此資料來源的表格 {{table}} 已註冊。"
     },
     "llm": {
       "request_failed": "對模型的請求失敗：{{reason}}",

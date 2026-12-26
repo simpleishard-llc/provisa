@@ -19,14 +19,53 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 export type FavoriteKind = "query" | "view" | "metric" | "report" | "diagram";
 /** The pages whose ERD a diagram favorite keeps. */
 export type ErdPage = "tables" | "relationships" | "views" | "schema" | "entities";
+/** The 2D or 3D graph a diagram favorite keeps: the whole ontology's, the Product map, or one term's
+ *  or product's, by its node id. */
+export type GraphDiagramId = "ontology" | "product-map" | `term:${string}` | `p:${string}`;
 export type FavoriteLanguage = "sql" | "graphql" | "cypher" | "sparql";
 
 /** What a favorite keeps: a query with its language, a view, metric or report by its id, or a
- *  diagram: the page it is on and that page as it was left. */
+ *  diagram: the page whose ERD it is, or the graph, and that as it was left. */
 export type FavoriteTarget =
   | { kind: "query"; language: FavoriteLanguage; text: string }
   | { kind: "view" | "metric" | "report"; objectId: string }
-  | { kind: "diagram"; objectId: ErdPage; state: ErdDiagramState };
+  | { kind: "diagram"; objectId: ErdPage; state: ErdDiagramState }
+  | { kind: "diagram"; objectId: GraphDiagramId; state: GraphDiagramState };
+
+/** A 2D or 3D graph as it was left: a copy of everything the browser keeps for it (GraphExplorer,
+ *  useGraphOptions), by the same names, and of its focus. The camera is not kept. */
+export interface GraphDiagramState {
+  settings: {
+    preset: string;
+    layers: string[];
+    orphans: boolean;
+    rotate: boolean;
+    attraction: number;
+    grid: boolean;
+    layout: string;
+    lateral: boolean;
+    /** Null for every one, those added since too; as for the edge types. */
+    domains: string[] | null;
+    edgeTypes: string[] | null;
+    hiddenStatuses: string[];
+    tags: string[];
+    sensitivities: string[];
+    flat: boolean;
+    depth: string;
+    includeParameterized: boolean;
+    includeViews: boolean;
+  };
+  /** The terms and products focused, by node id. */
+  focus: string[];
+  /** The Ontology page's search, which focuses its graph; "" for any other. */
+  search: string;
+  /** The domains ticked in the top bar. */
+  tickedDomains: string[];
+}
+
+export const isGraphState = (
+  state: ErdDiagramState | GraphDiagramState,
+): state is GraphDiagramState => "settings" in state;
 
 export interface Favorite {
   id: number;
@@ -45,7 +84,7 @@ export interface Favorite {
 /** One favorite, a diagram's with its state: what the person reads of it now. */
 export interface OpenedFavorite extends Favorite {
   /** Null for any other kind, and for a diagram that is unavailable. */
-  state: ErdDiagramState | null;
+  state: ErdDiagramState | GraphDiagramState | null;
 }
 
 async function call<T>(
