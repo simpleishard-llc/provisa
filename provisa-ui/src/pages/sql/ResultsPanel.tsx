@@ -36,6 +36,7 @@ import { StatementTabs } from "../../components/StatementTabs";
 import { ResultPanel } from "../../components/explore/ResultPanel";
 import { statementLabel } from "./statementResults";
 import type { StatementResult } from "./statementResults";
+import type { ScreenSample } from "../../mcp/screenState";
 
 interface ResultsPanelProps {
   resultTab: ResultTab;
@@ -52,6 +53,8 @@ interface ResultsPanelProps {
   resultColumns: string[];
   /** REQ-1937: the rows held are only part of the result, so a filter applies to those loaded. */
   rowsPartial?: boolean;
+  /** REQ-2430: the rows held are the run's sample (its mode and row count); null when not. */
+  rowsSample?: ScreenSample | null;
   /** The tab's statement has been run: no rows held is then its answer, not a tab yet to run. */
   answered?: boolean;
   /** A batch's results, one per statement; the result* props are the one shown. */
@@ -79,6 +82,7 @@ export function ResultsPanel({
   resultRedirect = null,
   resultRows,
   rowsPartial = false,
+  rowsSample = null,
   answered = false,
   statements,
   statementIndex,
@@ -232,6 +236,7 @@ export function ResultsPanel({
               grid={grid}
               totalRowCount={resultRows.length}
               rowsPartial={rowsPartial}
+              rowsSample={rowsSample}
               // REQ-1441: in the workbench the statement in the editor IS the construction.
               provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
             />
@@ -247,6 +252,7 @@ export function ResultsPanel({
                 grid={grid}
                 totalRowCount={resultRows.length}
                 rowsPartial={rowsPartial}
+                rowsSample={rowsSample}
                 provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
               />
             </ModalLayout>

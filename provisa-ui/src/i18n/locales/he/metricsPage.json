@@ -68,6 +68,27 @@
   "sqlJoinCanvas": {
     "removeMetric": "הסרת המדד {{metricName}}",
     "dimensionsHeading": "ממדים",
-    "noDimensions": "לא נמצאו עמודות ממד קשורות"
+    "noDimensions": "לא נמצאו עמודות ממד קשורות",
+    "count": "טבלאות: {{tables}} · צירופים: {{joins}}",
+    "dropHint": "גררו טבלאות מסרגל הצד אל משטח זה",
+    "sqlError": "ב-SQL יש שגיאה בשורה {{line}}, עמודה {{col}}: {{message}}. המשטח מציג את השאילתה כפי שנקראה לאחרונה.",
+    "sqlErrorNoPosition": "ב-SQL יש שגיאה: {{message}}. המשטח מציג את השאילתה כפי שנקראה לאחרונה.",
+    "readFailed": "המשטח לא הצליח לקרוא את ה-SQL: {{reason}}",
+    "editRefused": "לא שונה: {{reason}}",
+    "readOnly": "המשטח מציג שאילתה זו לקריאה בלבד; ערכו אותה ב-SQL.",
+    "metricNeedsEmpty": "מדד פותח שאילתה משלו: נקו קודם את ה-SQL.",
+    "notApproved": "לא קשר מאושר",
+    "removeJoin": "הסרת צירוף זה",
+    "alsoInSql": "גם ב-SQL (לקריאה בלבד)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "תת-שאילתה או מקור אחר",
+      "select": "ביטוי",
+      "on": "תנאי צירוף",
+      "using": "צירוף USING",
+      "union": "ענף UNION",
+      "statement": "משפט",
+      "statements": "משפטים נוספים"
+    }
   }
 }
