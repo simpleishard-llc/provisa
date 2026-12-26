@@ -116,7 +116,7 @@ def test_the_engine_signs_in_before_it_attaches():
         _attach_source={},
         _ext_loaded={"motherduck"},
         _engine=SimpleNamespace(
-            connector_for=lambda _type: SimpleNamespace(extension="motherduck")
+            connector_for_source=lambda _source: SimpleNamespace(extension="motherduck")
         ),
         _catalog_of=DuckDBFederationRuntime._catalog_of,
         _file_holders={},
