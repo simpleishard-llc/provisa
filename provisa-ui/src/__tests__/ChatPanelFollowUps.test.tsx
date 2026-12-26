@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "../test-utils/render";
 import { ChatPanel } from "../components/ChatPanel";
+import { usePolly } from "../context/pollyState";
 import { removeStored } from "../lib/browserStorage";
 import { promptHistoryKey } from "../hooks/usePromptHistory";
 import type { Capability } from "../types/auth";
@@ -74,8 +75,25 @@ afterEach(() => {
   fetchMock.mockRestore();
 });
 
-/** An answer whose query gave the first 100 of 2,500 rows. */
+/** The scenario's answer: a result of 100 sampled rows (its own LIMIT 100, filled). */
 const SAMPLED_RESULT: Ev[] = [
+  { type: "tool_use", id: "q1", name: "run_sql", input: { sql: "SELECT * FROM orders LIMIT 100" } },
+  {
+    type: "tool_result",
+    id: "q1",
+    name: "run_sql",
+    is_error: false,
+    row_count: 100,
+    total_rows: 100,
+    truncated: false,
+    sampled: true,
+  },
+  { type: "text", text: "Here are 100 of the orders." },
+  { type: "done" },
+];
+
+/** An answer whose query gave the first 100 of 2,500 rows: partial, no sample. */
+const PARTIAL_RESULT: Ev[] = [
   { type: "tool_use", id: "q1", name: "run_sql", input: { sql: "SELECT * FROM orders" } },
   {
     type: "tool_result",
@@ -85,10 +103,21 @@ const SAMPLED_RESULT: Ev[] = [
     row_count: 100,
     total_rows: 2500,
     truncated: true,
+    sampled: false,
   },
-  { type: "text", text: "Here are 100 of the orders." },
+  { type: "text", text: "Here are 100 of the 2,500 orders." },
   { type: "done" },
 ];
+
+/** A tour step's question and stored answer, shown in Polly's conversation (REQ-2012). */
+function TourStep() {
+  const { showExchange } = usePolly();
+  return (
+    <button onClick={() => showExchange({ question: "What is this page?", answer: "Orders." })}>
+      tour step
+    </button>
+  );
+}
 
 async function openBox(): Promise<HTMLTextAreaElement> {
   fireEvent.click(screen.getByTestId("chat-panel-toggle"));
@@ -140,6 +169,40 @@ describe("Polly's follow-up chips (REQ-2434)", () => {
     fireEvent.change(box, { target: { value: "a" } });
     expect(screen.queryByTestId("chat-panel-follow-ups")).toBeNull();
     fireEvent.change(box, { target: { value: "" } });
+    expect(screen.queryByTestId("chat-panel-follow-ups")).toBeNull();
+  });
+
+  it("offers Apply to all the data for a partial result too", async () => {
+    render(<ChatPanel />);
+    const box = await openBox();
+    await exchange(box, "show me the orders", PARTIAL_RESULT);
+    await waitFor(() =>
+      expect(chips()).toEqual(["Chart this", "Apply to all the data", "Save as view"]),
+    );
+  });
+
+  it("keeps the row hidden through closing and opening the panel", async () => {
+    render(<ChatPanel />);
+    const box = await openBox();
+    await exchange(box, "show me the orders", SAMPLED_RESULT);
+    fireEvent.click(await screen.findByTestId("chat-panel-follow-ups-dismiss"));
+    fireEvent.click(screen.getByTestId("chat-panel-close"));
+    await openBox();
+    expect(screen.queryByTestId("chat-panel-follow-ups")).toBeNull();
+  });
+
+  it("offers no chips of an earlier answer for a tour step's stored answer", async () => {
+    render(
+      <>
+        <TourStep />
+        <ChatPanel />
+      </>,
+    );
+    const box = await openBox();
+    await exchange(box, "show me the orders", SAMPLED_RESULT);
+    await screen.findByTestId("chat-panel-follow-ups");
+    fireEvent.click(screen.getByRole("button", { name: "tour step" }));
+    await screen.findByText("Orders.");
     expect(screen.queryByTestId("chat-panel-follow-ups")).toBeNull();
   });
 

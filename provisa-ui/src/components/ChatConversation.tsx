@@ -94,6 +94,8 @@ export function ChatConversation({
     detach,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
     stop,
@@ -175,7 +177,6 @@ export function ChatConversation({
   // answer: the answer it was hidden for is its last message.
   const followUpRowRef = useRef<HTMLDivElement>(null);
   const lastMessage = messages[messages.length - 1];
-  const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);
   const showFollowUps =
     followUps.length > 0 && !busy && draft === "" && followUpsHiddenFor !== lastMessage;
   const chooseFollowUp = (text: string) => {

@@ -42,6 +42,7 @@ async def test_a_partial_result_s_end_says_so(ask, tools):  # noqa: F811
         "row_count": 100,
         "total_rows": 250,
         "truncated": True,
+        "sampled": False,
     }
     # A call that answers no rows ends as it always has.
     assert ends["t1"] == {
@@ -57,6 +58,44 @@ async def test_a_whole_result_s_end_says_nothing_was_left_out(ask, tools):  # no
     turn, _told = ask(("run_sql", {"sql": "SELECT n FROM t"}))
     (end,) = _ends([e async for e in turn]).values()
     assert (end["row_count"], end["total_rows"], end["truncated"]) == (3, 3, False)
+    assert end["sampled"] is False
+
+
+async def test_a_filled_limit_is_a_sample(ask, tools):  # noqa: F811
+    """The requirement's 100 sampled rows: the statement's own LIMIT 100 gave 100 rows, all of
+    them in the chat, so nothing was left out of the answer and yet it is a sample."""
+    tools(lambda _name, _args: mcp_tools.capped_rows(list(range(100)), 100, columns=["n"]))
+    turn, _told = ask(("run_sql", {"sql": "SELECT n FROM t ORDER BY n LIMIT 100"}))
+    (end,) = _ends([e async for e in turn]).values()
+    assert (end["truncated"], end["sampled"]) == (False, True)
+
+
+async def test_a_limit_not_filled_is_no_sample(ask, tools):  # noqa: F811
+    tools(lambda _name, _args: mcp_tools.capped_rows(list(range(40)), 100, columns=["n"]))
+    turn, _told = ask(("run_sql", {"sql": "SELECT n FROM t LIMIT 100"}))
+    (end,) = _ends([e async for e in turn]).values()
+    assert end["sampled"] is False
+
+
+async def test_tablesample_is_a_sample(ask, tools):  # noqa: F811
+    tools(lambda _name, _args: mcp_tools.capped_rows(list(range(12)), 100, columns=["n"]))
+    turn, _told = ask(("run_sql", {"sql": "SELECT n FROM t TABLESAMPLE SYSTEM (10)"}))
+    (end,) = _ends([e async for e in turn]).values()
+    assert end["sampled"] is True
+
+
+async def test_a_statement_that_does_not_parse_is_not_known_to_be_a_sample(ask, tools):  # noqa: F811
+    tools(lambda _name, _args: mcp_tools.capped_rows(list(range(5)), 100, columns=["n"]))
+    turn, _told = ask(("run_sql", {"sql": "SELECT n FROM t WHERE (("}))
+    (end,) = _ends([e async for e in turn]).values()
+    assert end["sampled"] is None
+
+
+async def test_a_command_s_rows_are_no_sample(ask, tools):  # noqa: F811
+    tools(lambda _name, _args: mcp_tools.capped_rows(list(range(5)), 100))
+    turn, _told = ask(("call_command", {"name": "gds.pageRank.stream", "arguments": {}}))
+    (end,) = _ends([e async for e in turn]).values()
+    assert (end["row_count"], end["sampled"]) == (5, False)
 
 
 async def test_a_failed_row_call_s_end_carries_no_counts(ask, tools):  # noqa: F811

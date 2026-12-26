@@ -15,10 +15,11 @@ import { describe, it, expect } from "vitest";
 import { followUps } from "../followUps";
 import type { ToolEvent } from "../../hooks/useMcpChat";
 
-const rows = (row_count: number, total_rows: number) => ({
+const rows = (row_count: number, total_rows: number, sampled: boolean | null = false) => ({
   row_count,
   total_rows,
   truncated: row_count < total_rows,
+  sampled,
 });
 
 const sql = (id: string, extra: Partial<ToolEvent> = {}): ToolEvent => ({
@@ -31,7 +32,7 @@ const sql = (id: string, extra: Partial<ToolEvent> = {}): ToolEvent => ({
 });
 
 const ask = (tools: ToolEvent[], more: Partial<Parameters<typeof followUps>[0]> = {}) =>
-  followUps({ tools, answer: "", failed: false, canCreateView: true, ...more });
+  followUps({ tools, answer: "", canCreateView: true, ...more });
 
 describe("follow-ups of Polly's last answer (REQ-2434)", () => {
   it("a partial result offers Chart this, Apply to all the data and Save as view", () => {
@@ -40,6 +41,18 @@ describe("follow-ups of Polly's last answer (REQ-2434)", () => {
 
   it("a whole result offers no Apply to all the data", () => {
     expect(ask([sql("a", { rows: rows(3, 3) })])).toEqual(["chart", "saveView"]);
+  });
+
+  it("a sample (its own LIMIT filled, or TABLESAMPLE) offers Apply to all the data", () => {
+    expect(ask([sql("a", { rows: rows(100, 100, true) })])).toEqual([
+      "chart",
+      "applyAll",
+      "saveView",
+    ]);
+  });
+
+  it("a statement not known to be a sample offers no Apply to all the data", () => {
+    expect(ask([sql("a", { rows: rows(5, 5, null) })])).toEqual(["chart", "saveView"]);
   });
 
   it("offers no Save as view to a role that may not create one", () => {
@@ -55,9 +68,11 @@ describe("follow-ups of Polly's last answer (REQ-2434)", () => {
   });
 
   it("a delivered result (a file, nothing left out of the chat's count) is a whole result", () => {
-    expect(ask([sql("a", { rows: { row_count: 0, total_rows: 9000, truncated: false } })])).toEqual(
-      ["chart", "saveView"],
-    );
+    expect(
+      ask([
+        sql("a", { rows: { row_count: 0, total_rows: 9000, truncated: false, sampled: false } }),
+      ]),
+    ).toEqual(["chart", "saveView"]);
   });
 
   it("the last data call decides: a failed query she corrected is a result", () => {
@@ -71,8 +86,11 @@ describe("follow-ups of Polly's last answer (REQ-2434)", () => {
     expect(ask([sql("a", { rows: rows(4, 4) }), sql("b", { error: true })])).toEqual(["fix"]);
   });
 
-  it("an answer that ended in an error offers Fix it", () => {
-    expect(ask([sql("a", { rows: rows(4, 4) })], { failed: true })).toEqual(["fix"]);
+  it("a helper's call is a part of the work, not the answer's result", () => {
+    expect(ask([sql("a", { rows: rows(4, 4) }), sql("helper-1:t0", { error: true })])).toEqual([
+      "chart",
+      "saveView",
+    ]);
   });
 
   it("a call the browser ran and the reader declined is no error of hers", () => {

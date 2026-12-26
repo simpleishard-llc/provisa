@@ -82,7 +82,7 @@ from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
 from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
-from provisa.api.mcp.sql_quoting import quote_identifiers
+from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
 from provisa.nl.scope import Scope
@@ -2607,7 +2607,7 @@ async def _outcome(
                 )
             )
             return polly_lookups.Outcome(
-                dumps_plain(result), False, artifact, _row_summary(call["name"], result)
+                dumps_plain(result), False, artifact, _row_summary(call, result)
             )
     except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
         return polly_lookups.Outcome(_tool_error(exc), True, None)
@@ -2618,16 +2618,21 @@ async def _outcome(
 _ROW_ANSWERS = frozenset({"run_sql", "call_command"})
 
 
-def _row_summary(name: str, result: Any) -> dict | None:
-    """A row answer's count summary for the browser (REQ-2434: a partial result offers Apply to all
-    the data); None for a tool that answers no rows."""
-    if name not in _ROW_ANSWERS:
+def _row_summary(call: dict, result: Any) -> dict | None:
+    """A row answer's count summary for the browser (REQ-2434: a partial or sampled result offers
+    Apply to all the data); None for a tool that answers no rows. ``sampled`` is run_sql's alone,
+    read from its statement (sql_quoting.is_sample); a command's rows are no sample."""
+    if call["name"] not in _ROW_ANSWERS:
         return None
-    return {
+    summary = {
         "row_count": result["row_count"],
         "total_rows": result["total_rows"],
         "truncated": result["truncated"],
+        "sampled": False,
     }
+    if call["name"] == "run_sql":
+        summary["sampled"] = is_sample(call["input"]["sql"], result["total_rows"])
+    return summary
 
 
 def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute) -> Any:

@@ -231,12 +231,14 @@ interface AssistantTurn {
 }
 
 /** A row answer's count summary, which the server sends with the end of a call that answered rows
- *  (REQ-2434: a partial result offers Apply to all the data). */
+ *  (REQ-2434: a partial or sampled result offers Apply to all the data). */
 export interface ToolRows {
   row_count: number;
   total_rows: number;
   /** Rows were left out of what the call answered. */
   truncated: boolean;
+  /** Its statement samples, or its own LIMIT was filled; null when the statement did not parse. */
+  sampled: boolean | null;
 }
 
 export interface ToolEvent {
@@ -270,7 +272,12 @@ export function withToolEnded(
  *  rows (the server adds it to row answers alone). */
 function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
   if (ev.truncated === undefined) return undefined;
-  return { row_count: ev.row_count!, total_rows: ev.total_rows!, truncated: ev.truncated };
+  return {
+    row_count: ev.row_count!,
+    total_rows: ev.total_rows!,
+    truncated: ev.truncated,
+    sampled: ev.sampled!,
+  };
 }
 
 export interface ChatError {
@@ -575,5 +582,16 @@ export function useMcpChat(
     },
     detach: (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     pushMessage: (msg: ChatMsg) => setMessages((prev) => [...prev, msg]),
+    /** REQ-2012: a question and its stored answer joined to the conversation, as an exchange no
+     *  request made: no call ran for it, so the last answer's calls and error are not its own. */
+    pushExchange: (question: string, answer: string) => {
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: question },
+        { role: "assistant", text: answer },
+      ]);
+      setTools([]);
+      setError(null);
+    },
   };
 }

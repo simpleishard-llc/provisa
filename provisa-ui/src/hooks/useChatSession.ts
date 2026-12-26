@@ -27,7 +27,7 @@ import type {
 } from "../mcp/clientTools";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
-import { useMcpChat, type ChatAgent } from "./useMcpChat";
+import { useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
 import { usePromptHistory } from "./usePromptHistory";
 
 /** Every chat a page draws with ChatConversation. */
@@ -49,6 +49,9 @@ export function useChatSession(agent?: ChatAgent) {
   const navigate = useNavigate();
   const location = useLocation();
   const [draft, setDraft] = useState("");
+  // REQ-2434: the answer whose follow-up chips the reader hid (its last message), kept with the
+  // session so the row stays hidden through closing and opening the panel, until the next answer.
+  const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);
   // REQ-1795: the prompts sent, stepped through with Up and Down.
   const promptHistory = usePromptHistory(draft, setDraft);
 
@@ -256,6 +259,8 @@ export function useChatSession(agent?: ChatAgent) {
     ...chat,
     draft,
     setDraft,
+    followUpsHiddenFor,
+    setFollowUpsHiddenFor,
     promptHistory,
     say,
     stop,

@@ -21,6 +21,10 @@ export type FollowUp = "chart" | "applyAll" | "saveView" | "run" | "explain" | "
 /** The calls of Polly's whose answer is rows: the last of them in an answer is its result. */
 const DATA_CALLS = new Set(["run_sql", "call_command"]);
 
+/** How the server names a helper's calls (polly_helpers, REQ-2470): a part of the work, not the
+ *  answer's result. */
+const HELPER_CALL = "helper-";
+
 /** A query she wrote in her answer: a fenced block in one of the query languages Provisa runs. */
 const WRITTEN_QUERY = /```[ \t]*(sql|cypher|graphql|sparql)\b/i;
 
@@ -29,27 +33,26 @@ export const MAX_FOLLOW_UPS = 3;
 export function followUps({
   tools,
   answer,
-  failed,
   canCreateView,
 }: {
   /** The calls the last answer made, in the order they began. */
   tools: ToolEvent[];
   /** The text of the last answer: every message of hers since the reader's last. */
   answer: string;
-  /** The answer ended in an error. */
-  failed: boolean;
   /** The reader's role may create a view (the create_view right). */
   canCreateView: boolean;
 }): FollowUp[] {
-  if (failed) return ["fix"];
   // The last data call decides: a failed one she corrected is a result, not an error. A call the
-  // browser ran (one the reader declined comes back as an error) is no data call of hers.
-  const data = tools.filter((t) => !t.client && !t.running && DATA_CALLS.has(t.name));
+  // browser ran (one the reader declined comes back as an error) is no data call of hers, nor is
+  // a helper's.
+  const data = tools.filter(
+    (t) => !t.client && !t.running && !t.id.startsWith(HELPER_CALL) && DATA_CALLS.has(t.name),
+  );
   const last = data[data.length - 1];
   if (last?.error) return ["fix"];
   if (last) {
     const offered: FollowUp[] = ["chart"];
-    if (last.rows?.truncated) offered.push("applyAll");
+    if (last.rows?.truncated || last.rows?.sampled === true) offered.push("applyAll");
     // A command's result has no statement to save; run_sql's has.
     if (last.name === "run_sql" && canCreateView) offered.push("saveView");
     return offered.slice(0, MAX_FOLLOW_UPS);
