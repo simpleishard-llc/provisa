@@ -644,10 +644,14 @@ export function GraphExplorer({
       .map((o) => o.label)
       .join(", ");
 
+  // Layers chosen as a set (a preset's, the Layers menu's) leave Related tables as its own
+  // control has it.
+  const saveLayers = (chosen: readonly LayerId[]) =>
+    save("layers", [...chosen.filter((l) => l !== "related"), ...(relatedOn ? ["related"] : [])]);
   // A preset chooses its layers and its edge types afresh.
   const choosePreset = (p: PresetId) => {
     save("preset", p);
-    save("layers", [...presetOf(p).layers]);
+    saveLayers(presetOf(p).layers);
     save("edgeTypes", null);
     save("layout", "auto");
     setFrame((f) => f + 1);
@@ -950,14 +954,7 @@ export function GraphExplorer({
               (l) => offered.has(l) && !scope.implicitLayers.includes(l) && l !== "related",
             )}
             layers={layers}
-            // Related tables is not in the menu: its own control's choice stays as it is.
-            onChange={(chosen) =>
-              save("layers", [
-                ...scope.implicitLayers,
-                ...chosen,
-                ...(relatedOn ? ["related"] : []),
-              ])
-            }
+            onChange={(chosen) => saveLayers([...scope.implicitLayers, ...chosen])}
             testId={testId}
           />
         )}

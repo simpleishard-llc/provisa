@@ -217,5 +217,18 @@ describe("the options of each graph", () => {
       expect(related("graph3d")).toBeChecked();
       expect(related("snip")).toBeChecked();
     });
+
+    it.each([
+      ["on", false],
+      ["off", true],
+    ])("stays %s when the expanded graph's preset is changed", async (_, turnOff) => {
+      await show(C360);
+      if (turnOff) fireEvent.click(related("snip"));
+      await expand();
+      fireEvent.click(radio("graph3d", "preset", "Taxonomy"));
+      fireEvent.click(radio("graph3d", "preset", "Ontology"));
+      for (const id of ["graph3d", "snip"])
+        expect((related(id) as HTMLInputElement).checked).toBe(!turnOff);
+    });
   });
 });
