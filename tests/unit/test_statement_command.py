@@ -217,7 +217,9 @@ async def test_the_command_executor_leaves_the_after_write_to_the_pipeline(monke
     written = AsyncMock()
     monkeypatch.setattr(action_exec, "_table_was_written", written)
     monkeypatch.setattr(
-        action_exec, "govern_action_rows", AsyncMock(side_effect=lambda rows, *_a: (rows, None))
+        action_exec,
+        "govern_action_rows",
+        AsyncMock(side_effect=lambda rows, *_a, **_k: (rows, None)),
     )
     await action_exec.invoke_command("embed_tickets", {}, state, "ops")
     written.assert_not_awaited()
