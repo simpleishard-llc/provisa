@@ -451,7 +451,8 @@ def _sent_to_its_code(
     saved) may not know that hash yet."""
     from provisa.core.secret_hosts import code_of, sent_with
 
-    grant = ready.command.services
+    # A source with no host here (a built one, REQ-2098) has no grant for its code to read with.
+    grant = None if ready.command is None else ready.command.services
     destination = code_of(source_type, source_id, {**mapping, "content_hash": content_hash})
     if grant is None or destination is None:
         return ready
