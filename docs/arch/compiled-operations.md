@@ -642,7 +642,7 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 **What is kept.** A SELECT or an ASK that is one read of the model on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound, and of the Cypher front for its caller's graph session.
 
 - **Its name** is the query's text, how it was sent (a `GET`'s query string as it was sent; a `POST`'s body, as a query or as a form) and the form of answer the `Accept` header asks for a SELECT and for an ASK, as `sparql_query.results.negotiate` ranks it.
-- **Its vocabulary.** The classes and predicates a query is planned over are built from the glossary (REQ-2403), whose version Python reads at each request. No write to the glossary moves the model's epoch, so the thread that tends the adapter reads the same version every half second while any read is kept, and a change ends them all.
+- **Its vocabulary.** The classes and predicates a query is planned over are built from the glossary (REQ-2403), whose version Python reads at each request. No write to the glossary moves the model's epoch. So each read is kept under the version it was planned with, and the thread that tends the adapter reads the version of each org whose SPARQL reads are kept at most every half second (`kept_reads.TEND_S`): a change ends them all. Python sees a change at the next request; the adapter within about one such interval, or sooner when Python plans another query under the new version.
 - **Its answer** is written whole, with its length, by `rust/encoders/json/src/sparql.rs`, as rdflib writes it: the JSON keys in orjson's order, the XML of `XMLGenerator` (no element closed on itself, a literal whose value Python holds false written empty), CSV with `\r\n`, TSV in N3. A subject's IRI and a glossary term's are built from the row as `gql.iri` builds them. A literal is written by the rules rdflib applies to its value and datatype; for a value it would rewrite (`"007"` as an `xsd:integer`) the writer hands the request back, and nothing has been sent by then.
 
 **What stays Python's**, beyond the lists of section 7 and of the SQL and Cypher fronts:
@@ -655,6 +655,7 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | A query whose answer is in part no statement's (`compiled.empty`, an aggregate over no row), a `SERVICE` call, a session term | Not one statement's rows |
 | A literal rdflib rewrites, a date or time it cannot read, a language tag past 8 letters, an IRI N3 cannot hold in TSV | The writer is not certain to write it as rdflib does |
 | A list of rows cut at the role's limit | Python warns of it |
+| An answer of the response cache (`# @provisa cache=true`) | The endpoint keeps no encoded form of it |
 
 ## 9. What each job can rely on
 

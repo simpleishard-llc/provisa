@@ -50,6 +50,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable, Collection, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -176,8 +177,9 @@ class _Serving:
         self._stopping = threading.Event()
         # What no write in this process announces: the licence notice and the debug-trace windows.
         self._unannounced: Any = None
-        #: The glossary's version in each org whose reads are kept, as it was last read.
+        #: The glossary's version in each org whose SPARQL reads are kept, and when it was read.
         self._glossaries: dict[str, Any] = {}
+        self._glossaries_read_at = 0.0
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
         self._refused_under = (0, 0)
@@ -485,15 +487,20 @@ class _Serving:
             record_served(*traced)
 
     async def _glossaries_moved(self, state: Any) -> bool:
-        """Whether the glossary of an org whose reads are kept is not what it was. A SPARQL read
-        is planned over the vocabulary built from its terms (``sparql_router.vocabulary_for``),
-        whose version Python reads at each request; no write to them moves the model's epoch
-        (REQ-2403)."""
+        """Whether the glossary of an org whose SPARQL reads are kept is not what they were
+        planned under, read at most once each ``kept_reads.TEND_S``. A SPARQL read is planned over
+        the vocabulary built from its terms (``sparql_router.vocabulary_for``), whose version
+        Python reads at each request; no write to them moves the model's epoch (REQ-2403)."""
         from provisa.core.environments import PROD
         from provisa.core.repositories.glossary_version import glossary_version
         from provisa.core.request_context import serving
 
-        held = [org_id for org_id, org in list(self._orgs.items()) if len(org)]
+        now = time.monotonic()
+        if now - self._glossaries_read_at < kept_reads.TEND_S:
+            return False
+        self._glossaries_read_at = now
+        with self._lock:
+            held = [o for o in self._glossaries if o in self._orgs and len(self._orgs[o])]
         versions: dict[str, Any] = {}
         for org_id in held:
             try:
@@ -507,18 +514,21 @@ class _Serving:
                 log.exception("the glossary of org %s was not read; no kept read is served", org_id)
                 versions[org_id] = "unread"
         with self._lock:
-            moved = any(self._glossaries.get(org_id, at) != at for org_id, at in versions.items())
+            moved = any(self._glossaries.get(org_id) != at for org_id, at in versions.items())
             self._glossaries.update(versions)
         return moved
 
     def glossary_holds(self, org_id: str, version: Any) -> bool:
-        """Whether a read planned under the glossary's ``version`` in ``org_id`` may be kept: it is
-        the version last read, or the first. Another is the one held from now, and the next look
-        ends the reads it is not."""
+        """Whether a SPARQL read planned under the glossary's ``version`` in ``org_id`` may be kept:
+        it is the version the reads kept there were planned under, or the first. Another ends
+        those reads, and is the one they are planned under from now."""
         with self._lock:
             held = self._glossaries.setdefault(org_id, version)
             self._glossaries[org_id] = version
-        return held == version
+        if held == version:
+            return True
+        model_epochs.moved()
+        return False
 
     async def _look(self, state: Any) -> None:
         """End every kept read when the licence notice, or the operator's debug-trace windows as

@@ -30,6 +30,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit import test_http_cypher_adapter as cypher
 from tests.unit import test_http_sql_adapter as sql_adapter
 from tests.unit.test_http_cypher_adapter import _MODEL
 from tests.unit.test_http_graphql_adapter import (
@@ -152,12 +153,8 @@ def _bindings(answer: Answer) -> list[dict[str, Any]]:
 
 READS: dict[str, str] = {
     "rows": f"SELECT ?o ?region WHERE {{ ?o a {_ORDERS} ; o:region ?region }} ORDER BY ?o",
-    "every kind of value": (
-        "SELECT ?t ?meter ?picked ?dropped ?day ?fare ?distance ?shared ?zone WHERE { "
-        f"?t a {_TRIPS} ; t:meter ?meter ; t:picked_up ?picked ; t:dropped_off ?dropped ; "
-        "t:day ?day ; t:fare ?fare ; t:distance ?distance ; t:shared ?shared ; t:zone ?zone } "
-        "ORDER BY ?t"
-    ),
+    # Each column of every type a trip has, under the predicate it is published by.
+    "every kind of value": f"SELECT ?t ?p ?v WHERE {{ ?t a {_TRIPS} ; ?p ?v }} ORDER BY ?t ?p",
     "nothing bound": f"SELECT ?t ?zone WHERE {{ ?t a {_TRIPS} OPTIONAL {{ ?t t:zone ?zone }} }}",
     "a value written in it": "SELECT ?o WHERE { ?o o:region 'east' }",
     "a filter": ("SELECT ?t ?fare WHERE { ?t t:fare ?fare FILTER(?fare < 18.5) } ORDER BY ?fare"),
@@ -198,6 +195,9 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(
         assert (role, pythons.status) == ("masked", 403), pythons
         assert _never_kept(server, query, role=role) == pythons
         return
+    if name == "every kind of value":
+        held = _bindings(pythons)
+        assert len(held) > 10 and all(set(b) == {"t", "p", "v"} for b in held), held
     _kept(server, query, role=role)
     records.settled()
 
@@ -347,6 +347,20 @@ def test_a_change_to_the_glossary_ends_the_kept_reads(server):
         _write(server, "DELETE FROM glossary_terms WHERE name = 'Kept read probe'")
 
 
+def test_a_read_planned_under_a_changed_glossary_ends_those_kept_before(server):
+    """Another query planned under the glossary's new version, before the adapter reads it, ends
+    the reads kept under the old one as the adapter's own read of it would."""
+    query, other = READS["rows"], READS["a limit"]
+    _stays_kept(server, query)
+    _write(server, "INSERT INTO glossary_terms (name) VALUES ('Kept read probe 2')")
+    try:
+        _ask(server, other)
+        time.sleep(1.2)  # past the adapter's next read of the version
+        assert _never_moved(server, query)
+    finally:
+        _write(server, "DELETE FROM glossary_terms WHERE name = 'Kept read probe 2'")
+
+
 def _never_moved(boot: WorkerBoot, query: str) -> bool:
     """The next request of ``query`` is Python's."""
     served = _state(boot)["served"]
@@ -367,6 +381,26 @@ def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
         assert _state(server)["served"] == served
         assert cut == _ask(server, query, **_PYTHONS)
         assert "x-provisa-warnings" in dict(cut.headers)
+    finally:
+        _set(server, limits__default_row_limit=None)
+
+
+def test_a_kept_read_that_reaches_the_role_s_row_limit_is_pythons(server):
+    """Kept under the limit, the read is handed to Python once its rows reach it: what the limit
+    cut is said in the answer, once Python has looked for another row."""
+    query = f"SELECT ?t WHERE {{ ?t a {_TRIPS} }} ORDER BY ?t"
+    _set(server, limits__default_row_limit=3)
+    try:
+        assert _kept(server, query) == _ask(server, query, **_PYTHONS)
+        _write_source(server, "INSERT INTO public.trips (id) VALUES (40)")
+        try:
+            served = _state(server)["served"]
+            cut = _ask(server, query)
+            assert _state(server)["served"] == served
+            assert cut == _ask(server, query, **_PYTHONS)
+            assert "x-provisa-warnings" in dict(cut.headers)
+        finally:
+            _write_source(server, "DELETE FROM public.trips WHERE id = 40")
     finally:
         _set(server, limits__default_row_limit=None)
 
@@ -407,6 +441,20 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
         _set(server, limits__request_timeout=None)
 
 
+def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
+    query = READS["rows"]
+    _kept(server, query)
+    target = "/data/sparql?" + urllib.parse.urlencode({"query": _PREFIXES + query})
+    with _locked(server, "orders") as waiting:
+        with _connect(server) as sock:
+            sock.sendall(
+                f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Provisa-Role: analyst\r\n\r\n".encode()
+            )
+            _until(lambda: waiting() == 1)
+        _until(lambda: waiting() == 0)
+    assert _ask(server, query).status == 200
+
+
 # -- callers who sign in --------------------------------------------------------------------------
 
 
@@ -423,6 +471,30 @@ def test_one_callers_rows_are_never_anothers(secured):
         _stays_kept(secured, query, role="owner", **who)
         assert _ask(secured, query, role="owner", **who) == pythons
     assert seen["alice"] != seen["bob"]
+
+
+def test_a_caller_whose_graph_session_holds_something_is_python_s(secured):
+    """REQ-2176: what a caller made is in what that caller reads; another caller's reads are the
+    adapter's all the while; and so are the caller's own again once the session is cleared."""
+    query = READS["rows"]
+    maker = _signed_in(secured, "sparql-maker", "analyst")
+    other = _signed_in(secured, "sparql-bystander", "analyst")
+    for who in (maker, other):
+        _stays_kept(secured, query, **who)
+    before = _bindings(_ask(secured, query, **maker))
+    made = cypher._ask(secured, "CREATE (:Mine {id: 1000})", **maker)
+    assert made.status == 200, made
+    try:
+        served = _state(secured)["served"]
+        mine = _ask(secured, query, **maker)
+        assert mine == _ask(secured, query, **maker, **_PYTHONS)
+        assert _state(secured)["served"] == served, "a caller's own session was not read"
+        assert _bindings(_ask(secured, query, **other)) == before
+        assert _state(secured)["served"] == served + 1
+    finally:
+        cypher._forget_session(secured, **maker)
+    _stays_kept(secured, query, **maker)
+    assert _bindings(_ask(secured, query, **maker)) == before
 
 
 def test_a_caller_without_the_role_or_the_token_is_refused_as_python_refuses(secured):
@@ -476,7 +548,47 @@ def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     assert late == pythons
 
 
-# -- the processor's time -------------------------------------------------------------------------
+# -- spans, metrics and the processor's time ------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def traced(postgres):  # noqa: F811
+    with _launched(
+        postgres, "provisa_kept_sparql_traced", **_MODEL, env={"OTEL_SDK_DISABLED": "false"}
+    ) as boot:
+        _public(boot)
+        yield boot
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_kept_reads_span_and_metrics_are_pythons(traced, method):
+    query = READS["rows"]
+    agent = {"User-Agent": "kept/1"}
+
+    def signals() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        time.sleep(1.5)  # the adapter's are written by the thread that tends it
+        with _connect(traced) as sock:
+            seen = json.loads(_send(sock, "GET", "/test/signals?path=/data/sparql", b"", {}).body)
+        span = seen["spans"][0]
+        assert span.pop("duration_ms") > 0
+        for own in ("ts", "trace_id", "span_id"):
+            del span[own]
+        assert span["attrs"].pop("net.peer.port") > 0
+        return span, seen["counted"][-1:]
+
+    _ask(traced, query, method=method, **agent, **_PYTHONS)
+    pythons_span, pythons_counted = signals()
+    _kept(traced, query, method=method, **agent)
+    span, counted = signals()
+    facts, pythons_facts = span.pop("attrs"), pythons_span.pop("attrs")
+    differ = {
+        k: (facts.get(k), pythons_facts.get(k))
+        for k in facts.keys() | pythons_facts.keys()
+        if facts.get(k) != pythons_facts.get(k)
+    }
+    assert all(k.startswith("stage.") for k in differ), differ
+    assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
+    assert (span, counted) == (pythons_span, pythons_counted)
 
 
 @pytest.mark.parametrize("accept", ["json", "xml", "csv", "tsv"])
