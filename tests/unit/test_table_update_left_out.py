@@ -179,13 +179,13 @@ async def _column(editor, name: str = "id") -> dict[str, Any]:
     return dict(row._mapping)
 
 
-async def _save(editor, **given: Any) -> Any:
+async def _save(editor, *, table: str = "orders", **given: Any) -> Any:
     """The answer to the ``updateTable`` a client sends naming the table's address, its columns
     and ``given``, and nothing else."""
     from provisa.api.mcp.table_edit import read_table
 
     sent = {
-        "version": (await read_table(editor.ids["orders"])).version,
+        "version": (await read_table(editor.ids[table])).version,
         "sourceId": "pg",
         "domainId": "sales",
         "schemaName": "public",

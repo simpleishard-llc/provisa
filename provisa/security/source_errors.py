@@ -32,6 +32,10 @@ function's form raises (REQ-2167, REQ-2171).
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
 written here, and Provisa's own raise is known by the secret in its mark alone (``pg_error.MARK``).
+So is an error of the connection: what a client library or a database says of one is read only to
+find which of the sentences written here (:data:`_CONNECTION_SAID`) it is told as, beside a code of
+its own (an HTTP status, a SQLSTATE, Oracle's number). The text itself is never told, and what a
+statement can raise in its client's own words is not read for one.
 """
 
 # Requirements: REQ-2087, REQ-2152
@@ -107,60 +111,137 @@ _CLUSTER = frozenset(
         "REMOTE_TASK_FAILED",
     }
 )
-#: The classes a client raises itself for a connection it has not, by name. None is one a statement
-#: can raise: DuckDB's HTTPException names the address a statement reads, elastic's and httpx's
-#: TransportError is also of a body or a header that is not readable, an InterfaceError also of a
-#: value a driver could not write or read, and Flight's are in the server's own words.
-_CONNECTIONS = frozenset(
-    {
-        "ConnectionException",
-        "InterruptException",
-        "ConnectionError",
-        "ConnectionTimeout",
-        "NetworkError",
-        "ProxyError",
-        "TimeoutException",
-        "PoolTimeout",
-        "ServiceUnavailable",
-        "SessionExpired",
-        "TrinoConnectionError",
-    }
+_LOST = "the connection to the source failed"
+_UNAVAILABLE = "the source is unavailable"
+_TIMED_OUT = "the source timed out"
+_NONE_FREE = "couldn't get a connection to the source in time"
+#: The classes a client raises itself for a connection it has not, by name, and what each is told
+#: as. None is one a statement can raise: DuckDB's HTTPException is of the address a statement
+#: reads, elastic's and httpx's TransportError is also of a body or a header that is not readable,
+#: and an InterfaceError also of a value a driver could not write or read.
+_CONNECTIONS = {
+    "ConnectionException": "the connection is closed",
+    "InterruptException": "the statement was interrupted",
+    "ConnectionError": _LOST,
+    "ConnectionTimeout": _TIMED_OUT,
+    "FlightTimedOutError": _TIMED_OUT,
+    "FlightUnavailableError": _UNAVAILABLE,
+    "NetworkError": _LOST,
+    "PoolTimeout": _NONE_FREE,
+    "ProxyError": _LOST,
+    "RemoteProtocolError": _LOST,
+    "ServiceUnavailable": _UNAVAILABLE,
+    "SessionExpired": _LOST,
+    "TimeoutException": _TIMED_OUT,
+    "TrinoConnectionError": _LOST,
+}
+#: Why a client has no connection, looked for in its error of one alone (:func:`_no_connection`):
+#: what an operator acts on.
+_REASONS = tuple(
+    (re.compile(pattern, re.IGNORECASE), reason)
+    for pattern, reason in (
+        (r"connection refused", "connection refused"),
+        (r"connection reset", "connection reset"),
+        (r"authentication failed|login failed|access denied", "authentication failed"),
+        (r"too many (?:clients|connections)|connection slots are", "too many connections"),
+        (
+            r"could not translate host name|name or service not known|nodename nor servname"
+            r"|name resolution",
+            "the host's name was not found",
+        ),
+        (r"certificate", "its certificate was not accepted"),
+        (r"timed out|timeout", "timed out"),
+    )
 )
-_SERVER_CLOSED = (
-    r"server closed the connection unexpectedly"
-    r"(?:\s+This probably means the server terminated abnormally"
-    r"(?:\s+before or while processing the request\.?)?)?\s*"
+_SERVER_CLOSED = "server closed the connection unexpectedly"
+_GIVEN_UP = "try restarting transaction"
+#: What a database or its driver says of its connection, whole, and the sentence it is told as,
+#: whatever its case and its white space are.
+_CONNECTION_SAID = tuple(
+    (re.compile(pattern, re.IGNORECASE), sentence)
+    for pattern, sentence in (
+        *(
+            (
+                rf"{sentence}(?: {_SERVER_CLOSED}(?: This probably means the server terminated"
+                r" abnormally(?: before or while processing the request\.?)?)?)?",
+                sentence,
+            )
+            for sentence in (
+                "terminating connection due to administrator command",
+                "terminating connection due to conflict with recovery",
+                "terminating connection due to idle-in-transaction timeout",
+                "terminating connection due to idle-session timeout",
+                "terminating connection due to transaction timeout",
+                "terminating connection due to unexpected postmaster exit",
+                "terminating connection because of crash of another server process",
+            )
+        ),
+        (
+            rf"{_SERVER_CLOSED}(?: This probably means the server terminated abnormally"
+            r"(?: before or while processing the request\.?)?)?",
+            _SERVER_CLOSED,
+        ),
+        *(
+            (rf"cancell?ing (?:statement|query) due to {why}", f"canceling statement due to {why}")
+            for why in (
+                "conflict with recovery",
+                "lock timeout",
+                "statement timeout",
+                "transaction timeout",
+                "user request",
+            )
+        ),
+        *(
+            (
+                rf"(?:the )?{what} (?:is|was|has been|already) (?:closed|closing|lost|terminated)"
+                r"[!.]?",
+                f"the {what} is closed",
+            )
+            for what in ("connection", "cursor", "pool")
+        ),
+        (
+            r"cannot perform operation: another operation is in progress",
+            "cannot perform operation: another operation is in progress",
+        ),
+        (r"SSL connection has been closed unexpectedly", _SERVER_CLOSED),
+        (r"no connection to the server", "no connection to the server"),
+        (r"MySQL server has gone away", "MySQL server has gone away"),
+        (
+            r"Lost connection to MySQL server(?: during query)?",
+            "Lost connection to MySQL server during query",
+        ),
+        (rf"Lock wait timeout exceeded(?:; {_GIVEN_UP})?", "Lock wait timeout exceeded"),
+        (
+            rf"Deadlock found when trying to get lock(?:; {_GIVEN_UP})?|deadlock detected",
+            "deadlock detected",
+        ),
+        (r"The connection attempt failed\.?|Communications link failure", _LOST),
+        (r"database is locked", "database is locked"),
+    )
 )
-#: What a database says of its connection, whole: words of its own, each written here, since a
-#: statement can raise an error that starts as one of these does.
-_CONNECTION_SAID = re.compile(
-    r"(?:terminating connection|cancell?ing (?:statement|query)|terminating background worker)"
-    r"(?: due to| because of) (?:administrator command|user request|conflict with recovery"
-    r"|unexpected postmaster exit|crash of another server process"
-    r"|(?:statement|lock|transaction|idle-in-transaction|idle-session|authentication|replication)"
-    r"(?: session)? timeout)"
-    rf"(?:\n{_SERVER_CLOSED})?"
-    rf"|{_SERVER_CLOSED}"
-    r"|(?:the )?(?:connection|cursor|pool) (?:is|was|has been|already)"
-    r" (?:closed|closing|lost|terminated)[!.]?"
-    r"|cannot perform operation: another operation is in progress"
-    r"|SSL connection has been closed unexpectedly|no connection to the server"
-    r"|MySQL server has gone away|Lost connection to MySQL server(?: during query)?"
-    r"|Lock wait timeout exceeded(?:; try restarting transaction)?"
-    r"|Deadlock found when trying to get lock(?:; try restarting transaction)?|deadlock detected"
-    r"|The connection attempt failed\.?|Communications link failure"
-    r"|database is locked",
-    re.IGNORECASE,
-)
-#: Oracle's of the same, read of its own driver's errors alone: none of its SQL raises a text.
-_ORACLE_SAID = re.compile(
-    r"ORA-\d{5}: TNS:[\w ,-]+|ORA-(?:01013|03113|03114|03135): [\w ,-]+"
-    r"|DPY-100[12]: [\w ,-]+"
-)
+#: The clients, by their module, of a database whose SQL raises an error in a statement's own words
+#: (BigQuery's ``ERROR``, Spark's ``raise_error``, Trino's ``fail``) that nothing else on it tells
+#: apart.
+_RAISES = frozenset({"databricks", "google", "impala", "pyathena", "pyhive", "trino"})
+#: Oracle's numbers of the same, read of its own driver's errors alone.
+_ORACLE_CONNECTION = re.compile(r"ORA-(?:12[0-9]{3}|01013|03113|03114|03135)|DPY-100[12]")
+_ORACLE_SENTENCES = {
+    "ORA-01013": "the statement was cancelled",
+    "ORA-12170": _TIMED_OUT,
+    "ORA-12541": "no listener",
+}
 _ORACLE = ("oracledb", "cx_Oracle")
 #: ODBC's codes of the same, which its driver gives and no statement does: a login refused and a
 #: driver or a data source not found among them.
-_CONNECTION_STATES = re.compile(r"08\w{3}|HYT0\d|HY008|28000|IM\d{3}")
+_CONNECTION_STATES = re.compile(r"08[0-9A-Z]{3}|HYT0[0-9]|HY008|28000|IM[0-9]{3}")
+_STATE_SENTENCES = {
+    "28000": "the source refused the login",
+    "HY008": "the statement was cancelled",
+    "HYT00": _TIMED_OUT,
+    "HYT01": _TIMED_OUT,
+    "IM002": "the data source or its driver was not found",
+    "IM003": "the data source or its driver was not found",
+}
 #: ClickHouse's code of a statement past its memory, where its message starts: a later one can be a
 #: value's.
 _CLICKHOUSE_MEMORY = re.compile(
@@ -189,12 +270,18 @@ _DISABLED = re.compile(
 #: SQL a value is written in.
 _MYSQL_MISSING = re.compile(r"Unknown column '[\w.$]+' in '[a-z ]+'|Table '[\w.$-]+' doesn't exist")
 _MYSQL_MISSING_CODES = frozenset({1054, 1146})
-#: The start of a message that says what happened, the rest of it a name or a value.
-_SAID_FIRST = re.compile(
-    r"permission denied|Failed: database has been invalidated|Conflict on (?:tuple deletion|update)"
-    r"|Catalog write-write conflict|write-write conflict"
-    r"|Values were not provided for the following (?:prepared statement )?parameters",
-    re.IGNORECASE,
+#: The start of a message that says what happened, the rest of it a name or a value: told as it is
+#: written here.
+_SAID_FIRST = tuple(
+    (re.compile(start, re.IGNORECASE), start)
+    for start in (
+        "permission denied",
+        "Failed: database has been invalidated",
+        "Conflict on tuple deletion",
+        "Conflict on update",
+        "Catalog write-write conflict",
+        "write-write conflict",
+    )
 )
 #: What a connector of DuckDB says it was doing on the database it reads in place, the statement it
 #: ran, with the values written in it, and what that database answered.
@@ -369,7 +456,7 @@ _READ_OF_A_MESSAGE = 1500
 #: The start of a message that says which error it is and holds no value: DuckDB's kind (read of
 #: DuckDB's own errors alone), and Oracle's number.
 _KIND_OF_DUCKDB = re.compile(r"[A-Z][A-Za-z]*(?: [A-Za-z]+){0,3} Error: ")
-_NUMBER_OF_ORACLE = re.compile(r"ORA-\d{5}: ")
+_NUMBER_OF_ORACLE = re.compile(r"ORA-[0-9]{5}: ")
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
     "ConversionException": "a value could not be converted",
@@ -377,7 +464,7 @@ _DUCKDB_SAYS = {
     "OutOfRangeException": "value out of range",
 }
 #: The types a cast's error may name: a database's own, without the size, whose digits a client's
-#: own words could take from a value.
+#: own words could take from a value. It is told in capitals, whatever the message has it in.
 _KNOWN_TYPE = re.compile(
     r"(?P<known>(?:u?(?:tiny|small|medium|big|huge)?int(?:eger)?(?:2|4|8|16|32|64|128|256)?"
     r"|bool(?:ean)?|bit|n?(?:var)?char2?|string|n?text|character|numeric|number"
@@ -548,14 +635,31 @@ def told(
     database's, or no value of a row can be in it; else the error that stands for it.
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
-    if _own_values(statement) and not _out_of_memory(exc):
+    under = _wrapped(exc)
+    if _own_values(statement) and not _out_of_memory(exc if under is None else under):
         raised = from_engine(exc)
-        return _unmarked(exc) if raised is None else _told_as(exc, raised, str(raised))
+        if raised is not None:
+            return _told_as(exc, raised, str(raised))
+        return _unmarked(exc if under is None else _made_around(exc, under))
     names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
     said = _told_alone(exc, names) if _of_a_database(exc) else exc
     if said is exc:
         _tell_what_led_to(exc, names)
     return _unmarked(said)
+
+
+def _wrapped(exc: Exception) -> Exception | None:
+    """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
+    values."""
+    under = getattr(exc, "orig", None)
+    return under if isinstance(under, Exception) else None
+
+
+def _made_around(exc: Exception, alone: Exception) -> Exception:
+    """The error that stands for SQLAlchemy's ``exc``, saying what the driver's ``alone`` does."""
+    made = _made(exc, str(alone), None)
+    made.__dict__["sqlstate"] = driver_sqlstate(alone)
+    return made
 
 
 def _told_as(exc: Exception, raised: PostgresError, said: str) -> Exception:
@@ -586,15 +690,9 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
 
     if isinstance(exc, (_Told, SystemCatalogUnavailable)):  # the latter Provisa's own words
         return exc
-    under = getattr(exc, "orig", None)
-    if isinstance(under, Exception):
-        # SQLAlchemy's, around the driver's: it repeats the statement and its values.
-        alone = _told_alone(under, names)
-        if alone is under:
-            return exc
-        made = _made(exc, str(alone), None)
-        made.__dict__["sqlstate"] = driver_sqlstate(alone)
-        return made
+    under = _wrapped(exc)
+    if under is not None:
+        return _made_around(exc, _told_alone(under, names))
     marked = from_engine(exc)
     if marked is not None:
         # An error a catalog macro raised (pg_error.raising).
@@ -613,9 +711,12 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
         return _made(exc, said, sqlstate)
     if _is_duckdb(exc):
         return _told_duckdb(exc, text, names)
-    if _of_the_connection(exc, text) or _before_a_row(exc, text):
+    if _before_a_row(exc, text):
         return exc
-    opening = _NUMBER_OF_ORACLE.match(text)
+    connection = _of_the_connection(exc, text)
+    if connection is not None:
+        return _made(exc, connection, driver_sqlstate(exc))
+    opening = None if _in_any_words(exc, text) else _NUMBER_OF_ORACLE.match(text)
     said = _what_failed(exc, text, names)
     return _made(exc, (opening.group(0) if opening else "") + said, driver_sqlstate(exc))
 
@@ -638,17 +739,29 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
     if attached is None:
         said = text[len(kind) :]
         bound = type(exc).__name__ in _BOUND
-        if bound or _FILE_SAID.match(text) or _of_the_connection(exc, said):
+        if bound or _FILE_SAID.match(text):
             return exc
-        disabled = _DISABLED.search(said) if type(exc).__name__ == "PermissionException" else None
-        words = _what_failed(exc, said, names) if disabled is None else disabled.group(0)
-        return _made(exc, kind + words, None)
+        words = _of_the_connection(exc, said) or _of_a_file(exc, said)
+        return _made(exc, kind + (words or _what_failed(exc, said, names)), None)
     doing, why = attached["doing"], _ADDED.sub("", attached["why"]).strip()
-    if _CONNECTION_SAID.fullmatch(why) or _absent(doing, attached["ran"], why):
+    if _absent(doing, attached["ran"], why):
         said = why
     else:
-        said = _what_failed(exc, attached["why"], names)
+        said = _sentence(why) or _what_failed(exc, attached["why"], names)
     return _made(exc, f"{kind}{doing}: {said}", None)
+
+
+def _of_a_file(exc: Exception, said: str) -> str | None:
+    """What is told of a file DuckDB could not read: that its configuration keeps statements from
+    it, or the status its server answered with, read as the number DuckDB holds and never from the
+    text, which has the address."""
+    if type(exc).__name__ == "PermissionException":
+        disabled = _DISABLED.search(said)
+        return None if disabled is None else disabled.group(0)
+    status = getattr(exc, "status_code", None)
+    if type(exc).__name__ != "HTTPException" or not isinstance(status, int):
+        return None
+    return f"the file's server answered with HTTP status {status}"
 
 
 def _absent(doing: str, ran: str | None, why: str) -> bool:
@@ -671,14 +784,20 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
         # A value can be of any size, and a database's words are around it.
         text = text[:_READ_OF_A_MESSAGE] + text[-_READ_OF_A_MESSAGE:]
     sqlstate = driver_sqlstate(exc)
-    failed = None if _of_the_client(exc, text) else _failed(text, sqlstate)
+    if _of_the_client(exc, text):
+        return _condition(exc, sqlstate)
+    # A value DuckDB could not convert is quoted whole: no other failure is read there.
+    of_a_value = _is_duckdb(exc) and type(exc).__name__ == "ConversionException"
+    failed = _failed(text, sqlstate, "convert" if of_a_value else None)
     if failed is not None:
         return _said(_served(failed, names))
-    first = _SAID_FIRST.match(text) or _misplaced(text, names)
-    return _condition(exc, sqlstate) if first is None else first.group(0)
+    first = None
+    if not _in_any_words(exc, text):
+        first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
+    return first or _misplaced(text, names) or _condition(exc, sqlstate)
 
 
-def _misplaced(text: str, names: _Names) -> re.Match[str] | None:
+def _misplaced(text: str, names: _Names) -> str | None:
     """Where ClickHouse could not parse a statement of Provisa's own, when the statement has that
     word at that place: what is told is then the statement's, whatever raised it. A role's
     statement is told nothing of it: a role could try its guesses of a value there."""
@@ -690,7 +809,9 @@ def _misplaced(text: str, names: _Names) -> re.Match[str] | None:
         return None
     start = int(placed["at"]) - 1  # counted in bytes, from one
     written = statement.text.encode()[start : start + len(placed["word"])]
-    return placed if written == placed["word"].encode() else None
+    if written != placed["word"].encode():
+        return None
+    return f"Syntax error: failed at position {start + 1} ({placed['word']})"
 
 
 def _of_the_client(exc: Exception, text: str) -> bool:
@@ -702,6 +823,12 @@ def _of_the_client(exc: Exception, text: str) -> bool:
     if _is_duckdb(exc):
         return type(exc).__name__ == "InvalidInputException"
     return _THROWN.search(text) is not None
+
+
+def _in_any_words(exc: Exception, text: str) -> bool:
+    """Whether the text of ``exc`` can start as its client chose: :func:`_of_the_client`, or its
+    database is one of :data:`_RAISES`."""
+    return _of_the_client(exc, text) or _root(exc) in _RAISES
 
 
 def _non_finite(text: str) -> bool:
@@ -737,25 +864,49 @@ def _of_clickhouse(exc: Exception) -> bool:
     return _root(exc).startswith("clickhouse_") or type(exc).__name__ == "ChdbRefused"
 
 
-def _of_the_connection(exc: Exception, text: str) -> bool:
-    """Whether ``exc`` is of the connection to the database, lost, refused, timed out or
-    cancelled, and not of a statement on it."""
+def _of_the_connection(exc: Exception, text: str) -> str | None:
+    """What is told of ``exc`` when it is of the connection to the database, lost, refused, timed
+    out or cancelled, and not of a statement on it; None for any other."""
+    if _of_the_client(exc, text):
+        return None
     if _is_federation(exc):
         if getattr(exc, "error_name") in _CLUSTER:
-            return True
-        # A connector's, which repeats what the database it reads said.
-    elif any(cls.__name__ in _CONNECTIONS for cls in type(exc).__mro__):
-        return "url: " not in text.lower()  # a request's own address can hold a value
-    elif _of_libpq(exc):
+            return _condition(exc, None)
+        return _sentence(text)  # a connector's, which repeats what the database it reads said
+    for cls in type(exc).__mro__:
+        if cls.__name__ in _CONNECTIONS:
+            return _no_connection(_CONNECTIONS[cls.__name__], text)
+    root, code = _root(exc), exc.args[0] if exc.args else None
+    if root == "adbc_driver_manager" and "[FlightSQL]" in text:
+        if getattr(getattr(exc, "status_code", None), "name", None) == "TIMEOUT":
+            return _TIMED_OUT
+    if root == "pyodbc" and isinstance(code, str) and _CONNECTION_STATES.fullmatch(code):
+        return f"{_STATE_SENTENCES.get(code, _LOST)} (SQLSTATE {code})"
+    if root in _ORACLE:
+        number = _ORACLE_CONNECTION.match(text)
+        if number is not None:
+            return f"{number.group(0)}: {_ORACLE_SENTENCES.get(number.group(0), _LOST)}"
+    sentence = None if _in_any_words(exc, text) else _sentence(text)
+    if sentence is None and _of_libpq(exc):
         if any(cls.__name__ == "OperationalError" for cls in type(exc).__mro__):
-            return True
-    code = exc.args[0] if exc.args else None
-    if _root(exc) == "pyodbc" and isinstance(code, str) and _CONNECTION_STATES.fullmatch(code):
-        return True
-    said = text.strip()
-    if _root(exc) in _ORACLE and _ORACLE_SAID.fullmatch(said):
-        return True
-    return _CONNECTION_SAID.fullmatch(said) is not None
+            return _no_connection(_LOST, text)
+    return sentence
+
+
+def _sentence(text: str) -> str | None:
+    """The sentence that what a database says of its connection is told as; None when ``text`` is
+    not that, whole."""
+    said = " ".join(text.split())
+    return next((told_as for words, told_as in _CONNECTION_SAID if words.fullmatch(said)), None)
+
+
+def _no_connection(sentence: str, text: str) -> str:
+    """``sentence`` of a connection a client has not, with why when its ``text`` has a reason
+    written here."""
+    if sentence != _LOST and sentence != _UNAVAILABLE:
+        return sentence
+    reason = next((reason for words, reason in _REASONS if words.search(text)), None)
+    return sentence if reason is None else f"{sentence}: {reason}"
 
 
 def _before_a_row(exc: Exception, text: str) -> bool:
@@ -853,8 +1004,11 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     if fields["source_function"] == "exec_stmt_raise":
         # A trigger's or a function's own RAISE: its author's text, which may quote the row.
         return f"a routine of the source refused the statement (SQLSTATE {sqlstate})"
-    if _of_the_statement(fields) or _CONNECTION_SAID.fullmatch(message):
+    if _of_the_statement(fields):
         return message
+    connection = _sentence(message)
+    if connection is not None:
+        return connection
     if not fields["context"] and _denied(message, names.statement):
         return message
     if sqlstate[:2] == "23":
@@ -996,19 +1150,37 @@ _SPARK_CLASSES = frozenset(
         "WRONG_NUM_ARGS",
     }
 )
+#: Those of a value, whose text quotes it: no name is read there.
+_SPARK_OF_A_VALUE = frozenset(
+    {
+        "ARITHMETIC_OVERFLOW",
+        "CAST_INVALID_INPUT",
+        "CAST_OVERFLOW",
+        "DIVIDE_BY_ZERO",
+        "INVALID_PARAMETER_VALUE",
+        "NUMERIC_VALUE_OUT_OF_RANGE",
+    }
+)
 _SPARK_CLASS = re.compile(r"\[?(?P<name>[A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)*)\b")
-#: The statuses of a call that reached no answer, whose details are the call's and no statement's.
-_SPARK_CALL = frozenset({"CANCELLED", "DEADLINE_EXCEEDED", "UNAUTHENTICATED", "UNAVAILABLE"})
+#: The statuses of a call that reached no answer, which are no statement's, and what each is told as.
+_SPARK_CALL = {
+    "CANCELLED": "the statement was cancelled",
+    "DEADLINE_EXCEEDED": _TIMED_OUT,
+    "UNAUTHENTICATED": "the source refused the login",
+    "UNAVAILABLE": _UNAVAILABLE,
+}
 
 
 def spark_said(code: str, details: str, sql: str) -> str:
     """What is told of the ``details`` a Spark cluster failed ``sql`` with, under the gRPC status
     ``code``: the error's class, and each name it quotes that ``sql`` is written with."""
     if code in _SPARK_CALL:
-        return details
+        return _no_connection(_SPARK_CALL[code], details)
     stated = _SPARK_CLASS.match(details)
     if stated is None or stated["name"] not in _SPARK_CLASSES:
         return "the source refused the statement"
+    if stated["name"] in _SPARK_OF_A_VALUE:
+        return f"[{stated['name']}]"
     quoted = dict.fromkeys(re.findall(r"`([^`]+)`", details))
     named = [f"`{name}`" for name in quoted if _names(sql.replace("`", ""), name)]
     return " ".join([f"[{stated['name']}]", ", ".join(named)]).strip()
@@ -1099,17 +1271,18 @@ def _starts_marked(text: exp.Expr) -> bool:
     return isinstance(text, exp.Literal) and text.name.startswith(MARK)
 
 
-def _failed(text: str, sqlstate: str | None) -> _Failed | None:
-    """What failed, read from a database's own words for it; None when none is known."""
+def _failed(text: str, sqlstate: str | None, only: str | None = None) -> _Failed | None:
+    """What failed, read from a database's own words for it, of the kind ``only`` when it is given;
+    None when none is known."""
     text = _ADDED.sub("", text)
     for kind, worded in _WORDED:
-        found = worded.search(text)
+        found = worded.search(text) if only in (None, kind) else None
         if found is not None:
             named = {k: v for k, v in found.groupdict().items() if v is not None}
             if "type" in named:
                 known = _KNOWN_TYPE.fullmatch(named.pop("type"))
                 if known is not None:
-                    named["type"] = known["known"]
+                    named["type"] = known["known"].upper()
             return _Failed(kind)._replace(**named)
     kind = _KIND_OF_STATE.get(sqlstate) if sqlstate is not None else None
     return None if kind is None else _Failed(kind)
@@ -1197,8 +1370,8 @@ def _covers_only_served(
         return False
     as_named = {phys for phys, named in published.items() if phys == named.lower()}
     if failed.kind == "check":
-        made = re.fullmatch(rf"{re.escape(meta.table_name)}_(.+)_check\d*", constraint)
-        return made is not None and made[1].lower() in as_named
+        # As it is spelled here: the message it is read from can hold a value in its place.
+        return constraint in {f"{meta.table_name}_{column}_check" for column in as_named}
     if failed.covers is None or not all(column.lower() in as_named for column in failed.covers):
         return False
     if failed.kind == "foreign_key" and (
