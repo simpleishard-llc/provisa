@@ -361,12 +361,14 @@ _STEPPED = {
 _ALIKE = [('"OLD"', "old"), ('"NEW"', "new"), ('"Old"', "old"), ('"nEW"', "new")]
 
 
-def _split_by_key(engine: Any, governed: str) -> list[tuple]:
+def _split_by_key(engine: Any, governed: str, key: tuple[str, ...] = ("id",)) -> list[tuple]:
     """The answer of ``governed`` written in two steps by the target's key (keyed_writes.split
-    with ``id``, the route of a source refusing a write led by WITH), on ``engine``."""
+    with ``id``, the route of a source refusing a write led by WITH), on ``engine``. ``key``:
+    the key it is split by; none splits it with no key (the route of a write reading another
+    source)."""
     from provisa.pgwire.keyed_writes import answer, split, writes
 
-    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
+    two = split(sqlglot.parse_one(governed, read="postgres"), list(key) or None)
     if isinstance(engine, _Duck):
         return _two_steps_on_duckdb(two)
     import psycopg
@@ -456,3 +458,59 @@ def test_a_relation_round_returning_named_old_as_postgresql_folds_it_is_that_rel
         _gov(dialect="postgres"),
     )
     assert "'q' AS ssn" in governed, governed
+
+
+_U = "UPDATE sales.customer AS t SET region = 'z' WHERE t.id IN (1, 2, 3)"
+#: A list over the rows a write returns naming a relation nothing in its scope shows: in the
+#: write's RETURNING PostgreSQL 18 reads the qualifier as ``old``/``new`` or the target's alias.
+_UNSHOWN = {
+    "old beside a later item": (
+        "SELECT (SELECT s.x FROM (SELECT old.{c} AS x) AS s, (SELECT 'q' AS {c}) AS old) FROM w"
+    ),
+    "old in an earlier join": (
+        "SELECT (SELECT 1 FROM (SELECT 'q' AS {c}) AS a JOIN (SELECT 'q' AS {c}) AS b "
+        "ON old.{c} = 'x1' JOIN (SELECT 'q' AS {c}) AS old ON true) FROM w"
+    ),
+    "the target's alias": (
+        "SELECT (SELECT x FROM (SELECT t.{c} AS x) AS s, (SELECT 'q' AS {c}) AS t) FROM w"
+    ),
+    "a CTE never read": "SELECT (SELECT old.{c}) FROM w",
+}
+
+
+@pytest.mark.parametrize("key", [(), ("id",)], ids=["no key", "by key"])
+@pytest.mark.parametrize(
+    ("column", "role"),
+    [("ssn", "not served"), ("name", "regex masked")],
+    ids=["not served", "masked"],
+)
+@pytest.mark.parametrize("read", list(_UNSHOWN))
+def test_a_relation_nothing_shows_over_the_rows_written_is_refused_in_steps(
+    pg, read, column, role, key
+):
+    """Written in steps, the list over the rows the write returns is that write's RETURNING; a
+    qualifier no relation answers there is PostgreSQL 18's row before or after the write, or its
+    target, so refused (V003): not an unserved column, nor one unmasked."""
+    lead = f"WITH w AS ({_U} RETURNING t.id)"
+    if read == "a CTE never read":
+        lead = f"WITH w AS ({_U} RETURNING t.id), old AS (SELECT 'q' AS {column})"
+    governed = apply_governance(
+        f"{lead} {_UNSHOWN[read].format(c=column)}", _ROLES[role](dialect="postgres")
+    )
+    with pytest.raises(PermissionError, match=r"V003\]"):
+        _split_by_key(pg, governed, key)
+
+
+@pytest.mark.parametrize("key", [(), ("id",)], ids=["no key", "by key"])
+@pytest.mark.parametrize(
+    "returned",
+    ["upper(old.name)", "old.name || new.name", "old.name = 'sa2'", "length(old.name)"],
+)
+def test_an_unnamed_item_of_the_rows_written_keeps_the_name_postgresql_gives_it(pg, returned, key):
+    """``SELECT *`` over a write returning an expression with no name, written in steps: the
+    expression is returned unnamed, as written in one step, never ``AS ""``."""
+    sql = f"WITH q AS ({_U} RETURNING {returned}) SELECT * FROM q"
+    gov = _ROLES["regex masked"](dialect="postgres")
+    governed = apply_governance(sql, gov)
+    one = sorted(pg.written(governed, _TABLES).returned)
+    assert sorted(_split_by_key(pg, governed, key)) == one
