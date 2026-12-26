@@ -1725,6 +1725,13 @@ def postgres_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
     return tree.transform(_lowered)
 
 
+def postgres_respect_nulls(tree: exp.Expr) -> exp.Expr:
+    """``tree`` for a PostgreSQL server, which has no RESPECT NULLS: each is left out, as the semantic
+    SQL keeps it (``semantic_dialect``). A window function there respects nulls, so it means the
+    same without it."""
+    return tree.transform(lambda node: node.this if isinstance(node, exp.RespectNulls) else node)
+
+
 def postgres_empty_arrays(tree: exp.Expr) -> exp.Expr:
     """``tree`` for a PostgreSQL server, which types no empty ARRAY[]: one a COALESCE falls back to
     (collect() of nothing) is '{}', which PostgreSQL reads as the other argument's array type."""
@@ -3152,6 +3159,8 @@ def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
         tree = postgres_json_text_lists(tree)
     if "ARRAY[]" in said.upper():
         tree = postgres_empty_arrays(tree)
+    if "RESPECT NULLS" in said.upper():
+        tree = postgres_respect_nulls(tree)
     if distinct_rows.DISTINCT_ROWS in said:
         tree = distinct_rows.compared_as_jsonb(tree)
     return tree

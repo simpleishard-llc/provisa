@@ -197,7 +197,9 @@ def _named_by_model(view: str, sql: str, ctx: Any, called: Mapping[str, tuple[in
             table.set("alias", exp.TableAlias(this=table.this.copy()))
         for part in ("this", "db", "catalog"):
             table.set(part, named.args[part])
-    # Function names as written: a column transform is matched by its registered name.
+    # Function names as written: a column transform is matched by its registered name. A PIVOT or
+    # an UNPIVOT is written too (semantic_dialect._kept): the lineage read from this text is the
+    # definition's.
     return tree.sql(dialect="postgres", normalize_functions=False)
 
 

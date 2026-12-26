@@ -119,11 +119,14 @@ def test_the_shape_digest_leaves_the_callers_tree_as_it_was():
 
 
 def test_the_shape_digest_is_the_text_digest():
-    """The blanked text, and of what kind each literal is (REQ-1660), in the tree's order."""
+    """The blanked text and the blanked tree's structure, which holds what a writer leaves out
+    (a PIVOT in PostgreSQL's dialect), and of what kind each literal is (REQ-1660), in the tree's
+    order."""
     tree = sqlglot.parse_one(_STATEMENT, read="postgres")
     kinds = ["text" if n.is_string else "number" for n in tree.dfs() if isinstance(n, exp.Literal)]
     assert sorted(kinds) == ["number", "number", "text", "text"]
-    said = "\x00".join([_blanked_as_written(_STATEMENT), *kinds])
+    blanked = tree.transform(lambda n: exp.Placeholder() if isinstance(n, exp.Literal) else n)
+    said = "\x00".join([f"{_blanked_as_written(_STATEMENT)}\x00{blanked!r}", *kinds])
     expected = hashlib.sha256(said.encode()).hexdigest()
     assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT, tree)
 

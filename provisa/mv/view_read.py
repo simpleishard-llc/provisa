@@ -490,6 +490,7 @@ def semantic_trees(
     own log, which is no relation a reader could name. A view another region keeps is not: it is
     read from its copy there, its inputs are not read here, and its own rules are what a reader
     is held to (REQ-1921) -- it stays the registered table it is in both."""
+    from provisa.compiler.served_statements import refuse_standing_pivots  # noqa: PLC0415
     from provisa.compiler.view_expand import expanded_statement  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -507,6 +508,7 @@ def semantic_trees(
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
+        refuse_standing_pivots(view_sql)
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):

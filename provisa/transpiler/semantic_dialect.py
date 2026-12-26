@@ -57,6 +57,31 @@ from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
 
 
+def _kept(write: Any, said: str) -> Any:
+    """A form PostgreSQL has none of, which sqlglot writes in its dialect as nothing: written as
+    SQL Server, Snowflake and DuckDB write it, so what reads the text (a view's lineage, a shape
+    digest) reads the statement as written. It is still unsupported, as before: whoever asks
+    whether PostgreSQL can write a statement (``unsupported_level=RAISE``) is told it cannot."""
+
+    def sql(self: Generator, expression: exp.Expr) -> str:
+        self.unsupported(said)
+        return write(self, expression)
+
+    return sql
+
+
+Postgres.Generator.TRANSFORMS[exp.Pivot] = _kept(Generator.pivot_sql, "PIVOT unsupported")
+Postgres.Generator.TRANSFORMS[exp.IgnoreNulls] = _kept(
+    Generator.ignorenulls_sql, "PostgreSQL does not support IGNORE NULLS."
+)
+Postgres.Generator.TRANSFORMS[exp.RespectNulls] = _kept(
+    Generator.respectnulls_sql, "PostgreSQL does not support RESPECT NULLS."
+)
+Postgres.Generator.TRANSFORMS[exp.MapFromEntries] = _kept(
+    rename_func("MAP_FROM_ENTRIES"), "MAP_FROM_ENTRIES unsupported"
+)
+
+
 def _flagged_regex(self: Generator, expression: exp.RegexpILike) -> str:
     """~* where the dialect has no case-insensitive match: sqlglot writes a function none has."""
     flagged = exp.DPipe(this=exp.Literal.string("(?i)"), expression=expression.expression.copy())

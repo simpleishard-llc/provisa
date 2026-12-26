@@ -220,7 +220,9 @@ def judged_shape_digest(judged: exp.Expr, constants: frozenset[str]) -> str:
     for literal in list(tree.find_all(exp.Literal)):
         if id(literal) not in read:
             literal.replace(exp.Placeholder())
-    return hashlib.sha256(tree.sql(dialect="postgres", copy=False).encode()).hexdigest()
+    from provisa.compiler.prepared import shape_text
+
+    return hashlib.sha256(shape_text(tree).encode()).hexdigest()
 
 
 def compiled_query_cache_key(

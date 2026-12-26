@@ -87,6 +87,18 @@ class StatementNotServed(NotAvailableHere):
         super().__init__(NOT_SERVED)
 
 
+def refuse_standing_pivots(view_sql: str) -> None:
+    """Raise :class:`StatementNotServed` where the view definition ``view_sql`` holds a PIVOT or an
+    UNPIVOT standing as a statement, as a statement holding one is refused: a view is read into
+    its reader's statement."""
+    if "PIVOT" not in view_sql.upper():  # REQ-913: walk-test, decides only the walk
+        return
+    from provisa.compiler.view_expand import parsed_view
+
+    if any(_is_statement(node) for node in parsed_view(view_sql).find_all(exp.Pivot)):
+        raise StatementNotServed
+
+
 def refuse_unserved(tree: Any) -> None:
     """Raise :class:`StatementNotServed` unless ``tree`` is a query or a data write, and holds no
     other statement. ``SELECT ... INTO`` is refused: it makes a table. So is an UPDATE or DELETE

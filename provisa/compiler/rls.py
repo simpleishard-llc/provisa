@@ -207,9 +207,8 @@ def _function_problem(said: str) -> str:
 
 
 def reshaped(rule: Rule) -> list[str]:  # REQ-1366
-    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. Written for postgres
-    one is dropped, and the rule would read the rows it reshapes as they are: refused by name,
-    never dropped."""
+    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. PostgreSQL has
+    neither, and a rule is applied where it cannot be written: refused by name."""
     return [
         f"reads {item.sql(dialect='snowflake')!r}, a "
         f"{'UNPIVOT' if pivot.args.get('unpivot') else 'PIVOT'}, which a rule cannot read"

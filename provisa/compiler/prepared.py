@@ -191,17 +191,26 @@ def _shape_digest_from_tree(tree: Any) -> str:
     kinds: list[str] = []
 
     def blank(node: Any) -> Any:
-        if isinstance(node, exp.Literal):
+        # A PIVOT's values name the columns it makes, and a kept template takes only its WHERE,
+        # LIMIT and ORDER literals from the statement it answers: they are part of the shape.
+        if isinstance(node, exp.Literal) and not node.find_ancestor(exp.Pivot):
             kinds.append("text" if node.is_string else "number")
             return exp.Placeholder()
         return node
 
     # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
     # place and written without the generator's copy, then dropped.
-    blanked = tree.copy().transform(blank, copy=False).sql(dialect="postgres", copy=False)
+    blanked = tree.copy().transform(blank, copy=False)
     # REQ-1660: a number answered as a value is routed otherwise than text, so each literal's kind
     # is part of the shape; its value is not.
-    return hashlib.sha256("\x00".join([blanked, *kinds]).encode()).hexdigest()
+    return hashlib.sha256("\x00".join([shape_text(blanked), *kinds]).encode()).hexdigest()
+
+
+def shape_text(tree: Any) -> str:
+    """What a shape digest hashes of ``tree``: its text in the semantic dialect, and its structure.
+    A writer leaves out what its dialect has no form of; the structure holds every node, so two
+    statements told apart only by such a form are two shapes. ``tree`` is not copied."""
+    return f"{tree.sql(dialect='postgres', copy=False)}\x00{tree!r}"
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:

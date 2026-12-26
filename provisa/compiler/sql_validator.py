@@ -1528,7 +1528,8 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     scope. A star standing as a select-list item is judged apart (:func:`_star_violation`); a
     whole-row ``t.*`` inside an expression (``to_jsonb(c.*)``) is judged here, as a column. In an
     administrator's view body only the select list is judged: its other clauses are the
-    administrator's (REQ-039, amended 2026-11-04)."""
+    administrator's (REQ-039, amended 2026-11-04) -- but for a PIVOT or an UNPIVOT of a FROM item,
+    whose columns the select list reads (:func:`_reshaped_into_columns`)."""
     list_items = {id(e) for e in select.expressions}
     in_view = _in_view_body(select)
     return [
@@ -1536,8 +1537,21 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
         for col in _own_scope_nodes(select)
         if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
-        and (not in_view or _in_select_list(col, select))
+        and (not in_view or _in_select_list(col, select) or _reshaped_into_columns(col, select))
     ]
+
+
+def _reshaped_into_columns(col: exp.Column, select: exp.Select) -> bool:
+    """Whether ``col`` stands in a PIVOT or an UNPIVOT of one of ``select``'s FROM items. What it
+    aggregates or lists is turned into its columns; the column it is FOR chooses which column a
+    value lands in, so a value told apart by it says it: it is the conditional aggregate of the
+    select list a PIVOT is written for."""
+    node: exp.Expr | None = col
+    while node is not None and node is not select:
+        if isinstance(node, exp.Pivot):
+            return True
+        node = node.parent
+    return False
 
 
 def _in_select_list(node: exp.Expr, select: exp.Select) -> bool:
