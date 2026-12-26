@@ -71,6 +71,7 @@ from dulwich.refs import Ref
 from dulwich.repo import Repo
 
 from provisa.core import env_files, step_clock
+from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_files import Rendered, dump_reusing, fingerprint
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
@@ -486,7 +487,45 @@ async def write_through(
     commit must not fail the change it observes, and a projection can fail for reasons that have
     nothing to do with the model -- a full disk, a repository someone deleted, a permission change.
     Narrowing it would let one of those reach the caller and undo an edit that succeeded.
+
+    One environment's write-throughs run one at a time, from the model's first read to the
+    position recorded (:func:`_write_lock`).
     """
+    async with _write_lock(org_id, env):
+        return await _write_through(
+            conn, admin_db, org_id, env, schema, message, actor, onto, merged_from, like
+        )
+
+
+#: See :func:`_write_lock`.
+_WRITE_LOCKS = tuple(CrossLoopLock() for _ in range(64))
+
+
+def _write_lock(org_id: str, env: str) -> CrossLoopLock:
+    """The lock one environment's write-throughs take in turn (REQ-1524, REQ-1543). At a first
+    boot the baseline (on the boot loop) and the commit of the types the sources give their
+    columns (detached, on a background worker's loop, REQ-2320) ran at once: the one that read the
+    older model committed its tree over the newer one, or recorded its position last, and the
+    environment then stood at a commit or a stamp that is not its model's, so no statement's audit
+    row named a commit until the next model change. Held across the awaits from the model's first
+    read to the position recorded, so the second writer reads the model as the first left it; a
+    lock of any loop's, since the two writers' loops differ. From a fixed set, as
+    :func:`_commit_lock`'s are, so an org that is gone leaves nothing behind."""
+    return _WRITE_LOCKS[zlib.crc32(f"{org_id}\0{env}".encode()) % len(_WRITE_LOCKS)]
+
+
+async def _write_through(
+    conn: "Connection",
+    admin_db: "Database",
+    org_id: str,
+    env: str,
+    schema: str,
+    message: str,
+    actor: str | None,
+    onto: str | None,
+    merged_from: str | None,
+    like: tuple[str, str] | None,
+) -> str | None:
     from provisa.core.env_ci import announce
     from provisa.core.env_store import set_drifted, set_position
 
