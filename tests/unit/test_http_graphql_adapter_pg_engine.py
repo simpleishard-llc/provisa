@@ -395,8 +395,18 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         # up. Of 2000 reads by 8 clients a few of either are Python's (measured 2026-12-24: fresh
         # 1977 to 1998 the adapter's, old 1990 to 2000), for no reason of freshness.
         since, before = time.time(), _state(server)
-        with ThreadPoolExecutor(8) as many:
-            burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(2000)))
+        import subprocess  # PROBE: remove
+        import sys
+
+        hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(16)]
+        try:
+            with ThreadPoolExecutor(8) as many:
+                burst = list(
+                    many.map(lambda _: _ask(server, query, variables, role=role), range(2000))
+                )
+        finally:
+            for hog in hogs:
+                hog.kill()
         assert set(map(lambda a: a.body, burst)) == {answer.body}
         after = _state(server)
         passes = {
