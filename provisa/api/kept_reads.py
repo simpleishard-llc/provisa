@@ -514,9 +514,15 @@ def run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
 
 class Line:
     """One source's line, or an engine's (``EngineRuntime.kept_line``), and the threads of Python's
-    that run its statements: as many as its pool holds connections."""
+    that run its statements: as many as its pool holds connections.
+
+    It is opened by the request that keeps the source's first read, and its threads are started by
+    background work that request detaches: they outlive it and run none of its work (REQ-1882). A
+    run put on the line before they start waits to be taken, as one does while they are busy."""
 
     def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
+        from provisa.core.connection_loop import spawn_background
+
         self.driver = driver
         self.source_id = source_id
         # A run waits to be taken as long as the pool has a borrower wait for a connection.
@@ -525,6 +531,9 @@ class Line:
             threading.Thread(target=self._serve, name=f"http-graphql-{source_id}-{n}", daemon=True)
             for n in range(driver.pool_max)
         ]
+        spawn_background(self._start(), name=f"http-graphql-{source_id}-start")
+
+    async def _start(self) -> None:
         for thread in self.threads:
             thread.start()
 
