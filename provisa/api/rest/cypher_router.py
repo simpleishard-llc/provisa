@@ -158,6 +158,18 @@ def sql_shown_to(state: Any, role_id: str) -> bool:
     return role is not None and has_capability(role, Capability.QUERY_DEVELOPMENT)
 
 
+def refuse_sql_unshown(state: Any, role_id: str) -> None:
+    """Refuse (403) the stats of a statement to a role that may not read its SQL
+    (:func:`sql_shown_to`): they show the physical SQL (REQ-2155). Asked before it runs."""
+    from fastapi import HTTPException
+
+    from provisa.security.rights import Capability, InsufficientRightsError
+
+    if not sql_shown_to(state, role_id):
+        said = InsufficientRightsError(role_id, Capability.QUERY_DEVELOPMENT)
+        raise HTTPException(status_code=403, detail=str(said))
+
+
 def _exec_error(status: int, exc: Exception, sql: str | None) -> JSONResponse:
     """Neutral execution-error response (scrubbed message, and the physical SQL where the role may
     read it)."""
@@ -849,13 +861,9 @@ async def _answer(
     is a statement the ephemeral layer makes of its own: done as the governed statement it is,
     and its nodes keep their graph identities. ``written_by``: as on :func:`planned_read`."""
     from provisa.api.app import state
-    from provisa.api.data.endpoint_helpers import _check_role_capability
-    from provisa.security.rights import Capability
 
     if (x_provisa_stats or "").lower() == "true":
-        # REQ-2155: reading needs no query_development; the physical SQL the stats show does.
-        role = state.roles.get(_resolve_role_id(request, state))
-        _check_role_capability(role, Capability.QUERY_DEVELOPMENT)
+        refuse_sql_unshown(state, _resolve_role_id(request, state))
 
     if body.results == "each":
         return await _each_statement(body, request, x_provisa_stats)

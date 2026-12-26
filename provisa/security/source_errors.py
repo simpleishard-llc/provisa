@@ -700,7 +700,8 @@ def _told(exc: Exception, names: _Names, seen: _Seen) -> Exception:
     """:func:`told` of ``exc``, of a group each of its members."""
     if isinstance(exc, ExceptionGroup):
         said = _told_group(exc, names, seen)
-        assert isinstance(said, ExceptionGroup), "an ExceptionGroup of errors is told as one"
+        if not isinstance(said, ExceptionGroup):
+            raise TypeError(f"an ExceptionGroup is told as one, not as {type(said).__name__}")
         return said
     under = _wrapped(exc)
     if _own_values(names.statement, _raises_with(exc)) and not _out_of_memory(

@@ -40,7 +40,7 @@ from tests.unit.test_sparql_data_query import _served
 _STATS = {"x-provisa-stats": "true"}
 
 
-async def _cypher(monkeypatch, capabilities: list[str]):
+async def _cypher(monkeypatch, capabilities: list[str], role: str = "analyst"):
     from provisa.api.rest.cypher_router import CypherRequest, cypher_query
 
     state = _state()
@@ -50,7 +50,7 @@ async def _cypher(monkeypatch, capabilities: list[str]):
     monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", MagicMock())
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
     request = MagicMock()
-    request.state.role = "analyst"
+    request.state.role = role
     request.headers = {}
     body = CypherRequest(query=_CYPHER, params={"min": 1})
     return await cypher_query(body, request, query_id=None, x_provisa_stats="true")
@@ -59,6 +59,13 @@ async def _cypher(monkeypatch, capabilities: list[str]):
 async def test_cypher_refuses_the_stats_to_a_role_without_query_development(monkeypatch):
     with pytest.raises(HTTPException) as refused:
         await _cypher(monkeypatch, [])
+    assert refused.value.status_code == 403
+    assert "query_development" in str(refused.value.detail)
+
+
+async def test_cypher_refuses_the_stats_to_a_role_it_holds_no_record_of(monkeypatch):
+    with pytest.raises(HTTPException) as refused:
+        await _cypher(monkeypatch, ["query_development"], role="gone")
     assert refused.value.status_code == 403
     assert "query_development" in str(refused.value.detail)
 
