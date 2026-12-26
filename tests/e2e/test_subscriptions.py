@@ -84,8 +84,10 @@ class TestSubscribeValidation:
         @app.middleware("http")
         async def _unsecured_auth(request, call_next):
             # What the auth middleware binds on every request, unsecured (provisa/auth/middleware.py):
-            # the stream's owner is read from it (REQ-812, provisa/subscriptions/owner.py).
+            # the request's org, which the subscriber's key is read in (provisa/live/governed.py),
+            # and the identity the stream's owner is read from (REQ-812, subscriptions/owner.py).
             from provisa.auth.models import AuthIdentity
+            from provisa.core.request_context import reset_current_org, set_current_org
 
             request.state.identity = AuthIdentity(
                 user_id="anonymous",
@@ -99,7 +101,11 @@ class TestSubscribeValidation:
             )
             request.state.role = "analyst"
             request.state.active_org_id = "default"
-            return await call_next(request)
+            token = set_current_org("default")
+            try:
+                return await call_next(request)
+            finally:
+                reset_current_org(token)
 
         # Mock state with contexts that don't have the table
         mock_ctx = MagicMock()
