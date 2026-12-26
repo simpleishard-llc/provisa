@@ -25,7 +25,7 @@ import { useUrlFilter } from "../list/useUrlFilter";
 import { useTagAssignments } from "../../hooks/useTagQueries";
 import { useLeaveGuard } from "../list/panelLeave";
 import { useDomainFilter } from "../../context/DomainFilterContext";
-import { useAllRelationships, useDomains, useTables } from "../../hooks/useAdminQueries";
+import { useDomains } from "../../hooks/useAdminQueries";
 import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
 import type { ListedTable } from "../../types/admin";
 import { ErdFavoriteStar } from "./ErdFavoriteStar";
@@ -37,6 +37,7 @@ import { erdFilterTables, tagsByTable } from "./erd-filter";
 import type { StandingLayout } from "./erd-saved-layout";
 import { useErdFavorite } from "./useErdFavorite";
 import { useErdOpens } from "./useErdOpens";
+import { useErdRows } from "./useErdRows";
 import { useErdView } from "./useErdView";
 import { useEntityTables } from "./useEntityTables";
 import { erdOpensIn, useErdOptions, type ErdMode, type ErdPlace } from "./useErdOptions";
@@ -192,9 +193,11 @@ export function ErdView({
   const { tagAssignments } = useTagAssignments();
   const tableTags = useMemo(() => tagsByTable(tagAssignments), [tagAssignments]);
   const withdrawn = useShowWithdrawn();
-  const { tables, loading: tablesLoading } = useTables({ includeWithdrawn: withdrawn.include });
-  const { relationships, loading: relationshipsLoading } = useAllRelationships({
-    includeWithdrawn: withdrawn.include,
+  const { tables, relationships, tablesLoading, relationshipsLoading } = useErdRows({
+    page,
+    selected,
+    allowed: withdrawn.control !== undefined,
+    shown: withdrawn.include,
   });
   const { domains, loading: domainsLoading } = useDomains();
   const resolved = useMemo(
