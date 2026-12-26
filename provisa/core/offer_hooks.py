@@ -273,11 +273,13 @@ def verified(body: bytes, signature: str | None, secret: str) -> bool:
 
 async def resolved_secret(target: HookTarget) -> str:
     """The hook's secret as entered, resolved at use the way any credential is: itself, or what
-    its reference names in the requesting org's vault."""
-    from provisa.core.secret_hosts import sending_nowhere
+    its reference names in the requesting org's vault. A held secret signs only for a hook at a
+    host it is held to: its signature over a body the hook's owner knows lets them test guesses of
+    it (REQ-2457)."""
+    from provisa.core.secret_hosts import sending_to
     from provisa.core.secrets_store import resolved_credential
 
-    with sending_nowhere():  # REQ-2457: the request carries what it signs, never the secret
+    with sending_to("offer_hook", url=target.url):  # REQ-2457
         return await resolved_credential(target.secret)
 
 

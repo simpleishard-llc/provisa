@@ -41,14 +41,23 @@ def content_hash(root: Path, skipped: frozenset[str] = _IGNORED_DIRS) -> str:
     """The SHA-256 of the bundle under ``root``: every file, in sorted relative-path order, each
     as its path, its size and its bytes; a symbolic link as its path and target. The same files
     give the same hash on every host; any changed byte, name or link changes it. ``skipped``: the
-    directories left out wherever they are (a code directory leaves out more than .git, REQ-2121)."""
+    directories left out wherever they are (a code directory leaves out more than .git, REQ-2121).
+    A link that resolves outside ``root`` is refused by name: its text would keep the hash while
+    what a build follows it to changes."""
     digest = hashlib.sha256()
     entries = sorted(
         p for p in root.rglob("*") if not skipped.intersection(p.relative_to(root).parts)
     )
+    inside = root.resolve()
     for path in entries:
         rel = path.relative_to(root).as_posix().encode()
         if path.is_symlink():
+            if not path.resolve().is_relative_to(inside):
+                raise BundleRefused(
+                    "link_escapes",
+                    f"{rel.decode()} links to {path.readlink()}, outside the code",
+                    entry=rel.decode(),
+                )
             digest.update(b"L\0" + rel + b"\0" + str(path.readlink()).encode() + b"\0")
         elif path.is_file():
             data = path.read_bytes()

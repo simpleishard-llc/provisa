@@ -423,6 +423,39 @@ async def _crawl(monkeypatch, request_of, written):
     await _collection(monkeypatch, written, request_of, body)
 
 
+async def _deploy_source(monkeypatch, request_of, written, body):
+    from provisa.core import env_approvals
+
+    r = _router("environments_router", monkeypatch)
+    monkeypatch.setattr(r, "_member_count", AsyncMock(return_value=1))
+    monkeypatch.setattr(env_approvals, "is_protected", written)
+    tree = {f"sources/{body['id']}.yaml": body}
+    await r._proposed_load(
+        request_of(None), ORG, "prod", "me", cast(Any, None), ref="x", sha="x", tree=tree
+    )
+
+
+async def _deploy_snowflake(monkeypatch, request_of, written):
+    body = {
+        "id": "sf",
+        "type": "snowflake",
+        "host": "",
+        "federation_hints": {"account": "acme-xy123"},
+        "password": REF,
+    }
+    await _deploy_source(monkeypatch, request_of, written, body)
+
+
+async def _deploy_motherduck(monkeypatch, request_of, written):
+    body = {
+        "id": "md",
+        "type": "duckdb",
+        "federation_hints": {"brand": "motherduck"},
+        "password": REF,
+    }
+    await _deploy_source(monkeypatch, request_of, written, body)
+
+
 #: A save whose address no setting gives, and what it is asked about as.
 _SERVICES = {
     "AI vendor's key": (_vendor_key, "anthropic"),
@@ -430,6 +463,8 @@ _SERVICES = {
     "source's own sign-in client": (_sign_in, "quickbooks"),
     "library repository": (_repository, "github.com"),
     "library crawl": (_crawl, "gdrive://folder1"),
+    "deployed Snowflake source": (_deploy_snowflake, "acme-xy123.snowflakecomputing.com"),
+    "deployed MotherDuck source": (_deploy_motherduck, "motherduck"),
 }
 
 
@@ -537,6 +572,17 @@ async def test_a_vendors_key_is_used_as_that_vendors(admin):  # noqa: F811
     assert await org_secrets._resolved("anthropic_api_key", REF) == VALUE
     with pytest.raises(HeldElsewhere):
         await org_secrets._resolved("openai_api_key", REF)
+
+
+async def test_a_hooks_signing_secret_is_held_to_the_hooks_host(held):
+    """A signature made with a held secret lets the hook's owner test guesses of it: it is made
+    only for a hook at a host the secret is held to."""
+    from provisa.core import offer_hooks
+
+    signed = offer_hooks.HookTarget(f"https://{A}/hook", REF)
+    assert await offer_hooks.resolved_secret(signed) == VALUE
+    with pytest.raises(HeldElsewhere):
+        await offer_hooks.resolved_secret(offer_hooks.HookTarget(f"https://{B}/hook", REF))
 
 
 #: What a source's address fields are given, by the field's name.

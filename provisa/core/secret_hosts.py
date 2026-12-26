@@ -225,8 +225,11 @@ class CodeOf(str):
     makes one, so no brand or hint can spell it."""
 
 
-#: What a code source's mapping holds besides its code: what it is given, not what runs.
-_NOT_THE_CODE = frozenset({"secrets", "settings", "llm", "workers"})
+#: What a code source's mapping holds that changes nowhere its code sends: the secrets it names
+#: (each held on its own), its model cost cap and its worker count. Its settings are part of the
+#: code: the code reads them to know where to send (``services.reads_with``), so a yes for the code
+#: pointed at one remote is no yes for it pointed at another.
+_NOT_THE_CODE = frozenset({"secrets", "llm", "workers"})
 _CODE_TEXT = re.compile(r"code:(.+)@[0-9a-f]{64}")
 
 

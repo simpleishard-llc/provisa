@@ -99,6 +99,42 @@ def test_its_copy_leaves_out_what_the_developers_tools_make(roots, tmp_path):
     ]
 
 
+@pytest.mark.parametrize("target", ["absolute", "relative", "directory", "chained"])
+def test_a_link_that_resolves_outside_the_code_is_refused_by_name(roots, tmp_path, target):
+    """A link's text says nothing of what it reaches: a hash of the text would keep its identity
+    while what a build follows it to changes."""
+    from provisa.codesource.bundle import content_hash
+
+    folder = roots / "rates"
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n")
+    if target == "absolute":
+        (folder / "impl.py").symlink_to(outside)
+    elif target == "relative":
+        (folder / "impl.py").symlink_to("../../outside.py")
+    elif target == "directory":
+        (folder / "lib").symlink_to(tmp_path, target_is_directory=True)
+    else:
+        (folder / "inner.py").symlink_to(outside)
+        (folder / "impl.py").symlink_to("inner.py")
+    with pytest.raises(BundleRefused) as refused:
+        content_hash(folder, install.DIRECTORY_SKIPPED)
+    assert refused.value.code == "codesource.link_escapes"
+    copied = install.fetch_directory(install.DirectoryCode(str(folder)), tmp_path / "copy")
+    with pytest.raises(BundleRefused):
+        content_hash(copied, install.DIRECTORY_SKIPPED)
+
+
+def test_a_link_inside_the_code_is_hashed_as_it_was(roots):
+    from provisa.codesource.bundle import content_hash
+
+    folder = roots / "rates"
+    (folder / "alias.py").symlink_to("rates.py")
+    before = content_hash(folder, install.DIRECTORY_SKIPPED)
+    (folder / "alias.py").unlink()
+    assert content_hash(folder, install.DIRECTORY_SKIPPED) != before
+
+
 async def test_an_edit_in_the_directory_is_read_by_the_next_query(roots, monkeypatch):
     built: list[str] = []
 

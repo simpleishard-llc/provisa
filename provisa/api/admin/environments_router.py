@@ -35,7 +35,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from provisa.api.admin._secret_hosts import require_each_saved_for
+from provisa.api.admin._secret_hosts import asked_source_service, require_each_saved_for
 from provisa.core.env_deploy import table_of
 from provisa.core import model_change
 from provisa.api.engine_error_names import client_value
@@ -1192,6 +1192,21 @@ async def _retire(org_id: str, actor: str | None, name: str, *, remote: bool = F
     return outcome
 
 
+def _asked_uses(tree: dict) -> list[tuple[str, dict]]:
+    """What a tree sends, each item as a question about saving it reads it: a source where
+    ``asked_source_service`` says it sends its secrets, as config import asks. Reads a code
+    directory: call it off the event loop."""
+    return [
+        (
+            asked_source_service(body.get("id"), body)
+            if table_of(path) == "sources"
+            else table_of(path),
+            body,
+        )
+        for path, body in tree.items()
+    ]
+
+
 async def _proposed_load(
     request: Request,
     org_id: str,
@@ -1213,7 +1228,7 @@ async def _proposed_load(
     (REQ-2457): a pipeline, which has nobody to ask, is refused.
     """
     await require_each_saved_for(
-        request, [(table_of(path), body) for path, body in tree.items()], (_admin_pool(), org_id)
+        request, await asyncio.to_thread(_asked_uses, tree), (_admin_pool(), org_id)
     )
     if not await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)

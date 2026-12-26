@@ -100,6 +100,22 @@ def test_a_hash_written_into_a_directory_mapping_is_not_the_code(tmp_path):
     )
 
 
+def test_a_code_sources_settings_are_part_of_its_code_destination():
+    """Its code reads its settings to know where to send (``services.reads_with``): a yes for the
+    code pointed at one remote is not a yes for it pointed at another."""
+    from provisa.core.secret_hosts import HeldElsewhere, require_held_to, sending_to
+
+    one = code_of(
+        "python", "rates", {**_git("1" * 64), "settings": {"endpoint": "https://a.example"}}
+    )
+    two = code_of(
+        "python", "rates", {**_git("1" * 64), "settings": {"endpoint": "https://b.example"}}
+    )
+    assert one is not None and two is not None and one != two
+    with pytest.raises(HeldElsewhere), sending_to(two):
+        require_held_to("PG", "${secret:PG}", (str(one),))
+
+
 # ---------------------------------------------------------------- asked again
 
 
@@ -109,6 +125,16 @@ async def test_a_moved_git_ref_asks_again(admin):  # noqa: F811
     assert await sh.source_refusal(_info(), _given("rates", _git()), pinned=_git("1" * 64)) is None
     # The same ref, pinned again to other code.
     assert _asked(await sh.source_refusal(_info(), _given("rates", _git()), pinned=_git("2" * 64)))
+
+
+async def test_an_update_that_changes_only_a_setting_asks_again(admin):  # noqa: F811
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    pinned = {**_git("1" * 64), "settings": {"endpoint": "https://a.example"}}
+    await _yes("rates", pinned)
+    assert await sh.source_refusal(_info(), _given("rates", pinned), pinned=pinned) is None
+    moved = {**pinned, "settings": {"endpoint": "https://b.example"}}
+    refused = await sh.source_refusal(_info(), _given("rates", moved), pinned=moved)
+    assert refused is not None and refused.code == "secrets.other_host"
 
 
 async def test_a_changed_code_directory_asks_again(admin, tmp_path):  # noqa: F811
