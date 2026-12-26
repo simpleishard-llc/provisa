@@ -12,6 +12,7 @@
 import { hasNoStatement } from "../lib/noStatement";
 import { useRegionChoice, useRegionChoices } from "../hooks/useRegionQueries";
 import { useNavPayload } from "../hooks/useNavPayload";
+import { useEditorInsert } from "../lib/editorInsert";
 import { useBringDomains, useOutsideNames, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { useModelNames } from "../api/modelNames";
 import { sqlNames, type SqlRelation } from "../lib/queryNames/sql";
@@ -511,6 +512,8 @@ export function SqlPage() {
     });
     view.focus();
   }, []);
+  // REQ-2433: a query from Polly's answer is put in at this editor's cursor, and not run.
+  useEditorInsert("/sql", insertAtCursor);
 
   const toggleDomain = (d: string) =>
     setExpandedDomains((prev) => {

@@ -418,3 +418,12 @@ class TestAnEmojiIsAnAnswer:
         s = _flat(chat_mod._SYSTEM)
         assert "Never treat it as a new search request" in s
         assert "never redo the work or run a new search because of it" in s
+
+
+class TestQueriesShownTagged:  # REQ-2433
+    def test_every_query_shown_is_a_code_block_tagged_with_its_language(self):
+        """REQ-2433: the panel offers a query's editor only for a block tagged with its language."""
+        s = _flat(chat_mod._SYSTEM)
+        assert "Show every query you write in a code block tagged with its language" in s
+        for tag in ("```sql", "```graphql", "```cypher", "```sparql"):
+            assert tag in s

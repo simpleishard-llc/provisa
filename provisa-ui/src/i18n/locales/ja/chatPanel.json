@@ -68,6 +68,11 @@
       "done": "完了",
       "failed": "失敗",
       "unfinished": "未完了"
-    }
+    },
+    "retry": "再試行",
+    "editResend": "編集して再送信",
+    "openInEditor": "{{language}} エディターで開く",
+    "openQuery": "クエリをそのエディターで開く",
+    "insertAtCursor": "カーソル位置に挿入"
   }
 }

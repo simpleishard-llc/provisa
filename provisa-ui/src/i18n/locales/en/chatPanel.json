@@ -54,6 +54,11 @@
       "done": "Done",
       "failed": "Failed",
       "unfinished": "Not finished"
-    }
+    },
+    "retry": "Retry",
+    "editResend": "Edit and resend",
+    "openInEditor": "Open in {{language}} editor",
+    "openQuery": "Open a query in its editor",
+    "insertAtCursor": "Insert at cursor"
   }
 }

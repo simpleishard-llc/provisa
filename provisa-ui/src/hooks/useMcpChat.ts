@@ -184,6 +184,13 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** A question the person asked (REQ-2433), not their answer to a confirmation or a choice. */
+  asked?: true;
+}
+
+/** The index of the person's last question in `messages` (REQ-2433), or -1 when there is none. */
+export function lastAskedIndex(messages: ChatMsg[]): number {
+  return messages.findLastIndex((m) => m.role === "user" && m.asked === true);
 }
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
@@ -415,19 +422,29 @@ export function useMcpChat(
     };
   };
 
-  const send = async (raw: string) => {
+  /** Ask `raw`. REQ-2433: given `replacing`, a question in the conversation, that question and
+   *  everything after it are dropped first, so this one takes its exchange's place. */
+  const send = async (raw: string, replacing?: ChatMsg) => {
     const text = raw.trim();
     if (!text || busy) return;
     setError(null);
     setTools([]);
-    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId) };
-    setMessages((prev) => [...prev, question]);
+    const question: ChatMsg = { role: "user", text, acting: actingNow(roleId), asked: true };
+    let before = messages;
+    if (replacing === undefined) setMessages((prev) => [...prev, question]);
+    else {
+      // The session offers a replacement only for a question still in the conversation.
+      const cut = messages.indexOf(replacing);
+      if (cut === -1) throw new Error("the question replaced is not in the conversation");
+      before = messages.slice(0, cut);
+      setMessages([...before, question]);
+    }
     setBusy(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
     // The conversation so far, this turn's finished rounds added as they pause.
-    const exchange: ChatMsg[] = [...messages, question];
+    const exchange: ChatMsg[] = [...before, question];
 
     // REQ-2455: one plan an answer. It stays on the message that first showed it, through every
     // round the turn takes (each has a message of its own, above).

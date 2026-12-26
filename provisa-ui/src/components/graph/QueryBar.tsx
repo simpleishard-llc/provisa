@@ -40,6 +40,7 @@ import { StopButton } from "../StopButton";
 import { OutsideDomainsNote } from "../explore/OutsideDomainsNote";
 import { outsideDomainsMarks } from "../explore/outsideDomainsMarks";
 import { useOutsideNames } from "../../hooks/useQueryDomains";
+import { useEditorInsert } from "../../lib/editorInsert";
 import type { NamedObject } from "../../lib/queryNames/names";
 
 interface QueryBarProps {
@@ -124,6 +125,38 @@ export function QueryBar({
     setQuery(val);
     onQueryChange(val);
   };
+
+  // REQ-2433: a query from Polly's answer, put in at the bar's cursor and not run. Collapsed, the
+  // bar keeps where its cursor was left (its end before it was ever opened), and opens on the insert.
+  const caretRef = useRef<{ from: number; to: number } | null>(null);
+  const queryRef = useRef(query);
+  useEffect(() => {
+    queryRef.current = query;
+  });
+  const insertAtCursor = useCallback(
+    (text: string) => {
+      const view = viewRef.current;
+      if (view?.dom.isConnected) {
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+        });
+        view.focus();
+        return;
+      }
+      const current = queryRef.current;
+      const { from, to } = caretRef.current ?? { from: current.length, to: current.length };
+      const next = current.slice(0, from) + text + current.slice(to);
+      caretRef.current = { from: from + text.length, to: from + text.length };
+      setQuery(next);
+      onQueryChange(next);
+      setFocused(true);
+      pendingFocusRef.current = true;
+    },
+    [onQueryChange],
+  );
+  useEditorInsert(sparql ? "/sparql" : "/graph", insertAtCursor);
 
   const handleClear = () => {
     setQuery("");
@@ -215,6 +248,10 @@ export function QueryBar({
                 }
               }}
               onUpdate={(vu) => {
+                if (vu.selectionSet || vu.docChanged) {
+                  const { from, to } = vu.state.selection.main;
+                  caretRef.current = { from, to };
+                }
                 if (vu.focusChanged && !vu.view.hasFocus) setFocused(false);
               }}
               onChange={handleChange}

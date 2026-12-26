@@ -68,6 +68,11 @@
       "done": "Completato",
       "failed": "Non riuscito",
       "unfinished": "Non terminato"
-    }
+    },
+    "retry": "Riprova",
+    "editResend": "Modifica e invia di nuovo",
+    "openInEditor": "Apri nell'editor {{language}}",
+    "openQuery": "Apri una query nel suo editor",
+    "insertAtCursor": "Inserisci al cursore"
   }
 }

@@ -68,6 +68,11 @@
       "done": "Klaar",
       "failed": "Mislukt",
       "unfinished": "Niet afgerond"
-    }
+    },
+    "retry": "Opnieuw proberen",
+    "editResend": "Bewerken en opnieuw verzenden",
+    "openInEditor": "Openen in de {{language}}-editor",
+    "openQuery": "Een query in zijn editor openen",
+    "insertAtCursor": "Invoegen bij de cursor"
   }
 }

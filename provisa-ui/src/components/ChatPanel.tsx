@@ -95,7 +95,7 @@ export function ChatPanel() {
     const { question, answer } = shownExchange.exchange;
     const [asked, answered] = shown.slice(-2);
     if (asked?.text === question && answered?.text === answer) return;
-    push({ role: "user", text: question });
+    push({ role: "user", text: question, asked: true });
     push({ role: "assistant", text: answer });
   }, [shownExchange]);
 
@@ -228,6 +228,7 @@ export function ChatPanel() {
           placeholder={t("chatPanel.composerPlaceholder")}
           suggestions={suggestedQuestions}
           onLeave={closePolly}
+          answerActions
         />
         <ChatChoice session={session} />
       </Box>

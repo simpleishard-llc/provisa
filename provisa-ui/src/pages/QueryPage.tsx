@@ -67,6 +67,7 @@ import { localizedStreamFrame } from "./streamErrors";
 import { getStored, scopedStorage, setStored } from "../lib/browserStorage";
 import { useNamedDemo } from "../context/NamedDemoContext";
 import { OpenFromNav } from "./graphiqlOpenFromNav";
+import { InsertFromPolly } from "./graphiqlInsertFromPolly";
 import { savedActiveTab } from "./graphiqlSavedTab";
 import { editorTypeOptions } from "./graphiqlEditorType";
 import { useScreenEditor } from "../mcp/screenState";
@@ -1109,6 +1110,7 @@ export function QueryPage() {
             )}
           </GraphiQL.Toolbar>
           <PublishToScreen />
+          <InsertFromPolly />
           <OutsideDomainNames onText={setEditorText} names={outside} />
           {handed && <OpenFromNav key={handed.seq} query={handed.query} autoRun={handed.autoRun} />}
           <GraphiQL.Footer>

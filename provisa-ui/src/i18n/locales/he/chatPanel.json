@@ -68,6 +68,11 @@
       "done": "הושלם",
       "failed": "נכשל",
       "unfinished": "לא הסתיים"
-    }
+    },
+    "retry": "נסה שוב",
+    "editResend": "ערוך ושלח שוב",
+    "openInEditor": "פתח בעורך {{language}}",
+    "openQuery": "פתח שאילתה בעורך שלה",
+    "insertAtCursor": "הוסף במיקום הסמן"
   }
 }

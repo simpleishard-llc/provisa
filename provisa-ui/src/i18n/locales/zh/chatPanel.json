@@ -68,6 +68,11 @@
       "done": "已完成",
       "failed": "失败",
       "unfinished": "未完成"
-    }
+    },
+    "retry": "重试",
+    "editResend": "编辑并重新发送",
+    "openInEditor": "在 {{language}} 编辑器中打开",
+    "openQuery": "在其编辑器中打开查询",
+    "insertAtCursor": "在光标处插入"
   }
 }
