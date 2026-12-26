@@ -1075,6 +1075,7 @@ export function SqlPage() {
           }}
         >
           <JoinCanvas
+            key={activeTabId}
             tables={tables}
             metrics={metrics}
             sql={sqlText}

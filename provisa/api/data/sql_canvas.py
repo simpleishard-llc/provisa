@@ -27,6 +27,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import re
+
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
@@ -37,6 +39,7 @@ from provisa.compiler.naming import table_id_of
 from provisa.compiler.sql_types import CompilationContext
 from provisa.compiler.sql_validator import READ, relationship_keys
 from provisa.compiler.stage2 import context_table_map
+from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
 
 DIALECT = "postgres"
 METRICS_SCHEMA = "metrics"
@@ -107,6 +110,10 @@ class _Layout:
 
     items: list[tuple[int, int]] = field(default_factory=list)
     clauses: list[_Clause] = field(default_factory=list)
+    # REQ-1322: each GROUP BY item's span (a metric query's dimensions are grouped by), and the
+    # end of the clause before GROUP BY, where a new GROUP BY is written.
+    groups: list[tuple[int, int]] = field(default_factory=list)
+    before_group: int = 0
 
 
 @dataclass(frozen=True)
@@ -219,7 +226,7 @@ def _layout(tokens: list[Token]) -> _Layout:
                 or (
                     tok.token_type in _JOIN_WORDS
                     and current[-1].token_type not in _JOIN_WORDS
-                    and not (i + 1 < n and tokens[i + 1].token_type == TokenType.L_PAREN)
+                    and not _called(tokens, i)
                 )
             )
         )
@@ -239,7 +246,49 @@ def _layout(tokens: list[Token]) -> _Layout:
                 break
             depth += _nesting(tok)
         out.clauses.append(clause)
+    _group_layout(tokens, i, out)
     return out
+
+
+def _called(tokens: list[Token], i: int) -> bool:
+    """Whether ``tokens[i]`` is LEFT or RIGHT called as a function (``left(name, 2)``), not a
+    join's first word."""
+    return (
+        tokens[i].token_type in (TokenType.LEFT, TokenType.RIGHT)
+        and i + 1 < len(tokens)
+        and tokens[i + 1].token_type == TokenType.L_PAREN
+    )
+
+
+def _group_layout(tokens: list[Token], i: int, out: _Layout) -> None:
+    """The GROUP BY items of the statement's own SELECT, from ``tokens[i]`` (the clause after
+    FROM/JOIN), and where a new GROUP BY goes: after WHERE, else after the FROM/JOIN clauses."""
+    n = len(tokens)
+    depth = 0
+    if i > 0:
+        out.before_group = tokens[i - 1].end + 1
+    while i < n and not (depth == 0 and tokens[i].token_type == TokenType.GROUP_BY):
+        if depth == 0 and tokens[i].token_type in _CLAUSE_ENDS - {TokenType.WHERE}:
+            return
+        depth += _nesting(tokens[i])
+        out.before_group = tokens[i].end + 1
+        i += 1
+    i += 1
+    depth = 0
+    item: list[Token] = []
+    while i < n:
+        tok = tokens[i]
+        if depth == 0 and (tok.token_type in _CLAUSE_ENDS or tok.token_type in _CLOSE):
+            break
+        if depth == 0 and tok.token_type == TokenType.COMMA:
+            out.groups.append((item[0].start, item[-1].end + 1))
+            item = []
+        else:
+            item.append(tok)
+            depth += _nesting(tok)
+        i += 1
+    if item:
+        out.groups.append((item[0].start, item[-1].end + 1))
 
 
 def _parse(text: str) -> exp.Expr:
@@ -266,11 +315,23 @@ def parse_error(sql: str) -> dict | None:
         if line == 1:
             col += start - (sql.rfind("\n", 0, start) + 1)
         return {
-            "message": client_text(first["description"]),
+            "message": client_text(_readable(first["description"])),
             "line": line + sql.count("\n", 0, start),
             "col": col,
         }
     return None
+
+
+_TOKEN_REPR = re.compile(r"<Token token_type: TokenType\.(\w+), text: (.*?), line: \d+.*?>")
+
+
+def _readable(description: str) -> str:
+    """A parser error's description with each token it names as its text, the end of the
+    statement for the parser's end marker."""
+    return _TOKEN_REPR.sub(
+        lambda m: "the end of the statement" if m.group(1) == "SENTINEL" else f"'{m.group(2)}'",
+        description,
+    )
 
 
 def _relations(select: exp.Select, table_map: dict[str, int]) -> list[_Relation]:
@@ -291,9 +352,34 @@ def _relations(select: exp.Select, table_map: dict[str, int]) -> list[_Relation]
     return out
 
 
+def _columns_of(ctx: CompilationContext, table_id: int) -> dict[str, str]:
+    """Table ``table_id``'s registered columns by the name a statement names each by,
+    lowercased, to the column's registered name (what the Canvas card lists)."""
+    stored = {s.lower(): s for t, s in ctx.column_types if t == table_id}
+    # The published names keep the registered column's own letters (column_types lowercases).
+    stored |= {s.lower(): s for t, s in ctx.physical_to_sql if t == table_id}
+    return {ctx.written(table_id, s).lower(): s for s in stored.values()}
+
+
 def _sql_columns(ctx: CompilationContext, table_id: int) -> set[str]:
     """The names, lowercased, a statement names table ``table_id``'s columns by."""
-    return {ctx.written(tid, stored).lower() for tid, stored in ctx.column_types if tid == table_id}
+    return set(_columns_of(ctx, table_id))
+
+
+def _stored(ctx: CompilationContext, rel: _Relation, name: str) -> str | None:
+    """The registered column a statement's ``name`` reads of ``rel``; none for a name its table
+    holds no column by."""
+    if rel.table_id is None:
+        return None
+    return _columns_of(ctx, rel.table_id).get(name.lower())
+
+
+def _written_name(ctx: CompilationContext, table_id: int, column: str) -> str:
+    """The name a statement writes registered column ``column`` of table ``table_id`` by."""
+    for stored in _columns_of(ctx, table_id).values():
+        if stored.lower() == column.lower():
+            return ctx.written(table_id, stored)
+    raise CanvasEditRefused(f"no column {column} is served of table {table_id}")
 
 
 def _owner(
@@ -317,17 +403,10 @@ def _owner(
 
 
 def _approved_keys(ctx: CompilationContext) -> list[tuple[int, int, list[tuple[str, str]]]]:
-    """Each registered relationship key as (table, table, its column pairs as a statement names
-    them, lowercased), in both directions."""
+    """Each registered relationship key as (table, table, its registered column pairs,
+    lowercased), in both directions."""
     return [
-        (
-            a,
-            b,
-            [
-                (ctx.written(a, ac).lower(), ctx.written(b, bc).lower())
-                for ac, bc in zip(a_cols, b_cols, strict=True)
-            ],
-        )
+        (a, b, [(ac.lower(), bc.lower()) for ac, bc in zip(a_cols, b_cols, strict=True)])
         for a, b, a_cols, b_cols in relationship_keys(ctx)
     ]
 
@@ -355,8 +434,8 @@ class _Pair:
 def _column_pairs(
     cond: exp.Expr, relations: list[_Relation], ctx: CompilationContext
 ) -> tuple[list[_Pair], list[exp.Expr]]:
-    """The column-equals-column conjuncts of a join condition between two drawn relations, and
-    the rest of the condition."""
+    """The column-equals-column conjuncts of a join condition between two drawn relations, by
+    their registered columns, and the rest of the condition."""
     pairs: list[_Pair] = []
     rest: list[exp.Expr] = []
     for c in _conjuncts(cond):
@@ -367,8 +446,10 @@ def _column_pairs(
         ):
             a, b = _owner(c.left, relations, ctx), _owner(c.right, relations, ctx)
             if a is not None and b is not None and a is not b:
-                pairs.append(_Pair(a, c.left.name, b, c.right.name, c))
-                continue
+                a_col, b_col = _stored(ctx, a, c.left.name), _stored(ctx, b, c.right.name)
+                if a_col is not None and b_col is not None:
+                    pairs.append(_Pair(a, a_col, b, b_col, c))
+                    continue
         rest.append(c)
     return pairs, rest
 
@@ -402,7 +483,7 @@ def _metric_of(select: exp.Select, relations: list[_Relation]) -> dict | None:
     if not (isinstance(node, exp.Table) and node.db.lower() == METRICS_SCHEMA):
         return None
     dims = [
-        e.sql(dialect=DIALECT)
+        e.sql(dialect=DIALECT, comments=False)
         for e in select.expressions
         if not (isinstance(e, exp.Column) and not e.table and e.name.lower() == "value")
     ]
@@ -420,6 +501,19 @@ def _empty_canvas() -> dict[str, Any]:
         "editable": True,
         "error": None,
     }
+
+
+def _clauses_also(select: exp.Select, skip: frozenset[str] = frozenset()) -> list[dict]:
+    """The clauses of ``select`` the Canvas does not draw, each listed as also in the SQL."""
+    also: list[dict] = []
+    for key in ("where", "group", "having", "qualify", "order", "limit", "offset", "distinct"):
+        node = select.args.get(key)
+        if node is not None and key not in skip:
+            also.append(_also(key, node))
+    windows = select.args.get("windows")
+    if windows is not None:
+        also += [_also("window", w) for w in windows]
+    return also
 
 
 def canvas_of(sql: str, ctx: CompilationContext) -> dict:
@@ -450,6 +544,8 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     relations = _relations(select, context_table_map(ctx))
     metric = _metric_of(select, relations)
     if metric is not None:
+        # REQ-1322: its dimensions are drawn on its card; its grouping follows them.
+        also += _clauses_also(select, frozenset({"group"}))
         return {**out, "metric": metric, "editable": False, "also": also}
     with_ = select.args.get("with_")
     if with_ is not None:
@@ -469,8 +565,11 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
             continue
         if isinstance(e, exp.Column):
             owner = _owner(e, relations, ctx)
-            if owner is not None and owner.table_id is not None:
-                columns.append({"alias": owner.alias, "column": e.name})
+            stored = None
+            if owner is not None:
+                stored = _stored(ctx, owner, e.name)
+            if owner is not None and stored is not None:
+                columns.append({"alias": owner.alias, "column": stored})
                 continue
         also.append(_also("select", e))
     out["columns"], out["star"] = columns, star
@@ -495,22 +594,23 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
         ]
         also += [_also("on", c) for c in others]
     out["joins"] = joins
-    for key in ("where", "group", "having", "qualify", "order", "limit", "offset", "distinct"):
-        node = select.args.get(key)
-        if node is not None:
-            also.append(_also(key, node))
-    windows = select.args.get("windows")
-    if windows is not None:
-        also += [_also("window", w) for w in windows]
-    out["also"] = also
+    out["also"] = also + _clauses_also(select)
     return out
 
 
 # --------------------------------------------------------------------------- editing
 
 
+# The words PostgreSQL reserves (pg_get_keywords' R and T): an identifier spelled so is quoted.
+_KEYWORDS = frozenset(w.upper() for w, cat, *_ in PG_KEYWORDS if cat in ("R", "T"))
+_PLAIN = re.compile(r"[a-z_][a-z0-9_]*")
+
+
 def _ident(name: str) -> exp.Identifier:
-    return exp.to_identifier(name)
+    """``name`` as a statement writes it: bare where PostgreSQL reads it bare as written (lower
+    case, no keyword), else double-quoted."""
+    plain = _PLAIN.fullmatch(name) is not None and name.upper() not in _KEYWORDS
+    return exp.to_identifier(name, quoted=not plain)
 
 
 def _column(alias: str, column: str) -> exp.Column:
@@ -700,16 +800,19 @@ def _remove_table(sql: str, ctx: CompilationContext, alias: str) -> str:
 def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -> str:
     tree, layout, relations = _drawn(sql, ctx)
     rel = relations[_relation_index(relations, alias)]
+    if rel.table_id is None:
+        raise CanvasEditRefused(f"{alias} is not a registered table")
+    name = _written_name(ctx, rel.table_id, column)
     held = [
         i
         for i, e in enumerate(tree.expressions)
         if isinstance(e, exp.Column)
-        and e.name.lower() == column.lower()
+        and e.name.lower() == name.lower()
         and _owner(e, relations, ctx) is rel
     ]
     if held:
         return _splice(sql, _items_removed(layout, held))
-    written = _column(rel.alias, column).sql(dialect=DIALECT)
+    written = _column(rel.alias, name).sql(dialect=DIALECT)
     exprs = tree.expressions
     if len(exprs) == 1 and isinstance(exprs[0], exp.Star):
         s, e = layout.items[0]
@@ -728,11 +831,25 @@ def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
     if join.args.get("using"):
         raise CanvasEditRefused("a USING join is edited in the SQL")
     cond = join.args.get("on")
-    eq = exp.EQ(this=_column(a, edit["fromColumn"]), expression=_column(b, edit["toColumn"]))
+    rel_a, rel_b = (
+        relations[_relation_index(relations, a)],
+        relations[_relation_index(relations, b)],
+    )
+    if rel_a.table_id is None or rel_b.table_id is None:
+        raise CanvasEditRefused("a join is drawn between registered tables")
+    eq = exp.EQ(
+        this=_column(rel_a.alias, _written_name(ctx, rel_a.table_id, edit["fromColumn"])),
+        expression=_column(rel_b.alias, _written_name(ctx, rel_b.table_id, edit["toColumn"])),
+    )
     if add:
         if cond is not None and clause.on is not None:
-            at = clause.on[1]
-            return _splice(sql, [(at, at, f" AND {eq.sql(dialect=DIALECT)}")])
+            s, e = clause.on
+            added = [(e, e, f" AND {eq.sql(dialect=DIALECT)}")]
+            if isinstance(cond, exp.Or):
+                # The written condition is kept whole: ``a OR b`` ANDed is ``(a OR b) AND c``.
+                added.append((s, s, "("))
+                added[0] = (e, e, f") AND {eq.sql(dialect=DIALECT)}")
+            return _splice(sql, added)
         side = join.args.get("side")
         head = "JOIN"
         if side:
@@ -759,7 +876,9 @@ def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
 def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
     """``sql`` with one Canvas ``edit`` applied to its FROM/JOIN clauses and select list:
     ``addTable`` (tableId), ``removeTable`` (alias), ``toggleColumn`` (alias, column),
-    ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn)."""
+    ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn); on a metric query
+    (REQ-1322) ``toggleDimension`` (dimension), and ``removeStatement``, which removes the drawn
+    statement alone."""
     op = edit["op"]
     if op == "addTable":
         return _add_table(sql, ctx, int(edit["tableId"]))
@@ -769,4 +888,78 @@ def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
         return _toggle_column(sql, ctx, edit["alias"], edit["column"])
     if op in ("addJoin", "removeJoin"):
         return _join_edit(sql, ctx, edit, op == "addJoin")
+    if op == "toggleDimension":
+        return _toggle_dimension(sql, ctx, edit["dimension"])
+    if op == "removeStatement":
+        return _remove_statement(sql)
     raise CanvasEditRefused(f"unknown Canvas edit {op!r}")
+
+
+def _dimension(dimension: str) -> exp.Column:
+    """A metric dimension the server lists (``table.column``, ``path.table.column``) as the
+    semantic query names it."""
+    parts = [_ident(p) for p in dimension.split(".")]
+    column = exp.Column(this=parts[-1])
+    for key, part in zip(("table", "db", "catalog"), reversed(parts[:-1]), strict=False):
+        column.set(key, part)
+    return column
+
+
+def _toggle_dimension(sql: str, ctx: CompilationContext, dimension: str) -> str:
+    """REQ-1322: a metric query with ``dimension`` chosen or no longer chosen: the select list
+    and GROUP BY change, every other clause as written."""
+    error = parse_error(sql)
+    if error is not None:
+        raise CanvasEditRefused(error["message"])
+    start, end, tokens = _first_statement(sql)
+    tree = _parse(sql[start:end])
+    if not isinstance(tree, exp.Select) or (
+        _metric_of(tree, _relations(tree, context_table_map(ctx))) is None
+    ):
+        raise CanvasEditRefused("a dimension is chosen on a metric query")
+    layout = _layout(tokens)
+    groups = tree.args.get("group")
+    grouped = [] if groups is None else list(groups.expressions)
+    if len(layout.items) != len(tree.expressions) or len(layout.groups) != len(grouped):
+        raise CanvasEditRefused("the statement's clauses could not be located")
+    node = _dimension(dimension)
+    said = node.sql(dialect=DIALECT).lower()
+    chosen = [
+        i
+        for i, e in enumerate(tree.expressions)
+        if e.sql(dialect=DIALECT, comments=False).lower() == said
+    ]
+    in_group = [
+        i for i, e in enumerate(grouped) if e.sql(dialect=DIALECT, comments=False).lower() == said
+    ]
+    if chosen:
+        edits = _items_removed(layout, chosen)
+        if len(in_group) == len(layout.groups) and in_group:
+            edits.append((layout.before_group, layout.groups[-1][1], ""))
+        elif in_group:
+            edits += _items_removed(_Layout(items=layout.groups), in_group)
+        return _splice(sql, edits)
+    value = next(
+        i
+        for i, e in enumerate(tree.expressions)
+        if isinstance(e, exp.Column) and not e.table and e.name.lower() == "value"
+    )
+    written = node.sql(dialect=DIALECT)
+    edits = [(layout.items[value][0], layout.items[value][0], f"{written}, ")]
+    if layout.groups:
+        edits.append((layout.groups[-1][1], layout.groups[-1][1], f", {written}"))
+    else:
+        edits.append((layout.before_group, layout.before_group, f"\nGROUP BY {written}"))
+    return _splice(sql, edits)
+
+
+def _remove_statement(sql: str) -> str:
+    """``sql`` without its first statement (and the ``;`` ending it); the rest as written."""
+    start, end, _tokens = _first_statement(sql)
+    after = end
+    rest = sql[end:]
+    stripped = rest.lstrip()
+    if stripped.startswith(";"):
+        after = end + (len(rest) - len(stripped)) + 1
+        after += len(sql[after:]) - len(sql[after:].lstrip())
+    return sql[:start] + sql[after:]

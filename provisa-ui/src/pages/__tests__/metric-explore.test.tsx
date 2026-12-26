@@ -56,6 +56,17 @@ function readMetric(sql: string): SqlCanvasModel {
   };
 }
 canvasApi.read.mockImplementation(async (sql: string) => readMetric(sql));
+/** The server's edit of a metric query (sql_canvas.edit_statement): a dimension chosen or not. */
+async function editMetric(sql: string, edit: { op: string; dimension?: string }) {
+  const drawn = readMetric(sql).metric!;
+  const dim = edit.dimension!;
+  const dims = drawn.dimensions.includes(dim)
+    ? drawn.dimensions.filter((d) => d !== dim)
+    : [...drawn.dimensions, dim];
+  const next = buildSemanticMetricSql(drawn.name, dims);
+  return { sql: next, canvas: readMetric(next) };
+}
+canvasApi.edit.mockImplementation(editMetric);
 
 /** The SQL page's hold of the statement: the canvas shows it and writes it back. */
 function CanvasOnSql(props: { tables: RegisteredTable[]; metrics: Metric[]; initial?: string }) {
@@ -309,6 +320,11 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     expect(await screen.findByText("dim_date.year (order_date)")).toBeInTheDocument();
     expect(screen.getByText("dim_date.year (ship_date)")).toBeInTheDocument();
     await user.click(screen.getByTestId("canvas-metric-dim-revenue-ship_date.dim_date.year"));
+    expect(canvasApi.edit).toHaveBeenLastCalledWith("SELECT value FROM metrics.revenue", {
+      op: "toggleDimension",
+      dimension: "ship_date.dim_date.year",
+    });
+    await waitFor(() => expect(statement()).not.toBe("SELECT value FROM metrics.revenue"));
     expect(statement()).toBe(
       "SELECT ship_date.dim_date.year, value\nFROM metrics.revenue\nGROUP BY ship_date.dim_date.year",
     );
@@ -328,6 +344,7 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     expect(statement()).toBe("SELECT value FROM metrics.revenue");
     // Check a dimension → SELECT dim, value ... GROUP BY dim
     await user.click(await screen.findByTestId("canvas-metric-dim-revenue-customers.region"));
+    await waitFor(() => expect(statement()).not.toBe("SELECT value FROM metrics.revenue"));
     expect(statement()).toBe(
       "SELECT customers.region, value\nFROM metrics.revenue\nGROUP BY customers.region",
     );
@@ -414,5 +431,6 @@ describe("JoinCanvas join removal", () => {
     });
     expect(screen.getByTestId("statement").textContent).toBe(crossed);
     canvasApi.read.mockImplementation(async (sql: string) => readMetric(sql));
+    canvasApi.edit.mockImplementation(editMetric);
   });
 });

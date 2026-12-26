@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Network, Sigma, X } from "lucide-react";
 import { ActionIcon, Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -151,14 +151,23 @@ function MetricCanvasCard({
 const READ_DELAY_MS = 250;
 // Room between auto-placed cards for a join line and its label.
 const GAP = 200;
+const ROW_GAP = 40;
+const MARGIN = 24;
 
-/** Where a card the reader has not placed sits: a row across the canvas, wrapping. */
-function autoPlace(index: number): { x: number; y: number } {
-  const perRow = 4;
-  return {
-    x: 24 + (index % perRow) * (CARD_W + GAP),
-    y: 24 + Math.floor(index / perRow) * 260,
-  };
+/**
+ * Where each card the reader has not placed sits: rows across the canvas's width, as many cards
+ * to a row as fit, each row below the tallest card of the one above (``heights``, in order).
+ */
+function autoPlace(heights: number[], width: number): { x: number; y: number }[] {
+  const perRow = Math.max(1, Math.floor((width - MARGIN + GAP) / (CARD_W + GAP)));
+  const out: { x: number; y: number }[] = [];
+  let top = MARGIN;
+  for (let row = 0; row * perRow < heights.length; row++) {
+    const inRow = heights.slice(row * perRow, (row + 1) * perRow);
+    inRow.forEach((_, k) => out.push({ x: MARGIN + k * (CARD_W + GAP), y: top }));
+    top += Math.max(...inRow) + ROW_GAP;
+  }
+  return out;
 }
 
 export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCanvasProps) {
@@ -218,40 +227,65 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
 
   const tableById = useMemo(() => new Map(tables.map((tb) => [tb.id, tb])), [tables]);
   const metricMap = useMemo(() => new Map(metrics.map((mt) => [mt.name, mt])), [metrics]);
-  const drawnTables = useMemo(
-    () =>
-      (model?.tables ?? []).flatMap((tb, i) => {
-        const tbl = tableById.get(tb.tableId);
-        if (!tbl) return [];
-        const at = positions.get(tb.alias) ?? autoPlace(i);
-        return [{ alias: tb.alias, tbl, x: at.x, y: at.y }];
-      }),
-    [model, tableById, positions],
-  );
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setWidth(canvasRef.current?.clientWidth ?? 0);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [active]);
+  const drawnTables = useMemo(() => {
+    const held = (model === null ? [] : model.tables).flatMap((tb) => {
+      const tbl = tableById.get(tb.tableId);
+      return tbl ? [{ alias: tb.alias, tbl }] : [];
+    });
+    const placed = autoPlace(
+      held.map((d) => columnsTop(true) + d.tbl.columns.length * COL_ROW_H),
+      width,
+    );
+    return held.map((d, i) => {
+      // A card the reader moved or dropped sits there; any other is laid out in rows.
+      const at = positions.get(d.alias);
+      return { ...d, ...(at === undefined ? placed[i] : at) };
+    });
+  }, [model, tableById, positions, width]);
   const byAlias = useMemo(() => new Map(drawnTables.map((d) => [d.alias, d])), [drawnTables]);
   const blocked = parseError !== null || (model !== null && !model.editable);
 
+  // Edits run one after another, each on the statement as the one before left it: two quick
+  // ticks are two edits, never the second lost.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const edit = useCallback(
-    async (change: SqlCanvasEdit) => {
-      if (parseError !== null) return;
-      const from = latest.current;
-      try {
-        const done = await editSqlCanvas(from, change);
-        if (latest.current !== from) return;
-        setEditError(null);
-        onSqlChange(done.sql);
-        latest.current = done.sql;
-        accept(done.canvas);
-      } catch (err: unknown) {
-        setEditError(err instanceof Error ? err.message : String(err));
-      }
+    (change: SqlCanvasEdit) => {
+      if (parseError !== null) return queue.current;
+      queue.current = queue.current.then(async () => {
+        const from = latest.current;
+        try {
+          const done = await editSqlCanvas(from, change);
+          if (!mounted.current || latest.current !== from) return;
+          setEditError(null);
+          latest.current = done.sql;
+          onSqlChange(done.sql);
+          accept(done.canvas);
+        } catch (err: unknown) {
+          if (mounted.current) setEditError(err instanceof Error ? err.message : String(err));
+        }
+      });
+      return queue.current;
     },
     [parseError, onSqlChange, accept],
   );
 
   const [connectingMouse, setConnectingMouse] = useState<{ x: number; y: number } | null>(null);
   const connectingRef = useRef<{ alias: string; colName: string; colIdx: number } | null>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -274,12 +308,11 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
       onSqlChange(buildSemanticMetricSql(metricName, []));
       return;
     }
-    const tableName = e.dataTransfer.getData("tableName");
-    if (!tableName || blocked) return;
-    const tbl = tables.find((tb) => tb.tableName === tableName);
-    if (!tbl) return;
+    // By id: two domains may each hold a table of one name.
+    const tableId = Number(e.dataTransfer.getData("tableId"));
+    if (!tableById.has(tableId)) return;
     pendingPlace.current = at;
-    void edit({ op: "addTable", tableId: tbl.id });
+    void edit({ op: "addTable", tableId });
   };
 
   const handleStartConnect = useCallback(
@@ -321,8 +354,8 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
     [byAlias, edit],
   );
 
-  const toggleColumns = async (alias: string, cols: string[]) => {
-    for (const column of cols) await edit({ op: "toggleColumn", alias, column });
+  const toggleColumns = (alias: string, cols: string[]) => {
+    for (const column of cols) void edit({ op: "toggleColumn", alias, column });
   };
 
   const fromPort = (d: { x: number; y: number }, colIdx: number) => ({
@@ -435,7 +468,7 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
         onDrop={handleDrop}
         onDragOver={(e) => e.preventDefault()}
         data-testid="join-canvas"
-        style={{ flex: 1, position: "relative", overflow: "hidden", background: "var(--bg)" }}
+        style={{ flex: 1, position: "relative", overflow: "auto", background: "var(--bg)" }}
       >
         <div
           style={{
@@ -572,25 +605,29 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
 
         {metric !== null && metricDef && (
           <MetricCanvasCard
-            cm={{ name: metric.name, ...(positions.get(`metric:${metric.name}`) ?? autoPlace(0)) }}
+            cm={{
+              name: metric.name,
+              ...(positions.get(`metric:${metric.name}`) ?? { x: MARGIN, y: MARGIN }),
+            }}
             metric={metricDef}
             onMove={(x, y) =>
               setPositions((p) => new Map(p).set(`metric:${metric.name}`, { x, y }))
             }
-            onRemove={() => onSqlChange("")}
+            onRemove={() => void edit({ op: "removeStatement" })}
             selectedDims={new Set(metric.dimensions)}
-            onToggleDim={(dim) => {
-              const dims = metric.dimensions.includes(dim)
-                ? metric.dimensions.filter((d) => d !== dim)
-                : [...metric.dimensions, dim];
-              onSqlChange(buildSemanticMetricSql(metric.name, dims));
-            }}
+            onToggleDim={(dimension) => void edit({ op: "toggleDimension", dimension })}
           />
         )}
 
         {drawnTables.map((d) => {
+          // The server names each ticked column by its registered name, in its own letters.
+          const ticked = new Set(
+            (model === null ? [] : model.columns)
+              .filter((c) => c.alias === d.alias)
+              .map((c) => c.column.toLowerCase()),
+          );
           const selected = new Set(
-            (model?.columns ?? []).filter((c) => c.alias === d.alias).map((c) => c.column),
+            d.tbl.columns.map((c) => c.columnName).filter((c) => ticked.has(c.toLowerCase())),
           );
           return (
             <CanvasTableCard

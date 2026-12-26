@@ -44,14 +44,21 @@ def _meta(table_id: int, name: str) -> TableMeta:
 
 
 def _ctx() -> CompilationContext:
-    pets, inquiries, owners, visits = (
+    pets, inquiries, owners, visits, order = (
         _meta(1, "pets"),
         _meta(2, "inquiries"),
         _meta(3, "owners"),
         _meta(4, "visits"),
+        _meta(5, "order"),
     )
     ctx = CompilationContext()
-    ctx.tables = {"pets": pets, "inquiries": inquiries, "owners": owners, "visits": visits}
+    ctx.tables = {
+        "pets": pets,
+        "inquiries": inquiries,
+        "owners": owners,
+        "visits": visits,
+        "order": order,
+    }
     ctx.joins = {
         ("Inquiries", "pet"): JoinMeta(
             source_column="pet_id",
@@ -70,7 +77,18 @@ def _ctx() -> CompilationContext:
             target=pets,
             cardinality="many-to-one",
         ),
+        # A table whose name is a keyword.
+        ("Order", "pet"): JoinMeta(
+            source_column="pet_id",
+            target_column="id",
+            source_column_type="integer",
+            target_column_type="integer",
+            target=pets,
+            cardinality="many-to-one",
+        ),
     }
+    # A column published under another name, and one whose registered name has capitals.
+    ctx.physical_to_sql = {(3, "name"): "owner_name", (1, "BirthDate"): "BirthDate"}
     ctx.column_types = {
         (1, "id"): "integer",
         (1, "price"): "numeric",
@@ -83,6 +101,9 @@ def _ctx() -> CompilationContext:
         (3, "name"): "text",
         (4, "pet_id"): "integer",
         (4, "clinic_id"): "integer",
+        (1, "birthdate"): "date",
+        (5, "id"): "integer",
+        (5, "pet_id"): "integer",
     }
     return ctx
 
@@ -335,6 +356,101 @@ def test_a_batch_edits_its_first_statement_only():
     after = _edit(before, op="toggleColumn", alias="i", column="id")
     assert after == "SELECT i.status, i.id FROM pet_store.inquiries i;\nSELECT 2;"
     assert [a["kind"] for a in _canvas(before)["also"]] == ["statements"]
+
+
+# --------------------------------------------------------------------------- names and shapes
+
+
+def test_a_column_published_under_another_name_is_drawn_and_written_by_the_right_name():
+    sql = "SELECT o.owner_name FROM pet_store.owners o"
+    assert _canvas(sql)["columns"] == [{"alias": "o", "column": "name"}]
+    unticked = _edit(sql, op="toggleColumn", alias="o", column="name")
+    assert unticked == "SELECT * FROM pet_store.owners o"
+    assert _edit(unticked, op="toggleColumn", alias="o", column="name") == sql
+
+
+def test_a_column_named_with_capitals_is_written_quoted_and_read_back():
+    after = _edit(
+        "SELECT p.price FROM pet_store.pets p", op="toggleColumn", alias="p", column="BirthDate"
+    )
+    assert after == 'SELECT p.price, p."BirthDate" FROM pet_store.pets p'
+    assert _canvas(after)["columns"][-1] == {"alias": "p", "column": "BirthDate"}
+
+
+def test_a_table_named_by_a_keyword_is_written_quoted():
+    after = _edit("SELECT p.price FROM pet_store.pets p", op="addTable", tableId=5)
+    assert (
+        after
+        == 'SELECT p.price FROM pet_store.pets p\nJOIN pet_store."order" ON p.id = "order".pet_id'
+    )
+    assert _canvas(after)["joins"][0]["approved"] is True
+
+
+def test_a_bare_join_to_a_subquery_is_located_and_listed():
+    sql = (
+        "SELECT i.status FROM pet_store.inquiries i "
+        "JOIN (SELECT id FROM pet_store.pets) s ON s.id = i.pet_id WHERE i.id > 1"
+    )
+    assert [a["kind"] for a in _canvas(sql)["also"]][:1] == ["relation"]
+    after = _edit(sql, op="toggleColumn", alias="i", column="id")
+    _only_inserted(sql, after, ", i.id")
+
+
+def test_a_join_drawn_onto_an_or_condition_keeps_the_condition_whole():
+    before = (
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p "
+        "ON p.id = v.pet_id OR p.id = 0 WHERE 1 = 1"
+    )
+    after = _edit(
+        before,
+        op="addJoin",
+        fromAlias="p",
+        fromColumn="clinic_id",
+        toAlias="v",
+        toColumn="clinic_id",
+    )
+    assert after == (
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p "
+        "ON (p.id = v.pet_id OR p.id = 0) AND p.clinic_id = v.clinic_id WHERE 1 = 1"
+    )
+
+
+def test_a_parse_error_names_the_token_as_written_not_the_parser_s_object():
+    message = _canvas("SELECT a FROM")["error"]["message"]
+    assert "<Token" not in message
+    assert "end of the statement" in message
+
+
+# --------------------------------------------------------------------------- metrics (REQ-1322)
+
+
+def test_choosing_a_dimension_edits_the_select_list_and_group_by_and_keeps_the_rest():
+    before = "SELECT value FROM metrics.revenue WHERE region <> 'x' -- kept\nORDER BY 1 LIMIT 5"
+    one = _edit(before, op="toggleDimension", dimension="customers.region")
+    assert one == (
+        "SELECT customers.region, value FROM metrics.revenue WHERE region <> 'x'"
+        "\nGROUP BY customers.region -- kept\nORDER BY 1 LIMIT 5"
+    )
+    assert _canvas(one)["metric"] == {"name": "revenue", "dimensions": ["customers.region"]}
+    assert [a["kind"] for a in _canvas(one)["also"]] == ["where", "order", "limit"]
+    two = _edit(one, op="toggleDimension", dimension="ship_date.dim_date.year")
+    assert two == (
+        "SELECT customers.region, ship_date.dim_date.year, value FROM metrics.revenue "
+        "WHERE region <> 'x'\nGROUP BY customers.region, ship_date.dim_date.year -- kept"
+        "\nORDER BY 1 LIMIT 5"
+    )
+    back = _edit(
+        _edit(two, op="toggleDimension", dimension="ship_date.dim_date.year"),
+        op="toggleDimension",
+        dimension="customers.region",
+    )
+    assert back == before
+
+
+def test_removing_the_metric_removes_its_statement_alone():
+    assert (
+        _edit("SELECT value FROM metrics.revenue;\nSELECT 2;", op="removeStatement") == "SELECT 2;"
+    )
 
 
 # --------------------------------------------------------------------------- endpoints

@@ -2351,7 +2351,10 @@ export type SqlCanvasEdit =
       fromColumn: string;
       toAlias: string;
       toColumn: string;
-    };
+    }
+  // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
+  | { op: "toggleDimension"; dimension: string }
+  | { op: "removeStatement" };
 
 /** REQ-2429: what the Canvas draws of ``sql`` (POST /data/sql/canvas). The UI parses no SQL. */
 export async function fetchSqlCanvas(sql: string, signal?: AbortSignal): Promise<SqlCanvasModel> {

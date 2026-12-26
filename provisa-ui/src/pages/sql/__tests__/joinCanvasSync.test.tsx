@@ -170,7 +170,7 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
       expect(canvasApi.edit).toHaveBeenLastCalledWith(SCENARIO, { op: "removeTable", alias: "i" }),
     );
     fireEvent.drop(screen.getByTestId("join-canvas"), {
-      dataTransfer: { getData: (key: string) => (key === "tableName" ? "pets" : "") },
+      dataTransfer: { getData: (key: string) => (key === "tableId" ? "1" : "") },
       clientX: 100,
       clientY: 100,
     });
@@ -197,5 +197,28 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     release(SCENARIO_DRAWN);
     await Promise.resolve();
     expect(screen.queryByTestId("canvas-table-card-i")).toBeNull();
+  });
+
+  it("two quick ticks are two edits, the second made on the statement the first wrote", async () => {
+    const user = userEvent.setup();
+    const both =
+      "SELECT i.status, p.price, p.breed_name, p.id FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000";
+    canvasApi.read.mockResolvedValue(SCENARIO_DRAWN);
+    let release: () => void = () => {};
+    canvasApi.edit.mockImplementation(async (sql: string) => {
+      if (sql === SCENARIO) {
+        await new Promise<void>((resolve) => (release = resolve));
+        return { sql: TICKED, canvas: TICKED_DRAWN };
+      }
+      return { sql: both, canvas: TICKED_DRAWN };
+    });
+    render(<Page initial={SCENARIO} />);
+    await screen.findByTestId("canvas-table-card-p");
+    await user.click(col("p", "breed_name"));
+    await user.click(col("p", "id"));
+    expect(canvasApi.edit).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(screen.getByTestId("editor")).toHaveValue(both));
+    expect(canvasApi.edit.mock.calls.map((c) => c[0])).toEqual([SCENARIO, TICKED]);
   });
 });
