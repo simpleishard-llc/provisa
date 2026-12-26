@@ -139,8 +139,9 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
 def test_a_write_reports_how_many_rows_it_changed_and_one_with_returning_its_rows(
     tmp_path, database
 ):
-    """DuckDB answers a write with a one-row ``Count`` result; the driver reports it as the
-    count of rows changed, as every other driver does, and a write with RETURNING as its rows."""
+    """DuckDB answers a write with a one-row ``Count`` result; the driver reports a role's write
+    (one with its tree) as the count of rows changed, as every other driver does, and a write with
+    RETURNING as its rows."""
     path = ":memory:" if database == "memory" else str(tmp_path / "shop.duckdb")
     if database == "file":
         duckdb.connect(path).close()
@@ -153,12 +154,16 @@ def test_a_write_reports_how_many_rows_it_changed_and_one_with_returning_its_row
                 authored("CREATE TABLE orders AS SELECT range AS id FROM range(5)", "duckdb")
             )
             changed = await d.execute(
-                authored("UPDATE orders SET id = id + 10 WHERE id < 3", "duckdb")
+                bound("UPDATE orders SET id = id + 10 WHERE id < 3", style=DOLLAR, dialect="duckdb")
             )
             returned = await d.execute(
-                authored("DELETE FROM orders WHERE id >= 10 RETURNING id", "duckdb")
+                bound(
+                    "DELETE FROM orders WHERE id >= 10 RETURNING id", style=DOLLAR, dialect="duckdb"
+                )
             )
-            added = await d.execute(authored("INSERT INTO orders VALUES (1), (2)", "duckdb"))
+            added = await d.execute(
+                bound("INSERT INTO orders VALUES (1), (2)", style=DOLLAR, dialect="duckdb")
+            )
             return changed, returned, added
         finally:
             await d.close()
