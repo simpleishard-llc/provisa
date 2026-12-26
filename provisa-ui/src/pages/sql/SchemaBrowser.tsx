@@ -71,9 +71,7 @@ function ModelingTableRow({
         onClick={() => ref !== null && insertAtCursor(ref)}
         draggable={topTab === "canvas"}
         onDragStart={
-          topTab === "canvas"
-            ? (e) => e.dataTransfer.setData("tableName", tbl.tableName)
-            : undefined
+          topTab === "canvas" ? (e) => e.dataTransfer.setData("tableId", String(tbl.id)) : undefined
         }
         data-testid={`schema-${group}-table-${tbl.tableName}`}
         aria-label={
@@ -450,8 +448,7 @@ export function SchemaBrowser({
                                       draggable={topTab === "canvas"}
                                       onDragStart={
                                         topTab === "canvas"
-                                          ? (e) =>
-                                              e.dataTransfer.setData("tableName", tbl.tableName)
+                                          ? (e) => e.dataTransfer.setData("tableId", String(tbl.id))
                                           : undefined
                                       }
                                       data-testid={`schema-table-${tbl.tableName}`}
