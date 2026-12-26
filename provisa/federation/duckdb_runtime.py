@@ -780,7 +780,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # it — silently caught by introspect_columns' duckdb.Error handler, so the Register
             # Table form's column list was just empty with no visible error. Mirrors _attach_raw's
             # already-generic extension-loading below, for the view_ddl-based connectors too.
-            connector = self._engine.connector_for(source.type.value)
+            connector = self._engine.connector_for_source(source)
             ext = getattr(connector, "extension", None)
             if ext and ext not in self._ext_loaded:
                 self._load_extension(ext)
@@ -1255,7 +1255,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         else:
             # REQ-1673: a community-extension connector (mongo, mssql, firebird, …) needs its
             # extension loaded on THIS connection — the startup probe loaded it on another one.
-            connector = self._engine.connector_for(source.type.value)
+            connector = self._engine.connector_for_source(source)
             ext = getattr(connector, "extension", None)
             if ext and ext not in self._ext_loaded:
                 self._load_extension(ext)

@@ -60,19 +60,35 @@ def _trino_run(statement: str) -> list[tuple]:
         connection.close()
 
 
+_REGIONS = f"{_CATALOG}.{_SCHEMA}.regions"
+
+
+def _regions(*rows: tuple[str, str]) -> None:
+    """The Trino table of regions made afresh holding ``rows`` (region, label): the memory
+    connector deletes no rows, so a test's rows are set by making the table again. ``note`` is a
+    column no read here asks for."""
+    _trino_run(f"DROP TABLE IF EXISTS {_REGIONS}")
+    _trino_run(f"CREATE TABLE {_REGIONS} (region varchar, label varchar, note varchar)")
+    values = ", ".join(f"('{region}', '{label}', 'unread')" for region, label in rows)
+    _trino_run(f"INSERT INTO {_REGIONS} VALUES {values}")
+
+
 @pytest.fixture(scope="module")
 def remote_regions():
     """The Trino source's catalog: a memory catalog holding regions, dropped at the end."""
     _trino_run(f"CREATE CATALOG {_CATALOG} USING memory")
     try:
         _trino_run(f"CREATE SCHEMA {_CATALOG}.{_SCHEMA}")
-        _trino_run(
-            f"CREATE TABLE {_CATALOG}.{_SCHEMA}.regions AS SELECT * FROM (VALUES "
-            "('east', 'East'), ('west', 'West')) AS t(region, label)"
-        )
+        _regions(("east", "East"), ("west", "West"))
         yield
     finally:
         _trino_run(f"DROP CATALOG IF EXISTS {_CATALOG}")
+
+
+@pytest.fixture
+def east_and_west(remote_regions):
+    """Each test starts from the regions east and west, whatever a test before it added."""
+    _regions(("east", "East"), ("west", "West"))
 
 
 def _config(engine: str, source) -> dict:
@@ -129,6 +145,7 @@ def _config(engine: str, source) -> dict:
                 "columns": [
                     {"name": "region", "data_type": "varchar", "visible_to": [_ROLE]},
                     {"name": "label", "data_type": "varchar", "visible_to": [_ROLE]},
+                    {"name": "note", "data_type": "varchar", "visible_to": [_ROLE]},
                 ],
             },
         ],
@@ -215,19 +232,18 @@ def _statements_on_trino(since: float) -> list[str]:
     return [q for q, created in rows if created.timestamp() >= since - 1]
 
 
-def test_trino_is_sent_only_the_rows_the_filter_keeps(server):
+def test_trino_is_sent_only_the_rows_the_filter_keeps(server, east_and_west):
     started = time.time()
     assert _sql(server, _JOIN.format(label="East")) == [{"id": 1, "label": "East"}]
     sent = [s for s in _statements_on_trino(started) if '"regions"' in s]
     assert sent, "the read reached the Trino coordinator"
-    assert any("\"label\" = 'East'" in s for s in sent), sent
     assert all(s.startswith("SELECT ") for s in sent), sent
+    assert any("\"label\" = 'East'" in s for s in sent), sent  # the filter, sent to Trino
+    assert not any('"note"' in s for s in sent), sent  # only the columns the read asks for
 
 
-def test_trino_rows_are_read_live_with_no_copy(server):
+def test_trino_rows_are_read_live_with_no_copy(server, east_and_west):
     assert _sql(server, _JOIN.format(label="North")) == []
-    _trino_run(f"INSERT INTO {_CATALOG}.{_SCHEMA}.regions VALUES ('north', 'North')")
-    try:
-        assert _sql(server, _JOIN.format(label="North")) == [{"id": 3, "label": "North"}]
-    finally:
-        _trino_run(f"DELETE FROM {_CATALOG}.{_SCHEMA}.regions WHERE region = 'north'")
+    _trino_run(f"INSERT INTO {_REGIONS} VALUES ('north', 'North', 'unread')")
+    # The very next read answers the row added in Trino: nothing was copied in between.
+    assert _sql(server, _JOIN.format(label="North")) == [{"id": 3, "label": "North"}]

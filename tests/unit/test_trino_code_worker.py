@@ -344,3 +344,41 @@ def test_a_catalog_trino_cannot_read_is_refused_with_trinos_words():
         ]
         with pytest.raises(tc.ConfigRefused, match="CATALOG_NOT_FOUND: no nope"):
             asyncio.run(tc.discover(found, None))
+
+
+def _generated(tmp_path, port: int):
+    """The Trino source's code generated for a coordinator at ``port`` on loopback."""
+    import asyncio
+
+    from provisa.codesource import builtin
+
+    reached = builtin.Reached("127.0.0.1", port, "lake/s", "reader", "")
+    return asyncio.run(
+        builtin._generate(tmp_path, "trino-src", "trino", {}, None, None, None, reached)
+    )
+
+
+def test_a_coordinator_that_is_down_refuses_the_source_by_name(tmp_path):
+    import socket
+
+    from provisa.codesource.bundle import BundleRefused
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        port = held.getsockname()[1]  # closed when the block ends: nothing listens there
+    with pytest.raises(BundleRefused) as refused:
+        _generated(tmp_path, port)
+    assert refused.value.code == "codesource.builtin_unwritable"
+    assert "trino-src" in str(refused.value)
+
+
+def test_a_busy_coordinator_at_the_save_refuses_the_source_by_name(tmp_path):
+    from provisa.codesource.bundle import BundleRefused
+
+    with coordinator() as served:
+        served.pages = [(503, {})]
+        port = int(served.url.rsplit(":", 1)[1])
+        with pytest.raises(BundleRefused) as refused:
+            _generated(tmp_path, port)
+    assert refused.value.code == "codesource.builtin_unwritable"
+    assert "503" in str(refused.value)
