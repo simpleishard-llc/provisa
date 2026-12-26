@@ -56,8 +56,9 @@ from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
-    exasol_error,
+    driver_context,
     driver_sqlstate,
+    exasol_error,
     from_engine,
     postgres_error,
     raised_in,
@@ -1269,18 +1270,38 @@ def _of_a_database(exc: Exception) -> bool:
 
 def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exception | None:
     """The error that stands for ``exc`` where a form of Provisa's raised it in words ``statement``
-    writes whole, as constants (REQ-2167): told in them, under their SQLSTATE, where they are the
-    only constant words the statement raises under it. Which of several it raised could be a row's
-    choice; one alone says no more than its SQLSTATE does. None for any other error. A raise on the
-    control plane is PL/pgSQL's, whose message has no mark: it is known by the marked SQLSTATE
-    beside it."""
+    writes whole, as constants (REQ-2167): told in them, under their SQLSTATE, where every raise
+    the statement holds under that SQLSTATE is in those words. A raise under it in a row's words,
+    which could equal the constant's, makes telling them say whether they did; so do two raises in
+    constants, of which a row could choose (review F1 of fix/r522-732922-1). None for any other
+    error. A raise on the control plane is PL/pgSQL's provisa_raise's, whose message has no mark:
+    it is known by its context, and by the marked SQLSTATE beside it."""
     tree = None if statement is None else statement.lowered
     if tree is None:
         return None
-    raised = from_engine(exc) or postgres_error(exc)
-    if raised is None or _raises_written(tree).get(raised.sqlstate) != {str(raised)}:
+    raised = from_engine(exc) or _raised_by_provisa_raise(exc)
+    if raised is None:
+        return None
+    written = _raises_written(tree)
+    if written is None or written.get(raised.sqlstate) != {str(raised)}:
         return None
     return _told_as(exc, raised, str(raised))
+
+
+#: Where PostgreSQL places an error the control plane's provisa_raise raises, called by the
+#: statement itself (metadata_server_forms.RAISE_FUNCTIONS_SQL): its context names no other routine.
+_RAISED_BY_PROVISA_RAISE = re.compile(
+    r"PL/pgSQL function provisa_raise\(text,text(?:,text)?\) line \d+ at RAISE"
+)
+
+
+def _raised_by_provisa_raise(exc: Exception) -> PostgresError | None:
+    """PostgreSQL's error ``exc`` where provisa_raise raised it; None for any other, its own among
+    them, whose words can hold a row's value."""
+    context = driver_context(exc)
+    if context is None or _RAISED_BY_PROVISA_RAISE.fullmatch(context) is None:
+        return None
+    return postgres_error(exc)
 
 
 #: The first argument of the control plane's provisa_raise: the mark and the SQLSTATE
@@ -1288,21 +1309,34 @@ def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exceptio
 _MARKED_STATE = re.compile(rf"{re.escape(MARK)} (?P<sqlstate>[0-9A-Z]{{5}})")
 
 
-def _raises_written(tree: exp.Expr) -> dict[str, set[str]]:
-    """The messages of the errors calls in ``tree`` raise under the mark, by SQLSTATE, where their
-    words are constants of the statement: a marked text whole, or provisa_raise's marked SQLSTATE
-    and its message."""
-    written: dict[str, set[str]] = {}
+def _raises_written(tree: exp.Expr) -> dict[str, set[str | None]] | None:
+    """The messages of the errors calls in ``tree`` raise under the mark, by SQLSTATE: a marked
+    text whole, or provisa_raise's marked SQLSTATE and its message, where their words are constants
+    of the statement; None for one whose words are not, under each SQLSTATE a mark of it names.
+    None in place of all where the statement calls provisa_raise with no marked SQLSTATE: the
+    control plane's drops the mark, so what that call raises under any SQLSTATE is no different."""
+    written: dict[str, set[str | None]] = {}
+    read: set[int] = set()  # the literals of the raises whose words are constants
     for call in tree.find_all(exp.Anonymous):
         texts = [_constant_text(argument) for argument in call.expressions]
-        for text in texts:
+        for argument, text in zip(call.expressions, texts):
             raised = None if text is None else raised_in(text)
             if raised is not None:
                 written.setdefault(raised.sqlstate, set()).add(str(raised))
-        if len(texts) >= 2 and texts[0] is not None and texts[1] is not None:
-            state = _MARKED_STATE.fullmatch(texts[0])
-            if state is not None:
-                written.setdefault(state["sqlstate"], set()).add(without_marks(texts[1]))
+                read.update(id(literal) for literal in argument.find_all(exp.Literal))
+        state = None if not texts or texts[0] is None else _MARKED_STATE.fullmatch(texts[0])
+        if state is None:
+            if call.name.lower() == "provisa_raise":
+                return None
+            continue
+        if len(texts) >= 2 and texts[1] is not None:
+            written.setdefault(state["sqlstate"], set()).add(without_marks(texts[1]))
+            for argument in call.expressions[:2]:
+                read.update(id(literal) for literal in argument.find_all(exp.Literal))
+    for literal in tree.find_all(exp.Literal):
+        if literal.is_string and id(literal) not in read:
+            for state in _MARKED_STATE.finditer(literal.name):
+                written.setdefault(state["sqlstate"], set()).add(None)
     return written
 
 

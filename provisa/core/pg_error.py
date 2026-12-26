@@ -173,8 +173,31 @@ def _driver_message(error: BaseException) -> str:
 
 
 def postgres_error(error: Exception) -> PostgresError | None:
-    """PostgreSQL's own error, as a statement it ran raised it; None for anything else. Each
-    error of the chain is read once: an error re-raised from itself is its own cause
+    """PostgreSQL's own error, as a statement it ran raised it; None for anything else."""
+    driver = _driver_error(error)
+    if driver is None:
+        return None
+    raised, sqlstate = driver
+    return PostgresError(sqlstate, _driver_message(raised))
+
+
+def driver_context(error: Exception) -> str | None:
+    """The context of the driver's error under ``error``: where in which routine PostgreSQL raised
+    it (its ErrorResponse's W field); None where it raised it in no routine, or for an error that
+    is no database's. psycopg's and psycopg2's error carry it on their diagnostics, asyncpg's on
+    itself."""
+    driver = _driver_error(error)
+    if driver is None:
+        return None
+    raised, _ = driver
+    detail = getattr(raised, "diag", None)
+    return getattr(raised if detail is None else detail, "context", None)
+
+
+def _driver_error(error: Exception) -> tuple[BaseException, str] | None:
+    """The error of ``error``'s chain that carries a SQLSTATE itself, and that SQLSTATE
+    (:func:`driver_sqlstate`).
+    Each error of the chain is read once: an error re-raised from itself is its own cause
     (trino_flight's engine_error returns a non-ADBC error unchanged), and walking that looped
     until the request's deadline (functions run 47455860441)."""
     seen: list[BaseException] = []
@@ -183,6 +206,6 @@ def postgres_error(error: Exception) -> PostgresError | None:
         seen.append(cause)
         sqlstate = driver_sqlstate(cause)
         if sqlstate is not None:
-            return PostgresError(sqlstate, _driver_message(cause))
+            return cause, sqlstate
         cause = cause.__cause__ or cause.__context__
     return None
