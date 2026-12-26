@@ -502,3 +502,26 @@ async def test_what_the_pools_keep_idle_is_let_go_and_what_works_goes_on():
 
     await asyncio.wrap_future(spawn_background(_named(), name="again"))
     assert again and again[0].startswith("provisa-bg_")
+
+
+async def test_a_worker_whose_work_has_just_ended_is_let_go_with_the_idle_ones():
+    """REQ-2149: the work's end is seen (its future done, nothing under way) while its worker is
+    still handing the result over. That worker is already one with nothing to do, so letting go of
+    the idle ones then lets it go too (main Unit Tests run 51966649243 kept it: ``assert 1 == 0``)."""
+    resolved = threading.Event()
+
+    async def _job() -> None:
+        return None
+
+    def _handing_over(_fut) -> None:
+        resolved.set()
+        time.sleep(0.3)  # the worker is still in the future's callbacks
+
+    def _workers() -> int:
+        return sum(t.name.startswith("provisa-bg_") for t in threading.enumerate())
+
+    job = spawn_background(_job(), name="just-ended")
+    job.add_done_callback(_handing_over)
+    assert await asyncio.to_thread(resolved.wait, 5)
+    await asyncio.to_thread(cl_mod.release_idle, 5.0)
+    assert _workers() == 0
