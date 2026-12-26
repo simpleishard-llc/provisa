@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "Comment formuler une bonne question",
-    "guideDesc": "Cet outil génère des requêtes à partir de votre schéma. Il ne raisonne pas sur du texte libre ni sur des connaissances générales : formulez donc votre question en termes de tables, champs et relations de vos données.",
-    "guideRuleNames": "Utilisez les noms de vos entités, pas des synonymes ({{entity}}, pas {{synonym}})",
+    "guideDesc": "Posez votre question avec vos propres mots. Elle est mise en correspondance avec les tables, les champs, les relations et les termes métier de votre modèle. Les réponses proviennent uniquement de vos données, et non de connaissances générales.",
+    "guideRuleNames": "Les synonymes fonctionnent souvent, mais les noms de votre modèle sont les plus précis ({{entity}} plutôt que {{synonym}})",
     "guideRuleFilters": "Précisez les filtres, regroupements et agrégations comme vous le feriez dans une requête",
     "guideRuleSchema": "Si un champ ou une relation n'existe pas dans votre schéma, il ne peut pas être interrogé",
     "questionPlaceholder": "Posez une question en langage courant…",

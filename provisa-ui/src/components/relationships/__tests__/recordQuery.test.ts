@@ -16,8 +16,10 @@ import { describe, expect, it } from "vitest";
 import { RoleSchema, type GraphqlType, type MetaReader } from "../../../api/metaGraph";
 import type { Relationship } from "../../../types/admin";
 import {
+  relationshipCypher,
   relationshipQueryLinks,
   relationshipQueryRef,
+  type GraphSchemaDoc,
   type RelationshipQueryListed,
 } from "../relationshipQueries";
 import { placedBy } from "./relationshipQueryFixtures";
@@ -105,6 +107,8 @@ const related = (id: string, targetTableId: number): Relationship =>
     sourceColumn: "name",
     targetColumn: "hub_key",
     viaTableId: 4,
+    // The name a domain's link view is known by on every graph surface, never its stored one.
+    viaTableName: "entity_links",
     viaSourceColumn: "raw_value",
     viaTargetColumn: "hub_key",
     viaTypeColumn: "source_ref",
@@ -131,6 +135,62 @@ const FROM =
   ' from "shop"."users" as s join "shop"."shop_entity_links" as j' +
   ' on s."name" = j."raw_value" and j."source_ref" = \'users.name\'';
 const HUB_JOIN = ' left join "entities"."customer" as h on j."hub_key" = h."hub_key"';
+
+describe("Cypher of a relationship through a domain's entity link view (REQ-2252)", () => {
+  // As /data/graph-schema serves them: the junction by its kind's name.
+  const graph: GraphSchemaDoc = {
+    node_labels: [
+      { id: 1, label: "Shop:Users" },
+      { id: 2, label: "Entities:Customer" },
+      { id: 5, label: "Sales:GoldenCustomer" },
+    ].map(({ id, label }) => ({
+      label,
+      table_id: id,
+      pk_columns: [],
+      properties: [],
+      native_filter_columns: [],
+    })),
+    relationship_types: [
+      ["IS_CUSTOMER", "Shop:Users", "Entities:Customer"],
+      ["GOLDEN_CUSTOMER_HAS_USER", "Sales:GoldenCustomer", "Shop:Users"],
+    ].map(([type, source, target]) => ({
+      type,
+      source,
+      target,
+      junction_table_name: "entity_links",
+      join: "",
+    })),
+    commands: [],
+  };
+  const cypherOf = (rel: Relationship) => {
+    const ref = relationshipQueryRef(rel, EVERY);
+    if (ref === null) throw new Error("no reference");
+    return relationshipCypher(ref, graph);
+  };
+
+  it("matches a source table's relationship to its hub", () => {
+    expect(cypherOf({ ...TO_HUB, cypherType: "IS_CUSTOMER" })).toBe(
+      "MATCH (a:Shop:Users)-[r:IS_CUSTOMER]->(b:Entities:Customer) RETURN a, r, b LIMIT 25",
+    );
+  });
+
+  it("matches an adopted golden record's relationship back to its source table", () => {
+    const back: Relationship = {
+      ...TO_ADOPTED,
+      id: "entity-golden-source:customer:golden_customer:shop:users" as unknown as number,
+      sourceTableId: 5,
+      targetTableId: 1,
+      sourceColumn: "hub_key",
+      targetColumn: "name",
+      viaSourceColumn: "hub_key",
+      viaTargetColumn: "raw_value",
+      cypherType: "GOLDEN_CUSTOMER_HAS_USER",
+    };
+    expect(cypherOf(back)).toBe(
+      "MATCH (a:Sales:GoldenCustomer)-[r:GOLDEN_CUSTOMER_HAS_USER]->(b:Shop:Users) RETURN a, r, b LIMIT 25",
+    );
+  });
+});
 
 describe("the query of a source table's relationship to its entity", () => {
   it.each([

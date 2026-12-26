@@ -449,6 +449,86 @@ def edge_relationships(
     return rels
 
 
+#: REQ-2281 rule 13 (amended 2026-12-26): the Cypher type a hub reaches the rows naming it under,
+#: apart from MENTIONS, as a source table's is (:func:`source_relationship_type`).
+MENTIONED_IN = "MENTIONED_IN"
+
+
+def mention_relationships(
+    mentions: Iterable[Mapping[str, Any]],
+    sources: Iterable[Mapping[str, Any]],
+    *,
+    naming_rules: list[dict],
+    ids: Mapping[tuple[str, str], int],
+    tables: Mapping[int, Mapping[str, Any]],
+) -> list[dict]:
+    """REQ-2281 rule 13 (amended 2026-12-26): the relationships of each table whose text was
+    scanned to the hub of each entity its texts name, and of the hub back to it (THE HUB REACHES
+    ITS SOURCES), through the domain's link table on the text itself. The row need not be an
+    entity's. ``mentions`` are ``mention_edges.text_mentions`` rows, ``sources`` the
+    ``groundings.entity_sources`` rows.
+
+    A text names any number of entities and an entity is named in any number of texts, so both
+    ways are to-many. A column grounded to the entity it names is related to it already, through
+    link rows of the same source, and yields none here."""
+    from provisa.entities.graph import MENTIONS
+    from provisa.entities.relationships import GeneratedRelationship
+
+    grounded = {
+        (s["table_id"], s["column_name"], s["entity"])
+        for s in sources
+        if s["role"] in RELATED_ROLES
+    }
+    listed = [
+        m
+        for m in mentions
+        if (m["table_id"], m["column_name"], m["entity"]) not in grounded
+        and m["table_id"] in tables
+        and (HUB, m["entity"]) in ids
+        and (LINKS, m["domain_id"]) in ids
+    ]
+    # A table naming an entity in several of its columns has a field for each.
+    columns = Counter((m["table_id"], m["entity"]) for m in listed)
+
+    def field(m: Mapping[str, Any], *words: str) -> str:
+        if columns[(m["table_id"], m["entity"])] > 1:
+            words = (*words, m["column_name"])
+        return junction_field_name("column", "one-to-many", type_value="_".join(words))
+
+    rels: list[dict] = []
+    for m in listed:
+        named = f"{m['entity']}:{m['domain_id']}:{m['table_name']}.{m['column_name']}"
+        forward = GeneratedRelationship(
+            id=f"entity-mention:{named}",
+            source_table_id=m["table_id"],
+            source_column=m["column_name"],
+            target_table_id=ids[(HUB, m["entity"])],
+            target_column="hub_key",
+            via_table_id=ids[(LINKS, m["domain_id"])],
+            via_source_column="raw_value",
+            via_target_column="hub_key",
+            via_type_column="source_ref",
+            via_type_value=m["source_ref"],
+            alias=MENTIONS,
+            cardinality="one-to-many",
+            graphql_alias=field(m, "mentions", m["entity"]),
+        )
+        back = forward.reverse(
+            id=f"entity-mentioned-in:{named}",
+            alias=MENTIONED_IN,
+            graphql_alias=field(
+                m, "mentioned_in", domain_to_sql_name(m["domain_id"]).lower(), m["table_name"]
+            ),
+        )
+        for rel, target in ((forward, m["entity"]), (back, m["table_name"])):
+            rels.append(
+                rel.as_row(
+                    target_table_name=target, via_table_name=LINK_TABLE, naming_rules=naming_rules
+                )
+            )
+    return rels
+
+
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
 #: attribute is carried, not matched, so its values relate nothing; there is no surrogate role
 #: (amended 2026-12-02). A keyed entity's authoritative key relates its table to the hub (amended
@@ -805,10 +885,21 @@ def mention_keys(declarations: Iterable[dict]) -> frozenset[tuple]:
     )
 
 
-def publish(org_id: str, env: str, declarations: Iterable[dict]) -> None:
-    """Record the mentions among the ``declarations`` ``org_id``'s environment ``env``'s edges are
-    served by."""
-    _SERVED_MENTIONS[(org_id, env)] = mention_keys(declarations)
+def text_mention_keys(mentions: Iterable[Mapping[str, Any]]) -> frozenset[tuple]:
+    """What ``mentions`` (``mention_edges.text_mentions`` rows) are served by: each scanned text
+    and an entity it names."""
+    return frozenset((m["table_id"], m["column_name"], m["entity"]) for m in mentions)
+
+
+def publish(
+    org_id: str,
+    env: str,
+    declarations: Iterable[dict],
+    mentions: Iterable[Mapping[str, Any]],
+) -> None:
+    """Record the mentions ``org_id``'s environment ``env`` serves: those among ``declarations``,
+    which its edges are served by, and each scanned text's ``mentions``."""
+    _SERVED_MENTIONS[(org_id, env)] = mention_keys(declarations) | text_mention_keys(mentions)
 
 
 def served_mentions(org_id: str, env: str) -> frozenset[tuple]:

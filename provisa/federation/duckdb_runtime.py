@@ -563,6 +563,14 @@ class _OpenStream:
 INSTANCE_ENDED = (duckdb.FatalException, duckdb.InternalException)
 
 
+def _read_by_pg_scanner(source_type: str) -> bool:
+    """Whether a source of ``source_type`` is attached through the postgres extension: PostgreSQL,
+    and the PostgreSQL-wire forks read as it is (REQ-2488)."""
+    from provisa.federation.connector_duckdb import PG_FORK_TYPES
+
+    return source_type == "postgresql" or source_type in PG_FORK_TYPES
+
+
 class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def __init__(
         self, *, materialize_dsn: str | None = None, store_engine: Any | None = None
@@ -1250,7 +1258,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if source.type.value == "sqlite" and not self._sqlite_loaded:
             self._load_extension("sqlite")
             self._sqlite_loaded = True
-        elif source.type.value == "postgresql" and not self._pg_ext_loaded:
+        elif _read_by_pg_scanner(source.type.value) and not self._pg_ext_loaded:
             self._ensure_postgres_loaded()
         else:
             # REQ-1673: a community-extension connector (mongo, mssql, firebird, …) needs its

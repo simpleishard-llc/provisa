@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "So formulieren Sie eine gute Frage",
-    "guideDesc": "Dieses Werkzeug erzeugt Abfragen aus Ihrem Schema. Es schlussfolgert nicht über Freitext oder Allgemeinwissen. Formulieren Sie Ihre Frage daher anhand der Tabellen, Felder und Beziehungen in Ihren Daten.",
-    "guideRuleNames": "Verwenden Sie die Namen Ihrer Entitäten, keine Synonyme ({{entity}}, nicht {{synonym}})",
+    "guideDesc": "Fragen Sie in Ihren eigenen Worten. Ihre Frage wird den Tabellen, Feldern, Beziehungen und Geschäftsbegriffen Ihres Modells zugeordnet. Die Antworten stammen ausschließlich aus Ihren Daten, nicht aus Allgemeinwissen.",
+    "guideRuleNames": "Synonyme funktionieren oft, am genauesten sind jedoch die Namen in Ihrem Modell ({{entity}} statt {{synonym}})",
     "guideRuleFilters": "Geben Sie Filter, Gruppierungen und Aggregationen so an, wie Sie es in einer Abfrage tun würden",
     "guideRuleSchema": "Ein Feld oder eine Beziehung, die nicht in Ihrem Schema existiert, kann nicht abgefragt werden",
     "questionPlaceholder": "Stellen Sie eine Frage in natürlicher Sprache…",

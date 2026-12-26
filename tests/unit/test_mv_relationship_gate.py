@@ -738,6 +738,7 @@ async def test_a_view_over_an_entitys_values_and_hub_joins_over_the_generated_re
     monkeypatch.setattr(_entity_tables, "_adopted", lambda conn, tables: _async([]))
     monkeypatch.setattr(groundings, "entity_sources", lambda conn: _async([]))
     monkeypatch.setattr(mention_edges, "stating", lambda conn: _async([]))
+    monkeypatch.setattr(mention_edges, "text_mentions", lambda conn: _async([]))
 
     golden = SimpleNamespace(
         view_sql=record_sql("party", []),

@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "Come scrivere una buona domanda",
-    "guideDesc": "Questo strumento genera query a partire dallo schema. Non ragiona su testo libero o conoscenze generali, quindi formulare la domanda in termini di tabelle, campi e relazioni presenti nei dati.",
-    "guideRuleNames": "Usare i nomi delle entità, non sinonimi ({{entity}}, non {{synonym}})",
+    "guideDesc": "Formulare la domanda con parole proprie. La domanda viene associata alle tabelle, ai campi, alle relazioni e ai termini aziendali del modello. Le risposte provengono solo dai dati, non da conoscenze generali.",
+    "guideRuleNames": "I sinonimi spesso funzionano, ma i nomi presenti nel modello sono i più precisi ({{entity}} anziché {{synonym}})",
     "guideRuleFilters": "Specificare filtri, raggruppamenti e aggregazioni come in una query",
     "guideRuleSchema": "Se un campo o una relazione non è nello schema, non può essere interrogato",
     "questionPlaceholder": "Porre una domanda in linguaggio naturale…",

@@ -72,6 +72,9 @@ export interface RelationshipQueryRef {
    * with the source's and the target's; null on an FK/PK-backed edge. */
   via: {
     table: RelationshipQueryTable;
+    /** The name the graph schema knows it by: its registered name, but a domain's entity link or
+     * edge view by its kind's (entity_links), never its stored name (REQ-2281). */
+    junctionName: string | null;
     sourceColumn: string;
     targetColumn: string;
     typeColumn: string | null;
@@ -275,7 +278,7 @@ function isEdgeOf(
   edge: GraphSchemaDoc["relationship_types"][number],
 ): boolean {
   if (rel.via !== null) {
-    return edge.junction_table_name === rel.via.table.tableName && edge.type === rel.cypherType;
+    return edge.junction_table_name === rel.via.junctionName && edge.type === rel.cypherType;
   }
   if (edge.junction_table_name !== null) return false;
   const joined = joinedColumns(edge.join);
@@ -550,6 +553,7 @@ export function relationshipQueryRef(
     sourceColumn: string;
     targetColumn: string | null;
     viaTableId: number | null;
+    viaTableName: string | null;
     viaSourceColumn: string | null;
     viaTargetColumn: string | null;
     viaTypeColumn: string | null;
@@ -577,6 +581,7 @@ export function relationshipQueryRef(
     if (!table || r.viaSourceColumn === null || r.viaTargetColumn === null) return null;
     via = {
       table: pick(table),
+      junctionName: r.viaTableName,
       sourceColumn: r.viaSourceColumn,
       targetColumn: r.viaTargetColumn,
       typeColumn: r.viaTypeColumn,

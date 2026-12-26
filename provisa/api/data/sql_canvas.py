@@ -13,7 +13,8 @@
 The SQL text is the one source. :func:`canvas_of` parses it and returns what the Canvas can draw
 -- its tables, its joins (each marked approved or not), its selected columns, a metric with its
 chosen dimensions -- and lists what it cannot draw as also in the SQL. :func:`edit_statement`
-applies one Canvas edit (a table added or removed, a column ticked, a join drawn or removed) as
+applies one Canvas edit (a table added or removed, a column ticked, a join drawn, removed or
+given another type) as
 an edit of the statement: the FROM/JOIN clauses and the select list alone change, and every other
 character of the text stays as written. The statement is read in the validator's dialect; the
 new parts are built as SQLGlot expressions and written into the text at the parsed clause's
@@ -84,6 +85,8 @@ _JOIN_WORDS = frozenset(
         TokenType.ANTI,
     }
 )
+# The join types the Canvas offers, each with the words that write it.
+_JOIN_TYPES = {"inner": "JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "full": "FULL JOIN"}
 _OPEN = frozenset({TokenType.L_PAREN, TokenType.L_BRACKET, TokenType.L_BRACE})
 _CLOSE = frozenset({TokenType.R_PAREN, TokenType.R_BRACKET, TokenType.R_BRACE})
 
@@ -96,11 +99,13 @@ def _nesting(tok: Token) -> int:
 @dataclass
 class _Clause:
     """A FROM item or join clause of the statement: its text span and, for a join with ON,
-    the span of its condition."""
+    the span of its condition; for one written with JOIN, the span of its words up to it
+    (``LEFT OUTER JOIN``)."""
 
     start: int
     end: int
     on: tuple[int, int] | None = None
+    words: tuple[int, int] | None = None
 
 
 @dataclass
@@ -241,6 +246,8 @@ def _layout(tokens: list[Token]) -> _Layout:
         clause = _Clause(group[0].start, group[-1].end + 1)
         depth = 0
         for k, tok in enumerate(group):
+            if depth == 0 and tok.token_type == TokenType.JOIN and clause.words is None:
+                clause.words = (group[0].start, tok.end + 1)
             if depth == 0 and tok.token_type == TokenType.ON and k + 1 < len(group):
                 clause.on = (group[k + 1].start, group[-1].end + 1)
                 break
@@ -470,6 +477,14 @@ def _approved(pair: _Pair, all_pairs: list[_Pair], keys: list) -> bool:
     return False
 
 
+def _join_type(join: exp.Join) -> str | None:
+    """The type of ``join`` as the Canvas names it; none for a kind it does not offer (CROSS,
+    NATURAL, SEMI, ANTI)."""
+    if join.method or join.kind not in ("", "INNER", "OUTER"):
+        return None
+    return join.side.lower() if join.side else "inner"
+
+
 def _also(kind: str, node: exp.Expr) -> dict:
     return {"kind": kind, "sql": node.sql(dialect=DIALECT)}
 
@@ -619,6 +634,9 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
                 "toAlias": p.b.alias,
                 "toColumn": p.b_col,
                 "approved": _approved(p, pairs, keys),
+                # The join is its clause's: every line of a composite key has the one type.
+                "joined": join.this.alias_or_name,
+                "type": _join_type(join),
             }
             for p in pairs
         ]
@@ -788,7 +806,10 @@ def _remove_table(sql: str, ctx: CompilationContext, alias: str) -> str:
     tree, layout, relations = _drawn(sql, ctx)
     index = _relation_index(relations, alias)
     if len(relations) == 1:
-        raise CanvasEditRefused("the statement's only table is removed in the SQL")
+        # Nothing is left to read from: its statement goes with it, and the SQL is blank unless
+        # the text holds another statement.
+        left = _remove_statement(sql)
+        return left if _first_statement(left)[2] else ""
     joins = _joins_of(tree)
     edits: list[tuple[int, int, str]] = []
     if index == 0:
@@ -903,10 +924,30 @@ def _join_edit(sql: str, ctx: CompilationContext, edit: dict, add: bool) -> str:
     return _splice(sql, [_rejoined(join, clause, kept)])
 
 
+def _set_join_type(sql: str, ctx: CompilationContext, alias: str, kind: str) -> str:
+    """The join that brings in ``alias`` written as ``kind``: its own words alone change."""
+    if kind not in _JOIN_TYPES:
+        raise CanvasEditRefused(f"unknown join type {kind!r}")
+    tree, layout, relations = _drawn(sql, ctx)
+    k = _relation_index(relations, alias)
+    if k == 0:
+        raise CanvasEditRefused(f"no join brings in {alias}: the statement starts from it")
+    join, clause = _joins_of(tree)[k - 1], layout.clauses[k]
+    if join.args.get("using"):
+        raise CanvasEditRefused("a USING join is edited in the SQL")
+    held = _join_type(join)
+    if clause.on is None or clause.words is None or held is None:
+        raise CanvasEditRefused("that join takes no type; edit it in the SQL")
+    if held == kind:
+        return sql
+    return _splice(sql, [(*clause.words, _JOIN_TYPES[kind])])
+
+
 def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
     """``sql`` with one Canvas ``edit`` applied to its FROM/JOIN clauses and select list:
     ``addTable`` (tableId), ``removeTable`` (alias), ``toggleColumn`` (alias, column),
-    ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn); on a metric query
+    ``addJoin`` / ``removeJoin`` (fromAlias, fromColumn, toAlias, toColumn), ``setJoinType``
+    (alias, the table the join brings in; type); on a metric query
     (REQ-1322) ``toggleDimension`` (dimension), and ``removeStatement``, which removes the drawn
     statement alone."""
     op = edit["op"]
@@ -918,6 +959,8 @@ def edit_statement(sql: str, ctx: CompilationContext, edit: dict) -> str:
         return _toggle_column(sql, ctx, edit["alias"], edit["column"])
     if op in ("addJoin", "removeJoin"):
         return _join_edit(sql, ctx, edit, op == "addJoin")
+    if op == "setJoinType":
+        return _set_join_type(sql, ctx, edit["alias"], edit["type"])
     if op == "toggleDimension":
         return _toggle_dimension(sql, ctx, edit["dimension"])
     if op == "removeStatement":
