@@ -78,13 +78,13 @@ def child(control_plane, tmp_path, monkeypatch):
         "control_plane_boot_lock",
         _recorded("the boot lock", boot_lock.control_plane_boot_lock),
     )
-    real_init = startup_seed.init_schema
+    real_lay_out = startup_seed.lay_out_schema
 
-    async def _init_schema(db, ddl, *, org_id, **kwargs):
-        called.append(f"init_schema({org_id})")
-        return await real_init(db, ddl, org_id=org_id, **kwargs)
+    async def _lay_out_schema(db, ddl, org_id, *args, **kwargs):
+        called.append(f"lay_out_schema({org_id})")
+        return await real_lay_out(db, ddl, org_id, *args, **kwargs)
 
-    monkeypatch.setattr(startup_seed, "init_schema", _init_schema)
+    monkeypatch.setattr(startup_seed, "lay_out_schema", _lay_out_schema)
     monkeypatch.setattr(
         startup_seed,
         "_seed_built_in_sources",

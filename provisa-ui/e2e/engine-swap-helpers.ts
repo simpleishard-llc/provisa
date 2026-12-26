@@ -801,6 +801,18 @@ export async function killRebootBackend(proc: ChildProcess): Promise<void> {
   });
 }
 
+/** Stop the reboot-harness backend with no browser request of `page` open against it. The page is
+ * still mounted on the app it registered through, and its own reads (the SPARQL vocabulary, the
+ * schema-version polls) keep arriving; a SIGTERM that lands while one is in flight ends it (the
+ * server's stop signal answers it 504, or the closed socket reads ERR_EMPTY_RESPONSE), and
+ * coverage.ts fails the test on that console error. Release 522's swap lane (run 51885721305) lost
+ * exasol's reboot case both ways. Nothing after the kill reads through the page: every post-reboot
+ * check is queryRebootBackend's own fetch. */
+export async function stopRebootBackend(page: Page, proc: ChildProcess): Promise<void> {
+  await page.goto("about:blank");
+  await killRebootBackend(proc);
+}
+
 /** Query the reboot-harness backend directly (not through `page` — the browser's fetch stays
  * routed at REBOOT_BACKEND_URL across a reboot via the SAME page.route rewrite the caller already
  * installed for registration, but a raw fetch avoids re-typing SQL into the SQL Explorer editor
@@ -1078,7 +1090,7 @@ export async function runFreshEngineCase(
     registration.assertRows(rows);
     for (const pattern of routes) await page.unroute(pattern);
   } finally {
-    await killRebootBackend(proc);
+    await stopRebootBackend(page, proc);
   }
 }
 
@@ -1203,7 +1215,7 @@ export async function runRebootCase(
           isContainerized(engineKind),
         );
       }
-      await killRebootBackend(proc);
+      await stopRebootBackend(page, proc);
       proc = await spawnRebootBackend(engineKind);
       currentEngine = engineKind;
       rows = await pollFor();
@@ -1211,7 +1223,7 @@ export async function runRebootCase(
     }
     for (const pattern of routes) await page.unroute(pattern);
   } finally {
-    await killRebootBackend(proc);
+    await stopRebootBackend(page, proc);
     if (landedSourceId && [startEngine, ...engineSequence].includes("databricks")) {
       dropDatabricksCatalog(landedSourceId);
     }
