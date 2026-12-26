@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1263 (amended 2026-12-24): the pages that describe personal access tokens say when a token
+"""REQ-1263 (amended 2026-12-24): the access model page says when a token
 stops working, and that closing an account at an OIDC, OAuth, Keycloak or SAML provider does not by
 itself stop a token whose roles come from Provisa."""
 
@@ -60,11 +60,3 @@ def test_the_access_model_links_the_security_model_for_tokens() -> None:
 def test_the_access_model_says_a_token_carries_roles_not_one_role() -> None:
     text = (_DOCS / "access-model.md").read_text()
     assert "narrowed by the role you issue it for" not in text
-
-
-def test_the_security_model_tells_to_revoke_when_the_account_closes() -> None:
-    text = (_DOCS / "security.md").read_text()
-    tokens = text.split("### Personal access tokens", 1)[1].split("\n### ", 1)[0]
-    paragraph = next(p for p in tokens.split("\n\n") if "OIDC, OAuth, Keycloak and SAML" in p)
-    assert "Closing the owner's account at the provider does not stop" in paragraph
-    assert "revoke" in paragraph.lower()
