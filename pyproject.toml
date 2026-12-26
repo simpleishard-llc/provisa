@@ -407,6 +407,15 @@ binding = "PyO3"
 debug = false
 args = ["--locked"]
 
+# REQ-2267: the built-in connectors' worker, a program of its own from the same workspace and lock:
+# provisa/provisa-connectors (provisa/codesource/connectors.py starts it).
+[[tool.setuptools-rust.ext-modules]]
+target = "provisa.provisa-connectors"
+path = "rust/connectors/Cargo.toml"
+binding = "Exec"
+debug = false
+args = ["--locked"]
+
 # REQ-2071: in this repository provisa-notebook is the sibling directory, built in place
 # (`python -m provisa_notebook.build`); a release publishes it to PyPI with provisa.
 [tool.uv.sources]
@@ -436,6 +445,9 @@ cache-keys = [
     # REQ-2404: the compiled operations.
     { file = "rust/ops/*/Cargo.toml" },
     { file = "rust/ops/*/src/**/*.rs" },
+    # REQ-2267: the built-in connectors' worker.
+    { file = "rust/connectors/Cargo.toml" },
+    { file = "rust/connectors/src/**/*.rs" },
 ]
 # CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w): pypdf below 7.2.0 spends unbounded memory on crafted
 # CMap entries. neo4j-graphrag (every release to 1.24.0), pulled in by the dev extra's
@@ -460,7 +472,7 @@ include = ["provisa", "provisa.*", "buenavista", "buenavista.*"]
 [tool.setuptools.package-data]
 "*" = ["*.sql", "*.proto"]
 # REQ-2194: _encoders.THIRD_PARTY_NOTICES is the licence notice of every Rust crate linked into
-# provisa._encoders (scripts/rust-third-party-notices.sh); _encoders/*.pyi are its type stubs.
+# provisa._encoders or provisa-connectors (scripts/rust-third-party-notices.sh); _encoders/*.pyi are its type stubs.
 # REQ-1127: the precompiled React UI (vite build output, staged into provisa/_ui/ by
 # scripts/build-wheel.sh) and the runtime config/ files (staged into provisa/_config/) ship in
 # the wheel so the delivery is self-contained on a Python-only, npm/Node-free host.

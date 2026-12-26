@@ -37,7 +37,7 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import RegistryDriver
-from provisa.executor.result import QueryResult
+from provisa.executor.result import ArrowResult, QueryResult
 
 if TYPE_CHECKING:
     from provisa.codesource.worker import CodeFailed
@@ -134,8 +134,13 @@ class CodeDriver(RegistryDriver):  # REQ-2100
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
         tree, values = statement.read_tree(self.bind_style)
         answer = await read(state, self._source_id, with_values(tree, values or []), self._versions)
-        columns = [c.to_pylist() for c in answer.columns]
-        return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
+        # REQ-2194: the answer's Arrow, its rows built only for a reader that takes rows.
+        return ArrowResult(answer, to_rows=code_rows)
+
+
+def code_rows(data: Any) -> list[tuple]:  # a pyarrow Table or RecordBatch
+    """The rows of a code source's answer, each value as pyarrow reads it."""
+    return list(zip(*(c.to_pylist() for c in data.columns)))
 
 
 def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values
