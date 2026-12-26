@@ -149,6 +149,23 @@ def test_a_variable_predicate_reads_a_session_node_of_no_class_once(monkeypatch)
     assert [(r["p"], r["o"]) for r in rows] == [(URIRef(f"{EX}title"), _s("One"))]
 
 
+def test_an_open_pattern_reads_each_triple_of_session_nodes_of_no_class_once(monkeypatch):
+    """``?s ?p ?o`` over two nodes of no class joined by an edge: each of their three triples once,
+    beside the model's own (REQ-2135)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:x ex:title "One" ; ex:next ex:y . ex:y ex:title "Two" }')
+    rows = select(s, "SELECT ?s ?p ?o WHERE { ?s ?p ?o }")
+    x, y = URIRef(f"{EX}x"), URIRef(f"{EX}y")
+    session = sorted((r["s"], r["p"], r["o"]) for r in rows if r["s"] in (x, y))
+    assert session == sorted(
+        [
+            (x, URIRef(f"{EX}next"), y),
+            (x, URIRef(f"{EX}title"), _s("One")),
+            (y, URIRef(f"{EX}title"), _s("Two")),
+        ]
+    )
+
+
 def test_an_edge_between_session_nodes_is_walked(monkeypatch):
     s = _session(monkeypatch)
     update(s, 'INSERT DATA { ex:a ex:knows ex:b . ex:b ex:name "B" }')

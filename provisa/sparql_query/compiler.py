@@ -310,6 +310,12 @@ class _Group:
     #: An EXISTS, NOT EXISTS or MINUS pattern: a condition the asker wrote, so what it needs of a
     #: masked column is refused as any other condition on it is (REQ-531).
     asked: bool = False
+    #: Of an EXISTS, NOT EXISTS or MINUS pattern: the variables of it only an OPTIONAL of the
+    #: group it tests binds. Where one is unbound it is the pattern's own (SPARQL 1.1, 18.6).
+    unbound_free: tuple[str, ...] = ()
+    #: Of a MINUS pattern: the variables the group it is taken from shares with it. A solution
+    #: leaving each of them unbound shares none, and is never removed (SPARQL 1.1, 18.5).
+    shared: frozenset[str] | None = None
 
     def columns(self) -> set[str]:
         """The variables its commands' columns bind."""
@@ -389,6 +395,9 @@ def _renamed(group: _Group, old: str, new: str) -> None:
     if old in group.pins:
         group.pins[new] = group.pins.pop(old)
     group.same = [(new if a == old else a, new if b == old else b) for a, b in group.same]
+    group.unbound_free = tuple(new if v == old else v for v in group.unbound_free)
+    if group.shared is not None:
+        group.shared = frozenset(new if v == old else v for v in group.shared)
     for nested in (*group.optionals, *group.absent, *group.present):
         _renamed(nested, old, new)
 
@@ -579,6 +588,7 @@ def _substituted(group: _Group, row: dict[Any, Any]) -> _Group:
     return dataclasses.replace(
         group,
         triples=[(put(s), put(p), put(o)) for s, p, o in group.triples],
+        filters=list(group.filters),  # each row opens its own objects (_opened_objects)
         graph_nodes=[(put(t), g) for t, g in group.graph_nodes],
         optionals=[_substituted(o, row) for o in group.optionals],
         absent=[_substituted(a, row) for a in group.absent],
@@ -623,20 +633,28 @@ def _tested_against(
     group: _Group,
     condition: Any,
     scope: set[str],
+    certain: set[str],
     names: Iterator[int],
     outer: frozenset[str],
 ) -> bool:
     """Put the FILTER EXISTS or FILTER NOT EXISTS ``condition`` on ``group``, read against the
-    solutions binding ``scope``: SPARQL 1.1 (18.6) puts each term the solution binds in its
-    pattern, and reads every other variable of the pattern as its own. False where the group then
-    has no solution."""
+    solutions binding ``scope``, each binding ``certain``: SPARQL 1.1 (18.6) puts each term the
+    solution binds in its pattern, and reads every other variable of the pattern as its own.
+    False where the group then has no solution."""
     kind = condition.name.removeprefix("Builtin_")
     inner = _one_pattern(condition.graph, kind, names, outer | scope)
     inner = _substituted(_localized(inner, scope | outer, names), _constants(group))
     if any(isinstance(s, RdfLiteral) for s, _, _ in inner.triples):
         return kind != "EXISTS"  # a literal is no subject: the pattern never matches
+    inner.unbound_free = tuple(sorted(_all_vars(inner) & (scope - certain)))
     (group.present if kind == "EXISTS" else group.absent).append(_reopened(inner, names))
     return True
+
+
+def _certain_vars(group: _Group) -> set[str]:
+    """The variables each solution of ``group`` binds: its own patterns' and BINDs', not its
+    OPTIONALs'."""
+    return _pattern_vars(group) | _given_vars(group)
 
 
 _EXISTS_KINDS = ("Builtin_EXISTS", "Builtin_NOTEXISTS")
@@ -673,11 +691,11 @@ def _alternatives(
         groups = _alternatives(p.p, names, outer)
         held = []
         for g in groups:
-            scope = _scope_vars(g)
+            scope, certain = _scope_vars(g), _certain_vars(g)
             holds = True
             for condition in _conjuncts(p.expr):
                 if getattr(condition, "name", None) in _EXISTS_KINDS:
-                    holds = _tested_against(g, condition, scope, names, outer) and holds
+                    holds = _tested_against(g, condition, scope, certain, names, outer) and holds
                 else:
                     g.filters.append(condition)
             if holds:
@@ -690,9 +708,18 @@ def _alternatives(
         inner = _one_pattern(p.p2, "MINUS", names, outer)
         for g in groups:
             scope = _scope_vars(g)
-            if (_pattern_vars(g) | _given_vars(g)) & _pattern_vars(inner):
-                placed = _substituted(_localized(inner, scope | outer, names), _constants(g))
-                g.absent.append(_reopened(placed, names))
+            shared = scope & _pattern_vars(inner)
+            if not shared:
+                continue
+            if scope & {v for o in inner.optionals for v in _scope_vars(o)}:
+                raise SparqlRefused(
+                    "A MINUS whose OPTIONAL binds a variable of the pattern it is taken from is "
+                    "not supported"
+                )
+            placed = _substituted(_localized(inner, scope | outer, names), _constants(g))
+            placed.shared = frozenset(shared)
+            placed.unbound_free = tuple(sorted(shared - _certain_vars(g)))
+            g.absent.append(_reopened(placed, names))
         return groups
     if name == "Extend":
         groups = _alternatives(p.p, names, outer)
@@ -715,6 +742,8 @@ def _alternatives(
             # is the OPTIONAL's too, and its FILTER is read over both (SPARQL 1.1, 18.5 LeftJoin).
             given = _constants(g)
             opt = _reopened(_substituted(optional[0], given), names) if given else optional[0]
+            if any(isinstance(s, RdfLiteral) for s, _, _ in opt.triples):
+                continue  # a literal is no subject: the OPTIONAL never matches
             if conditions:
                 opt = dataclasses.replace(
                     opt,
@@ -723,10 +752,11 @@ def _alternatives(
                     absent=list(opt.absent),
                 )
                 scope = _scope_vars(g) | _scope_vars(opt)
+                certain = _certain_vars(g) | _certain_vars(opt)
                 for condition in conditions:
                     if getattr(condition, "name", None) not in _EXISTS_KINDS:
                         opt.filters.append(condition)
-                    elif not _tested_against(opt, condition, scope, names, outer):
+                    elif not _tested_against(opt, condition, scope, certain, names, outer):
                         opt.filters.append(RdfLiteral(False))  # its EXISTS never holds
             g.optionals.append(opt)
         return groups
@@ -1135,6 +1165,7 @@ class _Lowering:
         self._rows = 0  # the subject-row joins placed in this statement
         self._opened: set[str] = set()  # this part's variable predicates and their objects
         self._items = 0  # the UNWINDs of a property of many values placed so far
+        self._frees = 0  # the variables an EXISTS reads as its own where unbound (_unbound_cases)
         #: Each node variable of the statement read in a named graph -> the graph's IRI.
         self._graph_of: dict[str, str] = {}
         #: REQ-2402: each column of a command -> the command's IRI. A row may leave one unbound (a
@@ -1813,14 +1844,59 @@ class _Lowering:
         bindings: dict[str, tuple[CypherExpr, str | None]],
     ) -> CypherExpr:
         """That some predicate of the pattern ``wanted`` matches the row."""
-        cases = self._presences(wanted, labels, bindings)
-        if not cases:
+        terms: list[CypherExpr] = []
+        for guard, variant in self._unbound_cases(wanted, labels, bindings):
+            if variant is None:
+                continue
+            cases = self._presences(variant, labels, bindings)
+            if not cases:
+                continue
+            if any(c is _ALWAYS for c in cases):
+                if guard is None:
+                    return Literal(True, "boolean")
+                terms.append(guard)
+                continue
+            out = cases[0]
+            for c in cases[1:]:
+                out = Binary("OR", out, c)
+            terms.append(out if guard is None else Binary("AND", guard, out))
+        if not terms:
             raise _NoSolution
-        if any(c is _ALWAYS for c in cases):
-            return Literal(True, "boolean")
-        out = cases[0]
-        for c in cases[1:]:
-            out = Binary("OR", out, c)
+        out = terms[0]
+        for t in terms[1:]:
+            out = Binary("OR", out, t)
+        return out
+
+    def _unbound_cases(
+        self,
+        inner: _Group,
+        labels: dict[str, str],
+        bindings: dict[str, tuple[CypherExpr, str | None]],
+    ) -> list[tuple[CypherExpr | None, _Group | None]]:
+        """The pattern ``inner`` as read in each case of which of its variables only an OPTIONAL
+        binds (``unbound_free``) are unbound: the case's condition (None where there is no such
+        variable), and the pattern with each unbound one its own; None for a MINUS that then
+        shares no variable with the solution, and so removes none of it."""
+        held = [v for v in inner.unbound_free if v in labels or v in bindings]
+        if not held:
+            return [(None, inner)]
+        out: list[tuple[CypherExpr | None, _Group | None]] = []
+        for unbound in itertools.product((False, True), repeat=len(held)):
+            guard: CypherExpr | None = None
+            for var, null in zip(held, unbound, strict=True):
+                value = self._key_of(var, labels) if var in labels else bindings[var][0]
+                test = IsNull(value, negated=not null)
+                guard = test if guard is None else Binary("AND", guard, test)
+            nulls = {v for v, null in zip(held, unbound, strict=True) if null}
+            if inner.shared is not None and not inner.shared - nulls:
+                out.append((guard, None))
+                continue
+            variant = _copied(inner)
+            for var in sorted(nulls):
+                _renamed(variant, var, f"__free{self._frees}")
+                self._frees += 1
+            variant.unbound_free = ()
+            out.append((guard, variant))
         return out
 
     def _tested(
@@ -1846,13 +1922,22 @@ class _Lowering:
     ) -> list[CypherExpr]:
         """The conditions that no predicate of the OPTIONAL ``opt`` matches the row, each read
         where its own column or edge is. Raises where one always does."""
-        presences = self._presences(opt, labels, bindings)
-        if any(c is _ALWAYS for c in presences):
-            raise _NoSolution  # the pattern matches every row
-        return [
-            Case(None, [(present, Literal(False, "boolean"))], Literal(True, "boolean"))
-            for present in presences
-        ]
+        out: list[CypherExpr] = []
+        for guard, variant in self._unbound_cases(opt, labels, bindings):
+            if variant is None:
+                continue  # it removes none of these rows
+            presences = self._presences(variant, labels, bindings)
+            if any(c is _ALWAYS for c in presences):
+                if guard is None:
+                    raise _NoSolution  # the pattern matches every row
+                presences = [guard]
+            elif guard is not None:
+                presences = [Binary("AND", guard, present) for present in presences]
+            out.extend(
+                Case(None, [(present, Literal(False, "boolean"))], Literal(True, "boolean"))
+                for present in presences
+            )
+        return out
 
     def _presences(
         self,

@@ -1376,6 +1376,65 @@ def test_an_exists_does_not_read_a_variable_a_later_pattern_binds(con):
     assert [r["n"] for r in rows] == ["Ann"]
 
 
+def test_an_exists_reads_each_values_row_with_its_own_object(con):
+    """Each VALUES row opens its own constant object of the EXISTS's variable predicate: Ann (41)
+    and Bo (35) have an age and know someone, so ?k Bo and ?k Cy are each known by someone."""
+    rows = _answer(
+        con,
+        "SELECT ?m WHERE { ?k p:name ?m FILTER EXISTS { ?s p:age ?g ; ?q ?k } } "
+        f"VALUES ?k {{ <{_person(2)}> <{_person(3)}> }}",
+    )
+    assert sorted(r["m"] for r in rows) == ["Bo", "Cy"]
+
+
+@pytest.mark.parametrize(
+    ("test", "names"),
+    [
+        ("FILTER EXISTS", ["Ann", "Cy", "Di"]),
+        ("FILTER NOT EXISTS", ["Bo"]),
+        ("MINUS", ["Bo", "Cy", "Di"]),
+    ],
+)
+def test_a_variable_only_an_optional_binds_is_the_patterns_own_where_unbound(con, test, names):
+    """?k is Bo for Ann (Bo knows Cy), Cy for Bo (Cy knows no one), unbound for Cy and Di. Where
+    it is unbound an EXISTS reads it as its own, which someone matches (SPARQL 1.1, 18.6), and a
+    MINUS shares no variable, removing nothing (18.5)."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s rel:KNOWS ?k }} "
+        f"{test} {{ ?k rel:KNOWS ?j }} }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+def test_a_minus_sharing_a_bound_variable_beside_an_unbound_one_reads_the_bound_one(con):
+    """MINUS shares ?s and ?k with the solutions. Ann's ?k (Bo) works at her employer: removed.
+    Bo's ?k (Cy) does not: kept. Cy's ?k is unbound, so ?s alone decides, and Cy works somewhere:
+    removed. Di works nowhere: kept."""
+    rows = _answer(
+        con,
+        "SELECT ?n WHERE { ?s p:name ?n OPTIONAL { ?s rel:KNOWS ?k } "
+        "MINUS { ?s rel:WORKS_AT ?c . ?k rel:WORKS_AT ?c } }",
+    )
+    assert sorted(r["n"] for r in rows) == ["Bo", "Di"]
+
+
+def test_a_minus_whose_optional_binds_a_variable_of_the_group_is_refused_by_name(con):
+    with pytest.raises(SparqlRefused, match="A MINUS whose OPTIONAL binds a variable"):
+        _answer(
+            con,
+            "SELECT ?n WHERE { ?s p:name ?n ; p:age ?a "
+            "MINUS { ?s rel:KNOWS ?k OPTIONAL { ?k p:age ?a } } }",
+        )
+
+
+def test_an_optional_whose_subject_a_bind_makes_a_literal_matches_nothing(con):
+    rows = _answer(
+        con, 'SELECT ?n ?a WHERE { ?s p:name ?n BIND("x" AS ?v) OPTIONAL { ?v p:age ?a } }'
+    )
+    assert _pairs(rows, "n", "a") == [("Ann", None), ("Bo", None), ("Cy", None), ("Di", None)]
+
+
 @pytest.mark.parametrize(("test", "count"), [("FILTER EXISTS", 4), ("FILTER NOT EXISTS", 0)])
 def test_an_exists_holding_of_every_row_keeps_each(con, test, count):
     rows = _answer(con, f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s a ?c }} }}")
