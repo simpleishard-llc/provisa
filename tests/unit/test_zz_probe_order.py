@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: e2f43bc8-f7da-49c2-9a31-6d82f5576db4
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """WIP probe, removed before landing: the two tests of run 51877414008 in one worker, in its order."""
 
 import subprocess

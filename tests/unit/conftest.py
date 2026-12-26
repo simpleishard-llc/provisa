@@ -365,21 +365,40 @@ def _redactor_forgets_what_a_test_resolved():
     redaction._state = before
 
 
+#: What a schema build says each entity table was copied from (provisa.api._entity_tables), and what
+#: a runtime no build has served holds of each.
+_NO_ENTITY_INPUTS: dict = {
+    "entity_link_inputs": [],
+    "entity_value_inputs": {},
+    "entity_held_inputs": [],
+    "entity_held_whole": frozenset(),
+}
+
+
 @pytest.fixture(autouse=True)
 def _a_worker_forgets_what_a_test_gave_its_runtimes():
     """REQ-1914: a source's version on this worker only rises, as its control plane's does. Each
     test has a control plane of its own and they share the process's runtimes, so a source saved
     in one test would stay ahead of the model of every later one. A test's are forgotten when it
-    ends."""
+    ends.
+
+    So are the entity tables' inputs (REQ-203, REQ-2281) a test's build or the test itself set:
+    they name tables by the ids of that test's control plane, and a later test's table of the same
+    id would be governed as an entity's."""
 
     def _runtimes() -> list:
         app = sys.modules.get("provisa.api.app")
         return [] if app is None else list(app.state.org_registry._runtimes.values())
 
     before = {id(rt): (rt.source_versions_now, rt.sources_watch) for rt in _runtimes()}
+    inputs = {id(rt): {name: getattr(rt, name) for name in _NO_ENTITY_INPUTS} for rt in _runtimes()}
     yield
     for rt in _runtimes():
         rt.source_versions_now, rt.sources_watch = before.get(id(rt), ({}, None))
+        for name, none in _NO_ENTITY_INPUTS.items():
+            held = inputs[id(rt)][name] if id(rt) in inputs else type(none)()
+            if getattr(rt, name) != held:
+                setattr(rt, name, held)
 
 
 @pytest.fixture(autouse=True)
