@@ -160,12 +160,14 @@ def model(request, monkeypatch):
         )
     held: dict[str, Any] = {}
 
-    def script(*replies: Any) -> None:
+    def script(*replies: Any) -> dict[str, Any]:
+        """The replies of the next conversation begun; returns where its client's calls are kept."""
         held["made"] = (
             _install_fake_aisuite(monkeypatch, _openai(list(replies)))
             if openai
             else _install_fake_anthropic(monkeypatch, _anthropic(list(replies)))
         )
+        return held["made"]
 
     def calls() -> list[SimpleNamespace]:
         sent = held["made"]["provider"].calls if openai else held["made"]["client"].messages.calls

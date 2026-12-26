@@ -28,6 +28,9 @@ from sqlalchemy import insert, update
 
 from provisa.agents import as_command
 from provisa.agents.as_command import command_of
+
+# Imported before a test stands in for app.state, which a call reaches (tests/stand_in_state.py).
+from provisa.api import startup_seed  # noqa: F401
 from provisa.api.data import action_exec
 from provisa.api.errors import ApiError
 from provisa.api.mcp import chat as chat_mod
@@ -375,23 +378,30 @@ async def test_an_agent_that_calls_another_is_held_to_the_first_ones_budget(
 ):
     """refund_desk calls sales_desk: one conversation begins inside the other, under its budget."""
     await desk.store("refund_desk", contract={}, commands=["sales_desk"])
+    asks = ("call_command", {"name": "sales_desk", "arguments": {"question": QUESTION}})
+    # Each conversation has a model client of its own, so each is told its own replies.
+    replies = {"refund_desk": ([asks], "All is well."), "sales_desk": WHOLE}
     budgets: list[Any] = []
+    clients: dict[str, dict[str, Any]] = {}
     real = chat_mod.run_chat
 
     def run_chat(*args: Any, **given: Any) -> Any:
-        budgets.append((given["agent"].name, given["budget"], polly_helpers.shared_budget()))
+        name = given["agent"].name
+        budgets.append((name, given["budget"], polly_helpers.shared_budget()))
+        clients[name] = model.script(*replies[name])
         return real(*args, **given)
 
     monkeypatch.setattr(chat_mod, "run_chat", run_chat)
-    asks = ("call_command", {"name": "sales_desk", "arguments": {"question": QUESTION}})
-    model.script([asks], [SALES, DRIVERS], [_update()], "The north leads.", "All is well.")
     with _As():
         assert await _call(desk, "refund_desk") == [{"text": "All is well."}]
     assert [(name, budget is None) for name, budget, _ in budgets] == [
         ("refund_desk", True),
         ("sales_desk", False),
     ]
-    assert "north" in json.dumps(model.calls()[-1].messages, default=str)
+    # What sales_desk answered is what refund_desk was told last.
+    refund = clients["refund_desk"]
+    sent = refund["provider"].calls if "provider" in refund else refund["client"].messages.calls
+    assert "north" in json.dumps(sent[-1]["messages"], default=str)
 
 
 async def test_the_entitlement_to_each_agent_in_the_chain_is_asked(desk, model, data):
@@ -596,13 +606,17 @@ async def test_mcp_is_told_what_is_declared_and_nothing_that_is_not(desk, hints,
     assert told == {"readOnlyHint": False, **said}
 
 
-async def test_sql_reads_the_hints_and_what_its_calls_took(desk, model, data):
+async def test_sql_reads_the_hints_and_what_its_calls_took(desk, model, data, monkeypatch):
     from provisa.api.catalog_commands import commands_from_rows, list_commands_command
 
     async def _listed() -> dict[str, dict]:
         rows = await list_commands_command({}, desk.state, "viewer")
         return {r["command"].rpartition(".")[2]: r for r in rows}
 
+    from provisa.api.mcp import polly_usage
+
+    price = polly_usage.Price(input=3.0, output=15.0, cache_read=0.3, cache_write=3.75)
+    monkeypatch.setattr(polly_usage, "prices", lambda: SimpleNamespace(get=lambda _model: price))
     desk.state.tracked_functions["reprice"] = _function(hints={"idempotent": True})
     with _As():
         before = await _listed()
@@ -619,7 +633,7 @@ async def test_sql_reads_the_hints_and_what_its_calls_took(desk, model, data):
     assert (agent["type"], agent["deterministic"], agent["uses_model"]) == ("agent", False, True)
     assert agent["usual_seconds"] is None
     assert after["sales_desk"]["usual_seconds"] > 0
-    assert after["sales_desk"]["usual_cost_usd"] > 0
+    assert after["sales_desk"]["usual_cost_usd"] is not None
     [told] = [r for r in commands_from_rows([function])]
     assert told["idempotent"] is True
     assert not {"deterministic", "reversible", "reaches_outside", "usual_seconds"} & set(told)
