@@ -291,9 +291,10 @@ def test_the_cut_publishes_the_dry_run_of_its_commit():
     assert '-f publish=true -f publish_from_run="$RUNS"' in publish["run"]
 
 
+#: The workflows the cut starts on the tag. No DuckDB extension build: the release publishes its
+#: dry run's (REQ-1989, test_release_extensions_from_dry_run.py).
 _RELEASE_WORKFLOWS = (
     "build-dmg.yml",
-    "build-duckdb-extensions.yml",
     "build-pg-extensions.yml",
     "release-exports.yml",
 )
@@ -311,7 +312,7 @@ def test_a_pushed_tag_starts_nothing_and_the_cut_publishes_from_it():
         'gh workflow run build-dmg.yml --ref "$VERSION" -f version="$VERSION" -f publish=true'
         in dispatch
     )
-    assert 'gh workflow run "$workflow" --ref "$VERSION"' in dispatch
+    assert "build-duckdb-extensions.yml" not in dispatch
 
 
 def test_the_release_body_is_the_tags_notes_page():

@@ -533,16 +533,18 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
 async def _serve_new_link_tables(state: Any) -> bool:
     """Rebuild the schema when an entity view the model now declares is not registered as it
     declares it (REQ-2281, amended 2026-12-01: a text entity's first name registers its views),
-    or a text of an entity's documents mentions an entity the build relates it to by no MENTIONS
-    edge (REQ-2281 rule 13)."""
+    or a scanned text mentions an entity the build does not relate it to by MENTIONS (REQ-2281
+    rule 13)."""
     from provisa.api.app import _rebuild_schemas
     from provisa.entities import served, views
-    from provisa.entities.mention_edges import stating_mentions
+    from provisa.entities.mention_edges import stating_mentions, text_mentions
 
     async with state.model_db.acquire() as conn:
         async with conn.transaction():
             changed = await views.sync(conn)
-        mentions = served.mention_keys(await stating_mentions(conn))
+        mentions = served.mention_keys(await stating_mentions(conn)) | served.text_mention_keys(
+            await text_mentions(conn)
+        )
     if not changed and mentions == served.served_mentions(*_bound()):
         return False
     await _rebuild_schemas()

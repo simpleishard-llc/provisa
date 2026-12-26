@@ -173,7 +173,7 @@ async def entity_relationships(
     nothing: the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
-    from provisa.entities.mention_edges import stating
+    from provisa.entities.mention_edges import stating, text_mentions
     from provisa.entities.groundings import entity_sources
     from provisa.entities.reading import one_reading
     from provisa.entities.text.builtin import served_rows
@@ -189,6 +189,8 @@ async def entity_relationships(
         # REQ-2281 (amended 2026-11-30): what states each edge view's edges, and the
         # relationships between hubs (below).
         declarations = await stating(conn)
+        # Rule 13 (amended 2026-12-26): what each scanned text names, its row an entity's or not.
+        mentions = await text_mentions(conn)
     adopted = await _adopted(conn, tables)
     rels = served.relationships(
         with_builtin,
@@ -204,6 +206,13 @@ async def entity_relationships(
     # each document entity's hub to the hubs its texts mention, a built-in one included.
     rels += served.edge_relationships(
         with_builtin, declarations, naming_rules=naming_rules, ids=ids
+    )
+    rels += served.mention_relationships(
+        mentions,
+        declared,
+        naming_rules=naming_rules,
+        ids=ids,
+        tables={t["id"]: t for t in tables},
     )
     return rels, entities, declared, declarations
 
@@ -226,6 +235,7 @@ async def register_entity_tables(
         value_inputs,
         views_behind,
     )
+    from provisa.entities.mention_edges import text_mentions
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
     from provisa.entities.text.found import builtin_held_rows
@@ -238,10 +248,11 @@ async def register_entity_tables(
             conn, relationships, naming_rules, tables
         )
         targets = await load_targets(conn)
+        mentions = await text_mentions(conn)
         builtin = await builtin_held_rows(conn)
     relationships.extend(rels)
     org_id, env = bound()
-    served.publish(org_id, env, declarations)
+    served.publish(org_id, env, declarations, mentions)
     # REQ-2281 GOVERNANCE: the inputs each link and edge view draws on, which its row rules and
     # masks are derived from once the build's own are resolved. REQ-2282: each scanned text
     # column is an input of its domain's link view, so its mentions are governed by the text.

@@ -26,6 +26,7 @@ from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
+from provisa.compiler.metric_where import with_metric_condition
 from provisa.compiler.params import ParamCollector, whole_number  # noqa: F401
 from provisa.compiler.sql_nodes import (
     all_of,
@@ -780,6 +781,9 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
         joins=nodes[3] if nodes is not None else None,
         where=where,
     )
+    if metric_names:
+        # REQ-2462: a metric's condition is also the WHERE where that cannot change the result.
+        with_metric_condition(tree)
     return _compiled(
         tree,
         params=collector.params,

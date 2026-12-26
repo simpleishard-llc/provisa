@@ -9,8 +9,8 @@
 // permission from the copyright holder.
 
 import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Network, Sigma, X } from "lucide-react";
-import { ActionIcon, Checkbox, Text } from "@mantine/core";
+import { Check, ChevronDown, Network, Sigma, X } from "lucide-react";
+import { ActionIcon, Button, Checkbox, Menu, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { buildSemanticMetricSql } from "./sqlHelpers";
 import { CanvasTableCard } from "../../components/canvas/CanvasTableCard";
@@ -20,6 +20,7 @@ import {
   fetchSqlCanvas,
   type SqlCanvasEdit,
   type SqlCanvasModel,
+  type SqlJoinType,
 } from "../../api/admin";
 import type { CanvasMetric, JoinCanvasProps } from "./types";
 import type { Metric } from "../../types/admin";
@@ -141,6 +142,66 @@ function MetricCanvasCard({
         ))}
       </div>
     </div>
+  );
+}
+
+const JOIN_TYPES: SqlJoinType[] = ["inner", "left", "right", "full"];
+
+/** REQ-2429: a join's type on its line, and the menu that changes it. The types are named by
+ * their SQL words, each with the rows it keeps: left and right are the statement's, not where the
+ * cards sit. */
+function JoinTypeMenu({
+  id,
+  type,
+  joined,
+  disabled,
+  onChoose,
+}: {
+  id: string;
+  type: SqlJoinType;
+  joined: string;
+  disabled: boolean;
+  onChoose: (type: SqlJoinType) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Menu position="bottom" withinPortal transitionProps={{ duration: 0 }}>
+      <Menu.Target>
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          fz="0.66rem"
+          rightSection={<ChevronDown size={10} />}
+          disabled={disabled}
+          aria-label={t("sqlJoinCanvas.changeJoinType", { type: type.toUpperCase() })}
+          data-testid={`canvas-join-type-${id}`}
+        >
+          {type.toUpperCase()}
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {JOIN_TYPES.map((offered) => (
+          <Menu.Item
+            key={offered}
+            aria-current={offered === type}
+            leftSection={
+              <Check size={12} style={{ visibility: offered === type ? "visible" : "hidden" }} />
+            }
+            onClick={() => {
+              if (offered !== type) onChoose(offered);
+            }}
+            data-testid={`canvas-join-type-option-${offered}`}
+          >
+            <Text fz="0.75rem" ff="monospace">
+              {`${offered.toUpperCase()} JOIN`}
+            </Text>
+            <Text fz="0.7rem" c="var(--text-muted)">
+              {t(`sqlJoinCanvas.joinKeeps.${offered}`, { table: joined })}
+            </Text>
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 
@@ -604,6 +665,17 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
                     >
                       {t("sqlJoinCanvas.notApproved")}
                     </Text>
+                  )}
+                  {join.type !== null && (
+                    <JoinTypeMenu
+                      id={id}
+                      type={join.type}
+                      joined={join.joined}
+                      disabled={blocked}
+                      onChoose={(type) =>
+                        void edit({ op: "setJoinType", alias: join.joined, type })
+                      }
+                    />
                   )}
                   <ActionIcon
                     type="button"

@@ -2320,6 +2320,9 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
 }
 
 /** REQ-2429: what the SQL page's Canvas draws of a statement, as the server parses it. */
+/** The join types the Canvas offers. */
+export type SqlJoinType = "inner" | "left" | "right" | "full";
+
 export interface SqlCanvasModel {
   tables: { alias: string; tableId: number }[];
   joins: {
@@ -2328,6 +2331,10 @@ export interface SqlCanvasModel {
     toAlias: string;
     toColumn: string;
     approved: boolean;
+    /** The alias of the table this line's join brings in, and that join's type: null for a kind
+     * the Canvas does not offer. Every line of a composite key is of the one join. */
+    joined: string;
+    type: SqlJoinType | null;
   }[];
   columns: { alias: string; column: string }[];
   /** The aliases the select list reads with a star: no column of theirs is ticked. */
@@ -2352,6 +2359,7 @@ export type SqlCanvasEdit =
       toAlias: string;
       toColumn: string;
     }
+  | { op: "setJoinType"; alias: string; type: SqlJoinType }
   // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
   | { op: "toggleDimension"; dimension: string }
   | { op: "removeStatement" };

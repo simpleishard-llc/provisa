@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "指标会开始自己的查询：请先清空 SQL。",
     "notApproved": "不是已批准的关系",
     "removeJoin": "移除此联接",
+    "changeJoinType": "联接类型：{{type}}。更改",
+    "joinKeeps": {
+      "inner": "仅匹配的行",
+      "left": "也包括在 {{table}} 中无匹配的行",
+      "right": "{{table}} 的所有行，无论是否匹配",
+      "full": "两侧的所有行，无论是否匹配"
+    },
     "alsoInSql": "SQL 中的其他部分（只读）",
     "alsoKind": {
       "cte": "CTE",

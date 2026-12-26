@@ -68,6 +68,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_ident,
     pg_table,
+    server_analyze_sampling_ddl,
     server_fetch_size_ddl,
 )
 from provisa.federation.sql_nodes import (
@@ -1182,6 +1183,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             for statement in ddl:
                 cur.execute(statement)
             self._hold_fetch_size(cur, server, rows)
+            if "analyze_sampling" in details:  # REQ-2488: a type that refuses TABLESAMPLE
+                self._hold_analyze_sampling(cur, server, details["analyze_sampling"])
             if ours and held != mark + at and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
@@ -1216,6 +1219,28 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         held = dict(opt.split("=", 1) for opt in options or ())
         if held.get("fetch_size") != str(rows):
             cur.execute(server_fetch_size_ddl(server, rows, "fetch_size" in held))
+
+    @staticmethod
+    def _hold_analyze_sampling(cur: Any, server: str, sampling: str) -> None:
+        """REQ-2488: a postgres_fdw server samples its remote tables for ANALYZE by ``sampling``,
+        which its connector asks for where the remote refuses TABLESAMPLE (YugabyteDB). Before
+        PostgreSQL 16 postgres_fdw has no such option and reads a foreign table whole to ANALYZE
+        it, never with TABLESAMPLE, so there is nothing to set."""
+        cur.execute("SELECT current_setting('server_version_num')::int")
+        row = cur.fetchone()
+        assert row is not None  # current_setting always answers
+        if row[0] < 160000:
+            return
+        cur.execute(
+            "SELECT w.fdwname, s.srvoptions FROM pg_foreign_server s "
+            "JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw WHERE s.srvname = %s",
+            (server,),
+        )
+        found = cur.fetchone()
+        assert found is not None  # made just before, under the server's lock
+        held = dict(opt.split("=", 1) for opt in found[1] or ())
+        if held.get("analyze_sampling") != sampling:
+            cur.execute(server_analyze_sampling_ddl(server, sampling, "analyze_sampling" in held))
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
