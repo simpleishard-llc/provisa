@@ -983,16 +983,23 @@ def test_a_slow_control_plane_refuses_the_statement_and_keeps_the_connection(
 )
 @pytest.mark.parametrize("read_again", [False, True], ids=["unchanged", "read again"])
 def test_a_connection_ends_with_the_credential_it_signed_in_with(
-    plane, connect, credential, read_again
+    plane, connect, credential, read_again, monkeypatch
 ):
+    """The credential lasts long enough to sign in on any worker (run 51971463048: a 4-second
+    one ended before a loaded worker's LOGON read it); its end is then reached by the clock the
+    connection's standing reads, not by waiting for it."""
     plane.grant("analyst")
     personal = credential == "a personal token"
-    connection = connect(plane.token("analyst", seconds=4) if personal else plane.session_token(4))
+    lasts = 600
+    connection = connect(
+        plane.token("analyst", seconds=lasts) if personal else plane.session_token(lasts)
+    )
     if read_again:
         plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
         plane.watched()
     assert connection.asks() == "served"
-    time.sleep(5)
+    later = SimpleNamespace(time=lambda: time.time() + lasts + 1, monotonic=time.monotonic)
+    monkeypatch.setattr(standing, "time", later)
     assert connection.asks() == "expired"
 
 
