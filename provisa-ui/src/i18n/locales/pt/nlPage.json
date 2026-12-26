@@ -9,7 +9,6 @@
     "questionLabel": "Pergunta em linguagem natural",
     "generating": "Gerando…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Abrir no explorador {{label}}",
     "openIn": "Abrir em {{label}}",
     "notApplicable": "Não aplicável para este tipo de consulta",
     "noQueryGenerated": "Nenhuma consulta gerada",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Envia esta pergunta ao assistente MCP, que explora o catálogo e executa a consulta para você.",
     "strictHelpTitle": "Geração estrita",
     "mcpChatHelpTitle": "Entregar ao assistente",
-    "openInExplorerHelp": "Carrega esta consulta gerada no explorador {{label}} e executa-a aí, onde pode editá-la, ver o resultado e continuar a trabalhar nessa superfície.",
     "title": "Pergunte aos seus dados",
     "subtitle": "As perguntas são respondidas a partir das tabelas, dos campos e dos relacionamentos do seu modelo.",
     "try": "Experimente",
@@ -82,6 +80,8 @@
     "howSentTerms_other": "As definições de {{count}} termos",
     "howSentPassages_one": "{{count}} trecho da biblioteca de referência",
     "howSentPassages_many": "{{count}} de trechos da biblioteca de referência",
-    "howSentPassages_other": "{{count}} trechos da biblioteca de referência"
+    "howSentPassages_other": "{{count}} trechos da biblioteca de referência",
+    "answerCommands": "Comandos da resposta",
+    "queryCommands": "Comandos da consulta"
   }
 }

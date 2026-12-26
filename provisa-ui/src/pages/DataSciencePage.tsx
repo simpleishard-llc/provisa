@@ -780,18 +780,14 @@ function PythonTab({
           </>
         }
         results={
-          <ResultPanel
-            testId="data-science-output-pane"
-            title={t("dataScience.output")}
-            actions={
-              output !== null && (
-                <Group gap={4} data-testid="data-science-output-controls">
+          <ResultPanel testId="data-science-output-pane" title={t("dataScience.output")}>
+            {/* REQ-2431: the output's own command floats over it. */}
+            <Box p="md" className={HOVER_BAR_HOST}>
+              {output !== null && (
+                <HoverBar testId="data-science-output-controls">
                   <CopySymbolButton text={outputText(output)} title={t("dataScience.copyOutput")} />
-                </Group>
-              )
-            }
-          >
-            <Box p="md">
+                </HoverBar>
+              )}
               {failure !== null && (
                 <Alert color="red" data-testid="data-science-failure">
                   <Code block>{failure}</Code>

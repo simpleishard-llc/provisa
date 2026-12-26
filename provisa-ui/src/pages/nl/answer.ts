@@ -17,6 +17,16 @@ import { toPascal } from "../../naming";
 export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
 export type Target = (typeof TARGETS)[number];
 
+/** Each language's name, as its tab and its commands say it. */
+export const TARGET_LABELS: Record<Target, string> = {
+  sql: "SQL",
+  graphql: "GraphQL",
+  cypher: "Cypher",
+  grpc: "gRPC",
+  jsonapi: "JSON:API",
+  openapi: "OpenAPI",
+};
+
 export type BranchState = {
   query: string | null;
   result: unknown | null;
@@ -78,7 +88,14 @@ export function redirectOf(result: unknown): RedirectHandle | null {
 
 export type Answer =
   | { state: "working" }
-  | { state: "answered"; branch: BranchState; rows: Rows | null; redirect: RedirectHandle | null }
+  | {
+      state: "answered";
+      /** The language that answered, whose editor the answer's query opens in. */
+      target: Target;
+      branch: BranchState;
+      rows: Rows | null;
+      redirect: RedirectHandle | null;
+    }
   | { state: "none"; reason: string | null };
 
 /** The languages whose result is a table of rows, in the order the answer is taken from them. */
@@ -92,7 +109,7 @@ export function answerOf(branches: Record<Target, BranchState>): Answer {
     if (branch.loading) return { state: "working" };
     const rows = rowsOf(branch.result);
     const redirect = redirectOf(branch.result);
-    if (rows || redirect) return { state: "answered", branch, rows, redirect };
+    if (rows || redirect) return { state: "answered", target, branch, rows, redirect };
   }
   const reasons = ANSWERING.map((target) => branches[target].error);
   return { state: "none", reason: reasons.find((r) => r !== null && r !== NOT_APPLICABLE) ?? null };

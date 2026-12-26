@@ -9,7 +9,6 @@
     "questionLabel": "Natural language question",
     "generating": "Generating…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Open in {{label}} explorer",
     "openIn": "Open in {{label}}",
     "notApplicable": "Not applicable for this query type",
     "noQueryGenerated": "No query generated",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Sends this question to the MCP assistant, which explores the catalog and runs the query for you.",
     "strictHelpTitle": "Strict generation",
     "mcpChatHelpTitle": "Handing it to the assistant",
-    "openInExplorerHelp": "Loads this generated query into the {{label}} explorer and runs it there, where you can edit it, inspect the result, and keep working in that surface.",
     "title": "Ask your data",
     "subtitle": "Questions are answered from the tables, fields and relationships in your model.",
     "try": "Try",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "The definition of {{count}} term",
     "howSentTerms_other": "The definitions of {{count}} terms",
     "howSentPassages_one": "{{count}} passage of the reference library",
-    "howSentPassages_other": "{{count}} passages of the reference library"
+    "howSentPassages_other": "{{count}} passages of the reference library",
+    "answerCommands": "Answer commands",
+    "queryCommands": "Query commands"
   }
 }

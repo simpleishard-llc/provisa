@@ -9,8 +9,7 @@
     "running": "Running…",
     "noResults": "No results.",
     "writeSqlPrompt": "Write SQL and click Sample to execute.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Copy results as TSV",
+    "downloadCsv": "Download CSV",
     "copied": "Copied",
     "copy": "Copy",
     "rowCount_one": "{{count}} row",
@@ -27,7 +26,6 @@
     "resizeColumn": "Resize column",
     "nullValue": "null",
     "profileEmpty": "Sample a query to profile the result columns.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Column",
     "colNulls": "Nulls",
     "colNullsTitle": "Rows where value is NULL",
@@ -80,8 +78,7 @@
     "statsCacheHit": "cache hit",
     "pageNumber": "Page {{page}}",
     "rowsPerPage": "Rows per page",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Download as an Excel workbook, with numbers as numbers, instants as dates and a provenance sheet",
+    "downloadXlsx": "Download XLSX",
     "clearFilters": "Clear filters",
     "clearFiltersTitle": "Clear every column filter",
     "sheetData": "Data",
@@ -104,6 +101,7 @@
     "provTypeText": "Text",
     "statementTab": "Result {{n}} · {{name}}",
     "statementTabUnnamed": "Result {{n}}",
-    "statementFailed": "failed"
+    "statementFailed": "failed",
+    "commands": "Results commands"
   }
 }

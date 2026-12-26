@@ -9,7 +9,6 @@
     "questionLabel": "Frage in natürlicher Sprache",
     "generating": "Wird generiert…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Im {{label}}-Explorer öffnen",
     "openIn": "In {{label}} öffnen",
     "notApplicable": "Für diesen Abfragetyp nicht anwendbar",
     "noQueryGenerated": "Keine Abfrage generiert",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Sendet diese Frage an den MCP-Assistenten, der den Katalog erkundet und die Abfrage für Sie ausführt.",
     "strictHelpTitle": "Strikte Generierung",
     "mcpChatHelpTitle": "An den Assistenten übergeben",
-    "openInExplorerHelp": "Lädt diese generierte Abfrage in den {{label}}-Explorer und führt sie dort aus, wo Sie sie bearbeiten, das Ergebnis prüfen und in dieser Oberfläche weiterarbeiten können.",
     "title": "Fragen Sie Ihre Daten",
     "subtitle": "Fragen werden aus den Tabellen, Feldern und Beziehungen in Ihrem Modell beantwortet.",
     "try": "Beispiele",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "Die Definition von {{count}} Begriff",
     "howSentTerms_other": "Die Definitionen von {{count}} Begriffen",
     "howSentPassages_one": "{{count}} Passage der Referenzbibliothek",
-    "howSentPassages_other": "{{count}} Passagen der Referenzbibliothek"
+    "howSentPassages_other": "{{count}} Passagen der Referenzbibliothek",
+    "answerCommands": "Antwortbefehle",
+    "queryCommands": "Abfragebefehle"
   }
 }

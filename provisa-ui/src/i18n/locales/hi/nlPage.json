@@ -9,7 +9,6 @@
     "questionLabel": "प्राकृतिक भाषा में प्रश्न",
     "generating": "जनरेट हो रहा है…",
     "mcpChat": "चैट ›",
-    "openInExplorer": "{{label}} एक्सप्लोरर में खोलें",
     "openIn": "{{label}} में खोलें",
     "notApplicable": "इस क्वेरी प्रकार के लिए लागू नहीं",
     "noQueryGenerated": "कोई क्वेरी जनरेट नहीं हुई",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "यह प्रश्न MCP सहायक को भेजता है, जो कैटलॉग खोजता है और आपके लिए क्वेरी चलाता है।",
     "strictHelpTitle": "सख़्त जनरेशन",
     "mcpChatHelpTitle": "सहायक को सौंपना",
-    "openInExplorerHelp": "इस जनरेट की गई क्वेरी को {{label}} एक्सप्लोरर में लोड कर वहीं चलाता है, जहाँ आप उसे संपादित कर सकते हैं, परिणाम देख सकते हैं और उसी सतह पर काम जारी रख सकते हैं।",
     "title": "अपने डेटा से पूछें",
     "subtitle": "प्रश्नों के उत्तर आपके मॉडल की तालिकाओं, फ़ील्ड और संबंधों से दिए जाते हैं।",
     "try": "आज़माएँ",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "{{count}} शब्द की परिभाषा",
     "howSentTerms_other": "{{count}} शब्दों की परिभाषाएँ",
     "howSentPassages_one": "संदर्भ लाइब्रेरी का {{count}} अंश",
-    "howSentPassages_other": "संदर्भ लाइब्रेरी के {{count}} अंश"
+    "howSentPassages_other": "संदर्भ लाइब्रेरी के {{count}} अंश",
+    "answerCommands": "उत्तर आदेश",
+    "queryCommands": "क्वेरी आदेश"
   }
 }

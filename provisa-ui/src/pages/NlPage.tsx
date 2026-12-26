@@ -29,7 +29,6 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import { ArrowUp, Check, ChevronDown, Minus } from "lucide-react";
-import { CopyButton } from "../components/CopyButton";
 import { HelpBubble } from "../components/HelpBubble";
 import { NavBarDomainList } from "../components/NavBarDomainList";
 import { RoleSelector } from "../components/RoleSelector";
@@ -55,10 +54,13 @@ import { kept, restored, type KeptResult } from "../lib/resultWithQuery";
 import { readBulk, writeBulk } from "../lib/bulkStorage";
 import { explorerHandoff } from "../lib/explorerHandoff";
 import { AnswerCard } from "./nl/AnswerCard";
+import { QueryCommands } from "./nl/QueryCommands";
+import { HOVER_BAR_HOST } from "../components/HoverBar";
 import { ResultTable } from "./nl/ResultTable";
 import {
   EMPTY_BRANCH,
   NOT_APPLICABLE,
+  TARGET_LABELS,
   TARGETS,
   answerOf,
   everyBranch,
@@ -75,15 +77,6 @@ const EXPLORER_ROUTES: Record<Target, { path: string; stateKey: string }> = {
   grpc: { path: "/grpc", stateKey: "grpcMethod" },
   jsonapi: { path: "/jsonapi", stateKey: "jsonapiUrl" },
   openapi: { path: "/openapi", stateKey: "openApiUrl" },
-};
-
-const LABELS: Record<Target, string> = {
-  sql: "SQL",
-  graphql: "GraphQL",
-  cypher: "Cypher",
-  grpc: "gRPC",
-  jsonapi: "JSON:API",
-  openapi: "OpenAPI",
 };
 
 const NL_QUESTION_KEY = "nl-question";
@@ -472,7 +465,12 @@ export function NlPage() {
 
           {asked && (
             <>
-              <AnswerCard key={asked.run} question={asked.question} answer={answerOf(branches)} />
+              <AnswerCard
+                key={asked.run}
+                question={asked.question}
+                answer={answerOf(branches)}
+                onOpen={openInExplorer}
+              />
               <QueriesCard
                 branches={branches}
                 open={chosenTab ?? firstReady ?? TARGETS[0]}
@@ -516,7 +514,6 @@ function QueriesCard({
 }) {
   const { t } = useTranslation();
   const branch = branches[open];
-  const label = LABELS[open];
   return (
     <Paper
       component="section"
@@ -543,7 +540,7 @@ function QueriesCard({
             ),
             label: (
               <>
-                {LABELS[target]}
+                {TARGET_LABELS[target]}
                 <VisuallyHidden component="span">, {t(STATE_KEYS[state])}</VisuallyHidden>
               </>
             ),
@@ -551,45 +548,24 @@ function QueriesCard({
         })}
         view={open}
         onViewChange={(target) => onChoose(target as Target)}
-        actions={
-          !branch.loading &&
-          branch.query && (
-            <>
-              <CopyButton
-                text={branch.query}
-                size={14}
-                hint={t("nlPage.copyQuery", { label })}
-                testId={`nl-copy-button-${open}`}
-              />
-              <HelpBubble
-                title={t("nlPage.openIn", { label })}
-                paragraphs={[t("nlPage.openInExplorerHelp", { label })]}
-                ariaLabel={t("nlPage.openInExplorer", { label })}
-                testId={`nl-open-help-${open}`}
-                target={
-                  <Button
-                    size="compact-sm"
-                    variant="light"
-                    onClick={() => onOpen(open, branch.query!)}
-                    data-testid={`nl-open-button-${open}`}
-                  >
-                    {t("nlPage.openIn", { label })}
-                  </Button>
-                }
-              />
-            </>
-          )
-        }
       >
         <Stack gap="sm" p="md" data-testid={`nl-branch-panel-${open}`}>
-          <BranchContent branch={branch} />
+          <BranchContent target={open} branch={branch} onOpen={onOpen} />
         </Stack>
       </ResultPanel>
     </Paper>
   );
 }
 
-function BranchContent({ branch }: { branch: BranchState }) {
+function BranchContent({
+  target,
+  branch,
+  onOpen,
+}: {
+  target: Target;
+  branch: BranchState;
+  onOpen: (target: Target, query: string) => void;
+}) {
   const { t } = useTranslation();
   if (branch.loading)
     return (
@@ -619,10 +595,21 @@ function BranchContent({ branch }: { branch: BranchState }) {
           {branch.error}
         </Text>
       )}
+      {/* REQ-2431: the query's commands float over it. */}
       {branch.query && (
-        <Text component="pre" size="sm" className="nl-query">
-          {branch.query}
-        </Text>
+        <div className={HOVER_BAR_HOST}>
+          <Text component="pre" size="sm" className="nl-query">
+            {branch.query}
+          </Text>
+          <QueryCommands
+            target={target}
+            query={branch.query}
+            onOpen={onOpen}
+            label={t("nlPage.queryCommands")}
+            copyTestId={`nl-copy-button-${target}`}
+            openTestId={`nl-open-button-${target}`}
+          />
+        </div>
       )}
       {branch.result != null && <ResultTable result={branch.result} />}
     </>

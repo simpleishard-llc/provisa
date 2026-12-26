@@ -9,8 +9,7 @@
     "running": "מריץ…",
     "noResults": "אין תוצאות.",
     "writeSqlPrompt": "יש לכתוב SQL וללחוץ על Sample לביצוע.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "העתקת תוצאות כ-TSV",
+    "downloadCsv": "הורדת CSV",
     "copied": "הועתק",
     "copy": "העתקה",
     "rowCount_one": "שורה {{count}}",
@@ -28,7 +27,6 @@
     "resizeColumn": "שינוי רוחב עמודה",
     "nullValue": "null",
     "profileEmpty": "יש להריץ שאילתה לדגימה כדי ליצור פרופיל לעמודות התוצאה.",
-    "downloadJson": "↓ JSON",
     "colColumn": "עמודה",
     "colNulls": "ערכי NULL",
     "colNullsTitle": "שורות שבהן הערך הוא NULL",
@@ -81,8 +79,7 @@
     "statsCacheHit": "פגיעת מטמון",
     "pageNumber": "עמוד {{page}}",
     "rowsPerPage": "שורות לעמוד",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "הורדה כחוברת עבודה של Excel, עם מספרים כמספרים, נקודות זמן כתאריכים וגיליון מקור",
+    "downloadXlsx": "הורדת XLSX",
     "clearFilters": "ניקוי מסננים",
     "clearFiltersTitle": "ניקוי כל מסנני העמודות",
     "sheetData": "נתונים",
@@ -105,6 +102,7 @@
     "provTypeText": "טקסט",
     "statementTab": "תוצאה {{n}} · {{name}}",
     "statementTabUnnamed": "תוצאה {{n}}",
-    "statementFailed": "נכשל"
+    "statementFailed": "נכשל",
+    "commands": "פקודות תוצאות"
   }
 }

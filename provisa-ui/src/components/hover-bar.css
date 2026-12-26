@@ -40,6 +40,16 @@
 .hover-bar--row:has(:focus-visible) {
   opacity: 1;
 }
+/* REQ-2431: and while its host holds the focus (the reader tabbed into the panel), and always on a
+ * touch screen, where nothing is hovered. */
+.hover-bar-host:focus-within > .hover-bar--row {
+  opacity: 1;
+}
+@media (hover: none) {
+  .hover-bar--row {
+    opacity: 1;
+  }
+}
 /* On a host a line high that is not an input's: centred on it. */
 .hover-bar--centred {
   inset-block-start: 50%;

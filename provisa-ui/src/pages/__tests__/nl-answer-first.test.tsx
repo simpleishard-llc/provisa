@@ -78,6 +78,7 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 
 import i18n from "../../i18n";
 import { NlPage } from "../NlPage";
+import { AnswerCard } from "../nl/AnswerCard";
 
 const answered = (target: string, result: unknown = null) => ({
   target,
@@ -521,6 +522,69 @@ describe("the language tabs", () => {
     expect(await screen.findByText("MATCH (p:Pets) RETURN p")).toBeInTheDocument();
     expect(isOpen("cypher")).toBe(true);
     expect(state("sql")).toBe("unavailable");
+  });
+});
+
+// REQ-2431: the commands that belong to one panel float over it as named icons (the one HoverBar),
+// not on a toolbar row: Copy and Open in its editor on the answer and on each language's query.
+describe("the panels' own commands", () => {
+  const commands = (panel: HTMLElement) => within(panel).getByRole("toolbar");
+
+  it("float over the open language's query, not on the tab strip", async () => {
+    render(<NlPage />);
+    await askFor("pets");
+    await send(answered("sql"));
+    const panel = screen.getByTestId("nl-branch-panel-sql");
+    const bar = commands(panel);
+    expect(bar).toHaveClass("hover-bar", "hover-bar--row");
+    expect(bar.parentElement).toHaveClass("hover-bar-host");
+    expect(within(bar.parentElement!).getByText("sql query")).toBeInTheDocument();
+    expect(within(bar).getByTestId("nl-copy-button-sql")).toHaveAccessibleName(
+      "Copy the SQL query",
+    );
+    const open = within(bar).getByTestId("nl-open-button-sql");
+    expect(open).toHaveAccessibleName("Open in SQL");
+    expect(open.textContent).toBe("");
+    expect(document.querySelector(".nl-queries .result-panel__actions")).toBeNull();
+  });
+
+  it("float over the answer: Copy and Open in the language that answered", async () => {
+    render(<NlPage />);
+    await askFor("inquiries by user");
+    await send(answered("sql", BY_USER));
+    const bar = commands(screen.getByTestId("nl-answer"));
+    expect(bar.parentElement).toHaveClass("hover-bar-host", "nl-answer__result");
+    expect(within(bar).getByTestId("nl-answer-copy")).toHaveAccessibleName("Copy the SQL query");
+    expect(within(bar).getByTestId("nl-answer-open")).toHaveAccessibleName("Open in SQL");
+  });
+
+  it("open the answer's query in the editor of the language that answered", async () => {
+    const onOpen = vi.fn();
+    render(
+      <AnswerCard
+        question="inquiries by user"
+        answer={{
+          state: "answered",
+          target: "cypher",
+          branch: { ...EMPTY_BRANCH, query: "MATCH (u:User) RETURN u", result: BY_USER },
+          rows: BY_USER,
+          redirect: null,
+        }}
+        onOpen={onOpen}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("nl-answer-open"));
+    expect(onOpen).toHaveBeenCalledWith("cypher", "MATCH (u:User) RETURN u");
+    expect(screen.getByTestId("nl-answer-open")).toHaveAccessibleName("Open in Cypher");
+  });
+
+  it("are not offered on an answer still working or with no answer", async () => {
+    render(<NlPage />);
+    await askFor("pets");
+    expect(within(screen.getByTestId("nl-answer")).queryByRole("toolbar")).toBeNull();
+    await send(refused("sql"));
+    await send(refused("cypher"));
+    expect(within(screen.getByTestId("nl-answer")).queryByRole("toolbar")).toBeNull();
   });
 });
 

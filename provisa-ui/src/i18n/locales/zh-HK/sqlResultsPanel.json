@@ -9,8 +9,7 @@
     "running": "執行中…",
     "noResults": "沒有結果。",
     "writeSqlPrompt": "撰寫 SQL 並按「取樣」以執行。",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "以 TSV 格式複製結果",
+    "downloadCsv": "下載 CSV",
     "copied": "已複製",
     "copy": "複製",
     "rowCount_one": "{{count}} 行",
@@ -27,7 +26,6 @@
     "resizeColumn": "調整欄寬",
     "nullValue": "null",
     "profileEmpty": "取樣查詢以剖析結果欄位。",
-    "downloadJson": "↓ JSON",
     "colColumn": "欄位",
     "colNulls": "空值",
     "colNullsTitle": "值為 NULL 的行",
@@ -80,8 +78,7 @@
     "statsCacheHit": "快取命中",
     "pageNumber": "第 {{page}} 頁",
     "rowsPerPage": "每頁行數",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "下載為 Excel 活頁簿，數字保留為數字，時間點保留為日期，並附有出處工作表",
+    "downloadXlsx": "下載 XLSX",
     "clearFilters": "清除篩選",
     "clearFiltersTitle": "清除所有欄位篩選",
     "sheetData": "數據",
@@ -104,6 +101,7 @@
     "provTypeText": "文字",
     "statementTab": "結果 {{n}} · {{name}}",
     "statementTabUnnamed": "結果 {{n}}",
-    "statementFailed": "失敗"
+    "statementFailed": "失敗",
+    "commands": "結果命令"
   }
 }

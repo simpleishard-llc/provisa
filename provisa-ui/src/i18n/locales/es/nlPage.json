@@ -9,7 +9,6 @@
     "questionLabel": "Pregunta en lenguaje natural",
     "generating": "Generando…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Abrir en el explorador de {{label}}",
     "openIn": "Abrir en {{label}}",
     "notApplicable": "No aplicable para este tipo de consulta",
     "noQueryGenerated": "No se generó ninguna consulta",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Envía esta pregunta al asistente MCP, que explora el catálogo y ejecuta la consulta por usted.",
     "strictHelpTitle": "Generación estricta",
     "mcpChatHelpTitle": "Pasarla al asistente",
-    "openInExplorerHelp": "Carga esta consulta generada en el explorador {{label}} y la ejecuta allí, donde puedes editarla, revisar el resultado y seguir trabajando en esa superficie.",
     "title": "Pregunte a sus datos",
     "subtitle": "Las preguntas se responden a partir de las tablas, los campos y las relaciones de su modelo.",
     "try": "Pruebe",
@@ -82,6 +80,8 @@
     "howSentTerms_other": "Las definiciones de {{count}} términos",
     "howSentPassages_one": "{{count}} pasaje de la biblioteca de referencia",
     "howSentPassages_many": "{{count}} de pasajes de la biblioteca de referencia",
-    "howSentPassages_other": "{{count}} pasajes de la biblioteca de referencia"
+    "howSentPassages_other": "{{count}} pasajes de la biblioteca de referencia",
+    "answerCommands": "Comandos de la respuesta",
+    "queryCommands": "Comandos de la consulta"
   }
 }

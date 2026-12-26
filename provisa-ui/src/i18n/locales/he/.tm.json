@@ -5698,8 +5698,6 @@
   "he/nlPage.json::nlPage.noRowsReturned": "No rows returned",
   "he/nlPage.json::nlPage.notApplicable": "Not applicable for this query type",
   "he/nlPage.json::nlPage.openIn": "Open in {{label}}",
-  "he/nlPage.json::nlPage.openInExplorer": "Open in {{label}} explorer",
-  "he/nlPage.json::nlPage.openInExplorerHelp": "Loads this generated query into the {{label}} explorer and runs it there, where you can edit it, inspect the result, and keep working in that surface.",
   "he/nlPage.json::nlPage.queries": "Generated queries",
   "he/nlPage.json::nlPage.questionLabel": "Natural language question",
   "he/nlPage.json::nlPage.questionPlaceholder": "Ask a question in plain English…",
@@ -10654,12 +10652,9 @@
   "he/sqlResultsPanel.json::sqlResultsPanel.constantYes": "Yes ({{value}})",
   "he/sqlResultsPanel.json::sqlResultsPanel.copied": "Copied",
   "he/sqlResultsPanel.json::sqlResultsPanel.copy": "Copy",
-  "he/sqlResultsPanel.json::sqlResultsPanel.copyResultsTitle": "Copy results as TSV",
   "he/sqlResultsPanel.json::sqlResultsPanel.dash": "—",
-  "he/sqlResultsPanel.json::sqlResultsPanel.downloadCsv": "↓ CSV",
-  "he/sqlResultsPanel.json::sqlResultsPanel.downloadJson": "↓ JSON",
-  "he/sqlResultsPanel.json::sqlResultsPanel.downloadXlsx": "↓ XLSX",
-  "he/sqlResultsPanel.json::sqlResultsPanel.downloadXlsxTitle": "Download as an Excel workbook, with numbers as numbers, instants as dates and a provenance sheet",
+  "he/sqlResultsPanel.json::sqlResultsPanel.downloadCsv": "Download CSV",
+  "he/sqlResultsPanel.json::sqlResultsPanel.downloadXlsx": "Download XLSX",
   "he/sqlResultsPanel.json::sqlResultsPanel.errorLabel": "error",
   "he/sqlResultsPanel.json::sqlResultsPanel.errorsEmpty": "No unsupported conditions.",
   "he/sqlResultsPanel.json::sqlResultsPanel.errorsHeading": "Unsupported ON conditions. Simplify using a view:",
@@ -13304,5 +13299,8 @@
   "he/serverErrors.json::serverErrors.discovery.defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
   "he/serverErrors.json::serverErrors.discovery.defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
   "he/serverErrors.json::serverErrors.discovery.defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
-  "he/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered."
+  "he/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered.",
+  "he/sqlResultsPanel.json::sqlResultsPanel.commands": "Results commands",
+  "he/nlPage.json::nlPage.answerCommands": "Answer commands",
+  "he/nlPage.json::nlPage.queryCommands": "Query commands"
 }

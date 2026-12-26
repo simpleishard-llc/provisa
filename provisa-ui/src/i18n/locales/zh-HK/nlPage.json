@@ -9,7 +9,6 @@
     "questionLabel": "自然語言問題",
     "generating": "正在產生…",
     "mcpChat": "聊天 ›",
-    "openInExplorer": "在 {{label}} 探索工具中開啟",
     "openIn": "在 {{label}} 中開啟",
     "notApplicable": "不適用於此查詢類型",
     "noQueryGenerated": "未產生查詢",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "將此問題傳送給 MCP 助理，由它瀏覽目錄並為你執行查詢。",
     "strictHelpTitle": "嚴格生成",
     "mcpChatHelpTitle": "交給助理處理",
-    "openInExplorerHelp": "將生成的這條查詢載入 {{label}} 瀏覽器並在其中執行，你可以在那裡編輯它、查看結果並繼續工作。",
     "title": "向你的數據提問",
     "subtitle": "根據你模型中的資料表、欄位和關係回答問題。",
     "try": "試試",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "{{count}} 個術語的定義",
     "howSentTerms_other": "{{count}} 個術語的定義",
     "howSentPassages_one": "參考資料庫的 {{count}} 個段落",
-    "howSentPassages_other": "參考資料庫的 {{count}} 個段落"
+    "howSentPassages_other": "參考資料庫的 {{count}} 個段落",
+    "answerCommands": "回答命令",
+    "queryCommands": "查詢命令"
   }
 }

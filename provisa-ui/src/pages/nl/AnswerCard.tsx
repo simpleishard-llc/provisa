@@ -26,10 +26,13 @@ import {
   type Answer,
   type ChartColumns,
   type ChartShape,
+  type Target,
 } from "./answer";
 import { AnswerChart } from "./AnswerChart";
 import { HowAnswered } from "./HowAnswered";
+import { QueryCommands } from "./QueryCommands";
 import { ResultTable } from "./ResultTable";
+import { HOVER_BAR_HOST } from "../../components/HoverBar";
 
 /** The server's route names (its audit log's), in the reader's words. */
 const ROUTE_KEYS: Readonly<Record<string, string>> = {
@@ -105,7 +108,15 @@ function AnswerFacts({ answer }: { answer: Extract<Answer, { state: "answered" }
   );
 }
 
-export function AnswerCard({ question, answer }: { question: string; answer: Answer }) {
+export function AnswerCard({
+  question,
+  answer,
+  onOpen,
+}: {
+  question: string;
+  answer: Answer;
+  onOpen: (target: Target, query: string) => void;
+}) {
   const { t } = useTranslation();
   // The reader's own choices for this answer; until then its columns decide. The page gives each
   // question a card of its own, so the next answer starts from its columns again.
@@ -152,7 +163,18 @@ export function AnswerCard({ question, answer }: { question: string; answer: Ans
         )}
       </Group>
       <div className="nl-answer__body">
-        <div className="nl-answer__result">
+        {/* REQ-2431: the answer's query's commands float over the result. */}
+        <div className={`nl-answer__result ${HOVER_BAR_HOST}`}>
+          {answer.state === "answered" && answer.branch.query && (
+            <QueryCommands
+              target={answer.target}
+              query={answer.branch.query}
+              onOpen={onOpen}
+              label={t("nlPage.answerCommands")}
+              copyTestId="nl-answer-copy"
+              openTestId="nl-answer-open"
+            />
+          )}
           {answer.state === "working" && (
             <Group gap={8} role="status">
               <Loader size="xs" />

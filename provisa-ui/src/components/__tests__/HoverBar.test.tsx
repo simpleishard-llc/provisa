@@ -94,6 +94,18 @@ describe("a hover bar", () => {
     expect(sheet).not.toMatch(/display: none|visibility: hidden/);
   });
 
+  // REQ-2431: a panel's commands show while the panel is hovered or holds the focus, and on a
+  // touch screen, where nothing is hovered, they stay shown.
+  it("shows while its host holds the focus, and always on a touch screen", () => {
+    const sheet = css("components/hover-bar.css");
+    expect(sheet).toMatch(
+      /\.hover-bar-host:focus-within > \.hover-bar--row[,\s][^{]*\{\s*opacity: 1;/,
+    );
+    expect(sheet).toMatch(
+      /@media \(hover: none\) \{\s*\.hover-bar--row \{\s*opacity: 1;\s*\}\s*\}/,
+    );
+  });
+
   it("keeps one inset from its host's border on every side", () => {
     const row = rule(css("components/hover-bar.css"), "\n.hover-bar--row");
     expect(row).toContain("inset-block-start: var(--hover-bar-inset)");

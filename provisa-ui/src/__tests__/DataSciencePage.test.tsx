@@ -357,6 +357,17 @@ describe("DataSciencePage", () => {
       error: null,
     });
     const controls = await screen.findByTestId("data-science-output-controls");
+    // REQ-2431: the output's own command floats over the output (the one hover bar), not on a strip.
+    expect(controls).toHaveClass("hover-bar", "hover-bar--row");
+    expect(controls.parentElement).toHaveClass("hover-bar-host");
+    expect(
+      within(screen.getByTestId("data-science-output-pane")).queryByText("rows 2", {
+        exact: false,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("data-science-output-pane").querySelector(".result-panel__actions"),
+    ).toBeNull();
     fireEvent.click(within(controls).getByTestId("copy-symbol-button"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("rows 2\n\nregion\tn\nEU\t3\nUS\t"));
   });

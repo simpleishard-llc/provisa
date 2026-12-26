@@ -9,8 +9,7 @@
     "running": "Bezig…",
     "noResults": "Geen resultaten.",
     "writeSqlPrompt": "Schrijf SQL en klik op Sample om uit te voeren.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Resultaten kopiëren als TSV",
+    "downloadCsv": "CSV downloaden",
     "copied": "Gekopieerd",
     "copy": "Kopiëren",
     "rowCount_one": "{{count}} rij",
@@ -27,7 +26,6 @@
     "resizeColumn": "Kolombreedte aanpassen",
     "nullValue": "null",
     "profileEmpty": "Voer een sample-query uit om de resultaatkolommen te profileren.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Kolom",
     "colNulls": "Nulls",
     "colNullsTitle": "Rijen waar de waarde NULL is",
@@ -80,8 +78,7 @@
     "statsCacheHit": "cachetreffer",
     "pageNumber": "Pagina {{page}}",
     "rowsPerPage": "Rijen per pagina",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Downloaden als Excel-werkmap, met getallen als getallen, tijdstippen als datums en een herkomstblad",
+    "downloadXlsx": "XLSX downloaden",
     "clearFilters": "Filters wissen",
     "clearFiltersTitle": "Alle kolomfilters wissen",
     "sheetData": "Gegevens",
@@ -104,6 +101,7 @@
     "provTypeText": "Tekst",
     "statementTab": "Resultaat {{n}} · {{name}}",
     "statementTabUnnamed": "Resultaat {{n}}",
-    "statementFailed": "mislukt"
+    "statementFailed": "mislukt",
+    "commands": "Resultaatopdrachten"
   }
 }

@@ -9,7 +9,6 @@
     "questionLabel": "自然语言问题",
     "generating": "正在生成…",
     "mcpChat": "聊天 ›",
-    "openInExplorer": "在 {{label}} 资源管理器中打开",
     "openIn": "在 {{label}} 中打开",
     "notApplicable": "不适用于此查询类型",
     "noQueryGenerated": "未生成查询",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "将此问题发送给 MCP 助手，由它浏览目录并为您运行查询。",
     "strictHelpTitle": "严格生成",
     "mcpChatHelpTitle": "交给助手处理",
-    "openInExplorerHelp": "将生成的这条查询载入 {{label}} 浏览器并在其中运行，你可以在那里编辑它、查看结果并继续工作。",
     "title": "向您的数据提问",
     "subtitle": "根据您模型中的表、字段和关系回答问题。",
     "try": "试试",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "{{count}} 个术语的定义",
     "howSentTerms_other": "{{count}} 个术语的定义",
     "howSentPassages_one": "参考资料库的 {{count}} 个段落",
-    "howSentPassages_other": "参考资料库的 {{count}} 个段落"
+    "howSentPassages_other": "参考资料库的 {{count}} 个段落",
+    "answerCommands": "回答命令",
+    "queryCommands": "查询命令"
   }
 }

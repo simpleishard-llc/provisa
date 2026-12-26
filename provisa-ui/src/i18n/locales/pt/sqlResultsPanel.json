@@ -9,8 +9,7 @@
     "running": "Executando…",
     "noResults": "Nenhum resultado.",
     "writeSqlPrompt": "Escreva SQL e clique em Amostra para executar.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Copiar resultados como TSV",
+    "downloadCsv": "Baixar CSV",
     "copied": "Copiado",
     "copy": "Copiar",
     "rowCount_one": "{{count}} linha",
@@ -28,7 +27,6 @@
     "resizeColumn": "Redimensionar coluna",
     "nullValue": "null",
     "profileEmpty": "Faça uma amostra de uma consulta para perfilar as colunas do resultado.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Coluna",
     "colNulls": "Nulos",
     "colNullsTitle": "Linhas em que o valor é NULL",
@@ -81,8 +79,7 @@
     "statsCacheHit": "acerto de cache",
     "pageNumber": "Página {{page}}",
     "rowsPerPage": "Linhas por página",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Baixar como pasta de trabalho do Excel, com números como números, instantes como datas e uma planilha de procedência",
+    "downloadXlsx": "Baixar XLSX",
     "clearFilters": "Limpar filtros",
     "clearFiltersTitle": "Limpar todos os filtros de coluna",
     "sheetData": "Dados",
@@ -105,6 +102,7 @@
     "provTypeText": "Texto",
     "statementTab": "Resultado {{n}} · {{name}}",
     "statementTabUnnamed": "Resultado {{n}}",
-    "statementFailed": "falhou"
+    "statementFailed": "falhou",
+    "commands": "Comandos dos resultados"
   }
 }

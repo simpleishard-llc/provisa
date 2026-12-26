@@ -9,7 +9,6 @@
     "questionLabel": "שאלה בשפה טבעית",
     "generating": "מפיק…",
     "mcpChat": "צ'אט ›",
-    "openInExplorer": "פתיחה בסייר {{label}}",
     "openIn": "פתיחה ב-{{label}}",
     "notApplicable": "לא רלוונטי לסוג שאילתה זה",
     "noQueryGenerated": "לא הופקה שאילתה",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "שולח את השאלה לעוזר ה-MCP, שחוקר את הקטלוג ומריץ את השאילתה עבורך.",
     "strictHelpTitle": "יצירה קפדנית",
     "mcpChatHelpTitle": "העברה לעוזר",
-    "openInExplorerHelp": "טוען את השאילתה שנוצרה אל סייר {{label}} ומריץ אותה שם, במקום שבו אפשר לערוך אותה, לבחון את התוצאה ולהמשיך לעבוד באותו ממשק.",
     "title": "שאלו את הנתונים שלכם",
     "subtitle": "התשובות מגיעות מהטבלאות, מהשדות ומהקשרים שבמודל שלך.",
     "try": "לדוגמה",
@@ -82,6 +80,8 @@
     "howSentTerms_other": "ההגדרות של {{count}} מונחים",
     "howSentPassages_one": "קטע {{count}} מספריית העיון",
     "howSentPassages_two": "{{count}} קטעים מספריית העיון",
-    "howSentPassages_other": "{{count}} קטעים מספריית העיון"
+    "howSentPassages_other": "{{count}} קטעים מספריית העיון",
+    "answerCommands": "פקודות תשובה",
+    "queryCommands": "פקודות שאילתה"
   }
 }

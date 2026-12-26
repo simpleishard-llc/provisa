@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import { Badge, Box, Button, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { entityName } from "../../components/entityName";
-import { History, BarChart2, Maximize2 } from "lucide-react";
+import { History, BarChart2, FileJson, Maximize2 } from "lucide-react";
 import { ResultsGrid } from "./ResultsGrid";
 import type { ResultsGridState } from "./useResultsGrid";
 import type { ResultTab, HistoryEntry } from "./types";
@@ -266,26 +266,19 @@ export function ResultsPanel({
             {t("sqlResultsPanel.profileEmpty")}
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                padding: "0.25rem 0.75rem",
-                borderBottom: "1px solid var(--border)",
-                flexShrink: 0,
-                background: "var(--surface)",
-              }}
-            >
-              <Button
-                variant="default"
-                size="compact-xs"
+          // REQ-2431: the profile's own command floats over it, in a host that does not scroll.
+          <div
+            className={HOVER_BAR_HOST}
+            style={{ display: "flex", flexDirection: "column", height: "100%" }}
+          >
+            <HoverBar>
+              <HoverBarButton
+                label={t("profilePanel.downloadJsonLabel")}
+                icon={<FileJson size={HOVER_BAR_ICON} />}
                 onClick={handleDownloadProfile}
-                data-testid="download-profile-btn"
-              >
-                {t("sqlResultsPanel.downloadJson")}
-              </Button>
-            </div>
+                testId="download-profile-btn"
+              />
+            </HoverBar>
             <div style={{ flex: 1, overflow: "auto" }}>
               <Table className="data-table" style={{ fontSize: "0.75rem" }}>
                 <Table.Thead>

@@ -9,8 +9,7 @@
     "running": "चल रहा है…",
     "noResults": "कोई परिणाम नहीं।",
     "writeSqlPrompt": "SQL लिखें और निष्पादित करने के लिए Sample पर क्लिक करें।",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "परिणाम TSV के रूप में कॉपी करें",
+    "downloadCsv": "CSV डाउनलोड करें",
     "copied": "कॉपी हो गया",
     "copy": "कॉपी करें",
     "rowCount_one": "{{count}} पंक्ति",
@@ -27,7 +26,6 @@
     "resizeColumn": "कॉलम का आकार बदलें",
     "nullValue": "null",
     "profileEmpty": "परिणाम कॉलम प्रोफ़ाइल करने के लिए किसी क्वेरी का सैंपल लें।",
-    "downloadJson": "↓ JSON",
     "colColumn": "कॉलम",
     "colNulls": "Null",
     "colNullsTitle": "पंक्तियाँ जहाँ मान NULL है",
@@ -80,8 +78,7 @@
     "statsCacheHit": "कैश हिट",
     "pageNumber": "पृष्ठ {{page}}",
     "rowsPerPage": "प्रति पृष्ठ पंक्तियाँ",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Excel वर्कबुक के रूप में डाउनलोड करें, संख्याएँ संख्याओं के रूप में, समय-बिंदु तारीखों के रूप में और एक उत्पत्ति शीट के साथ",
+    "downloadXlsx": "XLSX डाउनलोड करें",
     "clearFilters": "फ़िल्टर साफ़ करें",
     "clearFiltersTitle": "सभी कॉलम फ़िल्टर साफ़ करें",
     "sheetData": "डेटा",
@@ -104,6 +101,7 @@
     "provTypeText": "पाठ",
     "statementTab": "परिणाम {{n}} · {{name}}",
     "statementTabUnnamed": "परिणाम {{n}}",
-    "statementFailed": "विफल"
+    "statementFailed": "विफल",
+    "commands": "परिणाम आदेश"
   }
 }

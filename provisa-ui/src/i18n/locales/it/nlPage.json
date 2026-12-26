@@ -9,7 +9,6 @@
     "questionLabel": "Domanda in linguaggio naturale",
     "generating": "Generazione in corso…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Apri nell'esploratore {{label}}",
     "openIn": "Apri in {{label}}",
     "notApplicable": "Non applicabile a questo tipo di query",
     "noQueryGenerated": "Nessuna query generata",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Invia questa domanda all'assistente MCP, che esplora il catalogo ed esegue la query.",
     "strictHelpTitle": "Generazione strict",
     "mcpChatHelpTitle": "Passarla all'assistente",
-    "openInExplorerHelp": "Carica questa query generata nell'esploratore {{label}} e la esegue lì, dove puoi modificarla, esaminare il risultato e continuare a lavorare in quella superficie.",
     "title": "Interroga i tuoi dati",
     "subtitle": "Le risposte provengono dalle tabelle, dai campi e dalle relazioni del modello.",
     "try": "Prova",
@@ -82,6 +80,8 @@
     "howSentTerms_other": "Le definizioni di {{count}} termini",
     "howSentPassages_one": "{{count}} passaggio della libreria di riferimento",
     "howSentPassages_many": "{{count}} di passaggi della libreria di riferimento",
-    "howSentPassages_other": "{{count}} passaggi della libreria di riferimento"
+    "howSentPassages_other": "{{count}} passaggi della libreria di riferimento",
+    "answerCommands": "Comandi della risposta",
+    "queryCommands": "Comandi della query"
   }
 }

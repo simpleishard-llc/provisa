@@ -9,7 +9,6 @@
     "questionLabel": "Vraag in natuurlijke taal",
     "generating": "Genereren…",
     "mcpChat": "Chat ›",
-    "openInExplorer": "Openen in {{label}}-verkenner",
     "openIn": "Openen in {{label}}",
     "notApplicable": "Niet van toepassing op dit querytype",
     "noQueryGenerated": "Geen query gegenereerd",
@@ -21,7 +20,6 @@
     "mcpChatTooltip": "Stuurt deze vraag naar de MCP-assistent, die de catalogus verkent en de query uitvoert.",
     "strictHelpTitle": "Strikte generatie",
     "mcpChatHelpTitle": "Doorgeven aan de assistent",
-    "openInExplorerHelp": "Laadt deze gegenereerde query in de {{label}}-verkenner en voert hem daar uit, waar je hem kunt bewerken, het resultaat kunt bekijken en in die surface verder kunt werken.",
     "title": "Vraag het je data",
     "subtitle": "Vragen worden beantwoord uit de tabellen, velden en relaties in het model.",
     "try": "Probeer",
@@ -76,6 +74,8 @@
     "howSentTerms_one": "De definitie van {{count}} term",
     "howSentTerms_other": "De definities van {{count}} termen",
     "howSentPassages_one": "{{count}} passage uit de referentiebibliotheek",
-    "howSentPassages_other": "{{count}} passages uit de referentiebibliotheek"
+    "howSentPassages_other": "{{count}} passages uit de referentiebibliotheek",
+    "answerCommands": "Antwoordopdrachten",
+    "queryCommands": "Queryopdrachten"
   }
 }

@@ -9,8 +9,7 @@
     "running": "Läuft…",
     "noResults": "Keine Ergebnisse.",
     "writeSqlPrompt": "SQL schreiben und auf „Sample“ klicken, um auszuführen.",
-    "downloadCsv": "↓ CSV",
-    "copyResultsTitle": "Ergebnisse als TSV kopieren",
+    "downloadCsv": "CSV herunterladen",
     "copied": "Kopiert",
     "copy": "Kopieren",
     "rowCount_one": "{{count}} Zeile",
@@ -27,7 +26,6 @@
     "resizeColumn": "Spaltenbreite ändern",
     "nullValue": "null",
     "profileEmpty": "Führen Sie eine Abfrage aus, um die Ergebnisspalten zu profilieren.",
-    "downloadJson": "↓ JSON",
     "colColumn": "Spalte",
     "colNulls": "Nullwerte",
     "colNullsTitle": "Zeilen mit dem Wert NULL",
@@ -80,8 +78,7 @@
     "statsCacheHit": "Cache-Treffer",
     "pageNumber": "Seite {{page}}",
     "rowsPerPage": "Zeilen pro Seite",
-    "downloadXlsx": "↓ XLSX",
-    "downloadXlsxTitle": "Als Excel-Arbeitsmappe herunterladen, mit Zahlen als Zahlen, Zeitpunkten als Datum und einem Herkunftsblatt",
+    "downloadXlsx": "XLSX herunterladen",
     "clearFilters": "Filter zurücksetzen",
     "clearFiltersTitle": "Alle Spaltenfilter zurücksetzen",
     "sheetData": "Daten",
@@ -104,6 +101,7 @@
     "provTypeText": "Text",
     "statementTab": "Ergebnis {{n}} · {{name}}",
     "statementTabUnnamed": "Ergebnis {{n}}",
-    "statementFailed": "fehlgeschlagen"
+    "statementFailed": "fehlgeschlagen",
+    "commands": "Ergebnisbefehle"
   }
 }
