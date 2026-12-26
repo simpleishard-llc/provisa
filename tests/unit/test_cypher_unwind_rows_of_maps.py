@@ -295,12 +295,12 @@ _WHERE = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k "
         ),
         ("RETURN count(DISTINCT row.k) AS c", "DIRECT", [{"c": 2}]),
         ("WITH row.mix AS m RETURN DISTINCT m ORDER BY m", "ENGINE", [{"m": "1"}, {"m": 1}]),
-        # A UNION's rows of json values are deduplicated as their jsonb, which PostgreSQL compares.
+        # PostgreSQL unions json with no other type.
         (
             "AND row.k = 1 RETURN row.mix AS m UNION "
             + _WHERE
             + "AND row.k = 1 RETURN row.mix AS m",
-            "DIRECT",
+            "ENGINE",
             [{"m": 1}],
         ),
         # A list key is read through a lambda, which a direct read is not admitted with.
@@ -315,6 +315,26 @@ def test_a_postgresql_read_over_the_clients_maps_is_sent_to_it(server, rest, rou
     query = _WHERE + rest
     assert _route(server, query, {"rows": rows})[0] == route
     assert not _wrong(server, [(query, {"rows": rows}, answer)])
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "RETURN row.mix AS m UNION MATCH (n:Trips) WHERE n.id = 1 RETURN 5 AS m",
+        "RETURN coalesce(row.mix, 0) AS m",
+        "RETURN CASE WHEN row.k = 1 THEN row.mix ELSE 5 END AS m",
+        "RETURN row.mix IN [1, '1'] AS m",
+        "RETURN [row.mix, 5] AS m",
+    ],
+)
+def test_a_json_key_beside_a_value_of_another_type_is_read_by_the_engine(server, rest):
+    """PostgreSQL's json is compared with, listed or chosen beside no other type: such a read over
+    the client's maps is the engine's, which answers it."""
+    rows = _rows(server, "(n:Trips)")
+    query = _WHERE + rest
+    assert _route(server, query, {"rows": rows})[0] == "ENGINE"
+    answered = _http(server, query, {"rows": rows})
+    assert isinstance(answered, list) and len(answered) in (2, 3), answered
 
 
 def test_a_sum_reads_the_column_it_names(server):

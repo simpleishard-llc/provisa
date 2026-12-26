@@ -185,7 +185,8 @@ def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_
             "postgres",
             None,
         ),
-        # A WITH's column of a json value, and a UNION's rows, deduplicated: the engine's.
+        # A WITH's column of a json value deduplicated, and a UNION of a json value (PostgreSQL
+        # unions json with no other type): the engine's.
         (
             "WITH _w0 AS (SELECT JSON_EXTRACT(r, '$.m') AS m FROM UNNEST(json_items(JSON_PARSE($1))) "
             "AS _uw0(r)) SELECT DISTINCT _w0.m AS m FROM _w0",
@@ -193,9 +194,18 @@ def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_
             "json_items",
         ),
         (
-            "SELECT 1 AS v FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) UNION SELECT 2 AS v",
+            "SELECT DISTINCT _parts.m FROM (SELECT JSON_EXTRACT(r, '$.mix') AS m "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) UNION ALL SELECT 5 AS m) AS _parts",
             "postgres",
             "json_items",
+        ),
+        # A UNION of values of their own types is PostgreSQL's.
+        (
+            "SELECT DISTINCT _parts.k FROM (SELECT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT) "
+            "AS k FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) UNION ALL SELECT 5 AS k) "
+            "AS _parts",
+            "postgres",
+            None,
         ),
         # A sum or an average of integers is PostgreSQL's numeric, no Cypher number.
         (

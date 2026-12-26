@@ -163,8 +163,6 @@ def _postgres_reads_given_maps(tree: exp.Expr) -> bool:
     unnested = [u for u in tree.find_all(exp.Unnest) if any(map(_given_items, u.expressions))]
     if not unnested or tree.find(*_NUMERIC_AGGREGATES) is not None:
         return False
-    if any(u.args.get("distinct") for u in tree.find_all(exp.Union)):
-        return False  # a UNION's rows are deduplicated by every column
     items = frozenset(
         c.name
         for u in unnested
@@ -176,7 +174,67 @@ def _postgres_reads_given_maps(tree: exp.Expr) -> bool:
         for cte in tree.find_all(exp.CTE)
         if isinstance(cte.this, exp.Select)
     }
-    return not _compared_json(tree, _Scope(items, ctes, {}))
+    scope = _Scope(items, ctes, {})
+    return not (
+        _compared_json(tree, scope) or _unions_json(tree, scope) or _json_mixed(tree, scope)
+    )
+
+
+#: The functions a json value is read by: its key, its kind, its items.
+_JSON_READERS = frozenset({"JSON_EXTRACT", "JSON_EXTRACT_SCALAR", "JSON_KIND", "JSON_ITEMS"})
+
+
+def _json_core(node: exp.Expr, scope: _Scope) -> bool:
+    """Whether ``node`` itself, no bracket or name around it, is a json value."""
+    return not isinstance(node, (exp.Paren, exp.Alias)) and _json_typed(node, scope)
+
+
+def _read_as_json(node: exp.Expr, scope: _Scope) -> bool:
+    """Whether the json value ``node`` is where PostgreSQL takes one: answered as it is, read by
+    a key or its kind, cast, tested for null, collected, or a branch of a choice of json values."""
+    parent = node.parent
+    while isinstance(parent, exp.Paren):
+        node, parent = parent, parent.parent
+    if isinstance(parent, exp.Alias):
+        node, parent = parent, parent.parent
+    if isinstance(parent, exp.Select):
+        return node in parent.expressions
+    if isinstance(parent, (exp.JSONExtract, exp.JSONExtractScalar, exp.Cast, exp.Is)):
+        return node is parent.this
+    if isinstance(parent, exp.ArrayAgg):
+        return node is parent.this
+    if isinstance(parent, exp.Anonymous) and parent.name.upper() in _JSON_READERS:
+        return bool(parent.expressions) and node is parent.expressions[0]
+    choice = parent.parent if isinstance(parent, exp.If) else parent
+    if isinstance(choice, exp.Case) and node is not getattr(parent, "this", None):
+        branches = [i.args.get("true") for i in choice.args.get("ifs") or []]
+        branches.append(choice.args.get("default"))
+        return all(b is None or isinstance(b, exp.Null) or _json_typed(b, scope) for b in branches)
+    return False
+
+
+def _json_mixed(tree: exp.Expr, scope: _Scope) -> bool:
+    """Whether a json value of ``tree`` is used where PostgreSQL takes none: compared, listed,
+    or beside a value of another type (coalesce(row.mix, 0), [row.mix, 5])."""
+    for node in tree.walk():
+        select = node.find_ancestor(exp.Select)
+        local = scope if select is None else dataclasses.replace(scope, named=_named(select))
+        if _json_core(node, local) and not _read_as_json(node, local):
+            return True
+    return False
+
+
+def _unions_json(tree: exp.Expr, scope: _Scope) -> bool:
+    """Whether a UNION of ``tree`` has a branch answering a json value: PostgreSQL unions json
+    with no other type, and deduplicates it by no equality."""
+    for union in tree.find_all(exp.Union):
+        for side in (union.this, union.expression):
+            if isinstance(side, exp.Select) and any(
+                _json_typed(e, dataclasses.replace(scope, named=_named(side)))
+                for e in side.expressions
+            ):
+                return True
+    return False
 
 
 def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
