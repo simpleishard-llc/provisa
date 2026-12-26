@@ -363,6 +363,7 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
               >
                 {(picker) => (
                   <Button
+                    data-changes="true"
                     variant="default"
                     disabled={uploading === "code"}
                     onClick={() => void chooseFolder(picker.onClick)}

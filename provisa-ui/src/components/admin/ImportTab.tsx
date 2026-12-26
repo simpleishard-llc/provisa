@@ -200,6 +200,7 @@ export function ImportTab() {
             />
           </FormField>
           <Button
+            data-changes="true"
             onClick={() => runPreview(domains)}
             disabled={!file}
             loading={busy === "preview"}
@@ -351,6 +352,7 @@ export function ImportTab() {
             (preview.discovered_sources ?? []).length > 0) && (
             <Group>
               <Button
+                data-changes="true"
                 variant="light"
                 onClick={() => runPreview(domains, sources)}
                 loading={busy === "preview"}
@@ -403,7 +405,7 @@ export function ImportTab() {
           </FormLayout>
 
           <Group>
-            <Button onClick={runApply} loading={busy === "apply"}>
+            <Button data-changes="true" onClick={runApply} loading={busy === "apply"}>
               {t("importTab.apply")}
             </Button>
           </Group>

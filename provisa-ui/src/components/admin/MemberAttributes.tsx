@@ -170,6 +170,7 @@ export function MemberAttributes({ userId }: { userId: string }) {
                       {isEditing ? (
                         <>
                           <ActionIcon
+                            data-changes="true"
                             variant="subtle"
                             aria-label={t("teamPage.attributes.saveEdit", { name: a.name })}
                             onClick={() => void saveEdit()}
@@ -195,6 +196,7 @@ export function MemberAttributes({ userId }: { userId: string }) {
                         </ActionIcon>
                       )}
                       <ActionIcon
+                        data-changes="true"
                         variant="subtle"
                         color="red"
                         aria-label={t("teamPage.attributes.remove", { name: a.name })}
@@ -232,7 +234,7 @@ export function MemberAttributes({ userId }: { userId: string }) {
               data-testid="member-attr-value"
             />
           </FormField>
-          <Button onClick={() => void add()} data-testid="member-attr-add">
+          <Button data-changes="true" onClick={() => void add()} data-testid="member-attr-add">
             {t("teamPage.attributes.add")}
           </Button>
         </FieldGroup>

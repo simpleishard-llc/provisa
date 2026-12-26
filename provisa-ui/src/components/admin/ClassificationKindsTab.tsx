@@ -477,6 +477,7 @@ export function ClassificationKindsTab({
             <Group gap="xs">
               <Tip text={t("classificationKinds.editAria", { kind: kindLabel(k) })} named>
                 <ActionIcon
+                  data-changes="false"
                   aria-label={t("classificationKinds.editAria", { kind: kindLabel(k) })}
                   data-testid={`classification-kind-edit-${k.id}`}
                   onClick={(e) => {
@@ -605,6 +606,7 @@ export function ClassificationKindsTab({
               docs="test-data/#profile-a-table"
             >
               <CreateButton
+                data-changes="false"
                 label={t("classificationKinds.addKind")}
                 open={creating}
                 closeLabel={t("classificationKinds.closeForm")}

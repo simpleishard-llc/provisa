@@ -390,6 +390,7 @@ export function OrgsTab({ title }: { title: string }) {
         problem={problem ?? undefined}
         action={
           <Button
+            data-changes="true"
             onClick={() => void handleCreateInvite()}
             loading={saving}
             data-testid="invite-generate"
@@ -543,6 +544,7 @@ export function OrgsTab({ title }: { title: string }) {
                   variant="light"
                   rightSection={
                     <ActionIcon
+                      data-changes="true"
                       variant="transparent"
                       size="xs"
                       color="red"
@@ -571,6 +573,7 @@ export function OrgsTab({ title }: { title: string }) {
             <FormFooter
               action={
                 <Button
+                  data-changes="true"
                   onClick={() => void handleAddOrgMember(org.id)}
                   data-testid="org-member-add"
                 >

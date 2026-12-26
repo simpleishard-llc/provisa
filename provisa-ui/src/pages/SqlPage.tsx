@@ -1009,6 +1009,7 @@ export function SqlPage() {
             {sqlReferencesMetrics && (
               <>
                 <Button
+                  data-changes="false"
                   size="compact-xs"
                   variant="default"
                   onClick={handleShowExpansion}
@@ -1017,6 +1018,7 @@ export function SqlPage() {
                   {t("sqlPage.showExpansion")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   color="orange"
                   variant="light"

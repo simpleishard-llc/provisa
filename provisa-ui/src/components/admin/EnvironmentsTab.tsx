@@ -591,6 +591,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
         onCancel={() => setAdding(false)}
         action={
           <Button
+            data-changes="true"
             leftSection={<GitBranch size={14} aria-hidden />}
             onClick={create}
             loading={creating}

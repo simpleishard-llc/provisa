@@ -175,6 +175,7 @@ export function SuspendedAccess({
                 <Table.Td>{when(tok.suspended_at)}</Table.Td>
                 <Table.Td>
                   <Button
+                    data-changes="true"
                     size="compact-xs"
                     variant="default"
                     onClick={() => lift({ token_hash: tok.token_hash })}
@@ -205,6 +206,7 @@ export function SuspendedAccess({
                 <Table.Td>{when(p.token_access_suspended_at)}</Table.Td>
                 <Table.Td>
                   <Button
+                    data-changes="true"
                     size="compact-xs"
                     variant="default"
                     onClick={() => lift({ user_id: p.user_id })}

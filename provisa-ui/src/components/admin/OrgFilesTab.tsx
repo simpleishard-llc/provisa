@@ -104,7 +104,13 @@ export function OrgFilesTab() {
           />
         </FormField>
       </FormLayout>
-      <Button variant="default" onClick={generate} w="fit-content" data-testid="org-files-generate">
+      <Button
+        data-changes="true"
+        variant="default"
+        onClick={generate}
+        w="fit-content"
+        data-testid="org-files-generate"
+      >
         {t("orgFilesTab.generate")}
       </Button>
       {generated && (

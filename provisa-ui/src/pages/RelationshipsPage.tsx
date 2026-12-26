@@ -819,7 +819,7 @@ export function RelationshipsPage() {
               description={t("pageCommands.clearRejections")}
               docs="admin/#relationship-discovery"
             >
-              <Button variant="default" onClick={handleClearRejections}>
+              <Button data-changes="true" variant="default" onClick={handleClearRejections}>
                 {t("relationshipsPage.clearRejections")}
               </Button>
             </PageCommand>

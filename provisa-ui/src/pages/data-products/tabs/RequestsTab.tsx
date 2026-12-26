@@ -214,6 +214,7 @@ export function RequestsTab({
                       {bid.status === "pending" && declining !== bid.id && (
                         <Group gap={4} wrap="nowrap">
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             onClick={() =>
                               acceptBid(productId, bid.id).then(reload, (e: unknown) =>

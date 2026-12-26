@@ -321,6 +321,7 @@ export function WikidataClassPicker({ language, onUse, onChange }: Props) {
           {/* The picker's closing action, on its own row under its columns. */}
           <FormField size="full">
             <Button
+              data-changes="true"
               variant="default"
               onClick={() => void applyClass()}
               disabled={!filterReady || building}

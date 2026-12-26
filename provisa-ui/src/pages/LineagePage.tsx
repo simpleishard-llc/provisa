@@ -258,6 +258,7 @@ export function LineagePage(): React.ReactElement {
               </Button>
             </CapabilityGate>
             <Button
+              data-changes="false"
               onClick={() => run(() => fetchLineageGraph(sql))}
               loading={loading}
               data-testid="lineage-build"

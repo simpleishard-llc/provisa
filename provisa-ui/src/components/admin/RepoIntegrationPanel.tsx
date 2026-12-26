@@ -168,6 +168,7 @@ export function RepoIntegrationPanel({
             />
           </FormField>
           <Button
+            data-changes="true"
             variant="default"
             onClick={() => check(remote)}
             loading={probing}
@@ -204,6 +205,7 @@ export function RepoIntegrationPanel({
                 {probe.creatable ? (
                   <Group gap="xs" align="center">
                     <Button
+                      data-changes="true"
                       size="xs"
                       onClick={create}
                       loading={creating}

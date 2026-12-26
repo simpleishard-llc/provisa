@@ -67,11 +67,6 @@ def _read_of(sql: str) -> str | None:
             "WITH k AS (SELECT 7 AS id) DELETE FROM t WHERE id IN (SELECT id FROM k)",
             "WITH k AS (SELECT 7 AS id) SELECT * FROM t WHERE id IN (SELECT id FROM k)",
         ),
-        ("TRUNCATE t", "SELECT * FROM t"),
-        ("TRUNCATE TABLE s.t", "SELECT * FROM s.t"),
-        # F5: INSERT OVERWRITE replaces every row of its table, as an UPDATE of all of them.
-        ("INSERT OVERWRITE TABLE t SELECT * FROM u", "SELECT * FROM t"),
-        ("INSERT INTO t REPLACE WHERE a > 1 SELECT * FROM u", "SELECT * FROM t WHERE a > 1"),
         ("INSERT INTO t (id) VALUES (1)", None),
         ("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO NOTHING", None),
         ("INSERT INTO t SELECT * FROM u", None),
@@ -103,8 +98,15 @@ def test_the_read_is_the_writes_own_table_and_where(sql, read):
         ("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "inside another statement"),
         ("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", "conflicts"),
         ("INSERT OR REPLACE INTO t (id) VALUES (1)", "replaces the rows"),
-        ("TRUNCATE t, u", "more than one table"),
-        ("TRUNCATE t CASCADE", "more than the table"),
+        # R2 (lead decision 2026-12-26): a write runs held to the keys its read returned, and
+        # these take no condition to hold them by.
+        ("TRUNCATE t", "no condition to hold it"),
+        ("TRUNCATE TABLE s.t", "no condition to hold it"),
+        ("TRUNCATE t, u", "no condition to hold it"),
+        ("INSERT OVERWRITE TABLE t SELECT * FROM u", "replaces existing rows"),
+        ("INSERT INTO t REPLACE WHERE a > 1 SELECT * FROM u", "replaces existing rows"),
+        # The read would read the CTE, and the write the table of its name.
+        ("WITH t AS (SELECT 7 AS id) DELETE FROM t", "names a CTE 't'"),
         ("EXPLAIN ANALYZE DELETE FROM t", "is not an INSERT"),
         ("COPY t FROM '/x'", "is not an INSERT"),
         ("VACUUM t", "is not an INSERT"),
@@ -126,10 +128,12 @@ async def test_the_read_given_by_the_agent_is_never_the_one_run(desk, model):  #
     await desk.say()
     first, second = desk.ran
     assert first.sql == f'{COUNTED} "sales"."orders"'
-    assert second.sql == 'UPDATE "sales"."orders" SET "status" = \'closed\''
+    assert (first.live, second.live) == (True, False)  # R3: the read is the source's own
+    # Held to the key of each row its read returned (R2).
+    assert second.sql == 'UPDATE "sales"."orders" SET "status" = \'closed\' WHERE ("id" IN (7))'
     [did] = await desk.kept()
     assert (did["outcome"], did["earlier"]) == ("succeeded", {"rows": ROWS, "total_rows": 1})
-    assert did["statement"] == second.sql
+    assert did["statement"] == 'UPDATE "sales"."orders" SET "status" = \'closed\''
 
 
 async def test_the_read_has_the_writes_where(desk, model):  # noqa: F811
@@ -138,7 +142,9 @@ async def test_the_read_has_the_writes_where(desk, model):  # noqa: F811
     await desk.say()
     first, second = desk.ran
     assert first.sql == f'{COUNTED} "sales"."orders" WHERE "status" = \'shipped\''
-    assert second.sql.startswith('DELETE FROM "sales"."orders"')
+    assert second.sql == (
+        'DELETE FROM "sales"."orders" WHERE ("status" = \'shipped\') AND ("id" IN (7))'
+    )
 
 
 async def test_a_merge_does_not_run(desk, model):  # noqa: F811
@@ -257,10 +263,50 @@ async def test_a_role_taken_mid_run_stops_the_actions_after_it(desk, model, monk
     await desk.approve()
     model.script([_act(10), _act(20)], "Reordered once.")
     record = await desk.fire()
-    assert record.outcome == "succeeded"
+    # R4: the role taken ends the run, refused as one started without it is.
+    assert record.outcome == "refused"
     assert [r.args["cost"] for r in desk.ran] == [10]
     actions = [a for a in await desk.kept() if a["command"] == "reorder"]
     assert [a["arguments"]["cost"] for a in actions] == [10]
+
+
+async def test_a_role_taken_mid_run_stops_every_step_after_it(desk, model, monkeypatch):  # noqa: F811
+    """Review 2 R4: act stopped, but a read after it still ran as the taken role, and the run's
+    closing words were kept and listed for the person."""
+    real = action_exec.invoke_tracked_function
+
+    async def invoked(name, args, state, role, **kw: Any):
+        out = await real(name, args, state, role, **kw)
+        async with desk.db.acquire() as conn:
+            await conn.execute_core(delete(user_role_assignments))
+        return out
+
+    monkeypatch.setattr(action_exec, "invoke_tracked_function", invoked)
+    await desk.approve()
+    model.script(
+        [_act(10), ("run_sql", {"sql": "SELECT * FROM sales.orders"}), _act(20)], "Read it."
+    )
+    record = await desk.fire()
+    assert record.outcome == "refused"
+    assert [(r.role, getattr(r, "command", None)) for r in desk.ran] == [("viewer", "reorder")]
+    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+
+
+async def test_a_role_taken_after_the_last_step_keeps_no_closing_words(desk, model, monkeypatch):  # noqa: F811
+    real = action_exec.invoke_tracked_function
+
+    async def invoked(name, args, state, role, **kw: Any):
+        out = await real(name, args, state, role, **kw)
+        async with desk.db.acquire() as conn:
+            await conn.execute_core(delete(user_role_assignments))
+        return out
+
+    monkeypatch.setattr(action_exec, "invoke_tracked_function", invoked)
+    await desk.approve()
+    model.script([_act(10)], "Reordered, and here is what I saw.")
+    record = await desk.fire()
+    assert record.outcome == "refused"
+    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
 
 
 def test_the_agent_is_offered_no_read_of_its_own():
@@ -421,3 +467,117 @@ async def test_a_merge_carries_no_trigger_that_acts_for_another(envs):  # noqa: 
     await env_merge.merge_model(prod, ORG, DEV, None, removals=False)
     async with prod.acquire() as conn:
         assert "alices" not in [t["id"] for t in await repo.list_all(conn)]
+
+
+# -- the write runs held to the keys its read returned (review 2, R2) ------------------------------
+
+VOLATILE = "DELETE FROM t WHERE random() < 0.5"
+
+
+def test_a_volatile_where_changes_no_row_its_read_did_not_return():
+    """Review 2 R2: the read kept 499 rows; the delete then removed 541, 272 of them never read."""
+    import duckdb
+
+    read = _read_of(VOLATILE)
+    assert read is not None
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT range::INTEGER AS id FROM range(1, 1001)")
+    con.execute("SELECT setseed(0.42)")
+    names = ["id", MATCHED]
+    rows = [
+        dict(zip(names, r, strict=True))
+        for r in con.execute(standing_approval.counted(read)).fetchall()
+    ]
+    kept = {r["id"] for r in rows}
+    assert 0 < len(kept) < 1000
+    write = standing_approval.pinned(VOLATILE, ("id",), [{"id": r["id"]} for r in rows])
+    deleted = {r[0] for r in con.execute(write + " RETURNING id").fetchall()}
+    assert deleted and deleted <= kept
+
+
+async def test_a_volatile_write_through_act_is_held_to_the_rows_read(desk, model):  # noqa: F811
+    await desk.approve("Delete orders in sales.orders at random.")
+    model.script(
+        [_write("DELETE FROM sales.orders WHERE random() < 0.5", covered_by="at random")], "Done."
+    )
+    await desk.say()
+    _, write = desk.ran
+    assert write.sql == 'DELETE FROM "sales"."orders" WHERE (RANDOM() < 0.5) AND ("id" IN (7))'
+
+
+async def test_a_write_on_a_table_with_no_registered_key_is_refused_by_name(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.notes SET status = 'x' WHERE status = 'y'")], "No.")
+    await desk.say()
+    assert desk.ran == []
+    told = json.dumps(model.calls()[1].messages, default=str)
+    assert "sales" in told and "has no registered key" in told
+
+
+@pytest.mark.parametrize(
+    ("rows", "why"),
+    [
+        ([{"id": None}], "has no key"),
+        ([{"id": 1}, {"id": 1}], "share a key"),
+        ([{"id": [1]}], "cannot hold the write"),
+    ],
+)
+def test_rows_whose_keys_do_not_tell_them_apart_hold_no_write(rows, why):
+    with pytest.raises(standing_approval.RowsNotKept, match=why):
+        standing_approval.pinned('DELETE FROM "t"', ("id",), rows)
+
+
+def test_a_write_whose_read_returned_no_row_changes_none():
+    assert standing_approval.pinned('DELETE FROM "t" WHERE "a" > 1', ("id",), []) == (
+        'DELETE FROM "t" WHERE ("a" > 1) AND (FALSE)'
+    )
+
+
+def test_a_composite_key_holds_each_row_by_all_its_columns():
+    assert standing_approval.pinned(
+        'UPDATE "t" SET "a" = 1', ("k", "n"), [{"k": "x", "n": 1}, {"k": "y", "n": 2}]
+    ) == ('UPDATE "t" SET "a" = 1 WHERE (("k" = \'x\' AND "n" = 1) OR ("k" = \'y\' AND "n" = 2))')
+
+
+def _keyed(**over: Any) -> Any:
+    from provisa.compiler.stage2 import GovernanceContext
+
+    gov = GovernanceContext()
+    gov.table_map = {"s.t": 1}
+    gov.all_columns = {1: [("k", "text"), ("n", "integer"), ("a", "text")]}
+    for name, value in over.items():
+        setattr(gov, name, value)
+    return gov
+
+
+_TABLES = [
+    {
+        "id": 1,
+        "columns": [
+            {"column_name": "k", "is_primary_key": True},
+            {"column_name": "n", "is_primary_key": True},
+            {"column_name": "a", "is_primary_key": False},
+        ],
+    }
+]
+
+
+def test_the_key_is_the_tables_registered_key_by_the_names_the_read_answers():
+    target = sqlglot.parse_one('DELETE FROM "s"."t"', read="postgres").this
+    assert standing_approval.registered_key(_keyed(), _TABLES, target) == ("k", "n")
+    published = _keyed(published_name={(1, "n"): "number"})
+    assert standing_approval.registered_key(published, _TABLES, target) == ("k", "number")
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"visible_columns": {1: frozenset({"k", "a"})}}, r"as it is stored \(n\)"),
+        ({"masking_rules": {(1, "k"): ("rule", "text")}}, r"as it is stored \(k\)"),
+    ],
+    ids=["a key column hidden from the role", "a key column masked"],
+)
+def test_a_key_the_role_does_not_read_whole_holds_no_write(over, why):
+    target = sqlglot.parse_one('DELETE FROM "s"."t"', read="postgres").this
+    with pytest.raises(standing_approval.RowsNotKept, match=why):
+        standing_approval.registered_key(_keyed(**over), _TABLES, target)

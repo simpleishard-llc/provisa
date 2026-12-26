@@ -299,6 +299,7 @@ export function ImportReviewPanel({
             {t("ontologyImport.selectShown")}
           </Button>
           <Button
+            data-changes="true"
             variant="light"
             color="teal"
             size="xs"
@@ -365,6 +366,7 @@ export function ImportReviewPanel({
                         />
                       )}
                       <Button
+                        data-changes="true"
                         size="compact-xs"
                         variant="subtle"
                         color={pending ? "orange" : "teal"}

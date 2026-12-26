@@ -896,6 +896,7 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && fn.system && fn.grantOverridden && (
                     <Button
+                      data-changes="true"
                       data-testid={`command-grant-reset-${fn.name}`}
                       onClick={(e) => {
                         e.stopPropagation();

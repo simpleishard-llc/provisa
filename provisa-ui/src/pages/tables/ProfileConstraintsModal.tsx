@@ -227,6 +227,7 @@ export function ProfileConstraintsModal({
                       ) : editing?.index === i ? (
                         <Group gap={4} wrap="nowrap">
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             onClick={() => decide(p, "accepted", editing.text)}
                             data-testid={`constraint-save-${i}`}
@@ -238,6 +239,7 @@ export function ProfileConstraintsModal({
                       ) : (
                         <Group gap={4} wrap="nowrap">
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             onClick={() => decide(p, "accepted")}
                             data-testid={`constraint-accept-${i}`}
@@ -253,6 +255,7 @@ export function ProfileConstraintsModal({
                             {t("profileConstraintsModal.edit")}
                           </Button>
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             variant="default"
                             onClick={() => decide(p, "dismissed")}
@@ -310,6 +313,7 @@ export function ProfileConstraintsModal({
                   <Group gap={4} wrap="nowrap">
                     {d.status === "accepted" && (
                       <Button
+                        data-changes="true"
                         size="compact-xs"
                         variant="light"
                         onClick={() => exportOne(d)}
@@ -319,6 +323,7 @@ export function ProfileConstraintsModal({
                       </Button>
                     )}
                     <Button
+                      data-changes="true"
                       size="compact-xs"
                       variant="default"
                       onClick={() => withdraw(d)}

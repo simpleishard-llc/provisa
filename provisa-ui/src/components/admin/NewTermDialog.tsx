@@ -141,6 +141,7 @@ export function NewTermDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               onClick={() => void handleCreate()}
               loading={saving}
               data-testid="glossary-add-save-btn"

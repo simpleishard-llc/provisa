@@ -249,6 +249,7 @@ export function CoverageCard({
                         </Text>
                         {canDraft && c.described && (
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             variant="light"
                             loading={drafting === `${c.tableId}.${c.column}`}

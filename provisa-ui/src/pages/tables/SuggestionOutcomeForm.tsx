@@ -107,6 +107,7 @@ export function SuggestionOutcomeForm({
         problem={error}
         action={
           <Button
+            data-changes="true"
             onClick={submit}
             loading={saving}
             data-testid={`suggestion-${suggestion.id}-record`}

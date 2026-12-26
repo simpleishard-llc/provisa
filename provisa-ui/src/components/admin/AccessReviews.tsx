@@ -349,7 +349,11 @@ export function AccessReviews() {
                   {t("accessReview.revoke")}
                 </DestructiveConfirmButton>
               ) : (
-                <Button onClick={decide} data-testid="access-review-decide-submit">
+                <Button
+                  data-changes="true"
+                  onClick={decide}
+                  data-testid="access-review-decide-submit"
+                >
                   {t("accessReview.confirm")}
                 </Button>
               )

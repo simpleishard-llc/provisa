@@ -227,6 +227,7 @@ function EdgeDetail({ graph, line }: { graph: HubGraph; line: InstanceEdge }) {
       {read?.more && (
         <Group>
           <Button
+            data-changes="true"
             size="xs"
             variant="default"
             onClick={() => readMore(read.edges)}

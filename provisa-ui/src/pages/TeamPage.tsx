@@ -255,6 +255,7 @@ export function TeamPage() {
             {isOrgAdmin && (
               <Tip text={lastAdmin ? t("teamPage.lastAdminHint") : undefined}>
                 <Button
+                  data-changes="true"
                   disabled={lastAdmin}
                   onClick={() => handleToggleAdmin(m)}
                   data-testid={`team-panel-toggle-admin-${m.user_id}`}
@@ -274,6 +275,7 @@ export function TeamPage() {
               }
             >
               <ActionIcon
+                data-changes="true"
                 color="red"
                 disabled={lastAdmin || m.user_id === userId}
                 onClick={() => handleRemoveMember(m)}
@@ -778,6 +780,7 @@ export function TeamPage() {
                             )}
                             {!isSpent(inv) && (
                               <Button
+                                data-changes="true"
                                 size="compact-xs"
                                 color="red"
                                 variant="light"

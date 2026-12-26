@@ -440,6 +440,7 @@ export function NlPage() {
               </Text>
               {examples.map((example) => (
                 <Button
+                  data-changes="true"
                   key={example}
                   variant="default"
                   size="compact-sm"

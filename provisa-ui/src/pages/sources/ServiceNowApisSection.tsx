@@ -129,6 +129,7 @@ export function ServiceNowApisSection({ sourceId }: { sourceId: string }) {
           {t("serviceNowApis.importSetRow", { staging: s.staging, table: s.table })}{" "}
           <Tip text={t("serviceNowApis.removeImportSet")} named>
             <ActionIcon
+              data-changes="true"
               size="sm"
               variant="subtle"
               aria-label={t("serviceNowApis.removeImportSet")}
@@ -178,6 +179,7 @@ export function ServiceNowApisSection({ sourceId }: { sourceId: string }) {
         </FieldGroup>
         <div>
           <Button
+            data-changes="true"
             variant="light"
             disabled={!importSet}
             data-testid="servicenow-import-set-add"

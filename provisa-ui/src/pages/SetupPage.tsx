@@ -226,6 +226,7 @@ export function SetupPage({ onSetupComplete }: SetupPageProps) {
             </Button>
             {provider === "none" ? (
               <Button
+                data-changes="true"
                 data-testid="setup-complete-noauth"
                 loading={loading}
                 onClick={handleCompleteNoAuth}

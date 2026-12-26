@@ -73,6 +73,10 @@ class Action:
     #: it. Provisa derives it from the statement (``standing_approval.touched_read``); an agent
     #: never gives it.
     reads: str | None = None
+    #: The names the read answers the statement's table's registered key under: the write runs held
+    #: to the keys its read returned (``standing_approval.pinned``). Derived with ``reads``; never
+    #: kept.
+    key: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, given: Mapping[str, Any]) -> "Action | None":
@@ -204,8 +208,9 @@ _ACTION: dict[str, Any] = {
     "sql": {
         "type": "string",
         "description": "One statement that changes data, where no command is made for the act: "
-        "an INSERT, or an UPDATE or a DELETE of one table with a WHERE. Provisa reads the rows it "
-        "touches first, from its table and WHERE, and keeps their earlier values.",
+        "an INSERT, or an UPDATE or a DELETE of one table with a WHERE, a table with a registered "
+        "key. Provisa reads the rows it touches first, from its table and WHERE, keeps their "
+        "earlier values, and changes only the rows that read returned.",
     },
 }
 

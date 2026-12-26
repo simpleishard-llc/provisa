@@ -154,6 +154,7 @@ export function LibraryCollectionPanel({
             <Group gap="xs">
               <Tip text={t("referenceLibrary.rescan")} named>
                 <ActionIcon
+                  data-changes="true"
                   aria-label={t("referenceLibrary.rescan")}
                   data-testid="reflib-rescan"
                   loading={busy}

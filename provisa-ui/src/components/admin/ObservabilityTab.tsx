@@ -707,10 +707,16 @@ function QueryEngineActions() {
     <div className="settings-section">
       <Title order={4}>{t("observabilityTab.queryEngineTitle")}</Title>
       <Group gap="0.75rem" align="center" wrap="wrap" mt="sm">
-        <Button className="btn-primary" onClick={handleReload} disabled={reloading}>
+        <Button
+          data-changes="true"
+          className="btn-primary"
+          onClick={handleReload}
+          disabled={reloading}
+        >
           {reloading ? t("observabilityTab.reloading") : t("observabilityTab.reloadCatalog")}
         </Button>
         <Button
+          data-changes="true"
           color="yellow"
           className="btn-warning"
           onClick={handleRestart}
@@ -757,6 +763,7 @@ function SchemaClusterActions() {
       <Title order={4}>{t("observabilityTab.schemaClustersTitle")}</Title>
       <Group gap="0.75rem" align="center" wrap="wrap" mt="sm">
         <Button
+          data-changes="true"
           variant="default"
           className="btn-secondary"
           onClick={handleRecluster}

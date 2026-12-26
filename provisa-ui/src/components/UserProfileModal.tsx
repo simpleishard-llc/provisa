@@ -305,6 +305,7 @@ export function UserProfileModal({ onClose }: Props) {
                       <Table.Td>{m.org_name}</Table.Td>
                       <Table.Td ta="right">
                         <Button
+                          data-changes="true"
                           size="compact-xs"
                           variant="default"
                           onClick={() => handleLeave(m.org_id)}

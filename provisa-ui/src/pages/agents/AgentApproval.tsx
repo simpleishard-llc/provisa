@@ -141,6 +141,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
                   disabled={sending}
                   onClick={() => void send(() => answerAgentQuestion(name, action.id, false))}
                   data-testid="agent-question-dismiss"
+                  data-changes="true"
                 >
                   {t("agents.dismiss")}
                 </Button>
@@ -150,6 +151,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
                     disabled={sending}
                     onClick={() => void send(() => answerAgentQuestion(name, action.id, true))}
                     data-testid="agent-question-run"
+                    data-changes="true"
                   >
                     {t("agents.doIt")}
                   </Button>
@@ -233,6 +235,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
                     )
                   }
                   data-testid="agent-approval-withdraw"
+                  data-changes="true"
                 >
                   {t("agents.withdraw")}
                 </Button>
@@ -247,6 +250,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
                   )
                 }
                 data-testid="agent-approval-save"
+                data-changes="true"
               >
                 {t("agents.approve")}
               </Button>

@@ -221,6 +221,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
             </FieldGroup>
             <Group>
               <Button
+                data-changes="true"
                 onClick={startImage}
                 loading={busy === "build" || build?.status === "building"}
                 data-testid="code-host-build"
@@ -276,6 +277,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
             </FieldGroup>
             <Group>
               <Button
+                data-changes="true"
                 variant="default"
                 onClick={connect}
                 loading={busy === "connect"}
@@ -319,6 +321,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                   </Text>
                   <Group>
                     <Button
+                      data-changes="true"
                       size="xs"
                       onClick={() => repinTo(otherCode)}
                       loading={busy === "repin"}
@@ -340,6 +343,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                 {t("codeHost.refresh")}
               </Button>
               <Button
+                data-changes="true"
                 variant="default"
                 color="red"
                 onClick={toDev}

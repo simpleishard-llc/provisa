@@ -44,6 +44,7 @@ from provisa.api.mcp import standing_approval, status
 from provisa.api.mcp import tools as mcp_tools
 from provisa.audit.context import current_audit_identity
 from provisa.auth.models import SignInAgain
+from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import ScheduledTrigger, trigger_refusal
 from provisa.core.schema_org import (
     agent_own_actions,
@@ -63,6 +64,7 @@ from tests.unit.test_mcp_chat import _a_configured_vendor_key  # noqa: F401  (au
 WORDS = "Reorder stock when it is short, up to $100 an order."
 APPROVAL = "/admin/agents/sales_desk/approval"
 ROWS = [{"id": 7, "status": "open"}]
+_status = [{"column_name": "status", "is_primary_key": False}]
 
 
 def _command(name: str, visible_to: list[str]) -> dict[str, Any]:
@@ -92,6 +94,17 @@ async def desk(org, monkeypatch):  # noqa: F811
         "write_off": _command("write_off", ["nobody"]),
     }
     state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in state.roles}
+    # The tables a write may change, each with its registered key, as governance reads them: the
+    # write runs held to the keys its read returned (standing_approval.registered_key).
+    state.tables = [
+        {"id": tid, "columns": [{"column_name": "id", "is_primary_key": True}, *_status]}
+        for tid in (1, 2, 3)
+    ] + [{"id": 4, "columns": _status}]
+    governance = GovernanceContext()
+    governance.table_map = {"sales.orders": 1, "sales.stock": 2, "sales.x": 3, "sales.notes": 4}
+    governance.all_columns = {tid: [("id", "integer"), ("status", "text")] for tid in (1, 2, 3)}
+    governance.all_columns[4] = [("status", "text")]
+    monkeypatch.setattr(standing_approval, "_governance", lambda _state, _role: governance)
     state.tenant_db = org.db
     state.admin_db = org.db
     state.multitenancy = False
@@ -121,8 +134,8 @@ async def desk(org, monkeypatch):  # noqa: F811
         _note(role, command=name, args=args)
         return [{"ok": True}]
 
-    async def run_sql(_state, role, sql, **_):
-        _note(role, sql=sql)
+    async def run_sql(_state, role, sql, *, live=False, **_):
+        _note(role, sql=sql, live=live)
         # The read of a write's rows also counts what it matched (standing_approval.MATCHED).
         rows = [{**r, "provisa_rows_matched": len(ROWS)} for r in ROWS] if "OVER" in sql else ROWS
         return {"columns": ["id", "status"], "rows": rows, "total_rows": 1, "truncated": False}

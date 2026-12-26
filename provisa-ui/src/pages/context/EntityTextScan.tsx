@@ -67,6 +67,7 @@ export function TextScanLine() {
       )}
       {status?.can_scan && (
         <Button
+          data-changes="true"
           size="xs"
           variant="light"
           loading={scanning}

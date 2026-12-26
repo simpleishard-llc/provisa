@@ -157,6 +157,7 @@ export function ColumnRules({
                   <Table.Td>
                     <Tip text={t("columnRules.remove", { role: rule.roleId })}>
                       <ActionIcon
+                        data-changes="true"
                         variant="subtle"
                         color="red"
                         aria-label={t("columnRules.remove", { role: rule.roleId })}
@@ -250,7 +251,12 @@ export function ColumnRules({
           )}
           <FormFooter
             action={
-              <Button disabled={saving} onClick={() => void add()} data-testid={`${testId}-add`}>
+              <Button
+                data-changes="true"
+                disabled={saving}
+                onClick={() => void add()}
+                data-testid={`${testId}-add`}
+              >
                 {t("columnRules.add")}
               </Button>
             }

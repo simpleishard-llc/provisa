@@ -2639,6 +2639,10 @@ def _as_agent(
     async def _execute(
         call: dict, within: contextlib.AbstractContextManager[Any]
     ) -> polly_lookups.Outcome:
+        if not agent.attended:
+            # REQ-2471: before every step of a run a trigger started. NoApproval is not the
+            # model's to read: it ends the run.
+            await standing_approval.still_acts(state, role, agent, request)
         with (
             mcp_address.serving(agent.served),
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),

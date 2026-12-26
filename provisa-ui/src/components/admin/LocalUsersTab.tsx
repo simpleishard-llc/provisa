@@ -359,6 +359,7 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
                               </Table.Td>
                               <Table.Td>
                                 <ActionIcon
+                                  data-changes="true"
                                   variant="subtle"
                                   size="sm"
                                   color="red"

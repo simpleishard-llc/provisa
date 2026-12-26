@@ -1109,6 +1109,7 @@ export function GlossaryTab() {
               onCancel={() => setApproveOpen(false)}
               action={
                 <Button
+                  data-changes="true"
                   color="teal"
                   leftSection={<BadgeCheck size={14} />}
                   onClick={() => {

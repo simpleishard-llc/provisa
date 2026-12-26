@@ -125,6 +125,7 @@ function AcceptForm({ id, onClose, onDone }: { id: number } & Done) {
         problem={error}
         action={
           <Button
+            data-changes="true"
             onClick={accept}
             loading={busy}
             disabled={made === null}
@@ -203,7 +204,12 @@ function ReferForm({ id, onClose, onDone }: { id: number } & Done) {
         onCancel={onClose}
         problem={error}
         action={
-          <Button onClick={refer} loading={busy} data-testid="improvement-refer-confirm">
+          <Button
+            data-changes="true"
+            onClick={refer}
+            loading={busy}
+            data-testid="improvement-refer-confirm"
+          >
             {t("improvementRequests.refer")}
           </Button>
         }

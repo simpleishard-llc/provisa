@@ -460,6 +460,7 @@ export function OnboardOrgPage() {
                 </Text>
                 <Group>
                   <Button
+                    data-changes="true"
                     size="xs"
                     data-testid="onboard-resume-checkout"
                     disabled={offer === null}
@@ -487,6 +488,7 @@ export function OnboardOrgPage() {
                       {inv.org_name}
                     </Text>
                     <Button
+                      data-changes="true"
                       size="xs"
                       data-testid={`onboard-accept-invite-${inv.org_id}`}
                       onClick={() => void acceptInvite(inv.token)}
@@ -514,6 +516,7 @@ export function OnboardOrgPage() {
                       {offered.org_name}
                     </Text>
                     <Button
+                      data-changes="true"
                       size="xs"
                       data-testid={`onboard-join-offered-${offered.org_id}`}
                       onClick={() => void joinOfferedOrg(offered.org_id)}
@@ -524,6 +527,7 @@ export function OnboardOrgPage() {
                 ))}
                 <Group justify="flex-start">
                   <Button
+                    data-changes="true"
                     size="xs"
                     variant="subtle"
                     data-testid="onboard-decline-auto-join"

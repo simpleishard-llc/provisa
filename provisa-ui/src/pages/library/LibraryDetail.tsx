@@ -617,6 +617,7 @@ export function LibraryDetail({
               {doc.index_status === "failed" && (
                 <Tip text={t("referenceLibrary.retry")} named>
                   <ActionIcon
+                    data-changes="true"
                     aria-label={t("referenceLibrary.retry")}
                     data-testid="reflib-retry"
                     loading={busy === "retry"}
@@ -629,6 +630,7 @@ export function LibraryDetail({
               {ready && proposed && (
                 <Tip text={t("referenceLibrary.keep")} named>
                   <ActionIcon
+                    data-changes="true"
                     color="green"
                     aria-label={t("referenceLibrary.keep")}
                     data-testid="reflib-keep"
@@ -670,6 +672,7 @@ export function LibraryDetail({
                 (doc.source_kind === "url" ? (
                   <Tip text={t("referenceLibrary.refresh")} named>
                     <ActionIcon
+                      data-changes="true"
                       aria-label={t("referenceLibrary.refresh")}
                       data-testid="reflib-refresh"
                       loading={busy === "refresh"}

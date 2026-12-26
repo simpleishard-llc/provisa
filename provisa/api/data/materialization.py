@@ -2322,7 +2322,10 @@ async def _materialize_api_to_engine_cache(
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
     table_ids = tuple(table_ids)
-    hot_mgr = getattr(state, "hot_manager", None)
+    from provisa.core.read_live import live
+
+    # REQ-2471: a read live answers from no rows held hot, and holds none it fetches.
+    hot_mgr = None if live() else getattr(state, "hot_manager", None)
     reads = [r for r in statement_reads(state, exec_tree, table_ids, read_args) if r.row]
     if not reads:
         return cache_rewrites, values_cte_entries, dropped_tables

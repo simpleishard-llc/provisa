@@ -44,6 +44,8 @@ export function StopButton({
           onClick={onClick}
           disabled={disabled}
           data-testid={testId}
+          // REQ-2115: stopping ends work under way; Polly asks the user first.
+          data-changes="true"
           aria-label={t("common.stop")}
         >
           <Square size={16} />
@@ -60,6 +62,7 @@ export function StopButton({
         onClick={onClick}
         disabled={disabled}
         data-testid={testId}
+        data-changes="true"
         leftSection={<Square size={14} />}
       >
         {t("common.stop")}

@@ -646,6 +646,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                     />
                   </Tip>
                   <Button
+                    data-changes="true"
                     size="xs"
                     loading={nlLoading}
                     onClick={() => {

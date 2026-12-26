@@ -11,13 +11,16 @@
 // REQ-2114, REQ-2115: Polly presses a button that changes something only on the person's yes, and a
 // button that runs, sends or executes what a page holds may change something whatever its text says.
 // So every such button carries data-changes: "true", or "false" where pressing it only opens or
-// closes something. A new one that carries neither fails here.
+// closes something. A new one that carries neither fails here. So does a button whose press sends a
+// change through the API client or a GraphQL mutation (REQ-2471 review 2: the agent approval's Save
+// and a waiting question's Do it were unmarked), unless it submits a form or sits in its footer.
+// A handler handed down from another file is not followed.
 
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { unmarkedRuns } from "./runButtonRules";
+import { changingCalls, unmarkedChanges, unmarkedRuns } from "./runButtonRules";
 import { LIBRARY_RUN_BUTTONS } from "../../mcp/uiActions";
 
 const SRC = resolve(__dirname, "../..");
@@ -80,11 +83,89 @@ describe("the run-button rule fails what it is meant to fail", () => {
   });
 });
 
+describe("the change rule fails what it is meant to fail", () => {
+  const API = "/app/src/api";
+  const changing = changingCalls({
+    [`${API}/things`]: [
+      `function call(path: string, method = "GET") { return fetch(path, { method }); }`,
+      `export function saveThing() { return call("t", "PUT"); }`,
+      `export function dropThing() { return fetch("t", { method: "DELETE" }); }`,
+      `export const keepThing = () => saveThing();`,
+      `export function readThing() { return call("t"); }`,
+    ].join("\n"),
+    [`${API}/more`]: `import { saveThing } from "./things";\nexport function again() { return saveThing(); }`,
+  });
+  const lines = (source: string) =>
+    unmarkedChanges("/app/src/pages/S.tsx", source, changing).map((r) => r.line);
+  const imports = `import { saveThing, dropThing, keepThing, readThing } from "../api/things";\nimport { again } from "../api/more";\n`;
+
+  it("finds each function of the client that sends a change, through the ones it calls", () => {
+    expect([...changing.get(`${API}/things`)!].sort()).toEqual([
+      "dropThing",
+      "keepThing",
+      "saveThing",
+    ]);
+    expect([...changing.get(`${API}/more`)!]).toEqual(["again"]);
+  });
+
+  it("a button whose press reaches one, itself or through a function of the file", () => {
+    expect(lines(`${imports}const x = <Button onClick={() => saveThing()}>Save</Button>;`)).toEqual(
+      [3],
+    );
+    expect(
+      lines(`${imports}function go() { void again(); }\nconst x = <ActionIcon onClick={go} />;`),
+    ).toEqual([4]);
+    expect(
+      lines(
+        `${imports}const go = useCallback(() => dropThing(), []);\nconst x = <Menu.Item onClick={go}>Drop</Menu.Item>;`,
+      ),
+    ).toEqual([4]);
+    expect(
+      lines(
+        `${imports}const [save] = useMutation(Q);\nconst x = <Button onClick={() => save()}>Save</Button>;`,
+      ),
+    ).toEqual([4]);
+  });
+
+  it("but not one that is marked, submits, sits in a form's footer or only reads", () => {
+    expect(
+      lines(`${imports}const x = <Button data-changes="true" onClick={keepThing}>Keep</Button>;`),
+    ).toEqual([]);
+    expect(
+      lines(`${imports}const x = <Button type="submit" onClick={keepThing}>Keep</Button>;`),
+    ).toEqual([]);
+    expect(
+      lines(
+        `${imports}const x = <FormFooter><Button onClick={keepThing}>Keep</Button></FormFooter>;`,
+      ),
+    ).toEqual([]);
+    expect(lines(`${imports}const x = <Button onClick={readThing}>Read</Button>;`)).toEqual([]);
+  });
+});
+
 describe("the app", () => {
   it("marks every Run, Send and Execute button", () => {
     const found = componentFiles(SRC).flatMap((path) =>
       unmarkedRuns(path, readFileSync(path, "utf8"), english).map(
         ({ line, name }) => `${relative(SRC, path)}:${line} "${name}" carries no data-changes`,
+      ),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("marks every button whose press sends a change", () => {
+    const api = join(SRC, "api");
+    const changing = changingCalls(
+      Object.fromEntries(
+        readdirSync(api)
+          .filter((name) => name.endsWith(".ts"))
+          .map((name) => [join(api, name.slice(0, -3)), readFileSync(join(api, name), "utf8")]),
+      ),
+    );
+    const found = componentFiles(SRC).flatMap((path) =>
+      unmarkedChanges(path, readFileSync(path, "utf8"), changing).map(
+        ({ line, name }) =>
+          `${relative(SRC, path)}:${line} ${name} sends a change, no data-changes`,
       ),
     );
     expect(found).toEqual([]);

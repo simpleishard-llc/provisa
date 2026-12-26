@@ -97,6 +97,7 @@ export function TestDataColumns({
     <>
       <Group justify="space-between">
         <Button
+          data-changes="true"
           size="xs"
           variant="light"
           leftSection={<Dices size={14} />}

@@ -1167,8 +1167,12 @@ async def run_sql(
     redirect: bool = False,
     redirect_format: str | None = None,
     params: list | None = None,
+    live: bool = False,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``live`` (REQ-2471): read from the source itself, as a write is routed, never from a copy
+    (``core.read_live``): a read that cannot be is refused (``ReadNotLive``).
 
     ``params``: the values of the statement's ``$N`` placeholders, bound apart from the text
     (``execute_sql_batch``); a channel post's resolved parameters (REQ-2411).
@@ -1200,9 +1204,23 @@ async def run_sql(
         role=role,
     )
     # raises PermissionError / ValueError
-    result = await execute_sql_batch(
-        sql, role, state, deliver=delivery, buffered=True, params=params
-    )
+    if live:
+        from provisa.core.read_live import reading_live, refuse_a_copy
+
+        with reading_live():
+            result = await execute_sql_batch(
+                sql,
+                role,
+                state,
+                deliver=delivery,
+                buffered=True,
+                params=params,
+                answered=refuse_a_copy,
+            )
+    else:
+        result = await execute_sql_batch(
+            sql, role, state, deliver=delivery, buffered=True, params=params
+        )
     if result.redirect is not None:
         return {
             "columns": [],
