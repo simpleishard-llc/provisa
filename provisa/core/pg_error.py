@@ -14,11 +14,14 @@ message, each carrying the SQLSTATE; ``from_engine`` reads that back as the erro
 reports.
 
 A database's message can quote any text of a statement and any value of a row, so the mark Provisa
-raises with holds a secret of this process (REQ-2087): only what holds it was raised by Provisa. The
-statement is written, run and answered in one process, and the functions an engine raises with are
-that process's own (DuckDB's), so no other needs it. No answer, log, span or record shows it
-(``domain_policy.without_key_marks``). Over a row, what is told of a marked error is a sentence of
-``security.raised_sentences`` or its condition's name (``security.source_errors``)."""
+raises with holds a secret of this process (REQ-2087), and a client's own words are not read as
+Provisa's by chance. The statement is written, run and answered in one process, and the functions an
+engine raises with are that process's own (DuckDB's), so no other needs it. It is taken out of what
+Provisa writes of a statement (``domain_policy.without_key_marks``), and a client can know it all
+the same: a source keeps the text of the statements it ran, and a table over that history serves it
+as a value of a row. So nothing rests on its being unknown. Whoever wrote the mark, what is told of
+a marked error over a row is a fixed sentence of ``security.raised_sentences``, with nothing in it
+a statement chooses, or its condition's name (``security.source_errors``)."""
 
 # Requirements: REQ-2087, REQ-2167
 
@@ -29,9 +32,9 @@ import secrets
 
 from provisa.security.redaction import note_live_credential
 
-#: What nobody but this process can write in a message: new in each, and in no text that leaves it.
-#: Starts with a letter: ClickHouse raises by casting the message to Int32, and its error leaves out
-#: a text whose leading digits are more than one holds.
+#: What tells this process's mark from any other text: new in each. A client can have read it in a
+#: source's own history of statements. Starts with a letter: ClickHouse raises by casting the
+#: message to Int32, and its error leaves out a text whose leading digits are more than one holds.
 _SECRET = note_live_credential(
     "error_mark", secrets.choice("abcdef") + secrets.token_hex(16)[1:], platform=True
 )

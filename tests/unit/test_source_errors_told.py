@@ -42,6 +42,7 @@ from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.drivers.postgresql import failed_statement
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import (
+    _words_of,
     SourceBatches,
     postgres_code,
     postgres_said,
@@ -654,7 +655,8 @@ def test_an_error_a_catalog_macro_raised_keeps_its_code_and_not_the_value():
     )
     said = pg_error.postgres_error(told(raised))
     assert said is not None
-    assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+    words = "invalid text representation (SQLSTATE 22P02)"
+    assert (said.sqlstate, str(said)) == ("22P02", words)
 
 
 def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
@@ -671,24 +673,16 @@ def _raised_by_duckdb(sql: str, rows: str) -> pg_error.PostgresError:
 
 
 @pytest.mark.parametrize(
-    ("sql", "rows", "words"),
+    ("sql", "rows"),
     [
-        (
-            "SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t",
-            "('abc')",
-            "regexp_replace does not read this value",
-        ),
-        (
-            "SELECT extract(year FROM x) FROM t",
-            "(TIMESTAMP 'infinity')",
-            "extract() of an infinite value that is no literal has no form on duckdb",
-        ),
+        ("SELECT regexp_replace(x, '^a', 'x', 1, 1) FROM t", "('abc')"),
+        ("SELECT extract(year FROM x) FROM t", "(TIMESTAMP 'infinity')"),
     ],
 )
-def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
-    """REQ-2236: it names the function, and no value."""
+def test_a_refusal_by_name_over_a_table_is_told_by_its_condition(sql, rows):
+    """REQ-2236's refusal names a function, which a statement can choose by what a row holds."""
     said = _raised_by_duckdb(sql, rows)
-    assert (said.sqlstate, str(said)) == ("0A000", words)
+    assert (said.sqlstate, str(said)) == ("0A000", "feature not supported (SQLSTATE 0A000)")
 
 
 @pytest.mark.parametrize(
@@ -711,26 +705,27 @@ def test_a_refusal_by_name_over_a_table_is_told_whole(sql, rows, words):
         ("22023", "cannot cast jsonb string to type"),
     ],
 )
-def test_a_type_is_told_by_its_name(sqlstate, words, typed, told_as):
+def test_a_type_is_told_by_its_name_where_the_database_raised_it(sqlstate, words, typed, told_as):
     message = f"{words} {typed}"
     said = f"{words} {told_as}".replace('"hidden" ', "")
     marked = f"{pg_error.MARK} {sqlstate}: {message}{pg_error.END}"
     assert str(told(_postgres(sqlstate, message))) == said
     assert str(told(_postgres(sqlstate, message, context="SQL function"))) == said
-    assert str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"))) == said
-    for raised in (message, marked):
-        fields = {b"C": sqlstate, b"M": raised}
-        assert postgres_said(fields, _role("SELECT 1 FROM t")) == said
+    statement = _role("SELECT 1 FROM t")
+    assert postgres_said({b"C": sqlstate, b"M": message}, statement) == said
+    # Under Provisa's mark, which a client can write round a type of its choosing, it is not.
+    of_a_form = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}")))
+    assert of_a_form == _words_of(sqlstate)
+    assert postgres_said({b"C": sqlstate, b"M": marked}, statement) == of_a_form
 
 
-@pytest.mark.parametrize(
-    ("form", "typed"), [("varcharin", "character varying"), ("bpcharin", "character")]
-)
-def test_a_forms_error_names_its_type_alone(form, typed):
+@pytest.mark.parametrize("form", ["varcharin", "bpcharin"])
+def test_a_forms_error_that_names_a_type_is_told_by_its_condition(form):
     said = _raised_by_duckdb(
         f"SELECT {form}(repeat('a', 900)::cstring, 0::oid, ascii(x) + 4) FROM t", "('z')"
     )
-    assert (said.sqlstate, str(said)) == ("22001", f"value too long for type {typed}")
+    words = "string data right truncation (SQLSTATE 22001)"
+    assert (said.sqlstate, str(said)) == ("22001", words)
 
 
 def test_a_macros_message_written_from_a_row_is_its_condition():
@@ -790,15 +785,27 @@ def test_a_constant_refusal_in_a_later_batch_is_told_whole():
 _CYPHER_REFUSALS = [
     ("22023", RANGE_STEP_ZERO),
     ("54001", LIST_COMPARE_TOO_DEEP),
+]
+#: One names a function, a kind or an operator of the statement's, so its condition is told.
+_CYPHER_NAMES = [
     ("42804", arithmetic_refusal("*")),
     ("42804", conversion_refusal("toInteger", "list or map")),
     ("42804", conversion_refusal("toBoolean", "float")),
 ]
 
 
-@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
-def test_a_cypher_refusal_is_told_in_its_own_words_on_every_engine(sqlstate, words):
-    marked = pg_error.raised_text(sqlstate, words)
+@pytest.mark.parametrize(
+    ("sqlstate", "raised_as", "words"),
+    [
+        *((sqlstate, words, words) for sqlstate, words in _CYPHER_REFUSALS),
+        *(
+            (sqlstate, words, "datatype mismatch (SQLSTATE 42804)")
+            for sqlstate, words in _CYPHER_NAMES
+        ),
+    ],
+)
+def test_a_cypher_refusal_is_told_alike_on_every_engine(sqlstate, raised_as, words):
+    marked = pg_error.raised_text(sqlstate, raised_as)
     statement = _role("SELECT a FROM t")
     for raised in (
         duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
@@ -812,7 +819,7 @@ def test_a_cypher_refusal_is_told_in_its_own_words_on_every_engine(sqlstate, wor
     assert postgres_said({k: str(v) for k, v in fields.items()}, statement) == words
 
 
-@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
+@pytest.mark.parametrize(("sqlstate", "words"), [*_CYPHER_REFUSALS, *_CYPHER_NAMES])
 def test_the_same_words_a_statement_raises_itself_are_not_told(sqlstate, words):
     for raised in (
         duckdb.InvalidInputException(f"Invalid Input Error: {words}"),
@@ -1007,7 +1014,8 @@ def test_a_refusal_raised_by_a_cast_is_read_off_the_wire():
         f' read this value{pg_error.END}"'
     )
     fields = {b"C": "22P02", b"M": message}
-    assert postgres_said(fields, _role("SELECT 1 FROM t")) == "make_date does not read this value"
+    said = postgres_said(fields, _role("SELECT 1 FROM t"))
+    assert said == "feature not supported (SQLSTATE 0A000)"
     assert postgres_code(fields) == "0A000"
 
 
@@ -1291,7 +1299,8 @@ def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
         f' "hidden"{pg_error.END}'
     )
     assert isinstance(said, pg_error.PostgresError)
-    assert (said.sqlstate, str(said)) == ("22P02", "invalid input syntax for type money")
+    words = "invalid text representation (SQLSTATE 22P02)"
+    assert (said.sqlstate, str(said)) == ("22P02", words)
 
 
 @pytest.mark.parametrize(

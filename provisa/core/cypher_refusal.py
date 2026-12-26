@@ -10,15 +10,13 @@
 
 """What a Cypher statement is refused with as it runs: openCypher's own errors, which the engine
 raises where a row reaches them (REQ-345). Each is a sentence written here whole, and holds no
-value of the row, so it is told as it is (REQ-2087, ``security.source_errors``)."""
+value of the row. One that names nothing of the statement's is told as it is where the engine raises
+it; one that names a function, a kind or an operator is told by its condition
+(REQ-2087, ``security.raised_sentences``)."""
 
 # Requirements: REQ-345, REQ-2087
 
 from __future__ import annotations
-
-import functools
-import itertools
-import re
 
 #: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step.
 RANGE_STEP_ZERO = "range() takes a step other than 0"
@@ -34,14 +32,12 @@ _CONVERSION_TAKES = {
     "toboolean": "a boolean, a string or an integer",
     "tostring": "a number, a string, a boolean or a temporal value",
 }
-#: Each conversion as openCypher spells it, however the statement does.
-_SPELLED = {name.lower(): name for name in ("toInteger", "toFloat", "toBoolean", "toString")}
 
 
 def conversion_refusal(name: str, kind: str) -> str:
     """The conversion ``name`` of a value of a ``kind`` it does not take."""
     return (
-        f"TypeError (InvalidArgumentValue): {_SPELLED[name.lower()]}() takes no {kind}; it converts "
+        f"TypeError (InvalidArgumentValue): {name}() takes no {kind}; it converts "
         f"{_CONVERSION_TAKES[name.lower()]}"
     )
 
@@ -49,28 +45,3 @@ def conversion_refusal(name: str, kind: str) -> str:
 def arithmetic_refusal(op: str) -> str:
     """The arithmetic ``op`` of a value that is no number."""
     return f"TypeError (InvalidArgumentType): {op} takes numbers"
-
-
-#: The kinds a conversion refuses, in the order a refusal lists those it names.
-_KINDS = ("boolean", "float", "list", "map", "node", "path", "relationship")
-_ARITHMETIC = re.compile(r"TypeError \(InvalidArgumentType\): [-+*/%^] takes numbers")
-
-
-@functools.lru_cache(maxsize=1)
-def _conversion_refusals() -> frozenset[str]:
-    """Every refusal of a conversion: of each, one kind or more, each once."""
-    return frozenset(
-        conversion_refusal(name, " or ".join(kinds))
-        for name in _CONVERSION_TAKES
-        for count in range(1, len(_KINDS) + 1)
-        for kinds in itertools.combinations(_KINDS, count)
-    )
-
-
-def is_refusal(message: str) -> bool:
-    """Whether ``message`` is, whole, one of the sentences above."""
-    return (
-        message in (RANGE_STEP_ZERO, LIST_COMPARE_TOO_DEEP)
-        or _ARITHMETIC.fullmatch(message) is not None
-        or message in _conversion_refusals()
-    )

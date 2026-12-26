@@ -31,7 +31,8 @@ function's form raises (REQ-2167, REQ-2171).
 
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
-written here or, of what Provisa's own forms raise over a row, in ``raised_sentences``.
+written here or, of what is raised under Provisa's own mark over a row, in ``raised_sentences``. The
+mark is no proof of who raised it: a client can know it.
 """
 
 # Requirements: REQ-2087, REQ-2152

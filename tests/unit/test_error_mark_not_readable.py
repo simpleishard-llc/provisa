@@ -24,11 +24,13 @@ import pytest
 import sqlglot
 
 from provisa.core import pg_error
+from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.core.pg_error import END, MARK, raised_text
 from provisa.executor.drivers.duckdb_arrow import answered_batches
 from provisa.executor.errors import FederationError
 from provisa.security.source_errors import (
     SourceBatches,
+    _words_of,
     postgres_code,
     postgres_said,
     source_errors,
@@ -177,6 +179,14 @@ _PLAIN = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
 _BY_NAME = re.compile(r"\w+(?:\(\)(?: of [\w ]+)? has no form on [a-z]+| does not read this value)")
 
 
+#: A sentence raised alike of several types, functions or operators, each named in it.
+_NAMES_ITS_OWN = re.compile(
+    r".* (?:for|to|match) type .*|malformed \w+ literal|cannot [A-Z]+ bit strings .*"
+    r"|argument of \w+ must be greater than zero|invalid [A-Z]+ type modifier"
+    r"|(?:OID|bigint|date|integer|interval|money|pg_lsn|smallint|timestamp) out of range"
+)
+
+
 def _text(node: ast.AST) -> str:
     """The constant text of ``node``, a hole for what it computes."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -224,24 +234,41 @@ def _raised_in_the_source() -> set[tuple[str, str]]:
 
 
 def test_every_sentence_provisa_raises_over_a_row_is_told():
-    """A form added with a sentence of its own adds it to ``raised_sentences``."""
+    """A form added with a sentence of its own adds it to ``raised_sentences``. One that names a
+    type or a function is told by its condition."""
     missing = []
     for sqlstate, message in sorted(_raised_in_the_source()):
-        if sqlstate[:2] not in ("21", "22") and not _BY_NAME.fullmatch(message):
+        by_name = _BY_NAME.fullmatch(message) is not None
+        if sqlstate[:2] not in ("21", "22") and not by_name:
             continue
         opened, closed = message.find('"'), message.rfind('"')
         if opened != -1:
             message = f"{message[:opened].rstrip(' :')} {message[closed + 1 :].strip()}".strip()
         message = _SIZE.sub("", message)
-        plain = _PLAIN.fullmatch(message) or _BY_NAME.fullmatch(message)
-        if _HOLE in message or "{" in message or not plain:
+        if _HOLE in message or "{" in message or not (by_name or _PLAIN.fullmatch(message)):
             continue
         raised = duckdb.InvalidInputException(
             f"Invalid Input Error: {raised_text(sqlstate, message)}"
         )
-        if str(told(raised, _READS)) != message:
-            missing.append((sqlstate, message))
+        err = told(raised, _READS)
+        words = _words_of(sqlstate) if by_name or _NAMES_ITS_OWN.fullmatch(message) else message
+        if (getattr(err, "sqlstate"), str(err)) != (sqlstate, words):
+            missing.append((sqlstate, message, str(err)))
     assert not missing
+
+
+def test_a_sentence_is_told_under_its_own_sqlstate_alone():
+    from provisa.security.raised_sentences import SENTENCES, STATES
+
+    assert set(SENTENCES.values()) <= STATES
+    assert not [message for message in SENTENCES if _NAMES_ITS_OWN.fullmatch(message)]
+    for message, own in SENTENCES.items():
+        for sqlstate in STATES:
+            marked = raised_text(sqlstate, message)
+            err = told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"), _READS)
+            words = message if sqlstate == own else _words_of(sqlstate)
+            assert (getattr(err, "sqlstate"), str(err)) == (sqlstate, words)
+            assert postgres_said({b"C": "22P02", b"M": marked}, _READS) == words
 
 
 def test_every_sqlstate_provisa_raises_with_is_told():
@@ -253,36 +280,74 @@ def test_every_sqlstate_provisa_raises_with_is_told():
 
 
 @pytest.mark.parametrize(
-    ("sqlstate", "message", "words"),
+    ("sqlstate", "message"),
     [
-        ("22023", "cannot call jsonb_object_keys on a scalar", None),
-        ("22023", "argument of json_populate_recordset must be an array of objects", None),
-        ("22023", "cannot cast jsonb array to type integer", None),
-        (
-            "22003",
-            'value "9" is out of range for type double precision',
-            "value is out of range for type double precision",
-        ),
-        ("22001", "value too long for type character varying(5)", "value too long for type "
-         "character varying"),
-        ("22P02", 'invalid input syntax for type macaddr8: "x"', "invalid input syntax for type "
-         "macaddr8"),
-        ("22026", "cannot XOR bit strings of different sizes", None),
-        ("0A000", "make_date does not read this value", None),
-        ("0A000", "age() of an infinite value has no form on duckdb", None),
-        ("0A000", "bit() of a length past 1000000 has no form on clickhouse", None),
-        ("0A000", "bpchar() of a length past 10485760 has no form on clickhouse", None),
+        ("22023", "cannot call jsonb_object_keys on a scalar"),
+        ("22023", "argument of json_populate_recordset must be an array of objects"),
+        ("22023", "cannot cast jsonb array to type integer"),
+        ("22003", 'value "9" is out of range for type double precision'),
+        ("22001", "value too long for type character varying(5)"),
+        ("22P02", 'invalid input syntax for type macaddr8: "x"'),
+        ("22P02", "invalid input syntax for type integer[][][]"),
+        ("22003", "integer out of range"),
+        ("22P02", 'malformed array literal: "x"'),
+        ("22026", "cannot XOR bit strings of different sizes"),
+        ("0A000", "make_date does not read this value"),
+        ("0A000", "age() of an infinite value has no form on duckdb"),
+        ("0A000", "bit() of a length past 1000000 has no form on clickhouse"),
+        ("0A000", "bpchar() of a length past 10485760 has no form on clickhouse"),
         (
             "0A000",
             "substring() of a first group that may take no part in the match has no form on"
             " clickhouse",
-            None,
         ),
-        ("0A000", "numeric_in() of NaN or infinity has no form on trino", None),
-        ("0A000", "sha256() has no form on duckdb (no crypto extension)", None),
+        ("0A000", "numeric_in() of NaN or infinity has no form on trino"),
+        ("0A000", "sha256() has no form on duckdb (no crypto extension)"),
+        ("42804", conversion_refusal("toInteger", "list or map")),
+        ("42804", arithmetic_refusal("*")),
     ],
-)  # fmt: skip
-def test_a_sentence_that_names_a_type_or_a_function_is_told(sqlstate, message, words):
-    raised = duckdb.InvalidInputException(f"Invalid Input Error: {raised_text(sqlstate, message)}")
-    err = told(raised, _READS)
-    assert (getattr(err, "sqlstate"), str(err)) == (sqlstate, words or message)
+)
+def test_a_sentence_that_names_a_type_or_a_function_is_told_by_its_condition(sqlstate, message):
+    marked = raised_text(sqlstate, message)
+    for raised in (
+        duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
+        FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),
+    ):
+        err = told(raised, _READS)
+        said = str(getattr(err, "message", err))
+        assert (getattr(err, "sqlstate"), said) == (sqlstate, _words_of(sqlstate))
+    fields = {b"C": "22P02", b"M": f'invalid input syntax for type integer: "{marked}"'}
+    assert (postgres_code(fields), postgres_said(fields, _READS)) == (sqlstate, _words_of(sqlstate))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "'invalid input syntax for type integer' || repeat('[]', ascii(x))",
+        "'value too long for type character varying(' || ascii(x) || ')'",
+        "'invalid input syntax for type ' || CASE x WHEN 'a' THEN 'date' ELSE 'uuid' END",
+        "'cannot call ' || CASE x WHEN 'a' THEN 'jsonb_each' ELSE 'abs' END || ' on a scalar'",
+        "CASE x WHEN 'a' THEN 'abs' ELSE 'age' END || '() has no form on duckdb'",
+        "'TypeError (InvalidArgumentType): ' || CASE x WHEN 'a' THEN '+' ELSE '-' END"
+        " || ' takes numbers'",
+        "'division by zero' || repeat(' ', ascii(x)) || '\"' || x || '\"'",
+    ],
+)
+@pytest.mark.parametrize("sqlstate", ["22P02", "22023", "0A000", "42804", "22012"])
+@pytest.mark.parametrize("raised_by", ["CAST({m} AS int)", "error({m})"])
+def test_two_values_are_told_alike_in_a_sentence_built_of_them(message, sqlstate, raised_by):
+    marked = raised_by.format(m=f"'{MARK} {sqlstate}: ' || {message} || '{END}'")
+    statement = lowered_statement(f"SELECT {marked} FROM t", "duckdb", generated=False).bound(
+        DOLLAR, []
+    )
+    answers = set()
+    for held in ("a", "b"):
+        with duckdb.connect() as connection:
+            connection.execute("CREATE TABLE t AS SELECT $1 AS x", [held])
+            with pytest.raises(duckdb.Error) as raised:
+                with source_errors(statement):
+                    connection.execute(statement.text).fetchall()
+        err = raised.value
+        answers.add((getattr(err, "sqlstate"), str(err), repr(err.args)))
+    assert len(answers) == 1
+    assert next(iter(answers))[0] == sqlstate
