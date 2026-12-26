@@ -53,7 +53,7 @@ _COMMAND_ROWS = [
 
 
 async def _command(monkeypatch, query: str, variables: dict | None = None) -> list[int]:
-    async def rows(*_args: Any) -> list[dict]:
+    async def rows(*_args: Any, capped: bool = True) -> list[dict]:
         return _COMMAND_ROWS
 
     async def as_they_are(given: list[dict], *_args: Any) -> list[dict]:

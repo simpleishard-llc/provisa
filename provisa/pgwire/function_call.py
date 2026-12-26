@@ -120,14 +120,19 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # inline — that is localization's path (REQ-1159), not the standalone executor path.
     if tree.args.get("where") is not None:
         return None
-    # An ordering, a cut or a grouping of the rows is the statement's own: localization's path,
-    # where it is answered as written and the role's row cap bounds its answer (REQ-005).
-    if any(tree.args.get(k) for k in ("order", "limit", "offset", "distinct", "group", "having")):
-        return None
     exprs = tree.expressions
     # Accept the table-valued form (SELECT * FROM fn(args)) OR the scalar form (SELECT fn(args)).
     # The scalar form has the command call as the single expression (no FROM clause, no tables).
     node = cmd_nodes[0]
+    # An ordering, a cut or a grouping of the call's rows is a statement's own: localization's
+    # path, where it is answered as written and the role's row cap bounds its answer (REQ-005).
+    # A client's own LIMIT round the whole call (the SQL Explorer's sample) is not one.
+    held = node.find_ancestor(exp.Select)
+    shaped = ("order", "offset", "distinct", "group", "having")
+    for select in tree.find_all(exp.Select):
+        kinds = (*shaped, "limit") if select is held else shaped
+        if any(select.args.get(k) for k in kinds):
+            return None
     scalar = exprs[0] if len(exprs) == 1 else None
     if isinstance(scalar, exp.Dot):
         scalar = scalar.expression  # written qualified: provisa.<name>(...)
