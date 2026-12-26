@@ -29875,3 +29875,13 @@ Maintainer 2026-12-26. PG FACADE FOR LIVE SOURCES. DuckDB and PostgreSQL engines
 **Code:** —
 
 **Tests:** —
+
+### REQ-2499 · Federation {#REQ-2499}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26 (relates to [REQ-987](#REQ-987), [REQ-1867](#REQ-1867)). DATABRICKS READS POSTGRESQL LIVE, OPT-IN. With the Databricks engine, a PostgreSQL source a steward opts in is read in place through Databricks Lakehouse Federation (a CONNECTION of type postgresql and a FOREIGN CATALOG named after the source, so <source id>.<schema>.<table> addresses it) instead of Provisa landing a replica; a source not opted in lands as today, landing stays the default. The attach is read-only. The connection and foreign catalog belong to the whole source: detaching one table never drops them while another table of the source uses them. A source Databricks cannot reach (localhost, embedded, private without a route) is refused by name when opted in, never silently landed. Provisa's rules apply only through Provisa: the foreign catalog is granted to Provisa's own principal and no one else.
+
+**Code:** —
+
+**Tests:** —

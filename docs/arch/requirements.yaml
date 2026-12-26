@@ -102196,3 +102196,26 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2415
   - REQ-1912
   - REQ-1998
+
+- id: REQ-2499
+  status: proposed
+  target: "2027-Q1"
+  group: 6. Execution, Routing, Caching & Performance
+  category: Federation
+  feature: performance-and-scale-concurrency
+  priority: SHOULD
+  type: behavioral
+  value: 'On the Databricks engine a steward can have a PostgreSQL source read live, in place, instead of landed.'
+  description: 'Maintainer 2026-12-26 (relates to REQ-987, REQ-1867). DATABRICKS READS POSTGRESQL LIVE, OPT-IN. With the Databricks engine, a PostgreSQL source a steward opts in is read in place through Databricks Lakehouse Federation (a CONNECTION of type postgresql and a FOREIGN CATALOG named after the source, so <source id>.<schema>.<table> addresses it) instead of Provisa landing a replica; a source not opted in lands as today, landing stays the default. The attach is read-only. The connection and foreign catalog belong to the whole source: detaching one table never drops them while another table of the source uses them. A source Databricks cannot reach (localhost, embedded, private without a route) is refused by name when opted in, never silently landed. Provisa''s rules apply only through Provisa: the foreign catalog is granted to Provisa''s own principal and no one else.'
+  scenario: 'Given the Databricks engine and a reachable PostgreSQL source the steward has opted in
+
+    When a role reads one of its tables
+
+    Then Databricks reads it in place through a foreign catalog named after the source, with the filter pushed to PostgreSQL
+
+    And the answer equals the landed replica''s, row rules and masks included
+
+    And a PostgreSQL source not opted in still lands'
+  related_reqs:
+  - REQ-987
+  - REQ-1867
