@@ -168,7 +168,7 @@ def _pgwire(boot, statements: list[str]) -> list[list[tuple]]:
         return [conn.execute(s).fetchall() for s in statements]  # pyright: ignore[reportArgumentType]
 
 
-_PROJECT = "CALL gds.graph.project('g', ['People', 'Teams'], '*')"
+_PROJECT = "CALL gds.graph.project('g', ['Sales:People', 'Sales:Teams'], '*')"
 _TOP = (
     "CALL gds.pageRank.stream('g') YIELD nodeId, score "
     "RETURN gds.util.asNode(nodeId).name AS name ORDER BY score DESC LIMIT 1"
@@ -238,7 +238,7 @@ def test_sql_over_pgwire_ranks_every_node_and_answers_within_the_cap(projected):
 
 def test_a_projection_past_the_cap_is_refused_by_name(server):
     status, answer = _call(
-        server, "/data/cypher", {"query": "CALL gds.graph.project('ev', 'Events', '*')"}
+        server, "/data/cypher", {"query": "CALL gds.graph.project('ev', 'Sales:Events', '*')"}
     )
     assert status == 400, answer
     assert "gds.projection_over_row_cap" in json.dumps(answer), answer
