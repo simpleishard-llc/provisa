@@ -95,9 +95,10 @@ export const productGraph = (p: SnippetPreset): SnippetPreset => ({
   depth: PRODUCT_GRAPH_DEPTH,
 });
 
-/** Its layers: the terms, the columns they bind and the product's tables, no domain and no
- * related table; the Layers menu adds them. */
-export const PRODUCT_GRAPH_LAYERS: LayerId[] = ["ontology", "columns", "data"];
+/** Its layers: the terms, the columns they bind and the product's tables, no domain; the Layers
+ * menu adds it. Related tables is on, as in the product's panel: the two share that choice
+ * (REQ-2174, maintainer 2026-12-21, "also when expanding to modal use same options"). */
+export const PRODUCT_GRAPH_LAYERS: LayerId[] = ["ontology", "columns", "data", "related"];
 
 /** The graph scope a preset's rules draw with: the whole Product map's reads its terms and
  * columns on asking. */
@@ -106,7 +107,7 @@ export const scopeOf = (p: Pick<OntologyPreset, "products" | "focus">): GraphSco
 
 /** A snippet's layers: the terms, the columns they bind, those columns' tables and the products
  * holding them; under the Product map's rules the tables related to the tables drawn too
- * (Related tables, on in a product's panel). */
+ * (Related tables, on in a product's panel and kept with its expanded graph's). */
 export const snippetLayers = (p: Pick<OntologyPreset, "products">): LayerId[] =>
   p.products
     ? ["ontology", "columns", "ownerTables", "data", "related"]

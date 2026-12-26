@@ -375,7 +375,7 @@ async def test_no_command_of_another_domain_is_listed_or_run(desk, monkeypatch):
     async def _ran(fn: dict, *_a: Any) -> list[dict]:
         return [{"ran": fn["name"]}]
 
-    async def _answered(rows: list[dict], *_a: Any) -> tuple[list[dict], None]:
+    async def _answered(rows: list[dict], *_a: Any, capped: bool = True) -> tuple[list[dict], None]:
         return rows, None
 
     _commands_in_process(monkeypatch)
