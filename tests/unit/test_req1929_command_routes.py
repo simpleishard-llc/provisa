@@ -311,8 +311,12 @@ async def test_rows_are_json_whatever_image_the_accept_names(api):
     assert resp.json() == {"data": _ROWS}
 
 
-async def test_an_agent_is_read_with_get_its_result_named_and_an_image_given_by_accept(api):
-    """REQ-2478: by the path a query-kind function takes, the field its schema holds."""
+async def test_an_agent_is_read_with_get_its_result_named_and_an_image_given_by_accept(
+    api, monkeypatch
+):
+    """REQ-2478: by the path a query-kind function takes, the field its schema holds. Who is
+    entitled to an agent is asked in test_agent_as_command; here the caller is."""
+    monkeypatch.setattr(action_exec, "withheld", lambda *_: False)
     picture = base64.b64encode(b"\x89PNG").decode()
     asked = {"question": "Which pets?", "result": "picture"}
     api.answer[:] = [{"media_type": "image/png", "content": picture, "caption": "id by name"}]
@@ -334,7 +338,7 @@ async def test_an_agent_is_read_with_get_its_result_named_and_an_image_given_by_
     )
     assert resp.json() == {"data": _ROWS}
     resp = await api.client.get("/data/rest/petstore/commands/pet_desk", headers=_as("outsider"))
-    assert resp.status_code == 404
+    assert resp.status_code == 404  # a role outside its domain is not offered it
 
 
 # --- JSON:API -----------------------------------------------------------------------------------
