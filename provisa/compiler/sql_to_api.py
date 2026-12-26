@@ -1925,7 +1925,11 @@ class _ShapedReader:
             to_many=to_many,
             required=False,
             sql=_text(join),
-            columns=read.columns if columns else (),
+            # Each column under its JSON key: its served name says it with no alias.
+            columns=tuple(
+                (phys, None if alias == _gql(self.ctx, target, phys) else alias)
+                for phys, alias in (read.columns if columns else ())
+            ),
             on=(read.where,) if read.where is not None else (),
             order=read.order,
             joins=nested,

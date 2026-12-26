@@ -1748,12 +1748,19 @@ def test_the_graphql_pages_sql_converts_back(shelter, flat):
 @pytest.mark.parametrize("flat", [False, True], ids=["shaped", "plain"])
 async def test_endpoint_answers_every_surface_for_the_graphql_pages_sql(monkeypatch, shelter, flat):
     sql = _shown(shelter, _ASSIGNMENTS_WITH_BREED, flat=flat)
-    async with serving(monkeypatch, shelter, {}) as client:
+    types = {
+        ("S__Assignments", c): "VARCHAR"
+        for c in ("id", "employee_id", "breed_name", "role", "start_date", "end_date")
+    } | {("S__Breeds", c): "VARCHAR" for c in ("name", "care_level", "description")}
+    async with serving(monkeypatch, shelter, types) as client:
         body = await _convert(client, sql)
     assert body["graphql"]["query"] == _ASSIGNMENTS_WITH_BREED
-    for surface in ("rest", "jsonapi", "grpc", "mcp", "cypher", "sparql"):
+    for surface in ("rest", "jsonapi", "grpc", "mcp", "cypher"):
         assert body[surface]["query"] is not None, (surface, body[surface])
-    assert "IS_BREED" in body["cypher"]["query"] or "BREED" in body["cypher"]["query"].upper()
+    assert "-[:IS_BREED]->" in body["cypher"]["query"]
+    if not flat:
+        # The shaped answer nests the breed as an object, which a SPARQL row cannot hold.
+        assert body["sparql"]["clause"] == "A nested object (a map) has no SPARQL form here"
 
 
 def test_an_edited_statement_is_read_as_written(shelter):
