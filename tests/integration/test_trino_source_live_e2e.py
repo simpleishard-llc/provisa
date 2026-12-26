@@ -140,6 +140,7 @@ def _config(engine: str, source) -> dict:
                 "source_column": "region",
                 "target_column": "region",
                 "cardinality": "many-to-one",
+                "graphql_alias": "placed_in",
             }
         ],
     }
