@@ -29789,3 +29789,13 @@ Maintainer 2026-12-26: order by needs to be pushed down as well. (Lead, the deta
 **Code:** —
 
 **Tests:** —
+
+### REQ-2491 · Source Connectors {#REQ-2491}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: queue all the promising conversions to Rust code connectors. (Lead, the detail:) (1) Each of druid, pinot, prometheus, sparql, grpc_remote, cosmosdb, qdrant and neo4j is served by a built-in Rust code source ([REQ-2227](#REQ-2227), [REQ-2267](#REQ-2267)) reached over pgwire, replacing its Python HTTP or socket client. (2) An engine's own native in-place connector wins ([REQ-2486](#REQ-2486) amendment 2026-12-26): for example Druid and Pinot stay on Trino's connectors on the Trino engine. (3) Filters, columns, sorts and limits reach the source in its own query form (Druid and Pinot SQL, PromQL label matchers and time range, SPARQL FILTER/ORDER BY/LIMIT per [REQ-2490](#REQ-2490), the gRPC request fields, Cosmos DB SQL, Qdrant filters, Cypher WHERE/ORDER BY/LIMIT after CALL { the table's query }); nothing that can be pushed is read whole. (4) A table defined by its own query (SPARQL, Cypher) runs that query on every read when live, so for sparql and neo4j live is a per-source choice and a refreshed copy stays the default; the other types are live by default. (5) Answers are the same value for value as the Python client's; tables, defined tables ([REQ-2234](#REQ-2234)), credentials and TLS are as today.
+
+**Code:** —
+
+**Tests:** —
