@@ -27,7 +27,7 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "../context/AuthContext";
 import { deleteAccount, leaveOrg, updateProfile } from "../api/admin";
 import { PersonalAccessTokens } from "./PersonalAccessTokens";
-import { FieldGroup, FormField, FormFooter, FormLayout } from "./form/FormLayout";
+import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { setPollyHintsOff, usePollyHintsOff } from "../context/pollyHints";
 
 interface Props {
@@ -300,13 +300,18 @@ export function UserProfileModal({ onClose }: Props) {
           >
             {t("userProfileModal.preferencesHeading")}
           </Title>
-          <Switch
-            data-testid="pref-polly-hints"
-            label={t("userProfileModal.pollyHints")}
-            description={t("userProfileModal.pollyHintsHelp")}
-            checked={!pollyHintsOff}
-            onChange={(e) => setPollyHintsOff(!e.currentTarget.checked)}
-          />
+          <FormLayout>
+            <FormChecks>
+              <FormField size="medium" help={t("userProfileModal.pollyHintsHelp")}>
+                <Switch
+                  data-testid="pref-polly-hints"
+                  label={t("userProfileModal.pollyHints")}
+                  checked={!pollyHintsOff}
+                  onChange={(e) => setPollyHintsOff(!e.currentTarget.checked)}
+                />
+              </FormField>
+            </FormChecks>
+          </FormLayout>
         </section>
 
         {/* REQ-1263: leaving an org is an account action; the dev principal has no account. */}
