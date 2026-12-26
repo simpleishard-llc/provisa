@@ -14,10 +14,6 @@
 // is registered. A table that needs input is registered on its own from its option in the list,
 // as a draft opened in the panel's edit form.
 //
-// A table the list does not name as it is to be read (a Kafka topic, the keys or indices of a
-// pattern, a metric over its own range) is defined here (SchemaDiscovery), then goes on to its
-// settings as an authored one does.
-//
 // A source whose table is authored rather than listed (a checker's contract, a query API's or a
 // native query's text, a profiler's result relation) and a dbt source's public models still take
 // their own fields here: nothing in the table panel authors them yet.
@@ -28,29 +24,17 @@ import { NEVER_EXPIRES, cacheTtlHint } from "../../components/form/cacheTtl";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ProfilerRowRulesField } from "./ProfilerRowRulesField";
 import { QueryTableFields } from "./QueryTableFields";
-import { SchemaDiscovery } from "../../components/SchemaDiscovery";
-import { definesTables } from "../sources/constants";
-import type { DefinitionField } from "./definedTables";
-import { useDefinedTable } from "./useDefinedTable";
-import { RegisterWatermarkField } from "./RegisterWatermarkField";
-import { RegisterSchemaField } from "./RegisterSchemaField";
-import { FilesGlobFields } from "./FilesGlobFields";
 import { WikidataRegisterForm } from "./WikidataRegisterForm";
 import { sparqlColumnsNow, useSparqlColumns } from "./useSparqlColumns";
 import { sourceBrand } from "../sources/sourceHelpers";
 import { WIKIDATA } from "../sources/wikidata";
-import {
-  isPipelineArgument,
-  NATIVE_QUERY_MODES,
-  previewedColumns,
-  type SourceTableMode,
-} from "./queryTables";
+import { isPipelineArgument, NATIVE_QUERY_MODES, previewedColumns } from "./queryTables";
 import { useSuggestColumnAliases } from "../../hooks/useNameSuggestions";
 import { QDRANT, QDRANT_SCHEMA, searchQueryArgument } from "../sources/qdrant";
 import { QdrantVectorsNote } from "./QdrantVectorsNote";
 import { RegisterColumnsField } from "./RegisterColumnsField";
 import { RegisterDescriptionField } from "./RegisterDescriptionField";
-import { defaultWatermark, registrationOf } from "./registrationDefaults";
+import { registrationOf } from "./registrationDefaults";
 import { useManyTables } from "./useManyTables";
 import { useCombineFiles } from "./useCombineFiles";
 import { CombineFilesSection } from "./CombineFilesSection";
@@ -59,7 +43,16 @@ import { tableChoices } from "./tableChoices";
 import type { TableRegistrationOutcome } from "../../hooks/useTableQueries";
 import { DQ_PLACEHOLDER_COLUMN, registeredColumns } from "./registrationColumns";
 import { useTranslation } from "react-i18next";
-import { Button, NumberInput, SegmentedControl, Text, TextInput } from "@mantine/core";
+import {
+  Button,
+  Input,
+  Loader,
+  NumberInput,
+  SegmentedControl,
+  Text,
+  TextInput,
+} from "@mantine/core";
+import { Select } from "../../components/Select";
 import { domainToSqlName, toSnakeCase } from "../../naming";
 import { useAvailableSchemas, useAvailableTables } from "../../hooks/useAdminQueries";
 import {
@@ -83,13 +76,16 @@ import type { Role } from "../../types/auth";
 import type { ColumnForm } from "./types";
 import { CDC_TYPES } from "./constants";
 import { IR_TYPES_FALLBACK } from "../../irTypes";
+import { isWatermarkEligible } from "./helpers";
 import { CheckerFields } from "./CheckerFields";
 import {
+  FieldGroup,
   FormChecks,
   FormField,
   FormFooter,
   FormIdentifiers,
   FormLayout,
+  RequiredMark,
 } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { useSourceTablesLand } from "../sources/sourceKind";
@@ -170,9 +166,9 @@ export function RegisterTableForm({
   const { t, i18n } = useTranslation();
   const [sourceId, setSourceId] = useState(initialSourceId);
   const [chosenDomain, setDomainId] = useState("");
-  const [chosenSchema, setSchemaName] = useState("");
+  const [schemaName, setSchemaName] = useState("");
   // An authored table's name (a checker's results, a query's projection, a profiler's result).
-  const [typedName, setTableName] = useState("");
+  const [tableName, setTableName] = useState("");
   const [tableAlias, setTableAlias] = useState("");
   const [tableDescription, setTableDescription] = useState("");
   const [columns, setColumns] = useState<ColumnForm[]>([]);
@@ -196,8 +192,7 @@ export function RegisterTableForm({
   const [previewing, setPreviewing] = useState(false);
   const { preview: previewQuery } = useQueryPreview();
   // REQ-1980: a MongoDB table is a collection, or a pipeline with arguments run on each read.
-  // REQ-2234: or one defined here, on a source whose list does not name every table it can read.
-  const [mongoMode, setMongoMode] = useState<SourceTableMode>("collection");
+  const [mongoMode, setMongoMode] = useState<"collection" | "pipeline">("collection");
   const [samples, setSamples] = useState<Record<string, string>>({});
 
   // REQ-1921: a new table starts in its source's region, else the region the operator is
@@ -274,18 +269,8 @@ export function RegisterTableForm({
   const isPipeline = isNativeQuerySource && mongoMode === "pipeline";
   const isQueryApi = (QUERY_API_TYPES as readonly string[]).includes(sourceType) || isPipeline;
   const pipelineArgs = columns.filter(isPipelineArgument);
-  const defined = useDefinedTable({
-    defining: definesTables(sourceType) && mongoMode === "defined",
-    sourceId,
-    sourceType,
-    database: chosenSource?.database ?? "",
-    typedName,
-    roleIds: roles.map((r) => r.id),
-  });
-  const isDefined = defined !== null;
-  const { tableName, schemaName } = defined ?? { tableName: typedName, schemaName: chosenSchema };
   // A table authored here rather than picked from the source's list.
-  const authored = isChecker || isQueryApi || isProfiler || isDefined;
+  const authored = isChecker || isQueryApi || isProfiler;
   // REQ-2234: a source whose tables are listed has them picked in the Tables field.
   const listsTables = sourceId !== "" && !authored && !productsMode;
   // The domains the caller may register in. With one, it is the domain and is not asked.
@@ -340,7 +325,6 @@ export function RegisterTableForm({
     setDqScanned(null);
     setCypher("");
     setPreviewRows([]);
-    setMongoMode("collection");
   }, [sourceId]);
   // A checker's results are seen by every role until the operator narrows them. The roles may
   // arrive after the source is chosen (a form opened on a source, REQ-2234): only this follows
@@ -566,14 +550,6 @@ export function RegisterTableForm({
     // REQ-1983: a Qdrant search's query is the one argument Qdrant requires.
     const searchQuery =
       isPipeline && sourceType === QDRANT ? searchQueryArgument(cypher.trim()) : null;
-    if (defined) {
-      try {
-        formColumns = await defined.columnsOf(columns);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-        return;
-      }
-    }
     const selectedCols = registeredColumns(formColumns, searchQuery);
     if (isQueryApi) {
       if (!cypher.trim()) {
@@ -606,14 +582,6 @@ export function RegisterTableForm({
       setError(t("registerTableForm.errorUntypedColumns", { columns: untyped.join(", ") }));
       return;
     }
-    if (defined) {
-      try {
-        await defined.save(columns);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-        return;
-      }
-    }
     onContinue({
       ...registrationOf({
         sourceId,
@@ -623,14 +591,7 @@ export function RegisterTableForm({
         tableName,
         alias: tableAlias,
         description: tableDescription,
-        watermarkColumn: isQueryApi
-          ? ""
-          : isDefined
-            ? defaultWatermark(
-                formColumns.filter((c) => c.selected),
-                sourceType,
-              )
-            : watermarkColumn,
+        watermarkColumn: isQueryApi ? "" : watermarkColumn,
         columns: selectedCols,
         uniqueConstraints: [],
         pagingKind: null,
@@ -755,14 +716,13 @@ export function RegisterTableForm({
   // REQ-1968 (amended 2026-11-22): the fields the action needs, those on screen only, in screen
   // order. Each carries its marker from the start; none ever disables the action.
   const required = useRequiredFields<
-    "source" | "domain" | "schema" | "tableName" | "combinedName" | "cacheTtl" | DefinitionField
+    "source" | "domain" | "schema" | "tableName" | "combinedName" | "cacheTtl"
   >({
     source: sourceId,
     ...(domainAsked ? { domain: domainId } : {}),
     ...(listsTables && !oneSchema ? { schema: schemaName } : {}),
     // A Wikidata source's own form (WikidataRegisterForm) holds the fields beneath these.
     ...(!isWikidata && (isChecker || isQueryApi || isProfiler) ? { tableName } : {}),
-    ...defined?.required,
     ...(combine.combining ? { combinedName: combine.name } : {}),
     ...(!isWikidata && authored && needsCacheTtl ? { cacheTtl } : {}),
   });
@@ -879,16 +839,12 @@ export function RegisterTableForm({
               />
             </FormField>
           )}
-          {(isNativeQuerySource || definesTables(sourceType)) && (
+          {isNativeQuerySource && (
             <FormField size="medium">
               <SegmentedControl
                 aria-label={t("registerTableForm.mongoModeLabel")}
                 value={mongoMode}
-                onChange={(v) => {
-                  // The columns of a defined table are not another mode's.
-                  if (v === "defined" || isDefined) setColumns([]);
-                  setMongoMode(v as SourceTableMode);
-                }}
+                onChange={(v) => setMongoMode(v as "collection" | "pipeline")}
                 data={NATIVE_QUERY_MODES[sourceType as keyof typeof NATIVE_QUERY_MODES].map(
                   ([value, key]) => ({ value, label: t(`registerTableForm.${key}`) }),
                 )}
@@ -896,7 +852,7 @@ export function RegisterTableForm({
               />
             </FormField>
           )}
-          {(isQueryApi || defined?.named) && (
+          {isQueryApi && (
             <FormField size="medium">
               <TextInput
                 {...required.field("tableName")}
@@ -931,13 +887,32 @@ export function RegisterTableForm({
             </FormField>
           )}
           {listsTables && !oneSchema && (
-            <RegisterSchemaField
-              schemas={availableSchemas}
-              loading={loadingSchemas}
-              value={schemaName}
-              onChange={setSchemaName}
-              required={required}
-            />
+            <FormField size="medium">
+              <label>
+                {t("registerTableForm.schemaLabel")}
+                <RequiredMark />
+                <select
+                  className="form-select"
+                  value={schemaName}
+                  onChange={(e) => setSchemaName(e.target.value)}
+                  {...required.native("schema")}
+                  disabled={loadingSchemas}
+                  data-testid="register-table-schema-select"
+                >
+                  <option value="">
+                    {loadingSchemas
+                      ? t("registerTableForm.schemaLoading")
+                      : t("registerTableForm.schemaPlaceholder")}
+                  </option>
+                  {availableSchemas.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <Input.Error>{required.errorOf("schema")}</Input.Error>
+              </label>
+            </FormField>
           )}
           {listsTables && (
             <FormField size="long" hint={tablesStatus} data-testid="register-tables-field">
@@ -953,8 +928,38 @@ export function RegisterTableForm({
               />
             </FormField>
           )}
+          {/* The glob and the choice it offers wrap together, beside each other at every width. */}
           {listsTables && isFilesSourceType(sourceType) && (
-            <FilesGlobFields combine={combine} hint={globHint} checking={globChecking} />
+            <FieldGroup>
+              <FormField size="medium" hint={globHint}>
+                <TextInput
+                  label={t("combineFiles.globLabel")}
+                  placeholder={t("combineFiles.globPlaceholder")}
+                  value={combine.typedGlob}
+                  onChange={(e) => combine.setTypedGlob(e.currentTarget.value)}
+                  rightSection={
+                    globChecking ? (
+                      <Loader size="xs" data-testid="register-tables-file-glob-checking" />
+                    ) : undefined
+                  }
+                  data-testid="register-tables-file-glob"
+                />
+              </FormField>
+              {combine.offeredChoice && (
+                <FormField size="medium" afterLabel>
+                  <SegmentedControl
+                    aria-label={t("combineFiles.modeLabel")}
+                    value={combine.mode}
+                    onChange={(v) => combine.setMode(v as "perFile" | "combine")}
+                    data={[
+                      { value: "perFile", label: t("combineFiles.perFile") },
+                      { value: "combine", label: t("combineFiles.combine") },
+                    ]}
+                    data-testid="register-tables-combine-mode"
+                  />
+                </FormField>
+              )}
+            </FieldGroup>
           )}
           {authored && (
             <FormField size="medium">
@@ -1037,21 +1042,6 @@ export function RegisterTableForm({
                 columns={columns.filter((c) => !isPipelineArgument(c))}
               />
             )}
-            {defined && (
-              <SchemaDiscovery
-                // One source's reading ends with it: what it answers is not another's columns.
-                key={sourceId}
-                sourceId={sourceId}
-                sourceType={sourceType}
-                definition={defined.definition}
-                setDefinition={defined.setDefinition}
-                required={required.field}
-                columns={columns}
-                setColumns={setColumns}
-                roleIds={roles.map((r) => r.id)}
-                irTypes={irTypes}
-              />
-            )}
             {isPipeline && sourceType === QDRANT && (
               <QdrantVectorsNote sourceId={sourceId} template={cypher} />
             )}
@@ -1077,15 +1067,35 @@ export function RegisterTableForm({
                 setError={setError}
               />
             )}
-            {!isChecker && !isQueryApi && !isDefined && (
-              <RegisterWatermarkField
-                {...{ columns, isCdcSource }}
-                value={watermarkColumn}
-                onChange={setWatermarkColumn}
-              />
+            {!isChecker && !isQueryApi && (
+              <FormField
+                size="medium"
+                hint={
+                  isCdcSource
+                    ? t("registerTableForm.watermarkHintOptional")
+                    : t("registerTableForm.watermarkHintRequired")
+                }
+              >
+                <Select
+                  label={t("registerTableForm.watermarkLabel")}
+                  placeholder={
+                    isCdcSource
+                      ? t("registerTableForm.watermarkNoneTriggers")
+                      : t("registerTableForm.watermarkNoneSubscriptions")
+                  }
+                  data={columns
+                    .filter((c) => c.selected && isWatermarkEligible(c.dataType))
+                    .map((c) => ({ value: c.name, label: `${c.name} (${c.dataType})` }))}
+                  value={watermarkColumn || null}
+                  onChange={(v) => setWatermarkColumn(v ?? "")}
+                  disabled={columns.length === 0}
+                  clearable
+                  data-testid="register-table-watermark-select"
+                />
+              </FormField>
             )}
             {/* The ticks sit together beneath the fields. */}
-            {!isChecker && !isQueryApi && !isDefined && (
+            {!isChecker && !isQueryApi && (
               <FormChecks>
                 <DiscoverColumnsField
                   checked={discover}
@@ -1095,7 +1105,7 @@ export function RegisterTableForm({
                 />
               </FormChecks>
             )}
-            {!isChecker && !isDefined && columns.length > 0 && (
+            {!isChecker && columns.length > 0 && (
               <RegisterColumnsField
                 {...{ columns, updateCol, roles, irTypes, sourceType, setError, refusedColumn }}
                 loadingColumns={false}
@@ -1121,11 +1131,7 @@ export function RegisterTableForm({
                 {t("dbtPublicProducts.confirm", { count: productsPreview?.products.length ?? 0 })}
               </Button>
             ) : authored ? (
-              <Button
-                onClick={() => void handleSubmit()}
-                loading={defined?.saving}
-                data-testid="register-table-submit"
-              >
+              <Button onClick={() => void handleSubmit()} data-testid="register-table-submit">
                 {t("registerTableForm.continue")}
               </Button>
             ) : combine.combining ? (

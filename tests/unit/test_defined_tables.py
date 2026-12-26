@@ -16,6 +16,8 @@ the shape the source's own reader takes, joins the list of tables, and hides non
 
 from __future__ import annotations
 
+import json
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -210,3 +212,28 @@ async def test_a_registered_table_is_not_defined_again(monkeypatch):
         await discovery_schema.define_source_table(MagicMock(), "cache", SESSIONS)
     assert refused.value.code == "discovery.defined_table_registered"
     saved.assert_not_awaited()
+
+
+async def test_saving_a_mapping_keeps_everything_else_of_the_source_as_stored(monkeypatch):
+    from provisa.api import source_commands
+    from provisa.api.admin.schema_mutation import Mutation
+
+    row = defaultdict(
+        lambda: None,
+        id="cache",
+        type="redis",
+        host="broker",
+        port=6379,
+        password_ref="${env:CACHE_PW}",
+        mapping={"db": 2},
+        cache_ttl=300,
+    )
+    update = AsyncMock(return_value=SimpleNamespace(success=True, message="", code=None, params={}))
+    monkeypatch.setattr(Mutation, "update_source", update)
+    info = SimpleNamespace(context={})
+    await source_commands.save_mapping(info, row, {"db": 2, "tables": [{"name": "sessions"}]})
+    asked, saved = update.await_args.args
+    assert asked is info
+    assert json.loads(saved.mapping_json) == {"db": 2, "tables": [{"name": "sessions"}]}
+    assert (saved.id, saved.host, saved.port) == ("cache", "broker", 6379)
+    assert (saved.password, saved.cache_ttl) == ("${env:CACHE_PW}", 300)
