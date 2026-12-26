@@ -1182,7 +1182,8 @@
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
-      "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}"
+      "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

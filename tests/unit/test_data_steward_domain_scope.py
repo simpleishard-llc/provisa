@@ -194,7 +194,7 @@ async def plane(request, monkeypatch, control_plane):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _rebuild() -> None:
+    async def _rebuild(*, if_stale: bool = False) -> None:
         return None
 
     async def _refresh() -> None:
