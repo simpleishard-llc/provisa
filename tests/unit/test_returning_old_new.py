@@ -345,3 +345,99 @@ def test_a_column_of_old_read_in_steps_is_named_as_postgresql_names_it():
         _gov(dialect="postgres"),
     )
     assert tree.selects[0].alias == "region", tree.sql("postgres")
+
+
+#: Each write whose RETURNING reads a relation of a query in it, so is written in steps.
+_STEPPED = {
+    "update": "UPDATE sales.customer AS t SET region = 'z' WHERE t.id IN (1, 2, 3)",
+    "delete": "DELETE FROM sales.customer AS t WHERE t.id IN (1, 2, 3)",
+    "upsert": (
+        "INSERT INTO sales.customer AS t (id, region) VALUES (2, 'q') "
+        "ON CONFLICT (id) DO UPDATE SET region = excluded.region"
+    ),
+    "merge": f"{_ON}WHEN MATCHED THEN UPDATE SET region = 'z'",
+}
+#: A relation named ``old`` or ``new`` in another letter case, quoted, and the row it is not.
+_ALIKE = [('"OLD"', "old"), ('"NEW"', "new"), ('"Old"', "old"), ('"nEW"', "new")]
+
+
+def _split_by_key(engine: Any, governed: str) -> list[tuple]:
+    """The answer of ``governed`` written in two steps by the target's key (keyed_writes.split
+    with ``id``, the route of a source refusing a write led by WITH), on ``engine``."""
+    from provisa.pgwire.keyed_writes import answer, split, writes
+
+    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
+    if isinstance(engine, _Duck):
+        return _two_steps_on_duckdb(two)
+    import psycopg
+
+    from tests.governed_pg import _create, _physical
+
+    with psycopg.connect(engine.dsn) as conn:
+        try:
+            _create(conn, _TABLES)
+            conn.execute("CREATE UNIQUE INDEX ON sales.customer (id)")
+
+            def run(statement: Any, values: list | None) -> list[tuple]:
+                cur = conn.execute(_physical(statement, None, values))
+                return cur.fetchall() if cur.description else []
+
+            keys = run(two.read, None) if two.read is not None else None
+            out = [r for s, v in writes(two, keys) for r in run(s, v if keys is not None else None)]
+            return answer(two, out, None)[1]
+        finally:
+            conn.rollback()
+
+
+def _two_steps_on_duckdb(two: Any) -> list[tuple]:
+    import duckdb
+
+    from provisa.pgwire.keyed_writes import answer, writes
+    from provisa.transpiler.transpile import transpile
+
+    con = duckdb.connect()
+
+    def run(statement: Any, values: list | None) -> list[tuple]:
+        tree = statement.copy()
+        for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
+            assert values is not None
+            node.replace(exp.convert(values[int(node.name) - 1]))
+        return con.execute(transpile(tree, "duckdb", generated=False)).fetchall()
+
+    try:
+        for name, rows in _TABLES.items():
+            con.execute(f"CREATE SCHEMA IF NOT EXISTS {name.split('.')[0]}")
+            kinds = ", ".join(f"{c} {'BIGINT' if c == 'id' else 'VARCHAR'}" for c in rows[0])
+            con.execute(f"CREATE TABLE {name} ({kinds})")
+            con.executemany(
+                f"INSERT INTO {name} VALUES ({', '.join('?' * len(rows[0]))})",
+                [list(r.values()) for r in rows],
+            )
+        con.execute("CREATE UNIQUE INDEX customer_id ON sales.customer (id)")
+        keys = run(two.read, None) if two.read is not None else None
+        out = [r for s, v in writes(two, keys) for r in run(s, v if keys is not None else None)]
+        return answer(two, out, None)[1]
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("column", ["ssn", "name"], ids=["not served", "masked"])
+@pytest.mark.parametrize(("alias", "row"), _ALIKE)
+@pytest.mark.parametrize("write", list(_STEPPED))
+def test_a_relation_of_old_or_new_in_another_case_round_returning_is_refused_in_steps(
+    engine, write, alias, row, column
+):
+    """On PostgreSQL ``old.c`` under a relation quoted ``"OLD"`` is the target's row before the
+    write, which an engine comparing names without letter case reads as that relation's: refused
+    by name (V006), nothing written. DuckDB, which has no such row, reads that relation's."""
+    sql = (
+        f"{_STEPPED[write]} RETURNING (SELECT {row}.{column} FROM "
+        f"(SELECT 'q' AS {column}) AS {alias})"
+    )
+    gov = _gov(dialect=_dialect(engine))
+    if _dialect(engine) == "postgres":
+        with pytest.raises(PermissionError, match=r"V006\].*another relation"):
+            _split_by_key(engine, apply_governance(sql, gov))
+        return
+    answered = _split_by_key(engine, apply_governance(sql, gov))
+    assert answered and set(answered) == {("q",)}, answered
