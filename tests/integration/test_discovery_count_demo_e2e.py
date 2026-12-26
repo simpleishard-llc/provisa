@@ -120,7 +120,7 @@ def test_zz_diag_the_instance_is_quiet_with_no_request(instance: Instance):
         time.sleep(0.5)
         now = _activity(instance)
         if now != last:
-            changes.append((round(time.monotonic() - started, 1), now))
+            changes.append((round(time.monotonic() - started, 1), round(time.time(), 1), now))
             last = now
     new = {
         n: (instance.log_dir / n).read_bytes()[sizes[n] :].decode(errors="replace")[-12000:]

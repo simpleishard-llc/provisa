@@ -801,3 +801,33 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(app, host="0.0.0.0", port=4000)
+
+
+# TEMPORARY diagnostic (job r522-713219-3): print each request's headers and body.
+_inner_app = app
+
+
+async def app(scope, receive, send):  # noqa: F811
+    if scope.get("type") != "http":
+        return await _inner_app(scope, receive, send)
+    import time as _t
+
+    chunks = []
+    more = True
+    while more:
+        message = await receive()
+        chunks.append(message.get("body", b""))
+        more = message.get("more_body", False)
+    body = b"".join(chunks)
+    headers = {k.decode(): v.decode(errors="replace") for k, v in scope.get("headers", [])}
+    print(f"DIAGREQ {_t.time():.1f} headers={headers} body={body[:600]!r}", flush=True)
+    sent = False
+
+    async def replay():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return await _inner_app(scope, replay, send)
