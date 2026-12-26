@@ -65,6 +65,19 @@ pub fn coerced<'v>(value: &'v Value, kind: Type) -> Result<Coerced<'v>, Raised> 
     })
 }
 
+/// `value` as Python holds it, uncoerced: what pyarrow is then given.
+pub fn as_given<'v>(value: &'v Value) -> Coerced<'v> {
+    match value {
+        Value::Null => Coerced::Null,
+        Value::Str(text) => Coerced::Text(Cow::Borrowed(text.as_ref())),
+        Value::Int(i) => Coerced::Integer(*i),
+        Value::Big(digits) => Coerced::Large(Cow::Borrowed(digits.as_ref())),
+        Value::Float(f) => Coerced::Number(*f),
+        Value::Bool(b) => Coerced::Boolean(*b),
+        other => Coerced::Json(other),
+    }
+}
+
 /// A coerced value: what Python's row holds.
 #[derive(Debug)]
 pub enum Coerced<'v> {
@@ -235,6 +248,9 @@ pub struct Rows<'c> {
     rows: usize,
     refused: Option<(usize, Raised)>,
     batches: Vec<Result<RecordBatch, Raised>>,
+    /// Whether a value goes to its field as the answer gives it, uncoerced by its column's type:
+    /// as Python's code returns a remote GraphQL row's (provisa/python/host.py's `send_rows`).
+    given: bool,
 }
 
 impl<'c> Rows<'c> {
@@ -280,6 +296,15 @@ impl<'c> Rows<'c> {
             rows: 0,
             refused: None,
             batches: Vec::new(),
+            given: false,
+        })
+    }
+
+    /// Rows whose values go to their fields as the answer gives them (`given`).
+    pub fn as_given(schema: Arc<Schema>, columns: &'c [Column]) -> Result<Self, Raised> {
+        Ok(Self {
+            given: true,
+            ..Self::new(schema, columns)?
         })
     }
 
@@ -300,7 +325,11 @@ impl<'c> Rows<'c> {
     pub fn row(&mut self, item: &Map, key: Option<&str>) -> Result<(), Raised> {
         for (i, column) in self.columns.iter().enumerate() {
             let value = Self::found(&mut self.places[i], item, &column.name);
-            let value = value.map_or(Ok(Coerced::Null), |value| coerced(value, column.kind))?;
+            let value = match value {
+                None => Coerced::Null,
+                Some(value) if self.given => as_given(value),
+                Some(value) => coerced(value, column.kind)?,
+            };
             let Some(field) = self.fields[i] else {
                 continue;
             };
