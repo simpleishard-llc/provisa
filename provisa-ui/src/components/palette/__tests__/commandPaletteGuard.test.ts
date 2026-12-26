@@ -29,6 +29,7 @@ const NOT_YET_CONVERTED: ReadonlySet<string> = new Set([
   "/admin/encryption",
   "/admin/mcp-server",
   "/admin/system-health",
+  "/agents/:name", // one agent of many, opened from Agents
   "/docs",
   "/welcome",
 ]);

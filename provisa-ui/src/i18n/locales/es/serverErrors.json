@@ -1182,7 +1182,8 @@
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
-      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}"
+      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

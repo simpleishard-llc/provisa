@@ -518,7 +518,7 @@ async def test_one_that_declares_nothing_takes_a_question_and_answers_in_text(or
     assert [(v["name"], v["type"], v["required"]) for v in told["ask"]] == [
         ("question", "text", True)
     ]
-    assert told["results"] == [{"name": "answer", "type": "text"}]
+    assert told["results"] == [{"name": "answer", "type": "text", "description": ""}]
     page = await _page()
     assert (page["settings"], page["page"]) == ([], "plain")
     assert [b["widget"] for b in page["layout"]] == ["question_box", "text", "conversation"]
@@ -531,7 +531,7 @@ async def test_an_agent_saved_before_it_had_these_parts_still_reads(org):  # noq
         await conn.execute_core(
             insert(agents).values(name="sales_desk", domain_id="sales", roles=["seller"])
         )
-    assert (await _told())["results"] == [{"name": "answer", "type": "text"}]
+    assert (await _told())["results"] == [{"name": "answer", "type": "text", "description": ""}]
     assert (await _page())["page"] == "plain"
 
 
@@ -554,12 +554,35 @@ async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(or
     await _save("sales_steward", **{**PARTS, "layout": page["layout"]})
 
 
+async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_kept(org):  # noqa: F811
+    async def _seen(role="sales_steward", **changed):
+        body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **{**PARTS, **changed})
+        return await agents_admin.preview_page(_request(role), "sales_desk", body)
+
+    for changed in ({}, {"layout": []}, {"views": ["chat"]}):
+        seen = await _seen(**changed)
+        if not changed:
+            assert await _held(org) is None  # asked before anything is saved
+        await _save("sales_steward", **{**PARTS, **changed})
+        page = await _page(_request("seller"))
+        assert seen["page"]["layout"] == page["layout"]
+        assert (seen["page"]["views"], seen["page"]["page"]) == (page["views"], page["page"])
+        assert [v["name"] for v in seen["contract"]["ask"]] == [
+            v["name"] for v in (await _told())["ask"]
+        ]
+    with pytest.raises(ApiError) as refused:
+        await _seen(layout=[{"widget": "table", "parameters": {"result": "profit"}}])
+    assert (refused.value.code, "profit" in str(refused.value)) == ("agents.invalid", True)
+    with pytest.raises(ApiError):
+        await _seen(role="seller")
+
+
 async def test_a_caller_is_told_what_a_call_takes_and_its_results_and_nothing_else(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
     await _set("u1", strict=False)
     told = await _told()
     assert told.keys() == {"ask", "results"}
-    assert told["results"] == CONTRACT["results"]
+    assert told["results"] == [{**r, "description": ""} for r in CONTRACT["results"]]
     # What the person may set is an argument that may be left out; what the definer sets is not one.
     assert [(v["name"], v["required"], v["default"]) for v in told["ask"]] == [
         ("question", True, None),
@@ -571,6 +594,20 @@ async def test_a_caller_is_told_what_a_call_takes_and_its_results_and_nothing_el
     ]
     # The agent names sales and finance; seller reaches sales alone.
     assert told["ask"][3]["options"] == ["sales"]
+
+
+async def test_the_page_says_which_views_it_offers_and_which_it_opens_in(org):  # noqa: F811
+    await _save("sales_steward")
+    assert (await _page())["views"] == ["chat"]  # nothing declared to keep up to date
+    await _save("sales_steward", **PARTS)
+    assert (await _page())["views"] == ["results", "chat"]
+    for views in (["chat", "results"], ["results"], ["chat"]):
+        await _save("sales_steward", **PARTS, views=views)
+        assert (await _page())["views"] == views
+    for wrong in (["chat", "chat"], ["dashboard"]):
+        with pytest.raises(ApiError) as refused:
+            await _save("sales_steward", **PARTS, views=wrong)
+        assert refused.value.code == "agents.invalid"
 
 
 async def test_a_change_of_the_layout_alone_changes_nothing_a_caller_is_told(org):  # noqa: F811

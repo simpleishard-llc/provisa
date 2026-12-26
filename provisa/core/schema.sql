@@ -1891,11 +1891,20 @@ CREATE TABLE IF NOT EXISTS agents (
     chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
     contract            JSONB,              -- what it asks and returns (agents/contract.py)
     settings            JSONB NOT NULL DEFAULT '[]',
-    layout              JSONB NOT NULL DEFAULT '[]'
+    layout              JSONB NOT NULL DEFAULT '[]',
+    purpose             TEXT,
+    update_when         TEXT,               -- what should update its results, in plain words
+    plan                JSONB NOT NULL DEFAULT '[{"name": "answer", "does": "model"}]',
+    views               JSONB NOT NULL DEFAULT '[]'
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS layout JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS update_when TEXT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS plan JSONB NOT NULL
+    DEFAULT '[{"name": "answer", "does": "model"}]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS views JSONB NOT NULL DEFAULT '[]';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
