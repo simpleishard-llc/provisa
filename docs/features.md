@@ -593,6 +593,9 @@ The assistant runs on the model your organization configures, whether that is An
 Polly can do the work as well as describe it. She can search for data sources, register a source or table, create data products, metrics and glossary terms, and build a query and open it in the right explorer with the query filled in. Everything she does runs with the signed-in person's own roles and capabilities, so she can never do more than you could. Admin pages refresh on their own after she changes something.
 { #chat-assistant-actions }
 
+A row rule or a mask applies to every read Polly makes after it changes. Rows she already showed you earlier in a conversation, while you were allowed to read them, stay in that conversation, and a later turn can quote them or act on them. To apply a tightened rule to everything, start a new conversation.
+{ #chat-assistant-rule-changes }
+
 ### Product tour and named demos
 
 A new user is offered a short core tour: welcome, Polly, registering a source and a table, and running a query. Every step has a Deep Dives button that jumps to a menu of topic tours. Each step waits until the page it points at is loaded and ready, and the tour is never offered over a sign-in or registration form.

@@ -129,6 +129,10 @@ class Standing:
     #: what the turn keeps is shown again only if it read the same when kept (review 5, B2). None
     #: where no approval is in force, and nothing is kept.
     read_as: str | None = None
+    #: The model's version then (``standing_approval.model_now``): one rebuilt by the time the
+    #: turn keeps what it says withholds it, as a rule loosened and restored in between leaves
+    #: ``read_as`` as it was (review 6, N7).
+    model_at: tuple[str, int] | None = None
 
     @property
     def attended(self) -> bool:

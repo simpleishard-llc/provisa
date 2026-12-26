@@ -1136,6 +1136,11 @@
       right explorer with the query filled in. Everything she does runs with the signed-in person's own
       roles and capabilities, so she can never do more than you could. Admin pages refresh on their own
       after she changes something.
+  - id: chat-assistant-rule-changes
+    text: A row rule or a mask applies to every read Polly makes after it changes. Rows she already showed
+      you earlier in a conversation, while you were allowed to read them, stay in that conversation, and
+      a later turn can quote them or act on them. To apply a tightened rule to everything, start a new
+      conversation.
 - id: product-tour-and-demos
   name: Product tour and named demos
   section: Workspace

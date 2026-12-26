@@ -166,6 +166,7 @@ async def run_trigger(
                         trigger["agent"],
                         trigger["person"],
                         trigger_id=trigger["id"],
+                        on_table=trigger["on_table"],
                         fired_by=fired_by,
                         given={**trigger["args"], **agent_given(given)},
                     )

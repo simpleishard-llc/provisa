@@ -49,6 +49,11 @@ class NoApproval(PermissionError):
     """An agent would act by itself with no approval of the person's in force."""
 
 
+class TableNotRead(PermissionError):
+    """An agent trigger fired on a table its person's role does not read: the run does not start
+    (REQ-2471, review 6, N6)."""
+
+
 class RunFailed(RuntimeError):
     """A run a trigger started did not finish. Why is kept with what the agent did, for its person
     and withheld as its words are; the trigger's record, shown to everyone who sees the trigger,
@@ -79,7 +84,7 @@ async def standing_of(state: Any, agent: str, person: str, role: str) -> Standin
         return Standing(None)
     # REQ-2471 (review 5, B2): how the role reads, before the turn's first read; what the turn
     # keeps is shown again only if it reads the same when kept (:func:`kept_read_as`).
-    return Standing(held, read_as=reads_as_every(state, role))
+    return Standing(held, read_as=reads_as_every(state, role), model_at=model_now(state))
 
 
 # -- one change ------------------------------------------------------------------------------------
@@ -273,6 +278,9 @@ def _read_how(gov: Any, tid: int, values: Mapping[str, str]) -> str:
         if gov.visible_columns.get(tid) is None
         else sorted(gov.visible_columns[tid]),
         "governed": tid in gov.visible_columns,
+        # REQ-2471 (review 6, N8): the catalog views' row rule reads the role's meta row scope
+        # (metadata_settings.in_scope), set from this, not from a session value.
+        "meta_scope": gov.meta_scope,
         "masks": {c: repr(gov.masking_rules.get((tid, c))) for c in columns},
         "members": None
         if members is None
@@ -323,13 +331,21 @@ def reads_as_every(state: Any, role: str) -> str:
     return _reads_as_of(_governance(state, role), None, _values(state, role))
 
 
+def model_now(state: Any) -> tuple[str, int]:
+    """The model's version now: this process's start and its schema generation, which every
+    rebuild of the model moves on and never back (``app.next_schema_version``)."""
+    return (str(state.schema_boot_id), int(state.schema_version))
+
+
 def kept_read_as(state: Any, role: str, standing: Standing) -> str | None:
     """The ``read_as`` to keep what a turn of ``standing`` says or does with: how ``role`` reads
-    now, when that is how it read before the turn's first read (``standing.read_as``); None, which
-    withholds it, when a rule, a mask or a value changed in between, whichever way (REQ-2471,
-    review 5, B2)."""
+    now, when that is how it read before the turn's first read (``standing.read_as``) and the
+    model has not been rebuilt since (``standing.model_at``); None, which withholds it, when a
+    rule, a mask or a value changed in between, whichever way, or the model was rebuilt, as a rule
+    loosened and restored inside the turn leaves the fingerprint as it was (REQ-2471, review 5,
+    B2; review 6, N7)."""
     now = reads_as_every(state, role)
-    return now if now == standing.read_as else None
+    return now if now == standing.read_as and model_now(state) == standing.model_at else None
 
 
 def reads_table(state: Any, role: str, table: str) -> bool:
@@ -865,12 +881,14 @@ async def run_unattended(
     person: str,
     *,
     trigger_id: str,
+    on_table: str | None,
     fired_by: str | None,
     given: Mapping[str, Any],
 ) -> None:
-    """One run of ``agent`` for ``person``, started by the trigger ``trigger_id`` with nobody there.
-    Called with ``org_id`` bound. Raises when they gave it no approval, when they may no longer act
-    as it says, and when the agent could not finish."""
+    """One run of ``agent`` for ``person``, started by the trigger ``trigger_id`` with nobody there;
+    ``on_table`` is the table whose change or event fires it (None: a schedule does). Called with
+    ``org_id`` bound. Raises when they gave it no approval, when they may no longer act as it says,
+    when their role does not read ``on_table``, and when the agent could not finish."""
     from provisa.agents.chat_page import AgentTurn
     from provisa.api.admin.agents_admin import agent_at_mcp_address
     from provisa.api.mcp.chat import run_chat
@@ -888,9 +906,18 @@ async def run_unattended(
     acting = current_acting_role.set(role)
     try:
         with principal_scope(state, identity, role), audit_identity_scope(person, source_of(agent)):
+            if on_table is not None and not reads_table(state, role, on_table):
+                # REQ-2471 (review 6, N6): a trigger written by config, or saved before the role
+                # lost the table, does not run: its run would tell when a table they cannot read
+                # changes.
+                raise TableNotRead(
+                    f"{person!r} acting as {role!r} does not read {on_table}, so {agent} does not "
+                    "run on its changes"
+                )
             served = await agent_at_mcp_address(request, agent)
-            # How the role reads before the run's first read (review 5, B2).
-            standing = Standing(approval, trigger_id, reads_as_every(state, role))
+            # How the role reads, and the model's version, before the run's first read (review 5,
+            # B2; review 6, N7).
+            standing = Standing(approval, trigger_id, reads_as_every(state, role), model_now(state))
             agent_turn = AgentTurn(served, standing=standing)
             turn = run_chat(
                 state,
