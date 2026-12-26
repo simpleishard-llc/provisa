@@ -299,7 +299,8 @@ async def test_an_error_met_on_a_filtered_row_tells_nothing_of_it(shop, sql, kep
 @pytest.mark.parametrize("run", [_executed, _streamed])
 async def test_an_error_a_read_meets_on_a_filtered_row_tells_nothing_of_it(shop, run, kept):
     _, text, sqlstate = await _same_for_both(shop, run, _READ_MEETS_HIDDEN_ROW, "ruled", kept)
-    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+    # A role is told no type: it could choose its cast by a row's value.
+    assert (text, sqlstate) == ("a value could not be converted", "22P02")
 
 
 #: Expressions that fail on the filtered row's value alone, with a message that quotes it.
@@ -465,7 +466,8 @@ async def _passed_through(served: Any, sql: str, role: str) -> None:
 async def test_a_forwarded_read_that_fails_names_no_row(shop, kept):
     sql = "SELECT CAST(name AS int) AS n FROM public.people"
     _, text, sqlstate = await _same_for_both(shop, _passed_through, sql, "hidden", kept)
-    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+    # A role is told no type: it could choose its cast by a row's value.
+    assert (text, sqlstate) == ("a value could not be converted", "22P02")
 
 
 #: Enough rows that DuckDB, whose threads run ahead of the reader, meets the last one's error after

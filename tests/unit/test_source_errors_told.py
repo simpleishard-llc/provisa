@@ -1401,8 +1401,11 @@ def test_a_streams_batches_are_told_and_end_as_they_do():
 
 def test_the_wires_error_is_told_as_the_drivers_is():
     fields = {b"C": "22P02", b"M": 'invalid input syntax for type integer: "hidden"'}
-    assert (
-        postgres_said(fields, _role("SELECT 1 FROM t")) == "invalid input syntax for type integer"
+    # A role's statement is told no type (it can choose its cast by a row's value).
+    statement = _role("SELECT 1 FROM t")
+    assert postgres_said(fields, statement) == "a value could not be converted"
+    assert str(told(_postgres("22P02", fields[b"M"]), statement)) == postgres_said(
+        fields, statement
     )
 
 
