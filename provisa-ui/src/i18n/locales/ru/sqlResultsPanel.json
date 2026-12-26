@@ -25,6 +25,7 @@
     "pageIndicator": "Страница {{page}} / {{total}}",
     "filterPlaceholder": "Фильтровать строки…",
     "groupByCol": "Группировать по {{label}}",
+    "sortByCol": "Сортировать по {{label}}",
     "ungroupLevel": "Убрать группировку уровня {{level}}",
     "resizeColumn": "Изменить ширину столбца",
     "nullValue": "null",

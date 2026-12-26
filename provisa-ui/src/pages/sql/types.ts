@@ -13,6 +13,7 @@ import type { Metric, ListedTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
 import type { StatementResult } from "./statementResults";
 import type { ResultRedirect } from "../../types/resultRedirect";
+import type { ScreenSample } from "../../mcp/screenState";
 
 export type ResultTab = "results" | "profile" | "errors" | "history" | "stats" | "analyze";
 export type TopTab = "sql" | "canvas";
@@ -64,6 +65,8 @@ export interface SqlResults {
   error: string;
   /** REQ-1937: the rows are part of a longer answer (cut at a row limit). */
   partial?: boolean;
+  /** REQ-2430: the rows are the run's sample of a longer answer. */
+  sample?: ScreenSample | null;
   /** A batch's results, one per statement; the fields above are the one shown. */
   statements?: StatementResult[];
   statementIndex?: number;
@@ -78,6 +81,8 @@ export interface SqlTab {
   resultRows: Record<string, unknown>[];
   /** REQ-1937: the rows held are part of a longer answer; absent on a tab that has not run. */
   resultPartial?: boolean;
+  /** REQ-2430: the rows held are the run's sample; absent on a tab that has not run. */
+  resultSample?: ScreenSample | null;
   resultError: string;
   /** REQ-1937: the columns' SQL types from the tab's last run; absent on a tab restored from storage. */
   resultColumnTypes?: Record<string, string | null>;

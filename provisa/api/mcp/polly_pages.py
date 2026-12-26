@@ -572,6 +572,31 @@ TAG_CONTROLS = (
 )
 
 
+# REQ-2430: a result on screen is reshaped on the grid's own controls, with no extra button on the
+# page; she tells which rows she acts on first, and writes "all the data" into the statement.
+RESULT_GRIDS = (
+    CUT
+    + "RESHAPING A RESULT ON SCREEN: asked to filter, sort, group or page a result grid already on "
+    "screen (pets over $1,000, most expensive first), call read_screen, then set the grid's own "
+    "controls with navigate's actions on the route on screen, with no state: no query runs and "
+    "the statement stays as it is, and the reader undoes it with the same controls. read_screen "
+    "gives each grid's columns with their types, never its rows: work from those alone. By a "
+    "column's name: fill results-filter-<column> with the quick syntax (>1000, <=5, 10..20, "
+    "a, b, c for any of them, =exact, !text to exclude, plain text for contains; empty clears "
+    "it); press results-sort-<column> to sort (each press goes unsorted, ascending, descending, "
+    "unsorted, added after the sort in force, which read_screen's sort lists first key first); "
+    "press results-group-<column> to group by it or ungroup it (groupBy); choose rows per page "
+    "in page-size-select; press clear-filters-btn to clear every filter. Before acting, when the "
+    "grid's sample is set or partial is true, say which rows you act on with show_plan, in the "
+    "same reply as the actions, its step naming them: the <rows> sampled rows when sample is "
+    "set, the <rows> loaded rows when only partial is, never the whole result; say it again in "
+    "your answer. "
+    + about(EXPLORE)
+    + "Asked to apply it to all the data, edit the statement read_screen gives (its WHERE, ORDER "
+    "BY or GROUP BY) and put it on the SQL page with navigate (/sql, state.sql, no autoRun) for "
+    "the user to run; never run it yourself." + CUT
+)
+
 # How Polly reads the catalog and the ontology: through the provisa.* catalog commands' tools and
 # the meta and ontology system schemas, never information_schema, which run_sql refuses (V006: not
 # a registered table) -- a maintainer's "tag the technical terms' columns" turn read it and ended.

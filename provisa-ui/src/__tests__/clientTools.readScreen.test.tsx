@@ -39,7 +39,15 @@ function Editor({ route, editor }: { route: string; editor: ScreenEditor }) {
 }
 
 function Grid() {
-  useScreenGrid({ columns: ["name", "species"], rows: 3, partial: false });
+  useScreenGrid({
+    columns: ["name", "species"],
+    types: ["text", "text"],
+    rows: 3,
+    partial: false,
+    sample: null,
+    sort: [],
+    groupBy: [],
+  });
   return null;
 }
 
@@ -183,7 +191,15 @@ describe("read_screen", () => {
   it("reports a result grid's columns and row count, not its rows", async () => {
     render(<Grid />);
     expect((await screen()).results).toEqual([
-      { columns: ["name", "species"], rows: 3, partial: false },
+      {
+        columns: ["name", "species"],
+        types: ["text", "text"],
+        rows: 3,
+        partial: false,
+        sample: null,
+        sort: [],
+        groupBy: [],
+      },
     ]);
   });
 

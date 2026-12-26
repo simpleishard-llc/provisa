@@ -10667,6 +10667,7 @@
   "it/sqlResultsPanel.json::sqlResultsPanel.filteredFrom": " (filtered from {{count}})",
   "it/sqlResultsPanel.json::sqlResultsPanel.firstPage": "First page",
   "it/sqlResultsPanel.json::sqlResultsPanel.groupByCol": "Group by {{label}}",
+  "it/sqlResultsPanel.json::sqlResultsPanel.sortByCol": "Sort by {{label}}",
   "it/sqlResultsPanel.json::sqlResultsPanel.historyEmpty": "No queries run yet. History persists across sessions.",
   "it/sqlResultsPanel.json::sqlResultsPanel.lastPage": "Last page",
   "it/sqlResultsPanel.json::sqlResultsPanel.nextPage": "Next page",
