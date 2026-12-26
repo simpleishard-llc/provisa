@@ -1,0 +1,31 @@
+{
+  "name": "@provisa/agent-react",
+  "version": "0.0.0",
+  "description": "An agent of Provisa's in a React application: its whole chat as a component, or its conversation as a hook.",
+  "license": "BUSL-1.1",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./styles.css": "./dist/styles.css"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('fs').copyFileSync('src/styles.css', 'dist/styles.css')\""
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "dependencies": {
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  }
+}

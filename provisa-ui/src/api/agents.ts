@@ -102,6 +102,8 @@ export interface AgentDefinition {
   layout: AgentBlock[];
   updateWhen: string | null;
   views: AgentView[];
+  /** The sites it may be embedded in (REQ-2468), as in https://app.example.com. */
+  sites: string[];
   /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
   plan?: { name: string; does: string }[];
 }

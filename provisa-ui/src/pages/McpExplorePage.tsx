@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
 import {
   artifactFromEvent,
+  type ArtifactEvent,
   withToolEnded,
   type ChatMsg as ChatMsgBase,
   type ToolEvent,
@@ -376,7 +377,7 @@ export function McpExplorePage() {
         return next;
       });
     };
-    const appendArtifact = (ev: { type: string }) => {
+    const appendArtifact = (ev: ArtifactEvent) => {
       const artifact = artifactFromEvent(ev);
       setMessages((prev) => {
         const next = [...prev];

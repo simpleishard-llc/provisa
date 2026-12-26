@@ -1,0 +1,225 @@
+/*
+ * Copyright (c) 2026 Kenneth Stott
+ * Canary: 17c58497-eb15-405e-ba62-dd9a34be8a26
+ *
+ * This source code is licensed under the Business Source License 1.1
+ * found in the LICENSE file in the root directory of this source tree.
+ *
+ * NOTICE: Use of this software for training artificial intelligence or
+ * machine learning models is strictly prohibited without explicit written
+ * permission from the copyright holder.
+ */
+
+/* An application sets the variables below on .provisa-chat, or on a class of its own passed as
+   className. Every one has the value here until it is set. */
+.provisa-chat {
+  --_font: var(--provisa-chat-font, inherit);
+  --_font-size: var(--provisa-chat-font-size, 0.875rem);
+  --_space: var(--provisa-chat-space, 0.75rem);
+  --_radius: var(--provisa-chat-radius, 0.5rem);
+  --_background: var(--provisa-chat-background, transparent);
+  --_text: var(--provisa-chat-text, inherit);
+  --_muted: var(--provisa-chat-muted, #5f6b7a);
+  --_border: var(--provisa-chat-border, #c9d0d9);
+  --_accent: var(--provisa-chat-accent, #1c5fb8);
+  --_on-accent: var(--provisa-chat-on-accent, #ffffff);
+  --_person: var(--provisa-chat-person-background, rgb(28 95 184 / 10%));
+  --_error: var(--provisa-chat-error, #b42318);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--_space);
+  height: 100%;
+  min-height: 0;
+  padding: var(--_space);
+  box-sizing: border-box;
+  background: var(--_background);
+  color: var(--_text);
+  font-family: var(--_font);
+  font-size: var(--_font-size);
+  line-height: 1.5;
+}
+
+.provisa-chat p,
+.provisa-chat dl,
+.provisa-chat figure {
+  margin: 0 0 calc(var(--_space) / 2);
+}
+
+.provisa-chat button,
+.provisa-chat textarea,
+.provisa-chat input[type="text"],
+.provisa-chat-attach {
+  box-sizing: border-box;
+  padding: calc(var(--_space) / 2) var(--_space);
+  border: 1px solid var(--_border);
+  border-radius: var(--_radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.provisa-chat button,
+.provisa-chat-attach {
+  cursor: pointer;
+}
+
+.provisa-chat button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.provisa-chat :focus-visible,
+.provisa-chat-attach:focus-within {
+  outline: 2px solid var(--_accent);
+  outline-offset: 1px;
+}
+
+.provisa-chat button.provisa-chat-primary {
+  border-color: var(--_accent);
+  background: var(--_accent);
+  color: var(--_on-accent);
+}
+
+.provisa-chat textarea,
+.provisa-chat input[type="text"] {
+  width: 100%;
+  resize: vertical;
+}
+
+.provisa-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.provisa-chat-suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--_space) / 2);
+}
+
+.provisa-chat-suggestions button {
+  text-align: start;
+}
+
+.provisa-chat-message {
+  margin-bottom: var(--_space);
+  padding: calc(var(--_space) / 2) var(--_space);
+  border-radius: var(--_radius);
+  overflow-wrap: anywhere;
+}
+
+.provisa-chat-message[data-role="user"] {
+  background: var(--_person);
+}
+
+.provisa-chat-message > :last-child {
+  margin-bottom: 0;
+}
+
+.provisa-chat img {
+  max-width: 100%;
+}
+
+.provisa-chat a {
+  color: var(--_accent);
+}
+
+.provisa-chat pre {
+  max-height: 16rem;
+  margin: 0 0 calc(var(--_space) / 2);
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.provisa-chat small,
+.provisa-chat-tools,
+.provisa-chat-working,
+.provisa-chat-suggestions p {
+  color: var(--_muted);
+}
+
+.provisa-chat [role="alert"] {
+  color: var(--_error);
+}
+
+.provisa-chat-plan {
+  margin: 0 0 calc(var(--_space) / 2);
+  padding: 0;
+  list-style: none;
+}
+
+.provisa-chat-plan [data-status="failed"] {
+  color: var(--_error);
+}
+
+.provisa-chat-table,
+.provisa-chat-message table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.provisa-chat table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.provisa-chat th,
+.provisa-chat td {
+  padding: calc(var(--_space) / 3) var(--_space);
+  border-bottom: 1px solid var(--_border);
+  text-align: start;
+}
+
+.provisa-chat dd {
+  margin: 0;
+}
+
+.provisa-chat-request {
+  max-height: 60%;
+  margin: 0;
+  padding: var(--_space);
+  overflow-y: auto;
+  border: 1px solid var(--_accent);
+  border-radius: var(--_radius);
+}
+
+.provisa-chat-request label {
+  display: block;
+}
+
+.provisa-chat-request-title {
+  font-weight: 600;
+}
+
+.provisa-chat-queue,
+.provisa-chat-attachments {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provisa-chat-queue li,
+.provisa-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--_space) / 2);
+}
+
+.provisa-chat-actions {
+  margin-top: calc(var(--_space) / 2);
+}
+
+.provisa-chat-attach input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.provisa-chat-attach {
+  position: relative;
+}

@@ -308,6 +308,9 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     ("release-packages.yml", "build-sdk-typescript"): (
         "provisa-sdk/typescript/dist/provisa-sdk-*.tgz",
     ),
+    ("release-packages.yml", "build-agent-react"): (
+        "provisa-ui/packages/agent-react/pack/provisa-agent-react-*.tgz",
+    ),
     ("release-packages.yml", "build-vscode-extension"): ("provisa-vscode/provisa-*.vsix",),
     ("release-packages.yml", "provisa-sbom"): ("provisa-sbom.cdx.json", "provisa-cve-report.json"),
 }

@@ -80,6 +80,8 @@
     "commandsHint": "Los comandos que sus instrucciones nombran primero.",
     "chatPage": "Página de chat",
     "chatPageHelp": "Con una página de chat, las personas abren el agente desde la página Agentes. Sin ella solo se usa en su dirección MCP.",
+    "sites": "Sitios en los que se puede insertar",
+    "sitesHint": "Una dirección en cada línea, como https://app.example.com. Si no hay ninguna, ningún otro sitio puede mostrarlo.",
     "openingMessage": "Mensaje inicial",
     "suggestedQuestions": "Preguntas sugeridas",
     "onePerLine": "Una por línea.",

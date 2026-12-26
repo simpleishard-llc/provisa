@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import update
@@ -40,6 +41,7 @@ from provisa.api.admin import agents_admin
 from provisa.api.errors import ApiError
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import status
+from provisa.api.middleware import cors
 from provisa.core.models import Agent
 from provisa.core.schema_org import agents
 from provisa.entitlements import runtime
@@ -98,6 +100,8 @@ async def desk(org, ran):  # noqa: F811
         with runtime.entitlements_scope(identity):
             return await call_next(request)
 
+    app.add_middleware(CORSMiddleware, **cors.POLICY)  # outermost, as the server has it
+
     async def store(**values: Any) -> None:
         async with org.db.acquire() as conn:
             await conn.execute_core(update(agents).where(agents.c.name == "vault").values(**values))
@@ -124,6 +128,26 @@ async def test_a_listed_site_is_answered_and_another_is_refused_by_name(desk, me
     refused = await desk.ask(method, path, body, origin=ELSEWHERE)
     assert (refused.status_code, refused.json()["code"]) == (403, "agents.site_not_listed")
     assert ELSEWHERE in refused.json()["detail"] and "vault" in refused.json()["detail"]
+
+
+async def test_a_browser_may_ask_across_sites_and_read_the_refusal(desk):
+    for method, path, _body in REQUESTS:
+        asked = await desk.ask(
+            "OPTIONS",
+            path,
+            None,
+            origin=SITE,
+            access_control_request_method=method,
+            access_control_request_headers="authorization, content-type, x-org-provisa, x-provisa-env",
+        )
+        assert asked.status_code == 200, asked.text
+        allowed = asked.headers["access-control-allow-headers"].lower()
+        # "*" does not cover the token's header: a browser wants it named.
+        assert {"authorization", "x-org-provisa"} <= {h.strip() for h in allowed.split(",")}
+        assert asked.headers["access-control-allow-origin"] in ("*", SITE)
+    refused = await desk.ask("GET", "/admin/agents/vault", None, origin=ELSEWHERE)
+    assert refused.status_code == 403
+    assert refused.headers["access-control-allow-origin"] in ("*", ELSEWHERE)
 
 
 async def test_no_site_is_listed_by_default(desk, ran):

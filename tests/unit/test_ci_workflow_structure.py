@@ -1626,6 +1626,7 @@ _RELEASE_ATTACH_ARTIFACTS = {
         "sdk-python-dist",
         "provisa-pyspark-dist",
         "sdk-typescript-dist",
+        "agent-react-dist",
         "vscode-extension-vsix",
         "jdbc-jar",
         "provisa-wheel-*-dist",

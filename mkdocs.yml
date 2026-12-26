@@ -148,6 +148,7 @@ nav:
       - Data Modeling (Entities & Facts): modeling.md
       - Create a Bitemporal View: bitemporal-views.md
       - Commands: commands.md
+      - Embed an Agent: embedded-agents.md
       - Column-Level Lineage: lineage.md
       - Environments: environments.md
       - Building Test Environments: test-data.md

@@ -55,6 +55,7 @@ export const EMPTY_AGENT: AgentDefinition = {
   layout: [],
   updateWhen: null,
   views: [],
+  sites: [],
 };
 
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
@@ -101,6 +102,7 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
     openingMessage: orNone(agent.openingMessage),
     updateWhen: orNone(agent.updateWhen),
     suggestedQuestions: written(agent.suggestedQuestions),
+    sites: written(agent.sites),
     contract:
       contract === null || contract.ask.length + contract.results.length === 0
         ? null

@@ -80,6 +80,8 @@
     "commandsHint": "De commando's die de instructies als eerste noemen.",
     "chatPage": "Chatpagina",
     "chatPageHelp": "Met een chatpagina openen mensen de agent vanaf de pagina Agents. Zonder chatpagina is hij alleen op zijn MCP-adres te gebruiken.",
+    "sites": "Sites waarin hij mag worden ingesloten",
+    "sitesHint": "Eén adres per regel, zoals https://app.example.com. Staat er geen, dan kan geen andere site hem tonen.",
     "openingMessage": "Openingsbericht",
     "suggestedQuestions": "Voorgestelde vragen",
     "onePerLine": "Eén per regel.",

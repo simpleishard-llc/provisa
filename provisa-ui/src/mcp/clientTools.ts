@@ -9,6 +9,16 @@
 // permission from the copyright holder.
 
 import type { NavigateFunction } from "react-router-dom";
+import {
+  ANSWER_LIMIT,
+  answered,
+  askChoice,
+  changeTitle,
+  type ChoiceAnswer,
+  type ClientToolResult,
+  type ConfirmRequest,
+  type PresentChoiceRequest,
+} from "../../packages/agent-react/src/index";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
 import { parseUiActions, runUiActions } from "./uiActions";
@@ -36,25 +46,13 @@ const READ_BACK_WAIT_MS = 60_000;
  * unchanged, no new privilege surface. `confirm` similarly defers the actual dialog to ChatPanel.
  */
 
-/** REQ-1810: what present_choice asks for and what it resolves with. */
-export type ChoiceMode = "single" | "multi" | "yes_no";
-// null: the user closed the widget without choosing -- an answer of its own, never an empty one.
-export type ChoiceAnswer = string | string[] | boolean | null;
-
-export interface PresentChoiceRequest {
-  question: string;
-  mode: ChoiceMode;
-  options?: string[];
-  // REQ-1816: the options Polly recommends, each one of `options`; they arrive selected.
-  recommended?: string[];
-}
-
-/** What a confirmation shows: a question, and optionally the change itself (REQ-2114). */
-export interface ConfirmRequest {
-  title: string;
-  message: string;
-  detail?: string;
-}
+export type {
+  ChoiceAnswer,
+  ChoiceMode,
+  ClientToolResult,
+  ConfirmRequest,
+  PresentChoiceRequest,
+} from "../../packages/agent-react/src/index";
 
 export interface ClientToolContext {
   navigate: NavigateFunction;
@@ -75,13 +73,7 @@ export interface ClientToolContext {
   presentChoice: (req: PresentChoiceRequest) => Promise<ChoiceAnswer>;
 }
 
-export interface ClientToolResult {
-  success: boolean;
-  message: string;
-  // REQ-1810: present_choice's actual answer, read by the model from the tool_result content —
-  // every other client tool leaves this unset.
-  selected?: ChoiceAnswer;
-}
+const CHANGE_TITLES = { makeChange: "Make this change?", sendRequest: "Send this request?" };
 
 export const CLIENT_TOOL_NAMES = new Set([
   "navigate",
@@ -91,9 +83,6 @@ export const CLIENT_TOOL_NAMES = new Set([
   "admin_request",
   "read_screen",
 ]);
-
-/** How much of a REST route's answer, or of the screen, goes back to the model. */
-const ANSWER_LIMIT = 4000;
 
 /** REQ-2114: one of the UI's admin REST routes, called from the user's session -- the global
  * fetch interceptor attaches their sign-in and acting roles, as for any page's call. */
@@ -117,8 +106,6 @@ async function adminRequest(
   }
 }
 
-const isImprovementPath = (path: string) => path === "/admin/improvement-requests";
-
 /** A change admin_request sends, once the user confirmed it and chose any file it uploads. */
 async function prepareChange(
   method: string,
@@ -141,8 +128,7 @@ async function prepareChange(
         )
       : [];
   const ok = await ctx.confirm({
-    // REQ-2467: a request to the data stewards changes nothing; the person sends it.
-    title: isImprovementPath(path) ? "Send this request?" : "Make this change?",
+    title: changeTitle(path, CHANGE_TITLES),
     message: summary,
     detail: [`${method} ${path}`, body ? JSON.stringify(body, null, 2) : "", ...files]
       .filter(Boolean)
@@ -179,12 +165,7 @@ async function prepareChange(
 }
 
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
-  const res = await fetch(path, init);
-  const text = await res.text();
-  return {
-    success: res.ok,
-    message: `${res.status} ${res.statusText}\n${text.slice(0, ANSWER_LIMIT)}`,
-  };
+  return answered(await fetch(path, init));
 }
 
 export async function executeClientTool(
@@ -267,48 +248,7 @@ export async function executeClientTool(
     return { success: true, message: JSON.stringify(screen).slice(0, ANSWER_LIMIT) };
   }
 
-  if (name === "present_choice") {
-    const question = String(input.question ?? "");
-    const mode = input.mode as ChoiceMode;
-    if (!question) return { success: false, message: "present_choice: 'question' is required" };
-    if (mode !== "single" && mode !== "multi" && mode !== "yes_no") {
-      return { success: false, message: `present_choice: unknown mode ${JSON.stringify(mode)}` };
-    }
-    const options = Array.isArray(input.options) ? input.options.map(String) : undefined;
-    if (mode !== "yes_no" && (!options || options.length === 0)) {
-      return { success: false, message: `present_choice: 'options' is required for mode ${mode}` };
-    }
-    const recommended = Array.isArray(input.recommended)
-      ? input.recommended.map(String)
-      : undefined;
-    if (recommended && recommended.length > 0) {
-      if (mode === "yes_no") {
-        return { success: false, message: "present_choice: 'recommended' is not for mode yes_no" };
-      }
-      const unknown = recommended.filter((r) => !options!.includes(r));
-      if (unknown.length > 0) {
-        return {
-          success: false,
-          message: `present_choice: recommended ${JSON.stringify(unknown)} is not one of the options`,
-        };
-      }
-      if (mode === "single" && recommended.length > 1) {
-        return {
-          success: false,
-          message: "present_choice: at most one 'recommended' option for mode single",
-        };
-      }
-    }
-    const selected = await ctx.presentChoice({ question, mode, options, recommended });
-    if (selected === null) {
-      return {
-        success: true,
-        message: "The user closed the choice without picking an option.",
-        selected,
-      };
-    }
-    return { success: true, message: "Answered.", selected };
-  }
+  if (name === "present_choice") return askChoice(input, ctx.presentChoice);
 
   throw new Error(`unknown client tool ${JSON.stringify(name)}`);
 }

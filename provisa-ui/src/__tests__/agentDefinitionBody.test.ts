@@ -32,6 +32,7 @@ const READ: AgentDefinition = {
   layout: [],
   updateWhen: null,
   views: [],
+  sites: ["https://app.example.com"],
   plan: [{ name: "answer", does: "model" }],
 };
 

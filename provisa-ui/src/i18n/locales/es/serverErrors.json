@@ -1183,7 +1183,8 @@
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat"
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "site_not_listed": "El agente {{name}} no se puede insertar en {{site}}: sus propietarios indican los sitios en los que se puede insertar"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

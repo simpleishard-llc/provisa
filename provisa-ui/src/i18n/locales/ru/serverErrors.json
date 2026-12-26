@@ -1183,7 +1183,8 @@
       "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}",
       "change_not_permitted": "Это изменит агента {{name}}: для этого нужно право {{right}} в {{domains}}",
       "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}",
-      "no_chat_page": "У агента {{name}} нет страницы чата"
+      "no_chat_page": "У агента {{name}} нет страницы чата",
+      "site_not_listed": "Агента {{name}} нельзя встроить в {{site}}: его владельцы указывают сайты, в которые его можно встроить"
     },
     "improvement_request": {
       "sign_in_required": "Войдите, чтобы попросить об исправлении.",

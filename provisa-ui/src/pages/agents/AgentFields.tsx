@@ -200,6 +200,16 @@ function DefinitionFields(props: FieldsProps) {
           data-testid="agent-suggested-questions"
         />
       </FormField>
+      <FormField size="long" hint={t("agents.sitesHint")}>
+        <Textarea
+          label={t("agents.sites")}
+          autosize
+          minRows={2}
+          value={agent.sites.join("\n")}
+          onChange={(e) => onChange({ sites: e.currentTarget.value.split("\n") })}
+          data-testid="agent-sites"
+        />
+      </FormField>
     </>
   );
 }

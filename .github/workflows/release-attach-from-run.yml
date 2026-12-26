@@ -108,6 +108,7 @@ jobs:
             packages sdk-python-dist
             packages provisa-pyspark-dist
             packages sdk-typescript-dist
+            packages agent-react-dist
             packages vscode-extension-vsix
             packages jdbc-jar
             packages provisa-wheel-*-dist

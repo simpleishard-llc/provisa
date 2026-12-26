@@ -1183,7 +1183,8 @@
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
       "setting_refused": "設定 {{setting}} 未儲存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 沒有聊天頁面"
+      "no_chat_page": "代理 {{name}} 沒有聊天頁面",
+      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的網站由其擁有者列出"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",

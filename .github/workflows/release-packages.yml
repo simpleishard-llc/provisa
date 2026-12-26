@@ -725,6 +725,64 @@ jobs:
           tag: ${{ inputs.version }}
           files: provisa-sdk/typescript/dist/provisa-sdk-*.tgz
 
+  # REQ-2468: an agent's chat for a React application (@provisa/agent-react), at the release's
+  # version as semver. Attached to the draft release as an asset, as the TypeScript SDK is: nothing
+  # goes to npm.
+  build-agent-react:
+    name: Build @provisa/agent-react
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attaches what it builds to the draft release
+    needs: [metadata]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # The compiler and the types are the UI's: its lock file is the package's.
+      - name: Install the UI's dependencies
+        run: |
+          cd provisa-ui
+          npm ci
+
+      - name: Stamp the version, build and pack
+        run: |
+          cd provisa-ui/packages/agent-react
+          npm version "${{ needs.metadata.outputs.npm_version }}" --no-git-tag-version
+          npm run build
+          mkdir pack
+          npm pack --pack-destination pack/
+
+      - name: Verify the tarball carries the package
+        run: |
+          set -euo pipefail
+          tarball="provisa-ui/packages/agent-react/pack/provisa-agent-react-${{ needs.metadata.outputs.npm_version }}.tgz"
+          listing=$(tar -tzf "$tarball")
+          for member in package/package.json package/dist/index.js package/dist/index.d.ts package/dist/styles.css; do
+            echo "$listing" | grep -qx "$member" || { echo "missing: $member"; exit 1; }
+          done
+
+      # A dry run keeps it in the run; the upload fails when the file is missing.
+      - name: Upload dist
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-react-dist
+          path: provisa-ui/packages/agent-react/pack/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Attach the tarball to the draft release
+        if: inputs.publish
+        uses: ./.github/actions/attach-release-assets
+        with:
+          tag: ${{ inputs.version }}
+          files: provisa-ui/packages/agent-react/pack/provisa-agent-react-*.tgz
+
   # REQ-2112 (amended 2026-11-22): the VS Code extension ships as a .vsix release asset. It is
   # packaged only; nothing publishes it to the Marketplace or any other registry until the
   # maintainer changes channels.
