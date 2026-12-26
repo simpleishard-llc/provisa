@@ -482,12 +482,35 @@ def _metric_of(select: exp.Select, relations: list[_Relation]) -> dict | None:
     node = relations[0].node
     if not (isinstance(node, exp.Table) and node.db.lower() == METRICS_SCHEMA):
         return None
-    dims = [
-        e.sql(dialect=DIALECT, comments=False)
-        for e in select.expressions
-        if not (isinstance(e, exp.Column) and not e.table and e.name.lower() == "value")
-    ]
+    dims = [_dimension_name(e) for e in select.expressions if _is_dimension(e)]
     return {"name": node.name, "dimensions": dims}
+
+
+def _is_value(e: exp.Expr) -> bool:
+    """Whether select item ``e`` is a metric query's bare ``value``."""
+    return isinstance(e, exp.Column) and not e.table and e.name.lower() == "value"
+
+
+def _is_dimension(e: exp.Expr) -> bool:
+    """Whether select item ``e`` of a metric query is a chosen dimension: a plain column, not
+    ``value``, not aliased, not a star."""
+    return isinstance(e, exp.Column) and not isinstance(e.this, exp.Star) and not _is_value(e)
+
+
+def _dimension_name(e: exp.Column) -> str:
+    """A dimension as the metric's card names it: its identifiers' names joined by ``.``."""
+    return ".".join(part.name for part in e.parts)
+
+
+def _grouped_by_dimensions(select: exp.Select) -> bool:
+    """Whether a metric query's GROUP BY is exactly its chosen dimensions, by name (none when
+    none is chosen): then the card's dimensions say it all and an edit keeps it so."""
+    group = select.args.get("group")
+    grouped = [] if group is None else group.expressions
+    if not all(isinstance(g, exp.Column) for g in grouped):
+        return False
+    dims = sorted(_dimension_name(e).lower() for e in select.expressions if _is_dimension(e))
+    return sorted(_dimension_name(g).lower() for g in grouped) == dims
 
 
 def _empty_canvas() -> dict[str, Any]:
@@ -544,8 +567,15 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     relations = _relations(select, context_table_map(ctx))
     metric = _metric_of(select, relations)
     if metric is not None:
-        # REQ-1322: its dimensions are drawn on its card; its grouping follows them.
-        also += _clauses_also(select, frozenset({"group"}))
+        # REQ-1322: its dimensions are drawn on its card, and a grouping by exactly them with it.
+        with_ = select.args.get("with_")
+        if with_ is not None:
+            also += [_also("cte", c) for c in with_.expressions]
+        also += [
+            _also("select", e) for e in select.expressions if not (_is_dimension(e) or _is_value(e))
+        ]
+        hidden = frozenset({"group"}) if _grouped_by_dimensions(select) else frozenset()
+        also += _clauses_also(select, hidden)
         return {**out, "metric": metric, "editable": False, "also": also}
     with_ = select.args.get("with_")
     if with_ is not None:
@@ -917,21 +947,23 @@ def _toggle_dimension(sql: str, ctx: CompilationContext, dimension: str) -> str:
         _metric_of(tree, _relations(tree, context_table_map(ctx))) is None
     ):
         raise CanvasEditRefused("a dimension is chosen on a metric query")
+    if not _grouped_by_dimensions(tree):
+        raise CanvasEditRefused(
+            "the statement groups by more than its chosen dimensions; edit this in the SQL"
+        )
     layout = _layout(tokens)
     groups = tree.args.get("group")
     grouped = [] if groups is None else list(groups.expressions)
     if len(layout.items) != len(tree.expressions) or len(layout.groups) != len(grouped):
         raise CanvasEditRefused("the statement's clauses could not be located")
     node = _dimension(dimension)
-    said = node.sql(dialect=DIALECT).lower()
+    said = dimension.lower()
     chosen = [
         i
         for i, e in enumerate(tree.expressions)
-        if e.sql(dialect=DIALECT, comments=False).lower() == said
+        if _is_dimension(e) and _dimension_name(e).lower() == said
     ]
-    in_group = [
-        i for i, e in enumerate(grouped) if e.sql(dialect=DIALECT, comments=False).lower() == said
-    ]
+    in_group = [i for i, g in enumerate(grouped) if _dimension_name(g).lower() == said]
     if chosen:
         edits = _items_removed(layout, chosen)
         if len(in_group) == len(layout.groups) and in_group:
@@ -939,13 +971,15 @@ def _toggle_dimension(sql: str, ctx: CompilationContext, dimension: str) -> str:
         elif in_group:
             edits += _items_removed(_Layout(items=layout.groups), in_group)
         return _splice(sql, edits)
-    value = next(
-        i
-        for i, e in enumerate(tree.expressions)
-        if isinstance(e, exp.Column) and not e.table and e.name.lower() == "value"
-    )
     written = node.sql(dialect=DIALECT)
-    edits = [(layout.items[value][0], layout.items[value][0], f"{written}, ")]
+    values = [i for i, e in enumerate(tree.expressions) if _is_value(e)]
+    if values:
+        at = layout.items[values[0]][0]
+        edits = [(at, at, f"{written}, ")]
+    else:
+        # No bare value to write it before: it goes last in the select list.
+        at = layout.items[-1][1]
+        edits = [(at, at, f", {written}")]
     if layout.groups:
         edits.append((layout.groups[-1][1], layout.groups[-1][1], f", {written}"))
     else:

@@ -183,21 +183,18 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
   useEffect(() => {
     latest.current = sql;
   }, [sql]);
-  const pendingPlace = useRef<{ x: number; y: number } | null>(null);
 
   const drawnAliases = useRef<Set<string>>(new Set());
-  const accept = useCallback((drawn: SqlCanvasModel) => {
+  const accept = useCallback((drawn: SqlCanvasModel, place?: { x: number; y: number }) => {
     if (drawn.error !== null) {
       setParseError(drawn.error);
       return;
     }
     setParseError(null);
-    const place = pendingPlace.current;
-    if (place !== null) {
+    if (place !== undefined) {
       // A dropped table sits where it was dropped: the alias the server gave it is the new one.
       const added = drawn.tables.find((tb) => !drawnAliases.current.has(tb.alias));
       if (added) setPositions((p) => new Map(p).set(added.alias, place));
-      pendingPlace.current = null;
     }
     drawnAliases.current = new Set(drawn.tables.map((tb) => tb.alias));
     setModel(drawn);
@@ -250,6 +247,17 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
       return { ...d, ...(at === undefined ? placed[i] : at) };
     });
   }, [model, tableById, positions, width]);
+  // The content the canvas scrolls over: every card, and a margin past the farthest.
+  const extent = useMemo(() => {
+    const boxes = drawnTables.map((d) => ({
+      right: d.x + CARD_W,
+      bottom: d.y + columnsTop(true) + d.tbl.columns.length * COL_ROW_H,
+    }));
+    return {
+      width: Math.max(0, ...boxes.map((b) => b.right)) + MARGIN,
+      height: Math.max(0, ...boxes.map((b) => b.bottom)) + MARGIN,
+    };
+  }, [drawnTables]);
   const byAlias = useMemo(() => new Map(drawnTables.map((d) => [d.alias, d])), [drawnTables]);
   const blocked = parseError !== null || (model !== null && !model.editable);
 
@@ -264,7 +272,7 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
     };
   }, []);
   const edit = useCallback(
-    (change: SqlCanvasEdit) => {
+    (change: SqlCanvasEdit, place?: { x: number; y: number }) => {
       if (parseError !== null) return queue.current;
       queue.current = queue.current.then(async () => {
         const from = latest.current;
@@ -274,7 +282,7 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
           setEditError(null);
           latest.current = done.sql;
           onSqlChange(done.sql);
-          accept(done.canvas);
+          accept(done.canvas, place);
         } catch (err: unknown) {
           if (mounted.current) setEditError(err instanceof Error ? err.message : String(err));
         }
@@ -287,14 +295,20 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
   const [connectingMouse, setConnectingMouse] = useState<{ x: number; y: number } | null>(null);
   const connectingRef = useRef<{ alias: string; colName: string; colIdx: number } | null>(null);
 
+  /** A point on the screen as a point on the canvas's content, scrolled as it is. */
+  const canvasPoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const el = canvasRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return { x: clientX - rect.left + el.scrollLeft, y: clientY - rect.top + el.scrollTop };
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const at = {
-      x: Math.max(0, e.clientX - rect.left - CARD_W / 2),
-      y: Math.max(0, e.clientY - rect.top - CARD_HEADER_H / 2),
-    };
+    const at = canvasPoint(e.clientX, e.clientY);
+    if (at === null) return;
+    at.x = Math.max(0, at.x - CARD_W / 2);
+    at.y = Math.max(0, at.y - CARD_HEADER_H / 2);
     // REQ-1322: a metric starts its own semantic query; the server compiler expands it.
     const metricName = e.dataTransfer.getData("metricName");
     if (metricName) {
@@ -311,8 +325,7 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
     // By id: two domains may each hold a table of one name.
     const tableId = Number(e.dataTransfer.getData("tableId"));
     if (!tableById.has(tableId)) return;
-    pendingPlace.current = at;
-    void edit({ op: "addTable", tableId });
+    void edit({ op: "addTable", tableId }, at);
   };
 
   const handleStartConnect = useCallback(
@@ -323,9 +336,8 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
       if (colIdx === -1) return;
       connectingRef.current = { alias, colName, colIdx };
       const onMouseMove = (ev: MouseEvent) => {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (!rect) return;
-        setConnectingMouse({ x: ev.clientX - rect.left, y: ev.clientY - rect.top });
+        const at = canvasPoint(ev.clientX, ev.clientY);
+        if (at !== null) setConnectingMouse(at);
       };
       const onMouseUp = (ev: MouseEvent) => {
         document.removeEventListener("mousemove", onMouseMove);
@@ -463,197 +475,213 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
         ))}
       </div>
 
-      <div
-        ref={canvasRef}
-        onDrop={handleDrop}
-        onDragOver={(e) => e.preventDefault()}
-        data-testid="join-canvas"
-        style={{ flex: 1, position: "relative", overflow: "auto", background: "var(--bg)" }}
-      >
+      <div style={{ flex: 1, position: "relative", overflow: "hidden", background: "var(--bg)" }}>
         <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            backgroundImage: "radial-gradient(circle, rgba(100,100,100,0.25) 1px, transparent 1px)",
-            backgroundSize: "22px 22px",
-            pointerEvents: "none",
-          }}
-        />
-
-        {drawnTables.length === 0 && metric === null && (
+          ref={canvasRef}
+          onDrop={handleDrop}
+          onDragOver={(e) => e.preventDefault()}
+          data-testid="join-canvas"
+          style={{ position: "absolute", inset: 0, overflow: "auto" }}
+        >
           <div
+            data-testid="join-canvas-content"
             style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "0.75rem",
-              color: "var(--text-muted)",
-              pointerEvents: "none",
+              position: "relative",
+              width: extent.width,
+              height: extent.height,
+              minWidth: "100%",
+              minHeight: "100%",
             }}
           >
-            <Network size={40} style={{ opacity: 0.3 }} />
-            <span style={{ fontSize: "0.85rem", opacity: 0.6 }}>{t("sqlJoinCanvas.dropHint")}</span>
-          </div>
-        )}
-
-        <svg
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            pointerEvents: "none",
-            overflow: "visible",
-            zIndex: 5,
-          }}
-        >
-          {lines.map(({ id, join, fp, tp }) => (
-            <path
-              key={id}
-              data-testid={`canvas-join-line-${id}`}
-              data-approved={join.approved ? "true" : "false"}
-              d={bezierPath(fp, tp)}
-              fill="none"
-              stroke={join.approved ? "var(--primary)" : "var(--warning, #d08000)"}
-              strokeWidth={2}
-              strokeDasharray={join.approved ? undefined : "6,4"}
-              opacity={0.8}
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                backgroundImage:
+                  "radial-gradient(circle, rgba(100,100,100,0.25) 1px, transparent 1px)",
+                backgroundSize: "22px 22px",
+                pointerEvents: "none",
+              }}
             />
-          ))}
-          {/* eslint-disable react-hooks/refs --
+
+            {drawnTables.length === 0 && metric === null && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "0.75rem",
+                  color: "var(--text-muted)",
+                  pointerEvents: "none",
+                }}
+              >
+                <Network size={40} style={{ opacity: 0.3 }} />
+                <span style={{ fontSize: "0.85rem", opacity: 0.6 }}>
+                  {t("sqlJoinCanvas.dropHint")}
+                </span>
+              </div>
+            )}
+
+            <svg
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                pointerEvents: "none",
+                overflow: "visible",
+                zIndex: 5,
+              }}
+            >
+              {lines.map(({ id, join, fp, tp }) => (
+                <path
+                  key={id}
+                  data-testid={`canvas-join-line-${id}`}
+                  data-approved={join.approved ? "true" : "false"}
+                  d={bezierPath(fp, tp)}
+                  fill="none"
+                  stroke={join.approved ? "var(--primary)" : "var(--warning, #d08000)"}
+                  strokeWidth={2}
+                  strokeDasharray={join.approved ? undefined : "6,4"}
+                  opacity={0.8}
+                />
+              ))}
+              {/* eslint-disable react-hooks/refs --
               transient connecting-line overlay reads connectingRef.current during
               render; the read is paired with connectingMouse state, which is updated
               on every mousemove and drives this re-render, so the ref value is current */}
-          {connectingMouse &&
-            connectingRef.current &&
-            (() => {
-              const d = byAlias.get(connectingRef.current!.alias);
-              if (!d) return null;
-              const fp = fromPort(d, connectingRef.current.colIdx);
+              {connectingMouse &&
+                connectingRef.current &&
+                (() => {
+                  const d = byAlias.get(connectingRef.current!.alias);
+                  if (!d) return null;
+                  const fp = fromPort(d, connectingRef.current.colIdx);
+                  return (
+                    <path
+                      d={bezierPath(fp, connectingMouse)}
+                      fill="none"
+                      stroke="var(--primary)"
+                      strokeWidth={1.5}
+                      strokeDasharray="5,4"
+                      opacity={0.6}
+                    />
+                  );
+                })()}
+              {/* eslint-enable react-hooks/refs */}
+            </svg>
+
+            {lines.map(({ id, join, fp, tp }) => {
+              const mid = bezierMid(fp, tp);
               return (
-                <path
-                  d={bezierPath(fp, connectingMouse)}
-                  fill="none"
-                  stroke="var(--primary)"
-                  strokeWidth={1.5}
-                  strokeDasharray="5,4"
-                  opacity={0.6}
+                <div
+                  key={`label-${id}`}
+                  style={{
+                    position: "absolute",
+                    left: mid.x,
+                    top: mid.y,
+                    transform: "translate(-50%, -50%)",
+                    zIndex: 20,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.25rem",
+                    background: "var(--surface)",
+                    border: `1px ${join.approved ? "solid" : "dashed"} var(--border)`,
+                    borderRadius: "12px",
+                    padding: "2px 6px",
+                    fontSize: "0.68rem",
+                    boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
+                  }}
+                >
+                  {!join.approved && (
+                    <Text
+                      span
+                      fz="0.66rem"
+                      c="var(--warning, #d08000)"
+                      data-testid={`canvas-join-unapproved-${id}`}
+                    >
+                      {t("sqlJoinCanvas.notApproved")}
+                    </Text>
+                  )}
+                  <ActionIcon
+                    type="button"
+                    variant="transparent"
+                    size="xs"
+                    c="var(--text-muted)"
+                    aria-label={t("sqlJoinCanvas.removeJoin")}
+                    data-testid={`canvas-join-remove-${id}`}
+                    disabled={blocked}
+                    onClick={() =>
+                      void edit({
+                        op: "removeJoin",
+                        fromAlias: join.fromAlias,
+                        fromColumn: join.fromColumn,
+                        toAlias: join.toAlias,
+                        toColumn: join.toColumn,
+                      })
+                    }
+                  >
+                    <X size={11} />
+                  </ActionIcon>
+                </div>
+              );
+            })}
+
+            {metric !== null && metricDef && (
+              <MetricCanvasCard
+                cm={{
+                  name: metric.name,
+                  ...(positions.get(`metric:${metric.name}`) ?? { x: MARGIN, y: MARGIN }),
+                }}
+                metric={metricDef}
+                onMove={(x, y) =>
+                  setPositions((p) => new Map(p).set(`metric:${metric.name}`, { x, y }))
+                }
+                onRemove={() => void edit({ op: "removeStatement" })}
+                selectedDims={new Set(metric.dimensions)}
+                onToggleDim={(dimension) => void edit({ op: "toggleDimension", dimension })}
+              />
+            )}
+
+            {drawnTables.map((d) => {
+              // The server names each ticked column by its registered name, in its own letters.
+              const ticked = new Set(
+                (model === null ? [] : model.columns)
+                  .filter((c) => c.alias === d.alias)
+                  .map((c) => c.column.toLowerCase()),
+              );
+              const selected = new Set(
+                d.tbl.columns.map((c) => c.columnName).filter((c) => ticked.has(c.toLowerCase())),
+              );
+              return (
+                <CanvasTableCard
+                  key={d.alias}
+                  ct={{ tableName: d.alias, x: d.x, y: d.y }}
+                  label={
+                    d.alias === d.tbl.tableName ? d.tbl.tableName : `${d.tbl.tableName} ${d.alias}`
+                  }
+                  tbl={d.tbl}
+                  onMove={(x, y) => setPositions((p) => new Map(p).set(d.alias, { x, y }))}
+                  onRemove={() => void edit({ op: "removeTable", alias: d.alias })}
+                  onStartConnect={(colName) => handleStartConnect(d.alias, colName)}
+                  selection={{
+                    selected,
+                    onToggle: (column) => void edit({ op: "toggleColumn", alias: d.alias, column }),
+                    onSetAll: (cols) => {
+                      const want = new Set(cols);
+                      const flips = d.tbl.columns
+                        .map((c) => c.columnName)
+                        .filter((c) => want.has(c) !== selected.has(c));
+                      void toggleColumns(d.alias, flips);
+                    },
+                  }}
                 />
               );
-            })()}
-          {/* eslint-enable react-hooks/refs */}
-        </svg>
-
-        {lines.map(({ id, join, fp, tp }) => {
-          const mid = bezierMid(fp, tp);
-          return (
-            <div
-              key={`label-${id}`}
-              style={{
-                position: "absolute",
-                left: mid.x,
-                top: mid.y,
-                transform: "translate(-50%, -50%)",
-                zIndex: 20,
-                display: "flex",
-                alignItems: "center",
-                gap: "0.25rem",
-                background: "var(--surface)",
-                border: `1px ${join.approved ? "solid" : "dashed"} var(--border)`,
-                borderRadius: "12px",
-                padding: "2px 6px",
-                fontSize: "0.68rem",
-                boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
-              }}
-            >
-              {!join.approved && (
-                <Text
-                  span
-                  fz="0.66rem"
-                  c="var(--warning, #d08000)"
-                  data-testid={`canvas-join-unapproved-${id}`}
-                >
-                  {t("sqlJoinCanvas.notApproved")}
-                </Text>
-              )}
-              <ActionIcon
-                type="button"
-                variant="transparent"
-                size="xs"
-                c="var(--text-muted)"
-                aria-label={t("sqlJoinCanvas.removeJoin")}
-                data-testid={`canvas-join-remove-${id}`}
-                disabled={blocked}
-                onClick={() =>
-                  void edit({
-                    op: "removeJoin",
-                    fromAlias: join.fromAlias,
-                    fromColumn: join.fromColumn,
-                    toAlias: join.toAlias,
-                    toColumn: join.toColumn,
-                  })
-                }
-              >
-                <X size={11} />
-              </ActionIcon>
-            </div>
-          );
-        })}
-
-        {metric !== null && metricDef && (
-          <MetricCanvasCard
-            cm={{
-              name: metric.name,
-              ...(positions.get(`metric:${metric.name}`) ?? { x: MARGIN, y: MARGIN }),
-            }}
-            metric={metricDef}
-            onMove={(x, y) =>
-              setPositions((p) => new Map(p).set(`metric:${metric.name}`, { x, y }))
-            }
-            onRemove={() => void edit({ op: "removeStatement" })}
-            selectedDims={new Set(metric.dimensions)}
-            onToggleDim={(dimension) => void edit({ op: "toggleDimension", dimension })}
-          />
-        )}
-
-        {drawnTables.map((d) => {
-          // The server names each ticked column by its registered name, in its own letters.
-          const ticked = new Set(
-            (model === null ? [] : model.columns)
-              .filter((c) => c.alias === d.alias)
-              .map((c) => c.column.toLowerCase()),
-          );
-          const selected = new Set(
-            d.tbl.columns.map((c) => c.columnName).filter((c) => ticked.has(c.toLowerCase())),
-          );
-          return (
-            <CanvasTableCard
-              key={d.alias}
-              ct={{ tableName: d.alias, x: d.x, y: d.y }}
-              label={
-                d.alias === d.tbl.tableName ? d.tbl.tableName : `${d.tbl.tableName} ${d.alias}`
-              }
-              tbl={d.tbl}
-              onMove={(x, y) => setPositions((p) => new Map(p).set(d.alias, { x, y }))}
-              onRemove={() => void edit({ op: "removeTable", alias: d.alias })}
-              onStartConnect={(colName) => handleStartConnect(d.alias, colName)}
-              selection={{
-                selected,
-                onToggle: (column) => void edit({ op: "toggleColumn", alias: d.alias, column }),
-                onSetAll: (cols) => {
-                  const want = new Set(cols);
-                  const flips = d.tbl.columns
-                    .map((c) => c.columnName)
-                    .filter((c) => want.has(c) !== selected.has(c));
-                  void toggleColumns(d.alias, flips);
-                },
-              }}
-            />
-          );
-        })}
+            })}
+          </div>
+        </div>
 
         {model !== null && model.also.length > 0 && (
           <div

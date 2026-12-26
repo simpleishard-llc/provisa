@@ -18,6 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { JoinCanvas } from "../JoinCanvas";
 import type { SqlCanvasModel } from "../../../api/admin";
 import type { ListedTable } from "../../../types/admin";
+import { CARD_HEADER_H, CARD_W } from "../../../components/canvas/geometry";
 
 const canvasApi = vi.hoisted(() => ({ read: vi.fn(), edit: vi.fn() }));
 vi.mock("../../../api/admin", async (importOriginal) => ({
@@ -177,6 +178,30 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     await waitFor(() =>
       expect(canvasApi.edit).toHaveBeenLastCalledWith(SCENARIO, { op: "addTable", tableId: 1 }),
     );
+  });
+
+  it("a table dropped on a scrolled canvas sits where it was dropped", async () => {
+    const onlyI: SqlCanvasModel = {
+      ...SCENARIO_DRAWN,
+      tables: [{ alias: "i", tableId: 2 }],
+      joins: [],
+    };
+    canvasApi.read.mockResolvedValue(onlyI);
+    canvasApi.edit.mockResolvedValue({ sql: SCENARIO, canvas: SCENARIO_DRAWN });
+    render(<Page initial="SELECT i.status FROM pet_store.inquiries i" />);
+    await screen.findByTestId("canvas-table-card-i");
+    const canvas = screen.getByTestId("join-canvas");
+    canvas.scrollTop = 300;
+    canvas.scrollLeft = 50;
+    fireEvent.drop(canvas, {
+      dataTransfer: { getData: (key: string) => (key === "tableId" ? "1" : "") },
+      clientX: 400,
+      clientY: 200,
+    });
+    const card = await screen.findByTestId("canvas-table-card-p");
+    // jsdom places the canvas at the page's origin: the drop is its content's (450, 500).
+    expect(card.style.left).toBe(`${450 - CARD_W / 2}px`);
+    expect(card.style.top).toBe(`${500 - CARD_HEADER_H / 2}px`);
   });
 
   it("an answer for a statement no longer in the editor is not drawn", async () => {

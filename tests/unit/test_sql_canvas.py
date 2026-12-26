@@ -447,6 +447,66 @@ def test_choosing_a_dimension_edits_the_select_list_and_group_by_and_keeps_the_r
     assert back == before
 
 
+def test_a_metric_query_without_a_bare_value_takes_a_dimension_last():
+    before = "SELECT value AS revenue FROM metrics.revenue"
+    assert _canvas(before)["metric"]["dimensions"] == []
+    assert [a["kind"] for a in _canvas(before)["also"]] == ["select"]
+    after = _edit(before, op="toggleDimension", dimension="customers.region")
+    assert after == (
+        "SELECT value AS revenue, customers.region FROM metrics.revenue\nGROUP BY customers.region"
+    )
+
+
+def test_a_metric_query_lists_what_its_card_does_not_draw():
+    sql = (
+        "WITH x AS (SELECT 1) SELECT customers.region AS r, value, upper(customers.name) "
+        "FROM metrics.revenue GROUP BY 1, 3"
+    )
+    drawn = _canvas(sql)
+    assert drawn["metric"]["dimensions"] == []
+    assert [a["kind"] for a in drawn["also"]] == ["cte", "select", "select", "group"]
+
+
+def test_a_metric_grouped_by_more_than_its_dimensions_is_not_edited_on_its_card():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    sql = "SELECT customers.region, value FROM metrics.revenue GROUP BY 1"
+    assert "group" in [a["kind"] for a in _canvas(sql)["also"]]
+    with pytest.raises(CanvasEditRefused):
+        _edit(sql, op="toggleDimension", dimension="customers.region")
+
+
+def test_a_quoted_dimension_is_named_as_its_card_names_it():
+    sql = 'SELECT customers."Region", value FROM metrics.revenue GROUP BY customers."Region"'
+    assert _canvas(sql)["metric"]["dimensions"] == ["customers.Region"]
+    assert (
+        _edit(sql, op="toggleDimension", dimension="customers.Region")
+        == "SELECT value FROM metrics.revenue"
+    )
+
+
+def test_a_table_is_not_dropped_onto_a_metric_query():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit("SELECT value FROM metrics.revenue", op="addTable", tableId=1)
+
+
+def test_a_table_joined_on_a_renamed_key_is_written_by_the_published_name():
+    from provisa.api.data.sql_canvas import canvas_of, edit_statement
+
+    ctx = _ctx()
+    ctx.physical_to_sql = {**ctx.physical_to_sql, (4, "pet_id"): "animal_id"}
+    after = edit_statement(
+        "SELECT p.price FROM pet_store.pets p", ctx, {"op": "addTable", "tableId": 4}
+    )
+    assert after == (
+        "SELECT p.price FROM pet_store.pets p\n"
+        "JOIN pet_store.visits ON p.id = visits.animal_id AND p.clinic_id = visits.clinic_id"
+    )
+    assert [j["approved"] for j in canvas_of(after, ctx)["joins"]] == [True, True]
+
+
 def test_removing_the_metric_removes_its_statement_alone():
     assert (
         _edit("SELECT value FROM metrics.revenue;\nSELECT 2;", op="removeStatement") == "SELECT 2;"
