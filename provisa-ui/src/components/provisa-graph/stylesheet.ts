@@ -99,7 +99,6 @@ export function graphStylesheet(t: GraphTokens) {
         // REQ-2368: a name is drawn only at a zoom it can be read at; zoomed out, the boxes are
         // drawn without text.
         "min-zoomed-font-size": SIZE.minLabel,
-        cursor: "pointer",
       },
     },
     {
