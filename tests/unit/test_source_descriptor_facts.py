@@ -27,7 +27,7 @@ from provisa.executor.drivers.base import DirectDriver
 BOOLEAN_FACTS = {
     "lake": frozenset({"delta_lake", "hive", "hive_s3", "iceberg"}),
     "time_travel": frozenset({"delta_lake", "iceberg"}),
-    "live_only": frozenset({"qdrant"}),
+    "live_only": frozenset({"qdrant", "traces"}),
     "direct_block_sample": frozenset({"duckdb", "postgresql"}),
     "direct_key_range": frozenset(
         {

@@ -125,7 +125,8 @@ class TestGeneratedSetsEqualTheHandKept:
         assert std.types_with("time_travel") == {"iceberg", "delta_lake"}
 
     def test_live_only(self):
-        assert std.types_with("live_only") == {"qdrant"}
+        # REQ-2494: a traces source's spans are pushed by its collector, never replicated.
+        assert std.types_with("live_only") == {"qdrant", "traces"}
 
     def test_wrapper_stubs(self):
         assert st.WRAPPER_STUBS == {
@@ -191,6 +192,7 @@ class TestGeneratedSetsEqualTheHandKept:
             "google_sheets",
             "prometheus",
             "kafka",
+            "traces",
         } | set(CODE_SOURCE_TYPES)
 
     def test_scanned_in_place(self):

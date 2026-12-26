@@ -231,6 +231,8 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("websocket", "WebSocket Feed", "Streaming", 0, None),
     ("rss", "RSS / Atom Feed", "Streaming", 0, None),
     ("ingest", "Ingest (HTTP Push Receiver)", "Streaming", 0, None),
+    # REQ-2494: OpenTelemetry spans pushed over OTLP to the source's own collector receiver.
+    ("traces", "Traces (OpenTelemetry)", "Streaming", 0, None),
     # Enterprise SaaS
     ("sharepoint", "SharePoint", "Enterprise", 0, None),
     ("salesforce", "Salesforce", "Enterprise", 0, None),
@@ -880,6 +882,24 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("classification_sample", default=500),
     ),
     "ingest": (),
+    # REQ-2494: the source's OTLP endpoint (its own gRPC and HTTP ports on the traces collector),
+    # the token a service presents to it, and the collector's push options (provisa.traces.settings).
+    "traces": (
+        _map(
+            "token",
+            required=True,
+            secret=True,
+            note="the token a service presents (Authorization: Bearer); it admits span writes "
+            "into this source only",
+        ),
+        _map("grpc_port", required=True, note="the OTLP/gRPC port of the source's receiver"),
+        _map("http_port", required=True, note="the OTLP/HTTP port of the source's receiver"),
+        _map(
+            "options",
+            note="the collector's push options: filters, sampling, attributes, "
+            "resource_detection, group_by_service, batch",
+        ),
+    ),
 }
 
 

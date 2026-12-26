@@ -135,6 +135,7 @@ OTHER_TYPES: frozenset[str] = frozenset(
         "sqlserver",
         "synapse",
         "tidb",
+        "traces",
         "trino",
         "websocket",
         "yugabytedb",

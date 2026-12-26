@@ -3760,6 +3760,56 @@
       "setup_flow": true
     },
     {
+      "name": "traces",
+      "label": "Traces (OpenTelemetry)",
+      "category": "Streaming",
+      "default_port": 0,
+      "managed": null,
+      "backend_type": "traces",
+      "brand": null,
+      "carrier": null,
+      "code": null,
+      "create": {
+        "via": "admin_mutation",
+        "mutation": "createSource"
+      },
+      "fields": [
+        {
+          "name": "token",
+          "at": "mappingJson",
+          "required": true,
+          "secret": true,
+          "note": "the token a service presents (Authorization: Bearer); it admits span writes into this source only"
+        },
+        {
+          "name": "grpc_port",
+          "at": "mappingJson",
+          "required": true,
+          "note": "the OTLP/gRPC port of the source's receiver"
+        },
+        {
+          "name": "http_port",
+          "at": "mappingJson",
+          "required": true,
+          "note": "the OTLP/HTTP port of the source's receiver"
+        },
+        {
+          "name": "options",
+          "at": "mappingJson",
+          "note": "the collector's push options: filters, sampling, attributes, resource_detection, group_by_service, batch"
+        }
+      ],
+      "note": "",
+      "mapping_json": [
+        "token",
+        "grpc_port",
+        "http_port",
+        "options"
+      ],
+      "federation_hints": [],
+      "setup_flow": true
+    },
+    {
       "name": "sharepoint",
       "label": "SharePoint",
       "category": "Enterprise",

@@ -172,6 +172,10 @@ class SourceType(str, Enum):
     # REQ-1996: the lines of log files matched by a glob, read by its loader (provisa/logs) and
     # landed.
     logs = "logs"
+    # REQ-2494: OpenTelemetry spans a customer's services push over OTLP to the source's own
+    # collector receiver, written into the source's own Iceberg tables (provisa/traces), read in
+    # place and never replicated.
+    traces = "traces"
     prometheus = "prometheus"
     graphql_remote = "graphql_remote"
     openapi = "openapi"
