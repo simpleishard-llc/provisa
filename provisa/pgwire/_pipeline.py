@@ -3315,6 +3315,7 @@ async def _govern_anew(
 
     from provisa.compiler.definitions import DefinitionNotAvailable
     from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
 
     try:
@@ -3324,8 +3325,9 @@ async def _govern_anew(
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
-    except StatementNotServed:
-        # Nor is a statement that is neither a query nor a data write.
+    except (StatementNotServed, WritePartNotCarried):
+        # Nor is a statement that is neither a query nor a data write, or a write holding a part
+        # that is not carried to its source.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
