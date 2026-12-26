@@ -87,6 +87,7 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write   # attaches the notarized DMG to the draft release
+      actions: read     # the unnotarized DMG, an artifact of run_id or of the calling run
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -176,7 +177,8 @@ jobs:
           name: ${{ matrix.artifact }}-dist
           path: "dmg/${{ matrix.dmg }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the notarized DMG to the draft release
         if: ${{ inputs.publish }}

@@ -224,7 +224,8 @@ def _tag_workflows() -> list[Path]:
     names = set(re.findall(r"gh workflow run (\S+\.yml)", "\n".join(on_tag)))
     for listed in re.findall(r"for workflow in ([^;$]+); do", text):
         names |= set(listed.split())
-    assert {"build-dmg.yml", "build-pg-extensions.yml", "build-duckdb-extensions.yml"} <= names
+    # build-duckdb-extensions.yml runs on a tag only as the prebuilt leg's call (build-dmg.yml).
+    assert {"build-dmg.yml", "build-pg-extensions.yml"} <= names
     return [WORKFLOWS / name for name in sorted(names)]
 
 
