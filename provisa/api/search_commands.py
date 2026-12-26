@@ -370,13 +370,21 @@ def _page_of(result: Any) -> Any:
     return capped_rows(result["rows"], _page_size(None), columns=list(result["columns"]))
 
 
+def _rows_read(page: dict) -> int:
+    """How many rows of an answering language's ``page`` the agent's model reads: the page's own,
+    or none of a result delivered to the results store (REQ-1194, REQ-1224), whose handle is the
+    answer and says where its rows went and how many (``provisa.nl.executor.execute``)."""
+    return 0 if "redirect" in page else page["row_count"]
+
+
 async def answer_with_rows(
     state: Any, role: str, question: str, domains: list[str] | None = None
 ) -> dict:
     """The question answered by the one query generator, for an agent's chat (REQ-2465): the rows
     of the query it ran, so that nothing is asked or run twice.
 
-    ``answer`` is what the agent is told: the rows and the query they are of, or why there are none.
+    ``answer`` is what the agent is told: the rows and the query they are of, the handle of the
+    delivery that sent them to the results store (REQ-1194, REQ-1224), or why there are none.
     ``detail`` is for the page alone: each language's query with its own rows, how the answer was
     reached, how long it took and its route; without an answer, the languages alone."""
     branches = await _generated(state, role, question, domains)
@@ -401,7 +409,7 @@ async def answer_with_rows(
     if how is not None:
         # The agent's model reads the rows it answers from, and the account of what it was sent
         # says so.
-        how = {**how, "model_input": {**how["model_input"], "rows": page["row_count"]}}
+        how = {**how, "model_input": {**how["model_input"], "rows": _rows_read(page)}}
     return {
         "answer": {"language": by, "query": branches[by].query, **page},
         "detail": {
