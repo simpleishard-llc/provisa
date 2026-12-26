@@ -265,9 +265,12 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
             else None
         )
         for column in list(item.find_all(exp.Column)):
-            if column.args.get("table") is not None and relation_named(column) is None:
+            qualified = column.args.get("table") is not None
+            by_schema = column.args.get("db") is not None or column.args.get("catalog") is not None
+            if by_schema or (qualified and relation_named(column) is None):
                 # In the write's RETURNING a qualifier no relation answers is read as PostgreSQL
-                # 18's row before or after the write, or as its target: not there to read.
+                # 18's row before or after the write, or as its target, and one named by its
+                # schema (``sales.customer.c``) as the unaliased target: not there to read.
                 raise PermissionError(
                     f"[V003] {column.sql('postgres')!r} names no relation by the name PostgreSQL "
                     "reads it by"
