@@ -279,7 +279,9 @@ async def _sign_in_now(state: Any, owner: Owner) -> Any:
     provider = _provider(state)
     if provider.rereads:
         return await _asked_again(provider, owner)
-    if _now() >= identity.raw_claims["exp"]:
+    # The credential's own end, as an open connection reads it (provisa.auth.standing); None: it
+    # has none.
+    if identity.credential_ends is not None and _now() >= identity.credential_ends:
         raise OwnerSignInExpired()
     if state.auth_config.get("directory") or identity.before_directory:
         # REQ-2440: the token cannot be asked again; the directory its groups came of can.

@@ -46,6 +46,15 @@ def sink_db(tmp_path) -> Database:
     return Database(engine, name="platform-state", holds="platform_state")
 
 
+#: Who signs people in, where Provisa holds their roles: an identity provider's token, which cannot
+#: be asked again between sign-ins, so a stream runs on it until it ends, the control plane read
+#: meanwhile.
+_SIGNED_IN_BY = {
+    "provider": "oidc",
+    "oidc": {"discovery_url": "https://idp.test/discovery", "client_id": "provisa"},
+}
+
+
 def _identity(user_id: str = "alice") -> AuthIdentity:
     return AuthIdentity(
         user_id=user_id, email=None, display_name=user_id, roles=["analyst"], raw_claims={}
@@ -115,7 +124,11 @@ def _state(sink_db: Database):
     state.table_watermarks = {}
     state.source_pools = {}
     state.platform_state_db = sink_db
-    state.auth_config = {"assignments_source": "provisa", "default_role": "analyst"}
+    state.auth_config = {
+        **_SIGNED_IN_BY,
+        "assignments_source": "provisa",
+        "default_role": "analyst",
+    }
     return state, ctx
 
 
@@ -204,7 +217,7 @@ async def test_changes_pass_while_the_role_is_held():
 async def test_holding_is_read_from_the_principals_assignments():
     held = _Held("analyst")
     owner = owner_mod.Owner(identity=_identity(), org_id="org1", roles=("analyst",))
-    state = SimpleNamespace(auth_config={"assignments_source": "provisa"})
+    state = SimpleNamespace(auth_config={**_SIGNED_IN_BY, "assignments_source": "provisa"})
     with patch("provisa.auth.held_assignments.held_assignments", held):
         assert await owner_mod.holds(state, owner)
         held.roles.clear()
@@ -215,7 +228,7 @@ async def test_holding_is_read_from_the_principals_assignments():
 async def test_a_meta_role_needs_every_member_held():
     held = _Held("analyst", "finance")
     owner = owner_mod.Owner(identity=_identity(), org_id="org1", roles=("analyst", "finance"))
-    state = SimpleNamespace(auth_config={"assignments_source": "provisa"})
+    state = SimpleNamespace(auth_config={**_SIGNED_IN_BY, "assignments_source": "provisa"})
     with patch("provisa.auth.held_assignments.held_assignments", held):
         assert await owner_mod.holds(state, owner)
         held.roles.discard("finance")
@@ -456,7 +469,13 @@ async def test_a_reader_still_opens_a_stream(sink_db):
 
 def _claims_state(provider_name: str):
     return SimpleNamespace(
-        auth_config={"provider": provider_name, "assignments_source": "claims"},
+        # A sign-in that maps to no role acts as the default one, which is not the role the
+        # sinks and streams here act as (REQ-120).
+        auth_config={
+            "provider": provider_name,
+            "assignments_source": "claims",
+            "default_role": "visitor",
+        },
         admin_db=None,
         multitenancy=False,
     )
@@ -482,6 +501,7 @@ async def test_in_claims_mode_a_provider_that_cannot_reread_ends_at_the_tokens_e
         display_name="alice",
         roles=["analyst"],
         raw_claims={"exp": exp},
+        credential_ends=exp,  # as the provider sets it from the token's exp
         credential="idp",
     )
     owner = owner_mod.Owner(identity=identity, org_id=None, roles=("analyst",))
@@ -606,6 +626,7 @@ async def test_in_claims_mode_the_sink_ends_at_the_tokens_expiry(sink_db, monkey
         roles=["analyst"],
         raw_claims={"exp": 1010},
         credential="idp",
+        credential_ends=1010,  # as the provider sets it from the token's exp
     )
     provider = MagicMock()
     provider.rereads = False

@@ -35,6 +35,7 @@ from provisa.core.request_context import (
 )
 from provisa.subscriptions import owner as owner_mod
 from tests.role_state import RoleState
+from tests.unit.test_subscription_owner_bound import _SIGNED_IN_BY
 
 pytestmark = pytest.mark.unit
 
@@ -121,7 +122,7 @@ def _state(**extra: Any) -> RoleState:
         table_path_maps={},
         source_types={"shop": "mysql"},
         cdc_sources={"shop": SimpleNamespace(cdc=SimpleNamespace(schema_registry_url=None))},
-        auth_config={"assignments_source": "provisa"},
+        auth_config={**_SIGNED_IN_BY, "assignments_source": "provisa"},
         rate_limiter=_Limiter(),
         **extra,
     )

@@ -183,7 +183,9 @@ async def test_a_running_stream_ends_with_its_token(
     identity = await person.signs_in()
     frame, _ = await _opened(subscribing, person, plane)
     assert "data" in await frame()
-    monkeypatch.setattr(owner_mod, "_now", lambda: float(identity.raw_claims["exp"]))
+    ended = identity.credential_ends
+    assert ended is not None  # the token's own end
+    monkeypatch.setattr(owner_mod, "_now", lambda: float(ended + 60))
     assert (await _ended(frame))["extensions"]["code"] == "subscribe.owner_sign_in_expired"
 
 
