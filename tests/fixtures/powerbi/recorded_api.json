@@ -1,0 +1,292 @@
+{
+ "note": "Built from the answer shapes Microsoft documents (learn.microsoft.com: Admin WorkspaceInfo PostWorkspaceInfo / GetScanStatus / GetScanResult, Admin Get Activity Events, Fabric Get Semantic Model Definition, TMSL relationships); no live tenant was read.",
+ "workspace_id": "d507422c-8d6d-4361-ac7a-30074a8cd0a1",
+ "dataset_id": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03",
+ "token": {
+  "access_token": "recorded-token",
+  "token_type": "Bearer",
+  "expires_in": 3599
+ },
+ "getInfo": {
+  "id": "e7d03602-4873-4760-b37e-1563ef5358e3",
+  "createdDateTime": "2026-12-26T12:00:00.000",
+  "status": "NotStarted"
+ },
+ "scanStatus": [
+  {
+   "id": "e7d03602-4873-4760-b37e-1563ef5358e3",
+   "createdDateTime": "2026-12-26T12:00:00.000",
+   "status": "Running"
+  },
+  {
+   "id": "e7d03602-4873-4760-b37e-1563ef5358e3",
+   "createdDateTime": "2026-12-26T12:00:00.000",
+   "status": "Succeeded"
+  }
+ ],
+ "scanResult": {
+  "workspaces": [
+   {
+    "id": "d507422c-8d6d-4361-ac7a-30074a8cd0a1",
+    "name": "Sales Analytics",
+    "type": "Workspace",
+    "state": "Active",
+    "isOnDedicatedCapacity": true,
+    "capacityId": "0f084df7-c13d-451b-af5f-ed0c466403b2",
+    "reports": [
+     {
+      "id": "c6d072d1-ed20-4b60-8329-16c4b934203b",
+      "name": "Revenue by Customer",
+      "datasetId": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03",
+      "createdDateTime": "2026-11-02T08:22:49.14",
+      "modifiedDateTime": "2026-12-01T10:00:00.00",
+      "modifiedBy": "ana@contoso.com",
+      "reportType": "PowerBIReport"
+     }
+    ],
+    "dashboards": [
+     {
+      "id": "80814ece-9302-49e3-b6bc-bad2f7a86c1a",
+      "displayName": "Sales Overview",
+      "isReadOnly": false,
+      "tiles": [
+       {
+        "id": "e687cc21-5b32-48f5-8c5e-4b844f190579",
+        "title": "Revenue",
+        "reportId": "c6d072d1-ed20-4b60-8329-16c4b934203b",
+        "datasetId": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03"
+       }
+      ]
+     }
+    ],
+    "datasets": [
+     {
+      "id": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03",
+      "name": "Sales Model",
+      "configuredBy": "ana@contoso.com",
+      "targetStorageMode": "Abf",
+      "createdDate": "2026-11-01T09:00:00Z",
+      "tables": [
+       {
+        "name": "Sales",
+        "description": "One row per order line",
+        "isHidden": false,
+        "columns": [
+         {
+          "name": "OrderID",
+          "dataType": "Int64"
+         },
+         {
+          "name": "CustomerKey",
+          "dataType": "Int64"
+         },
+         {
+          "name": "Amount",
+          "dataType": "Decimal"
+         },
+         {
+          "name": "OrderDate",
+          "dataType": "DateTime"
+         }
+        ],
+        "measures": [
+         {
+          "name": "Total Revenue",
+          "expression": "SUM(Sales[Amount])",
+          "description": "Revenue from every order line",
+          "isHidden": false
+         },
+         {
+          "name": "Revenue YoY",
+          "expression": "DIVIDE([Total Revenue] - CALCULATE([Total Revenue], SAMEPERIODLASTYEAR('Date'[Date])), CALCULATE([Total Revenue], SAMEPERIODLASTYEAR('Date'[Date])))",
+          "isHidden": false
+         },
+         {
+          "name": "Order Count",
+          "expression": "COUNTROWS(Sales)",
+          "isHidden": false
+         }
+        ],
+        "source": [
+         {
+          "expression": "let\n    Source = Sql.Database(\"sql.contoso.com\", \"SalesDB\"),\n    dbo_Sales = Source{[Schema=\"dbo\",Item=\"Sales\"]}[Data]\nin\n    dbo_Sales"
+         }
+        ]
+       },
+       {
+        "name": "Customers",
+        "isHidden": false,
+        "columns": [
+         {
+          "name": "CustomerKey",
+          "dataType": "Int64"
+         },
+         {
+          "name": "Customer Name",
+          "dataType": "String"
+         }
+        ],
+        "measures": [],
+        "source": [
+         {
+          "expression": "let\n    Source = Customers_Shared\nin\n    Source"
+         }
+        ]
+       },
+       {
+        "name": "Targets",
+        "isHidden": false,
+        "columns": [
+         {
+          "name": "Target",
+          "dataType": "Decimal"
+         }
+        ],
+        "measures": [],
+        "source": [
+         {
+          "expression": "let\n    Source = Excel.Workbook(File.Contents(\"C:\\\\targets.xlsx\"), null, true)\nin\n    Source"
+         }
+        ]
+       }
+      ],
+      "relationships": [],
+      "expressions": [
+       {
+        "name": "Customers_Shared",
+        "description": "customers",
+        "expression": "let\n    Source = Sql.Database(\"sql.contoso.com\", \"SalesDB\"),\n    dbo_Customers = Source{[Schema=\"dbo\",Item=\"Customers\"]}[Data]\nin\n    dbo_Customers"
+       }
+      ],
+      "datasourceUsages": [
+       {
+        "datasourceInstanceId": "c79ad907-df19-43fe-a0f7-d9f365d67070"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "datasourceInstances": [
+   {
+    "datasourceType": "Sql",
+    "connectionDetails": {
+     "server": "sql.contoso.com",
+     "database": "SalesDB"
+    },
+    "datasourceId": "c79ad907-df19-43fe-a0f7-d9f365d67070",
+    "gatewayId": "e820592e-f8cf-4a6f-b1ed-566799d29565"
+   }
+  ]
+ },
+ "getDefinition": {
+  "accepted": {
+   "Location": "https://api.fabric.microsoft.com/v1/operations/431e8d7b-4a95-4c02-8ccd-6faef5ba1bd7",
+   "x-ms-operation-id": "431e8d7b-4a95-4c02-8ccd-6faef5ba1bd7",
+   "Retry-After": "30"
+  },
+  "operation": {
+   "status": "Succeeded",
+   "createdTimeUtc": "2026-12-26T12:00:01Z",
+   "lastUpdatedTimeUtc": "2026-12-26T12:00:05Z",
+   "percentComplete": 100
+  },
+  "result": {
+   "definition": {
+    "format": "TMSL",
+    "parts": [
+     {
+      "path": "model.bim",
+      "payload": "eyJuYW1lIjogIlNhbGVzIE1vZGVsIiwgImNvbXBhdGliaWxpdHlMZXZlbCI6IDE1NjcsICJtb2RlbCI6IHsiY3VsdHVyZSI6ICJlbi1VUyIsICJ0YWJsZXMiOiBbeyJuYW1lIjogIlNhbGVzIiwgImNvbHVtbnMiOiBbeyJuYW1lIjogIk9yZGVySUQiLCAiZGF0YVR5cGUiOiAiaW50NjQiLCAic291cmNlQ29sdW1uIjogIm9yZGVyX2lkIn0sIHsibmFtZSI6ICJDdXN0b21lcktleSIsICJkYXRhVHlwZSI6ICJpbnQ2NCIsICJzb3VyY2VDb2x1bW4iOiAiY3VzdG9tZXJfaWQiLCAiZGVzY3JpcHRpb24iOiAiVGhlIGN1c3RvbWVyIHdobyBwbGFjZWQgdGhlIG9yZGVyIn0sIHsibmFtZSI6ICJBbW91bnQiLCAiZGF0YVR5cGUiOiAiZGVjaW1hbCIsICJzb3VyY2VDb2x1bW4iOiAiYW1vdW50In0sIHsibmFtZSI6ICJPcmRlckRhdGUiLCAiZGF0YVR5cGUiOiAiZGF0ZVRpbWUiLCAic291cmNlQ29sdW1uIjogIm9yZGVyX2RhdGUifV0sICJwYXJ0aXRpb25zIjogW119LCB7Im5hbWUiOiAiQ3VzdG9tZXJzIiwgImNvbHVtbnMiOiBbeyJuYW1lIjogIkN1c3RvbWVyS2V5IiwgImRhdGFUeXBlIjogImludDY0IiwgInNvdXJjZUNvbHVtbiI6ICJpZCJ9LCB7Im5hbWUiOiAiQ3VzdG9tZXIgTmFtZSIsICJkYXRhVHlwZSI6ICJzdHJpbmciLCAic291cmNlQ29sdW1uIjogIm5hbWUiLCAiZGVzY3JpcHRpb24iOiAiVGhlIGN1c3RvbWVyJ3MgbGVnYWwgbmFtZSJ9XSwgInBhcnRpdGlvbnMiOiBbXX0sIHsibmFtZSI6ICJUYXJnZXRzIiwgImNvbHVtbnMiOiBbeyJuYW1lIjogIlRhcmdldCIsICJkYXRhVHlwZSI6ICJkZWNpbWFsIiwgInNvdXJjZUNvbHVtbiI6ICJUYXJnZXQifV0sICJwYXJ0aXRpb25zIjogW119XSwgInJlbGF0aW9uc2hpcHMiOiBbeyJuYW1lIjogIjVjNGEzYjJlLTFkMGYtNGU5YS04YjdjLTZkNWU0ZjNhMmIxYyIsICJmcm9tVGFibGUiOiAiU2FsZXMiLCAiZnJvbUNvbHVtbiI6ICJDdXN0b21lcktleSIsICJ0b1RhYmxlIjogIkN1c3RvbWVycyIsICJ0b0NvbHVtbiI6ICJDdXN0b21lcktleSJ9LCB7Im5hbWUiOiAiU2FsZXMtVGFyZ2V0cyIsICJmcm9tVGFibGUiOiAiU2FsZXMiLCAiZnJvbUNvbHVtbiI6ICJBbW91bnQiLCAidG9UYWJsZSI6ICJUYXJnZXRzIiwgInRvQ29sdW1uIjogIlRhcmdldCIsICJpc0FjdGl2ZSI6IGZhbHNlfV19fQ==",
+      "payloadType": "InlineBase64"
+     },
+     {
+      "path": "definition.pbism",
+      "payload": "eyJ2ZXJzaW9uIjoiNC4wIn0=",
+      "payloadType": "InlineBase64"
+     }
+    ]
+   }
+  }
+ },
+ "activityevents": {
+  "2026-12-25": [
+   {
+    "activityEventEntities": [
+     {
+      "Id": "41ce06d1-d81b-4ea0-bc6d-2ce3dd2f8e87",
+      "RecordType": 20,
+      "CreationTime": "2026-12-25T07:55:15",
+      "Operation": "ViewReport",
+      "OrganizationId": "e43e3248-3d83-44aa-a94d-c836bd7f9b79",
+      "UserType": 0,
+      "UserKey": "779438769",
+      "Workload": "PowerBI",
+      "UserId": "john@contoso.com",
+      "Activity": "ViewReport",
+      "ItemName": "Revenue by Customer",
+      "WorkSpaceName": "Sales Analytics",
+      "DatasetName": "Sales Model",
+      "ReportName": "Revenue by Customer",
+      "WorkspaceId": "d507422c-8d6d-4361-ac7a-30074a8cd0a1",
+      "DatasetId": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03",
+      "ReportId": "c6d072d1-ed20-4b60-8329-16c4b934203b",
+      "ArtifactId": "c6d072d1-ed20-4b60-8329-16c4b934203b",
+      "ArtifactName": "Revenue by Customer",
+      "IsSuccess": true,
+      "ReportType": "PowerBIReport",
+      "ArtifactKind": "Report"
+     }
+    ],
+    "continuationUri": "https://api.powerbi.com/v1.0/myorg/admin/activityevents?continuationToken='%2BRID%3A244SAKlHY7YQAAAAAAAAAA%3D%3D'",
+    "continuationToken": "%2BRID%3A244SAKlHY7YQAAAAAAAAAA%3D%3D",
+    "lastResultSet": false
+   },
+   {
+    "activityEventEntities": [
+     {
+      "Id": "c632aa64-70fc-4e80-88f3-9fc2cdcacce8",
+      "RecordType": 20,
+      "CreationTime": "2026-12-25T09:12:10",
+      "Operation": "ViewDashboard",
+      "OrganizationId": "e43e3248-3d83-44aa-a94d-c836bd7f9b79",
+      "UserKey": "321HK34324",
+      "Workload": "PowerBI",
+      "UserId": "ana@contoso.com",
+      "Activity": "ViewDashboard",
+      "ItemName": "Sales Overview",
+      "WorkspaceId": "d507422c-8d6d-4361-ac7a-30074a8cd0a1",
+      "IsSuccess": true,
+      "ArtifactKind": "Dashboard"
+     }
+    ],
+    "continuationUri": null,
+    "continuationToken": null,
+    "lastResultSet": true
+   }
+  ],
+  "2026-12-26": [
+   {
+    "activityEventEntities": [
+     {
+      "Id": "91ce06d1-d81b-4ea0-bc6d-2ce3dd2f8e87",
+      "RecordType": 20,
+      "CreationTime": "2026-12-26T08:55:15",
+      "Operation": "ViewReport",
+      "UserId": "ana@contoso.com",
+      "Activity": "ViewReport",
+      "Workload": "PowerBI",
+      "WorkspaceId": "d507422c-8d6d-4361-ac7a-30074a8cd0a1",
+      "DatasetId": "e7e8a355-e77b-4418-a7b8-ae5972fdaa03",
+      "ReportId": "c6d072d1-ed20-4b60-8329-16c4b934203b",
+      "IsSuccess": true,
+      "ArtifactKind": "Report"
+     }
+    ],
+    "continuationUri": null,
+    "continuationToken": null,
+    "lastResultSet": true
+   }
+  ]
+ }
+}
