@@ -29,6 +29,7 @@ import {
 } from "../context/pollyHints";
 import { runUiActions } from "../mcp/uiActions";
 import { UserProfileModal } from "../components/UserProfileModal";
+import { usePolly } from "../context/pollyState";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
@@ -237,7 +238,7 @@ describe("Polly hints (REQ-2432)", () => {
     await waitFor(() => expect(mark()?.getAttribute("data-hint")).toBe("filter-sample"));
   });
 
-  it("choosing the button opens Polly with the request offered, not sent", async () => {
+  it("choosing the button opens Polly with the request offered first, not sent", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     render(<SqlPageLike />);
     await filterPriceThenSort();
@@ -245,12 +246,54 @@ describe("Polly hints (REQ-2432)", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("chat-panel-toggle"));
     });
-    const offered = await screen.findByTestId("chat-panel-offered");
-    expect(offered).toHaveTextContent("Filter and sort these results for me.");
+    const list = await screen.findByTestId("chat-panel-suggestions");
+    const first = list.querySelectorAll("button")[0];
+    expect(first.getAttribute("data-offered")).toBe("true");
+    expect(first).toHaveTextContent("Filter and sort these results for me.");
     expect(screen.queryByTestId("polly-hint-mark")).toBeNull();
-    // Nothing was sent to her.
+    // Nothing was sent to her: the input is empty and no chat request went out.
+    expect((screen.getByPlaceholderText(/Ask me a question/) as HTMLTextAreaElement).value).toBe(
+      "",
+    );
     expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/chat"))).toBe(false);
     fetchSpy.mockRestore();
+  });
+
+  it("in a conversation already under way the request is offered under it", async () => {
+    function WithExchange() {
+      const { showExchange } = usePolly();
+      return (
+        <button
+          type="button"
+          data-testid="show-exchange"
+          onClick={() => showExchange({ question: "Hi", answer: "Hello" })}
+        >
+          show
+        </button>
+      );
+    }
+    render(
+      <>
+        <WithExchange />
+        <SqlPageLike />
+      </>,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("show-exchange"));
+    });
+    await screen.findByTestId("chat-panel");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("chat-panel-close"));
+    });
+    await filterPriceThenSort();
+    await waitFor(() => expect(mark()).not.toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("chat-panel-toggle"));
+    });
+    expect(await screen.findByTestId("chat-panel-offered")).toHaveTextContent(
+      "Filter and sort these results for me.",
+    );
+    expect(screen.queryByTestId("chat-panel-suggestions")).toBeNull();
   });
 
   it("a similar question asked again on Ask offers the ask hint", async () => {

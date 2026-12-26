@@ -51,7 +51,7 @@ export function ChatConversation({
   messages = session.messages,
   answeredBy,
   placeholder,
-  suggestions,
+  suggestions: starters,
   offered = null,
   onOfferDone,
   opening,
@@ -66,8 +66,9 @@ export function ChatConversation({
   placeholder: string;
   /** REQ-1806: questions to start from, shown until the first message. */
   suggestions: string[];
-  /** REQ-2432: the request a Polly hint offers, shown as a suggestion until it is chosen or the
-      person sends something else; never sent for them. */
+  /** REQ-2432: the request a Polly hint offers, shown as a suggestion (the first of them, before
+      the first message) until it is chosen or the person sends something else; never sent for
+      them. */
   offered?: string | null;
   /** Told when the offered request is chosen or another message is sent. */
   onOfferDone?: () => void;
@@ -125,6 +126,9 @@ export function ChatConversation({
     setAttachError(null);
     await attach(file);
   };
+
+  // REQ-2432: before the first message the offered request leads the suggestions.
+  const suggestions = offered && messages.length === 0 ? [offered, ...starters] : starters;
 
   const onSend = () => {
     // REQ-1806: while the suggestions are showing, typing just the number of one ("1", "2", …)
@@ -295,7 +299,6 @@ export function ChatConversation({
 
       <ScrollArea style={{ flex: 1 }} mb="sm" viewportRef={messagesScrollRef}>
         {messages.length === 0 && opening}
-        {messages.length === 0 && offeredBlock}
         {messages.length === 0 && suggestions.length > 0 && (
           <Stack gap={6} align="flex-start" data-testid="chat-panel-suggestions">
             <Text size="xs" c="dimmed">
@@ -313,7 +316,11 @@ export function ChatConversation({
                 h="auto"
                 py={6}
                 styles={{ label: { whiteSpace: "normal", textAlign: "start", lineHeight: 1.4 } }}
-                onClick={() => say(q)}
+                onClick={() => {
+                  if (q === offered) onOfferDone?.();
+                  say(q);
+                }}
+                data-offered={q === offered ? "true" : undefined}
                 disabled={busy}
               >
                 {i + 1}. {q}
