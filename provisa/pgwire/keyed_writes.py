@@ -269,7 +269,8 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
                 # In the write's RETURNING a qualifier no relation answers is read as PostgreSQL
                 # 18's row before or after the write, or as its target: not there to read.
                 raise PermissionError(
-                    f"[V003] {column.sql('postgres')!r} names no relation the statement shows"
+                    f"[V003] {column.sql('postgres')!r} names no relation by the name PostgreSQL "
+                    "reads it by"
                 )
             if isinstance(column.this, exp.Identifier) and reads_rows(column):
                 in_place(column)

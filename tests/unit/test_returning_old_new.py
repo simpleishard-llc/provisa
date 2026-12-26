@@ -361,12 +361,14 @@ _STEPPED = {
 _ALIKE = [('"OLD"', "old"), ('"NEW"', "new"), ('"Old"', "old"), ('"nEW"', "new")]
 
 
-def _split_by_key(engine: Any, governed: str) -> list[tuple]:
+def _split_by_key(engine: Any, governed: str, key: tuple[str, ...] = ("id",)) -> list[tuple]:
     """The answer of ``governed`` written in two steps by the target's key (keyed_writes.split
-    with ``id``, the route of a source refusing a write led by WITH), on ``engine``."""
+    with ``id``, the route of a source refusing a write led by WITH), on ``engine``. ``key``: the
+    key it is split by; none splits it with no key (the route of a write reading another
+    source)."""
     from provisa.pgwire.keyed_writes import answer, split, writes
 
-    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
+    two = split(sqlglot.parse_one(governed, read="postgres"), list(key) or None)
     if isinstance(engine, _Duck):
         return _two_steps_on_duckdb(two)
     import psycopg
@@ -429,8 +431,10 @@ def test_a_relation_of_old_or_new_in_another_case_round_returning_is_refused_in_
 ):
     """On PostgreSQL ``old.c`` under a relation quoted ``"OLD"`` is the target's row before the
     write, which an engine comparing names without letter case reads as that relation's: refused
-    by name (V006), nothing written. DuckDB, which has no such row, reads that relation's: the
-    governed write leaves the query in its RETURNING, which DuckDB itself refuses."""
+    by name (V006), nothing written. On DuckDB, which has no such row, the governed write leaves
+    the query in the list over the rows it returns; written in steps that list is the write's
+    RETURNING, where its qualifier names no relation as PostgreSQL reads it: refused (V003),
+    nothing written."""
     sql = (
         f"{_STEPPED[write]} RETURNING (SELECT {row}.{column} FROM "
         f"(SELECT 'q' AS {column}) AS {alias})"
@@ -440,9 +444,7 @@ def test_a_relation_of_old_or_new_in_another_case_round_returning_is_refused_in_
         with pytest.raises(PermissionError, match=r"V006\].*another relation"):
             _split_by_key(engine, apply_governance(sql, gov))
         return
-    import duckdb
-
-    with pytest.raises(duckdb.BinderException, match="SUBQUERY is not supported in returning"):
+    with pytest.raises(PermissionError, match=rf"V003\].*'{row}\.{column}' names no relation"):
         _split_by_key(engine, apply_governance(sql, gov))
 
 
@@ -523,3 +525,25 @@ def test_an_unnamed_item_of_the_rows_written_keeps_the_name_postgresql_gives_it(
     assert [e.sql("postgres") for e in returning.expressions] == [
         e.sql("postgres") for e in one.expressions
     ], two.write.sql("postgres")
+
+
+@pytest.mark.parametrize("key", [(), ("id",)], ids=["no key", "by key"])
+@pytest.mark.parametrize(
+    ("column", "role"),
+    [("ssn", "not served"), ("name", "regex masked")],
+    ids=["not served", "masked"],
+)
+def test_a_column_named_by_its_schema_over_the_rows_written_is_refused_in_steps(
+    pg, column, role, key
+):
+    """``sales.customer.c`` names no relation aliased ``customer``: in the write's RETURNING,
+    written in steps, PostgreSQL reads it as the unaliased target's column. Refused (V003), not
+    an unserved column, nor one unmasked."""
+    governed = apply_governance(
+        "WITH w AS (UPDATE sales.customer SET region = 'z' WHERE id IN (1, 2, 3) RETURNING id) "
+        f"SELECT (SELECT sales.customer.{column} FROM (SELECT 'q' AS {column}) AS customer) "
+        "FROM w",
+        _ROLES[role](dialect="postgres"),
+    )
+    with pytest.raises(PermissionError, match=r"V003\]"):
+        _split_by_key(pg, governed, key)
