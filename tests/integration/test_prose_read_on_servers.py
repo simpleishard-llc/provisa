@@ -262,10 +262,11 @@ async def _assert_bounded(db: _Database) -> None:
         {notes: characters},
     )
     assert bounded is not None and bounded.bounded and bounded.rows == _SEEDED
-    # Each server's estimate is its own: kept by its statistics, which a fresh table may not have.
-    assert estimated is None or estimated >= 0, estimated
-    if db.kind in ("mysql", "sqlserver"):
-        assert estimated is not None, db.kind
+    # Each server's own estimate, from the statistics its seed gathered. InnoDB's is a sample.
+    if db.kind == "mysql":
+        assert estimated is not None and estimated > 0, estimated
+    else:
+        assert estimated == _SEEDED, (db.kind, estimated)
 
 
 def _assert_sample(got: dict[str, list[object]]) -> None:
@@ -323,6 +324,7 @@ async def test_postgresql_is_sampled_through_its_own_driver(server: WorkerBoot) 
             )
             conn.exec_driver_sql(f"INSERT INTO public.{table} VALUES (%s, %s, %s, %s, %s)", _ROWS)
         conn.execute(sa.text(f"REVOKE SELECT ON public.sealed FROM {source_login.USER}"))
+        conn.execute(sa.text("ANALYZE public.tickets"))  # its estimate of the table's rows
     engine.dispose()
     login = (source_login.USER, source_login.password())
     await _check(
@@ -382,6 +384,7 @@ async def test_mysql_is_sampled_through_its_own_driver(server: WorkerBoot, mysql
                 await cur.executemany(f"INSERT INTO {table} VALUES (%s, %s, %s, %s, %s)", _ROWS)
             await cur.execute(f"CREATE USER '{_CLERK}'@'%' IDENTIFIED BY '{_PASSWORD}'")
             await cur.execute(f"GRANT INSERT ON provisa.sealed TO '{_CLERK}'@'%'")
+            await cur.execute("ANALYZE TABLE tickets")
     finally:
         conn.close()
     await _check(
@@ -443,6 +446,7 @@ async def test_oracle_is_sampled_through_its_own_driver(server: WorkerBoot) -> N
             )
         cur.execute(f"GRANT INSERT ON sealed TO {_CLERK}")
         conn.commit()
+        cur.callproc("DBMS_STATS.GATHER_TABLE_STATS", [owner[0].upper(), "TICKETS"])
     await _check(
         server,
         _Database(
