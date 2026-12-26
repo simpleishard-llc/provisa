@@ -565,7 +565,8 @@ async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_ke
         body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **{**PARTS, **changed})
         return await agents_admin.preview_page(_request(role), "sales_desk", body)
 
-    for changed in ({}, {"layout": []}, {"views": ["chat"]}):
+    # Saved with no layout it has no page: the test above reads the one its form starts from.
+    for changed in ({}, {"views": ["chat"]}):
         seen = await _seen(**changed)
         if not changed:
             assert await _held(org) is None  # asked before anything is saved

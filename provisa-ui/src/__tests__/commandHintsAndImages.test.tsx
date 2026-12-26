@@ -17,6 +17,7 @@ import userEvent from "@testing-library/user-event";
 import { render, screen } from "../test-utils/render";
 import type { CommandHints } from "../api/actions";
 import type { AgentContract, AgentDefinition, AgentImageSource } from "../api/agents";
+import { FormLayout } from "../components/form/FormLayout";
 import { ReturnedImage } from "../components/ReturnedImage";
 import { CommandHintFields } from "../pages/commands/CommandHints";
 import { NO_HINTS, hintFields } from "../pages/commands/hints";
@@ -51,13 +52,15 @@ describe("the hints of a command", () => {
     function Form() {
       const [hints, setHints] = useState<CommandHints>(NO_HINTS);
       return (
-        <CommandHintFields
-          hints={hints}
-          onChange={(next) => {
-            seen(next.idempotent);
-            setHints(next);
-          }}
-        />
+        <FormLayout>
+          <CommandHintFields
+            hints={hints}
+            onChange={(next) => {
+              seen(next.idempotent);
+              setHints(next);
+            }}
+          />
+        </FormLayout>
       );
     }
     render(<Form />);
@@ -70,7 +73,11 @@ describe("the hints of a command", () => {
   });
 
   it("an agent is not asked whether it is deterministic", () => {
-    render(<CommandHintFields agent hints={NO_HINTS} onChange={() => {}} />);
+    render(
+      <FormLayout>
+        <CommandHintFields agent hints={NO_HINTS} onChange={() => {}} />
+      </FormLayout>,
+    );
     expect(screen.queryByTestId("command-hint-deterministic")).toBeNull();
     expect(screen.getByTestId("command-hint-reversible")).toBeInTheDocument();
   });
@@ -91,12 +98,14 @@ describe("an image result", () => {
       const [source, setSource] = useState<AgentImageSource>(held);
       held = source;
       return (
-        <ImageSourceFields
-          source={source}
-          contract={contract}
-          commands={["plot"]}
-          onChange={setSource}
-        />
+        <FormLayout>
+          <ImageSourceFields
+            source={source}
+            contract={contract}
+            commands={["plot"]}
+            onChange={setSource}
+          />
+        </FormLayout>
       );
     }
     render(<Form />);

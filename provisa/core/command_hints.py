@@ -31,7 +31,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 from pydantic.alias_generators import to_camel
 
 log = logging.getLogger(__name__)
@@ -51,8 +51,11 @@ class CommandHints(BaseModel):
     #: It calls a service Provisa does not run.
     reaches_outside: bool | None = None
 
-    def stored(self) -> dict[str, bool]:
-        return self.model_dump(exclude_none=True)
+    @model_serializer(mode="wrap")
+    def _declared_alone(self, dump: SerializerFunctionWrapHandler) -> dict[str, bool]:
+        """Only what is declared, so that every way of storing it (a save, a configuration, a
+        deploy) keeps the same."""
+        return {name: value for name, value in dump(self).items() if value is not None}
 
 
 HINTS = tuple(CommandHints.model_fields)
@@ -65,12 +68,13 @@ def _of(command: Mapping[str, Any]) -> CommandHints:
 
 def declared(command: Mapping[str, Any]) -> dict[str, bool | None]:
     """Each hint of a registered command as it reads, None for one not declared."""
-    return _of(command).model_dump()
+    hints = _of(command)
+    return {name: getattr(hints, name) for name in HINTS}
 
 
 def as_admin_reads(command: Mapping[str, Any]) -> dict[str, bool | None]:
     """:func:`declared`, under the names the admin API writes."""
-    return _of(command).model_dump(by_alias=True)
+    return {to_camel(name): value for name, value in declared(command).items()}
 
 
 # -- what its calls took ---------------------------------------------------------------------------

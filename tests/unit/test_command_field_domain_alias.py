@@ -48,6 +48,7 @@ COMMAND = {
     "visible_to": ["admin"],
     "language_bindings": {},
     "binding": {},
+    "hints": {},
 }
 NAMING = {"domain_prefix": True, "convention": "apollo_graphql"}
 

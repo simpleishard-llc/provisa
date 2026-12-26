@@ -174,7 +174,7 @@ async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = 
     model_change.name(  # REQ-1524
         "upsert", model_change.uri(model_uri.agent_uri, agent.domain_id, agent.name)
     )
-    row = agent.model_dump() | {"hints": agent.hints.stored()}
+    row = agent.model_dump()
     await conn.upsert(
         agents,
         row,

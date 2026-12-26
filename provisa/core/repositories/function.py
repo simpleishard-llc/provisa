@@ -92,7 +92,7 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         },
         "source_type": func.source_type,  # REQ-1986
         "exposed_as_table": func.exposed_as_table,  # REQ-1986
-        "hints": func.hints.stored(),  # REQ-2478
+        "hints": func.hints.model_dump(),  # REQ-2478
     }
     update_cols = [
         "source_id",
@@ -317,7 +317,7 @@ async def upsert_webhook(
         "description": wh.description,
         "kind": wh.kind,
         "requires_approval": wh.requires_approval,  # REQ-209, REQ-1924
-        "hints": wh.hints.stored(),  # REQ-2478
+        "hints": wh.hints.model_dump(),  # REQ-2478
     }
     webhook_id = await conn.upsert_returning(
         tracked_webhooks,

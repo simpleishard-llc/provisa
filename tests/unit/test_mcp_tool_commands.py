@@ -142,6 +142,7 @@ def state():
         tracked_functions=functions,
         tracked_webhooks={},
         undefined_commands={},
+        model_db=None,  # no control plane is bound: no command's usage is kept (REQ-2478)
         ruled_columns={},  # REQ-2278: no column rule keyed on a tag or a classification
         meta_roles={},
         role_chains={},
@@ -1335,6 +1336,16 @@ _COMMANDS = [
         "void": False,
         "arguments": [{"name": "schema", "type": "text", "default": ""}],
         "description": "Schemas.",
+        "type": "function",
+        "hints": {"deterministic": None, "idempotent": True},
+    }
+]
+# REQ-2478: told by the tool with what is declared of it and known of it, and nothing that is not.
+_COMMANDS_TOLD = [
+    {
+        **{k: v for k, v in _COMMANDS[0].items() if k != "hints"},
+        "idempotent": True,
+        "uses_model": False,
     }
 ]
 _ROLE = {
@@ -1430,7 +1441,7 @@ _CATALOG_READS = [
         "SELECT * FROM provisa.list_commands()",
         {},
         ("list_commands", "analyst"),
-        ("commands_from_rows", _COMMANDS),
+        ("commands_from_rows", _COMMANDS_TOLD),
     ),
     (
         "describe_role",

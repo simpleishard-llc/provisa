@@ -266,7 +266,9 @@ async def test_an_image_is_given_as_itself_where_the_accept_names_its_type(api, 
     picture = base64.b64encode(b"\x89PNG").decode()
     api.answer[:] = [{"media_type": "image/png", "content": picture, "caption": "Margin"}]
     resp = await api.client.post(
-        "/data/rest/petstore/commands/add_pet", json={}, headers=_as("analyst", {"accept": accept})
+        "/data/rest/petstore/commands/add_pet",
+        json={"name": "Fido"},
+        headers=_as("analyst", {"accept": accept}),
     )
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith(answered)
@@ -279,7 +281,7 @@ async def test_an_image_is_given_as_itself_where_the_accept_names_its_type(api, 
 async def test_rows_are_json_whatever_image_the_accept_names(api):
     resp = await api.client.post(
         "/data/rest/petstore/commands/add_pet",
-        json={},
+        json={"name": "Fido"},
         headers=_as("analyst", {"accept": "image/png"}),
     )
     assert resp.json() == {"data": _ROWS}

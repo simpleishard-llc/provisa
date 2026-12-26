@@ -930,7 +930,7 @@ async def update_function(
                 language_bindings=body.languageBindings,  # REQ-2168
                 source_type=_source_type_of(body),  # REQ-1986
                 exposed_as_table=body.exposedAsTable,  # REQ-1986
-                hints=body.hints.stored(),  # REQ-2478
+                hints=body.hints.model_dump(),  # REQ-2478
             ),
         )
 
@@ -1090,7 +1090,7 @@ async def create_webhook(
                 "description": body.description,
                 "kind": body.kind,
                 "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
-                "hints": body.hints.stored(),  # REQ-2478
+                "hints": body.hints.model_dump(),  # REQ-2478
             },
         )
         # REQ-209: a webhook is exposed only after a steward approves it. Approval is tracked
@@ -1160,7 +1160,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
                 description=body.description,
                 kind=body.kind,
                 requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
-                hints=body.hints.stored(),  # REQ-2478
+                hints=body.hints.model_dump(),  # REQ-2478
             ),
         )
 

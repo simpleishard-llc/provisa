@@ -926,7 +926,8 @@ def describe(
                 if s.setter == "person"
             ),
         ],
-        "results": [r.model_dump() for r in contract.returned()],
+        # Where an image comes from is the definer's: a caller is given the image.
+        "results": [r.model_dump(exclude={"source"}) for r in contract.returned()],
     }
 
 

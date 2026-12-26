@@ -89,7 +89,10 @@ async def desk(org):
     for name, value in vars(_state()).items():
         if name not in vars(org.state):
             setattr(org.state, name, value)
-    org.state.roles["viewer"] |= {"capabilities": ["query_development"], "description": ""}
+    org.state.roles["viewer"] |= {
+        "capabilities": ["query_development", "command_execution"],
+        "description": "",
+    }
     org.state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in org.state.roles}
     served = _Desk(org)
     await served.store(contract=CONTRACT, purpose="Says how sales are.")
@@ -543,7 +546,7 @@ def _function(**over: Any) -> dict[str, Any]:
 
 def test_an_agent_always_may_vary_and_declares_the_other_hints():
     hints = {"idempotent": True, "reachesOutside": False}
-    assert command_of(_stored(hints=hints))["hints"] == {
+    assert command_hints.declared(command_of(_stored(hints=hints))) == {
         "deterministic": False,
         "idempotent": True,
         "reversible": None,
