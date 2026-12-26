@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from provisa._encoders import sqliteexec
 from provisa.core import request_deadline
 from provisa.federation import file_locks
+from provisa.security.source_errors import SaidByDatabase, told
 
 #: The most connections open on one file. As many run at once as the machine has processors; past
 #: that they are held by clients that read their answers slowly.
@@ -33,6 +34,16 @@ _MOST = 64
 
 #: How long a write waits for the reads under way before it looks at its own deadline again.
 _LOOK_S = 0.25
+
+
+class FileStatementFailed(SaidByDatabase, RuntimeError):
+    """A statement failed in the adapter's SQLite, whose text this is."""
+
+
+def failed_file_statement(said: str) -> Exception:
+    """The error of a statement the adapter's SQLite failed with ``said``, told as the driver's own
+    is (REQ-2087)."""
+    return told(FileStatementFailed(said), of_a_role=True)
 
 
 class SQLiteFile:
