@@ -109,6 +109,39 @@ def _settled(inst: Instance) -> dict[str, int]:
         before = now
 
 
+def test_zz_diag_the_instance_is_quiet_with_no_request(instance: Instance):
+    """TEMPORARY diagnostic (job r522-713219-3): after _settled, watch 60 s with no request."""
+    before = _settled(instance)
+    sizes = {n: (instance.log_dir / n).stat().st_size for n in (*_SOURCE_LOGS, "backend.log")}
+    started = time.monotonic()
+    changes = []
+    last = before
+    while time.monotonic() - started < 60:
+        time.sleep(0.5)
+        now = _activity(instance)
+        if now != last:
+            changes.append((round(time.monotonic() - started, 1), now))
+            last = now
+    new = {
+        n: (instance.log_dir / n).read_bytes()[sizes[n] :].decode(errors="replace")[-12000:]
+        for n in sizes
+    }
+    builds = smoke._sql_rows(
+        instance,
+        "SELECT id, status, requested_reason, method, started_at, finished_at, rows_copied, "
+        'next_refresh_at, failed_attempts, error_message FROM "ops"."replica_builds"',
+    )
+    blog = smoke._sql_rows(
+        instance,
+        "SELECT id, source_id, table_name, started_at, finished_at, outcome, method, rows_copied, "
+        'error_message FROM "ops"."replica_build_log" ORDER BY id',
+    )
+    gql_all = (instance.log_dir / "graphql-demo.log").read_text()
+    pytest.fail(
+        f"DIAG changes={changes}\nNEW={new}\nBUILDS={builds}\nBUILD_LOG={blog}\nGQL_ALL={gql_all}"
+    )
+
+
 @pytest.mark.parametrize(
     "scope",
     [
