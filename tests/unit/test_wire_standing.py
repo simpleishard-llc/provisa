@@ -987,7 +987,9 @@ def test_a_connection_ends_with_the_credential_it_signed_in_with(
 ):
     plane.grant("analyst")
     personal = credential == "a personal token"
-    connection = connect(plane.token("analyst", seconds=4) if personal else plane.session_token(4))
+    secret = plane.token("analyst", seconds=4) if personal else plane.session_token(4)
+    time.sleep(4.5)  # RED PROBE: sign-in on a loaded worker took the credential's whole lifetime
+    connection = connect(secret)
     if read_again:
         plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
         plane.watched()
