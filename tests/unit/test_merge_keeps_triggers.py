@@ -21,8 +21,9 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import insert
 
-from provisa.core import env_merge
+from provisa.core import env_copy, env_merge
 from provisa.core.database import Database
+from provisa.core.env_classes import UNBOUND
 from provisa.core.env_deploy import deploy_tree
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
@@ -101,3 +102,11 @@ async def test_a_deploy_of_the_environments_own_tree_keeps_its_triggers(triggere
     assert {k: v for k, v in after["prods"].items() if k not in drop} == {
         k: v for k, v in before["prods"].items() if k not in drop
     }
+
+
+async def test_a_copy_makes_the_targets_triggers_the_sources(triggered):
+    prod, dev = triggered
+    await env_copy.copy_model(prod, ORG, None, DEV, landing=UNBOUND)
+    held = await _held(dev)
+    assert set(held) == {"prods"}
+    assert held["prods"]["url"] == "https://example.com/prod"
