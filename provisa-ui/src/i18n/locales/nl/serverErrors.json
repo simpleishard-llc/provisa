@@ -632,6 +632,7 @@
       "exists": "Er bestaat al een geheim met de naam {{name}}.",
       "other_host": "Een geheim dat hier wordt gebruikt is opgeslagen voor een andere host en het verzenden naar deze host is niet bevestigd. Er is niets verzonden.",
       "unreadable_address": "{{field}} bevat een adres waarvan de host niet kan worden gelezen, dus een geheim dat voor een host is opgeslagen wordt daar niet naartoe verzonden. Vul in {{field}} de host zelf in, of zet het adres in het veld dat ervoor bedoeld is.",
+      "unreadable_code": "{{refusal}}. Een geheim wordt niet verzonden naar code die in zijn huidige vorm niet kan worden gelezen.",
       "confirmation_malformed": "De bevestiging van de host van een geheim heeft niet de verwachte vorm."
     },
     "security": {

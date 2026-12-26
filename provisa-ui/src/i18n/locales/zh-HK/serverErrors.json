@@ -632,6 +632,7 @@
       "exists": "名為 {{name}} 的密鑰已存在。",
       "other_host": "此處使用的一個密鑰是為另一部主機儲存的，且未確認將其傳送至此主機。未傳送任何內容。",
       "unreadable_address": "{{field}} 中的地址無法讀取主機，因此為某部主機儲存的密鑰不會傳送至該處。請在 {{field}} 中填寫主機本身，或將地址填入專用欄位。",
+      "unreadable_code": "{{refusal}}。密鑰不會傳送給目前無法讀取的程式碼。",
       "confirmation_malformed": "密鑰主機的確認格式不符合預期。"
     },
     "security": {

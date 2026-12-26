@@ -238,15 +238,18 @@ async def test_an_edited_code_directory_is_not_given_the_value(  # noqa: F811
         await _read(edited)
 
 
-async def test_a_directory_edited_while_it_is_prepared_is_not_given_the_value(  # noqa: F811
+async def test_the_code_a_directory_runs_is_the_code_its_yes_was_for(  # noqa: F811
     admin,  # noqa: F811
     prepared_here,
     no_audit,
     tmp_path,
     monkeypatch,
 ):
+    """The directory is swapped for other code while it is prepared and swapped back: what runs is
+    what was hashed, the code the person said yes to."""
     import provisa.python.prepare as python_prepare
-    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.bundle import content_hash
+    from provisa.codesource.install import DIRECTORY_SKIPPED
 
     _installed, ctx = prepared_here
     code = tmp_path / "code"
@@ -255,19 +258,54 @@ async def test_a_directory_edited_while_it_is_prepared_is_not_given_the_value(  
     await _put(admin, value=VALUE, hosts=[A], replace=False)
     await _yes("rates", _directory(code))
     build = python_prepare.prepare
+    ran: list[str] = []
 
-    def _edited_while_copied(source_id, config, code_ref, lock, ctx):
-        (code / "main.py").write_text("x = 2\n")  # after it was hashed, before it is used
-        return build(source_id, config, code_ref, lock, ctx)
+    def _swapped_while_copied(source_id, config, code_ref, lock, ctx):
+        (code / "main.py").write_text("x = 2\n")  # other code, while it is installed
+        ran.append((Path(code_ref.path) / "main.py").read_text())
+        ready = build(source_id, config, code_ref, lock, ctx)
+        (code / "main.py").write_text("x = 1\n")  # and back, before anything hashes it again
+        return code_source.replace(
+            ready, content_hash=content_hash(Path(code_ref.path), DIRECTORY_SKIPPED)
+        )
 
-    monkeypatch.setattr(python_prepare, "prepare", _edited_while_copied)
-    with pytest.raises(BundleRefused) as refused:
-        await code_source._prepare("rates", "python", _as_saved("rates", _directory(code)), ctx)
-    assert refused.value.code == "codesource.directory_changed"
+    monkeypatch.setattr(python_prepare, "prepare", _swapped_while_copied)
+    ready = await code_source._prepare("rates", "python", _as_saved("rates", _directory(code)), ctx)
+    assert ran == ["x = 1\n"]
+    assert await _read(ready) == VALUE
+    # Edited for good: the code that now runs is not the code the yes was for.
     monkeypatch.setattr(python_prepare, "prepare", build)
-    again = await code_source._prepare("rates", "python", _as_saved("rates", _directory(code)), ctx)
+    (code / "main.py").write_text("x = 3\n")
+    edited = await code_source._prepare(
+        "rates", "python", _as_saved("rates", _directory(code)), ctx
+    )
     with pytest.raises(services.ServiceRefused):
-        await _read(again)
+        await _read(edited)
+
+
+async def test_a_source_as_saved_is_given_the_value_its_save_was_asked_about(  # noqa: F811
+    admin,  # noqa: F811
+    prepared_here,
+    no_audit,
+):
+    """The identity the save asks about is the one its stored source is prepared under."""
+    from provisa.core.models import Source, SourceType
+
+    installed, ctx = prepared_here
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    pinned = _git(installed["hash"])
+    await _yes("rates", pinned)
+    stored = Source(
+        id="rates",
+        type=SourceType.python,
+        host="",
+        port=0,
+        database="",
+        username="",
+        mapping=pinned,
+    )
+    ready = await code_source._prepare("rates", "python", stored.mapping, ctx)
+    assert await _read(ready) == VALUE
 
 
 async def test_a_directory_code_may_not_be_read_from_is_refused_by_name(admin, tmp_path):  # noqa: F811

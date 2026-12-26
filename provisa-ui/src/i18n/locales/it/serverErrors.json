@@ -632,6 +632,7 @@
       "exists": "Esiste già un segreto di nome {{name}}.",
       "other_host": "Un segreto usato qui è stato salvato per un altro host e il suo invio a questo non è stato confermato. Non è stato inviato nulla.",
       "unreadable_address": "{{field}} contiene un indirizzo di cui non è possibile leggere l'host, quindi un segreto salvato per un host non viene inviato lì. Scriva l'host stesso in {{field}}, oppure inserisca l'indirizzo nel campo apposito.",
+      "unreadable_code": "{{refusal}}. Un segreto non viene inviato a un codice che non può essere letto così com'è ora.",
       "confirmation_malformed": "La conferma dell'host di un segreto non è nella forma prevista."
     },
     "security": {

@@ -203,7 +203,8 @@ def with_code_hash(source_type: str, mapping: Any) -> Any:
 def asked_source_service(source_id: Any, row: Mapping[str, Any]) -> str:
     """Where a source sends its secrets, as a question about it reads it: its code for a code
     source, a code directory read as it is now. One whose directory is refused (``BundleRefused``)
-    sends nowhere that can be told: ``secret_hosts.destinations`` refuses it by the refusal's words, so it
+    sends nowhere that can be told, and so does one a file of which cannot be read
+    (``OSError``): ``secret_hosts.destinations`` refuses it by the refusal's words, so it
     adds no host where uses are recorded and is refused by name where it is asked about."""
     from provisa.codesource.bundle import BundleRefused
 
@@ -212,6 +213,8 @@ def asked_source_service(source_id: Any, row: Mapping[str, Any]) -> str:
         held = with_code_hash(kind, row.get("mapping"))
     except BundleRefused as refused:
         return CodeUnread(str(refused))
+    except OSError as unread:  # a file of it that cannot be read now, or one gone mid-read
+        return CodeUnread(f"{unread.filename or 'its code directory'}: {unread.strerror or unread}")
     return source_service(kind, row.get("federation_hints"), str(source_id), held)
 
 
@@ -332,8 +335,15 @@ async def org_uses(org_id: str) -> "list[Placed]":
         ]
         return placed_uses(stored, configured, service_of=asked_source_service)
 
-    # A code directory is read as it is now: reading it blocks, off the event loop.
-    return await asyncio.to_thread(_placed)
+    # A code directory is read as it is now, as the org it is the org's may read it
+    # (``source_uploads.require_own_disk``): reading it blocks, off the event loop.
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    bound = set_current_org(org_id)
+    try:
+        return await asyncio.to_thread(_placed)
+    finally:
+        reset_current_org(bound)
 
 
 #: The orgs whose older secrets have been held to their uses' hosts in this process.

@@ -632,6 +632,7 @@
       "exists": "Ein Secret mit dem Namen {{name}} existiert bereits.",
       "other_host": "Ein hier verwendetes Secret wurde für einen anderen Host gespeichert, und das Senden an diesen wurde nicht bestätigt. Es wurde nichts gesendet.",
       "unreadable_address": "{{field}} enthält eine Adresse, deren Host nicht gelesen werden kann, daher wird ein für einen Host gespeichertes Secret nicht dorthin gesendet. Geben Sie in {{field}} den Host selbst ein oder tragen Sie die Adresse in das dafür vorgesehene Feld ein.",
+      "unreadable_code": "{{refusal}}. Ein Geheimnis wird nicht an Code gesendet, der in seinem jetzigen Zustand nicht gelesen werden kann.",
       "confirmation_malformed": "Die Bestätigung des Hosts eines Secrets hat nicht die erwartete Form."
     },
     "security": {

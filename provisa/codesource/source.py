@@ -393,7 +393,19 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
         with _lock:
             _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready
         return ready
+    if found is not None:
+        return await _prepare_directory(source_id, source_type, mapping, config, reads_with, ctx)
     code = await _code_reference(config, ctx)
+    ready = await _built(source_id, config, code, ctx)
+    # REQ-2457: its secrets go to this code: the hash this prepare reports, which a save pins.
+    ready = _sent_to_its_code(ready, source_id, source_type, mapping, ready.content_hash)
+    with _lock:
+        _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready
+    return ready
+
+
+async def _built(source_id: str, config: CodeConfig, code: Any, ctx: Context) -> Prepared:
+    """``code`` installed and read by its language, its lockfile put in."""
     lock = await _lockfile(config, ctx)
     build = LANGUAGES[config.language].prepare()
     # Fetching, installing and reading block: off the event loop.
@@ -401,21 +413,35 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
     from provisa.codesource.lifecycle import refuse_in_dev
 
     refuse_in_dev(source_id, ready.manifest)  # REQ-2221: only a connector's host runs them
-    if found is not None:
-        # REQ-2457: what was copied is what the directory held when it was hashed. One edited
-        # while it was prepared is refused, so new code is never prepared under the hash, and the
-        # yes, of the code it replaced.
-        now = await asyncio.to_thread(hash_of, Path(config.code["path"]), DIRECTORY_SKIPPED)
-        if now != found:
-            raise BundleRefused(
-                "directory_changed",
-                f"{config.code['path']}: the code directory changed while it was prepared; it is "
-                "prepared again at the next use",
-                path=config.code["path"],
-            )
-    # REQ-2457: its secrets go to this code, its content hash included -- the directory's as it
-    # was copied, else the hash this prepare reports, which a save pins.
-    held_to = ready.content_hash if found is None else found
+    return ready
+
+
+async def _prepare_directory(
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    config: CodeConfig,
+    reads_with: str,
+    ctx: Context,
+) -> Prepared:
+    """REQ-2121: a code directory prepared from one copy of it, taken now: the copy is what is
+    hashed and what is installed, so the code its secrets go to (REQ-2457) is the code that runs,
+    whatever the directory holds while it is prepared."""
+    import shutil
+    import tempfile
+
+    from provisa.codesource.install import fetch_directory
+
+    ctx.bundles.mkdir(parents=True, exist_ok=True)
+    taken = Path(tempfile.mkdtemp(prefix=".directory-", dir=ctx.bundles))
+    try:
+        copy = await asyncio.to_thread(
+            fetch_directory, DirectoryCode(config.code["path"]), taken / "code"
+        )
+        held_to = await asyncio.to_thread(hash_of, copy, DIRECTORY_SKIPPED)
+        ready = await _built(source_id, config, DirectoryCode(str(copy)), ctx)
+    finally:
+        await asyncio.to_thread(shutil.rmtree, taken, True)
     ready = _sent_to_its_code(ready, source_id, source_type, mapping, held_to)
     with _lock:
         _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready

@@ -632,6 +632,7 @@
       "exists": "Já existe um segredo chamado {{name}}.",
       "other_host": "Um segredo usado aqui foi salvo para outro host e seu envio a este não foi confirmado. Nada foi enviado.",
       "unreadable_address": "{{field}} contém um endereço cujo host não pode ser lido, portanto um segredo salvo para um host não é enviado para lá. Escreva o próprio host em {{field}} ou coloque o endereço no campo destinado a ele.",
+      "unreadable_code": "{{refusal}}. Um segredo não é enviado a um código que não pode ser lido como está agora.",
       "confirmation_malformed": "A confirmação do host de um segredo não está no formato esperado."
     },
     "security": {

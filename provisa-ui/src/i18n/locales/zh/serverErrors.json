@@ -632,6 +632,7 @@
       "exists": "名为 {{name}} 的密钥已存在。",
       "other_host": "此处使用的一个密钥是为另一台主机保存的，且未确认将其发送到此主机。未发送任何内容。",
       "unreadable_address": "{{field}} 中的地址无法读取主机，因此为某台主机保存的密钥不会发送到该处。请在 {{field}} 中填写主机本身，或将地址填入专用字段。",
+      "unreadable_code": "{{refusal}}。密钥不会发送给当前无法读取的代码。",
       "confirmation_malformed": "密钥主机的确认格式不符合预期。"
     },
     "security": {

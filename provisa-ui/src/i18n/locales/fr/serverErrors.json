@@ -632,6 +632,7 @@
       "exists": "Un secret nommé {{name}} existe déjà.",
       "other_host": "Un secret utilisé ici a été enregistré pour un autre hôte, et son envoi à celui-ci n'a pas été confirmé. Rien n'a été envoyé.",
       "unreadable_address": "{{field}} contient une adresse dont l'hôte ne peut pas être lu : un secret enregistré pour un hôte n'y est donc pas envoyé. Saisissez l'hôte lui-même dans {{field}}, ou placez l'adresse dans le champ prévu pour elle.",
+      "unreadable_code": "{{refusal}}. Un secret n'est pas envoyé à un code qui ne peut pas être lu tel qu'il est maintenant.",
       "confirmation_malformed": "La confirmation de l'hôte d'un secret n'a pas la forme attendue."
     },
     "security": {

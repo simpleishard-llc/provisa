@@ -167,3 +167,58 @@ async def test_a_code_directory_that_cannot_be_read_does_not_stop_the_start(plat
     assert await sh.record_older_secrets_at_start(platform) == [ORG]
     # Its code adds no host: a use of it is refused where it is used.
     assert await _hosts(platform, ORG) == [A]
+
+
+async def _code_directory_source(org_id: str, path) -> None:
+    planes = await sh.model_planes(org_id)
+    async with planes["prod"].acquire() as conn:
+        await conn.execute_core(
+            insert(schema_org.sources).values(
+                id="rates",
+                type="python",
+                host="",
+                mapping={"code": {"kind": "directory", "path": str(path)}, "secrets": ["PG"]},
+            )
+        )
+
+
+async def test_a_code_file_that_cannot_be_read_does_not_stop_the_start(
+    platform, tmp_path, monkeypatch
+):
+    import provisa.codesource.bundle as bundle
+
+    monkeypatch.setattr("provisa.core.source_downloads.download_roots", lambda: [str(tmp_path)])
+    await _older(platform, ORG)
+    await _source(ORG, "prod", "orders", A)
+    await _code_directory_source(ORG, tmp_path)
+
+    def _unreadable(root, skipped=frozenset()):
+        raise PermissionError(13, "Permission denied", str(root / "main.py"))
+
+    monkeypatch.setattr(bundle, "content_hash", _unreadable)
+    assert await sh.record_older_secrets_at_start(platform) == [ORG]
+    assert await _hosts(platform, ORG) == [A]
+
+
+async def test_a_held_orgs_code_directory_is_read_as_that_org_may_read_it(
+    platform, tmp_path, monkeypatch
+):
+    """On a deployment of many organizations an org other than the deployment's runs no code from
+    the server's own disk outside its own folder: at the start, as at a use."""
+    from provisa.security import sandbox_egress
+
+    monkeypatch.setattr("provisa.core.source_downloads.download_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr("provisa.core.secrets_providers.many_organisations", lambda: True)
+    monkeypatch.setattr(sandbox_egress, "_deployment_org", lambda: "the-deployments-own")
+    from provisa.core.request_context import current_org
+
+    (tmp_path / "main.py").write_text("x = 1\n")
+    await _older(platform, ORG)
+    await _source(ORG, "prod", "orders", A)
+    await _code_directory_source(ORG, tmp_path)
+    unbound = current_org.set(None)  # a start serves no request: no org is bound
+    try:
+        assert await sh.record_older_secrets_at_start(platform) == [ORG]
+    finally:
+        current_org.reset(unbound)
+    assert await _hosts(platform, ORG) == [A]

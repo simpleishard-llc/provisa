@@ -632,6 +632,7 @@
       "exists": "A secret named {{name}} already exists.",
       "other_host": "A secret used here was saved for another host, and sending it to this one was not confirmed. Nothing was sent.",
       "unreadable_address": "{{field}} holds an address whose host cannot be read, so a secret saved for one host is not sent there. Write the host itself in {{field}}, or put the address in the field that is for it.",
+      "unreadable_code": "{{refusal}}. A secret is not sent to code that cannot be read as it is now.",
       "confirmation_malformed": "The confirmation of a secret's host is not in the expected form."
     },
     "security": {

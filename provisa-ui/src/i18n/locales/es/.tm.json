@@ -9387,6 +9387,7 @@
   "es/serverErrors.json::serverErrors.secrets.other_host": "A secret used here was saved for another host, and sending it to this one was not confirmed. Nothing was sent.",
   "es/serverErrors.json::serverErrors.secrets.still_referenced": "{{name}} is still named by {{count}} stored value(s) in this organization. Change or remove each one, then delete it again.",
   "es/serverErrors.json::serverErrors.secrets.unreadable_address": "{{field}} holds an address whose host cannot be read, so a secret saved for one host is not sent there. Write the host itself in {{field}}, or put the address in the field that is for it.",
+  "es/serverErrors.json::serverErrors.secrets.unreadable_code": "{{refusal}}. A secret is not sent to code that cannot be read as it is now.",
   "es/serverErrors.json::serverErrors.security.data_residency_missing": "The region of {{object}} cannot be set: no data_residency grant of the caller's covers {{value}}; a data_residency grant listing it allows it",
   "es/serverErrors.json::serverErrors.security.data_residency_refused": "The region of {{object}} cannot be set: the data_residency grant does not cover {{value}}; a data_residency grant listing it allows it",
   "es/serverErrors.json::serverErrors.security.unknown_mode": "unknown security mode '{{mode}}'",
