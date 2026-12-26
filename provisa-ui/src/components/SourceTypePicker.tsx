@@ -116,6 +116,8 @@ export function SourceTypePicker(props: PickerProps) {
       opened={props.opened}
       onClose={props.onClose}
       size="90%"
+      // The list scrolls on its own, under the search box, the chips and the legend.
+      fill
       title={t("sourceTypePicker.title")}
       closeButtonProps={{ "data-testid": "source-type-picker-close" } as object}
       data-testid="source-type-picker"
@@ -257,7 +259,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
   );
 
   return (
-    <Stack gap="sm" onKeyDown={onKeyDown}>
+    <Stack gap="sm" onKeyDown={onKeyDown} style={{ flex: "1 1 auto", minHeight: 0 }}>
       <TextInput
         data-autofocus
         value={query}
@@ -318,7 +320,11 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
           </Text>
         </Group>
       </Group>
-      <div ref={bodyRef} data-testid="source-type-picker-body">
+      <div
+        ref={bodyRef}
+        style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}
+        data-testid="source-type-picker-body"
+      >
         {recentItems.length > 0 && (
           <div style={{ marginBottom: 12 }}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
