@@ -171,6 +171,14 @@ UPDATES = {
         (1, "b", 11),
         (2, "c", 12),
     ],
+    # A joined update, as an entity's hub is brought to its staged rows: a row no row of the
+    # joined table matches (k is 3 nowhere there, NULL in the third) keeps its values.
+    "UPDATE org_acme_replicas.hub SET v = s.v, n = n + 10 FROM string_agg.s AS s "
+    "WHERE s.k = org_acme_replicas.hub.k": [
+        (None, "old", 3),
+        (1, "b", 11),
+        (2, "c", 12),
+    ],
 }
 
 

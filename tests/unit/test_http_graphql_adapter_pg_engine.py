@@ -235,6 +235,21 @@ def _served_after(boot: WorkerBoot, *asked: Any, **how: Any) -> int:
     return _state(boot)["served"] - served
 
 
+#: Why the adapter may leave a kept read to Python however fresh its copy is, for how fast the
+#: machine is alone (rust/ops/http_graphql/src/core/why.rs): the served requests' spans are written
+#: behind (``Traces``), or no engine connection was free before the request's deadline (``Closed``).
+_MACHINE_PASSES = {
+    "too many served requests' spans are still to be written",
+    "its source was closed, or opened again",
+}
+
+
+def _passes_between(before: dict[str, Any], after: dict[str, Any]) -> dict[str, int]:
+    """The requests the adapter left to Python between two ``_state`` s, by why."""
+    left = {why: times - before["passed"].get(why, 0) for why, times in after["passed"].items()}
+    return {why: times for why, times in left.items() if times}
+
+
 def _moves(boot: WorkerBoot, since: float) -> list[str]:
     """Where each move of the epochs from ``since`` on came from: what ended the kept reads."""
     with _connect(boot) as sock:
@@ -391,13 +406,17 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         answer = _alike(server, records, query, variables, role=role)
         assert "warnings" not in json.loads(answer.body)["extensions"]
         # Under load it is the adapter's as a fresh copy's read is, however long the refresh is held
-        # up. Of 2000 reads by 8 clients a few of either are Python's (measured 2026-12-24: fresh
-        # 1977 to 1998 the adapter's, old 1990 to 2000), for no reason of freshness.
-        since, served = time.time(), _state(server)["served"]
+        # up: of 2000 reads by 8 clients, none is left to Python for the copy's age, and none for an
+        # end of the kept read, by the adapter's own count of why it left each one.
+        since, before = time.time(), _state(server)
         with ThreadPoolExecutor(8) as many:
             burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(2000)))
         assert set(map(lambda a: a.body, burst)) == {answer.body}
-        assert _state(server)["served"] - served >= 1900, _moves(server, since)
+        after = _state(server)
+        passes = _passes_between(before, after)
+        moves = _moves(server, since)
+        assert after["served"] - before["served"] + sum(passes.values()) == 2000, (passes, moves)
+        assert set(passes) <= _MACHINE_PASSES, (passes, moves)
     _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
 
 

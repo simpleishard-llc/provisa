@@ -285,7 +285,8 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
 
 async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, monkeypatch):
     """Why they are made in the store: each sent to Trino at the first refresh of a store made new.
-    Only the hub's, each of which changes nothing done again."""
+    Only the hub's, each of which changes nothing done again. The update bringing the hub's rows to
+    the staged ones is a joined one (``UPDATE ... FROM``), which Trino's grammar has no form of."""
     from provisa.entities.runner import ScanBook
     from provisa.entities.served import hub_table
     from provisa.federation.backend import TrinoBackend
@@ -316,10 +317,10 @@ async def test_trino_itself_refuses_the_changes_of_a_hub(built, trino_itself, mo
     refused = {change for change, told in answers.items() if "without primary keys" in told}
     assert refused >= {
         ("Delete", ""),
-        ("Update", "last_seen"),
         ("Update", "retired"),
         ("Update", "norm_name"),
     }, answers
+    assert "mismatched input 'FROM'" in answers[("Update", "last_seen")], answers
 
 
 async def test_a_refresh_that_fails_leaves_the_rows_before_it(built):
