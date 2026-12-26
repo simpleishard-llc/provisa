@@ -27,6 +27,7 @@ import psycopg
 import pytest
 
 from tests import source_login
+from tests.embedded_pg import own_database
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_cypher_in_list_parameter import (
     _HELD,
@@ -45,7 +46,8 @@ CREATE TABLE public.rides (id integer PRIMARY KEY, zone text);
 INSERT INTO public.rides VALUES (1, 'a'), (2, 'b'), (3, 'c')
 """
 _DATABASE = "provisa_cypher_lists_pg_engine"
-#: The rides' own database: a read of two sources of one database is that database's.
+#: The rides' own database: a read of two sources of one database is that database's. Named anew
+#: by own_database: a second set-up of this module on one worker finds the first one's still there.
 _RIDES_DATABASE = "provisa_cypher_lists_pg_engine_rides"
 #: A list the client gives as null: ``x IN null`` is null, and so is ``NOT x IN null``.
 _NULL_LISTS: list[tuple[str, list[Any] | None]] = [("id", None), ("zone", None), ("day", None)]
@@ -77,17 +79,12 @@ def postgres(embedded_postgres_fdw):
 
 @pytest.fixture(scope="module")
 def rides_database(postgres):
-    with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
-        conn.execute(f'CREATE DATABASE "{_RIDES_DATABASE}"'.encode())
-    try:
-        with psycopg.connect(postgres.dsn(_RIDES_DATABASE), autocommit=True) as conn:
+    with own_database(postgres, _RIDES_DATABASE) as name:
+        with psycopg.connect(postgres.dsn(name), autocommit=True) as conn:
             conn.execute(_RIDES_TABLE.encode())
-            for statement in source_login.database_statements(_RIDES_DATABASE, "public"):
+            for statement in source_login.database_statements(name, "public"):
                 conn.execute(statement.encode())
-        yield _RIDES_DATABASE
-    finally:
-        with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
-            conn.execute(f'DROP DATABASE IF EXISTS "{_RIDES_DATABASE}" WITH (FORCE)'.encode())
+        yield name
 
 
 @pytest.fixture(scope="module")
