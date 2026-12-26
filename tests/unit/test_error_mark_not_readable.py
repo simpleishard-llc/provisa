@@ -44,6 +44,13 @@ _READS = BoundStatement(
 )
 
 
+def _writes(sqlstate: str) -> BoundStatement:
+    """A statement of a form that raises ``sqlstate`` under the mark by a cast of a value: where
+    its engine quotes the value, the mark is Provisa's only because the statement writes it."""
+    sql = f"SELECT CAST(CAST('{MARK} {sqlstate}: ' || a || '{END}' AS INTEGER) AS TEXT) FROM t"
+    return BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
+
+
 def _said(exc: Exception, statement: BoundStatement = _READS) -> tuple[str | None, str]:
     """The SQLSTATE and the whole text of ``exc`` as it is told."""
     err = told(exc, statement)
@@ -72,18 +79,22 @@ _ROUND_A_VALUE = [
 @pytest.mark.parametrize("held", ["zqsecret", "4111222"])
 def test_a_message_round_a_value_is_its_condition(sqlstate, message, held):
     marked = raised_text(sqlstate, message.format(v=held))
-    for raised in (
-        duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
-        duckdb.ConversionException(
-            f"Conversion Error: Could not convert string '{marked}' to INT32"
+    for raised, statement in (
+        (duckdb.InvalidInputException(f"Invalid Input Error: {marked}"), _READS),
+        (
+            duckdb.ConversionException(
+                f"Conversion Error: Could not convert string '{marked}' to INT32"
+            ),
+            _writes(sqlstate),
         ),
-        FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),
+        (FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"), _READS),
     ):
-        code, said = _said(raised)
+        code, said = _said(raised, statement)
         assert held not in said
         assert code == sqlstate
     fields = {b"C": "22P02", b"M": f'invalid input syntax for type integer: "{marked}"'}
     assert held not in postgres_said(fields, _READS)
+    assert held not in postgres_said(fields, _writes(sqlstate))
 
 
 @pytest.mark.parametrize("state", ["ZQSEC", "41112"])
@@ -92,8 +103,9 @@ def test_an_sqlstate_provisa_does_not_raise_is_not_told(state):
     code, said = _said(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"))
     assert code != state and state not in said
     fields = {b"C": "22P02", b"M": f'invalid input syntax for type integer: "{marked}"'}
-    assert postgres_code(fields) == "22P02"
-    assert state not in postgres_said(fields, _READS)
+    for statement in (_READS, _writes(state)):
+        assert postgres_code(fields, statement) == "22P02"
+        assert state not in postgres_said(fields, statement)
 
     def reader():
         raise OSError(f"Invalid Input Error: {marked}")
@@ -268,7 +280,8 @@ def test_a_sentence_is_told_under_its_own_sqlstate_alone():
             err = told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}"), _READS)
             words = message if sqlstate == own else _words_of(sqlstate)
             assert (getattr(err, "sqlstate"), str(err)) == (sqlstate, words)
-            assert postgres_said({b"C": "22P02", b"M": marked}, _READS) == words
+            fields = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}
+            assert postgres_said(fields, _READS) == words
 
 
 def test_every_sqlstate_provisa_raises_with_is_told():
@@ -317,7 +330,9 @@ def test_a_sentence_that_names_a_type_or_a_function_is_told_by_its_condition(sql
         said = str(getattr(err, "message", err))
         assert (getattr(err, "sqlstate"), said) == (sqlstate, _words_of(sqlstate))
     fields = {b"C": "22P02", b"M": f'invalid input syntax for type integer: "{marked}"'}
-    assert (postgres_code(fields), postgres_said(fields, _READS)) == (sqlstate, _words_of(sqlstate))
+    statement = _writes(sqlstate)
+    said = (postgres_code(fields, statement), postgres_said(fields, statement))
+    assert said == (sqlstate, _words_of(sqlstate))
 
 
 @pytest.mark.parametrize(

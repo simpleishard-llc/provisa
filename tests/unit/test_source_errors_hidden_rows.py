@@ -180,9 +180,11 @@ def test_one_cast_type_or_many_a_role_is_told_the_same():
     assert str(one) == str(many) == "a value could not be converted"
 
 
-def test_provisas_own_statement_is_still_told_the_type():
-    said = told(_postgres("22P02", 'invalid input syntax for type integer: "x"'))
-    assert str(said) == "invalid input syntax for type integer"
+def test_provisas_own_statement_is_told_no_type_either():
+    """A statement of Provisa's own can cast a value it read too: the type is told to none."""
+    for type_ in ("integer", "uuid"):
+        said = told(_postgres("22P02", f'invalid input syntax for type {type_}: "x"'))
+        assert str(said) == "a value could not be converted"
 
 
 # -- D: Trino's fail of two arguments, Oracle's number --------------------------------------------

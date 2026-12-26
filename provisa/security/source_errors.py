@@ -571,6 +571,10 @@ _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("convert", r"invalid (?:date|time|timestamp|interval|uuid|json)\b"),
         ("convert", r"Malformed JSON\b"),
         ("convert", r"Bad \w+ value\b"),
+        # Spark's and Databricks' error class, which starts its message
+        ("convert", r"\[CAST_INVALID_INPUT\]"),
+        ("zero", r"\[DIVIDE_BY_ZERO\]"),
+        ("range", r"\[(?:CAST_OVERFLOW|ARITHMETIC_OVERFLOW|NUMERIC_VALUE_OUT_OF_RANGE)\]"),
         ("zero", r"division by zero|divide by zero|divisor is equal to zero"),
         ("rows", r"more than one row|multiple rows|cardinality violation"),
         ("range", r"out of range|overflow"),
@@ -959,16 +963,32 @@ def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
 def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError | None:
     """What a form of Provisa's raised under its mark in ``exc``, read only where Provisa wrote
     the mark: at the start of the message its engine's own raise writes (DuckDB's error, Trino's
-    fail, ClickHouse's throwIf), before any value the message quotes; or where the statement sent
+    fail, ClickHouse's throwIf), before any value the message quotes, or the whole message of
+    PostgreSQL's RAISE in provisa_raise (``transpile._pg_raised``); or where the statement sent
     writes the mark with that SQLSTATE (a cast's refusal, MySQL's echo of an expression), the mark
     then where the engine quotes a value. A mark in a source's words anywhere else is a value's."""
     text = _text(exc)
     raised = raised_in(text)
     if raised is None:
         return None
-    if _raised_by_its_engine(exc, text) and _QUOTES.search(text, 0, text.find(MARK)) is None:
+    diag = getattr(exc, "diag", None)
+    if diag is not None and getattr(diag, "sqlstate", None):
+        primary = getattr(diag, "message_primary", None)
+        by_its_raise = _raised_by_postgres(getattr(diag, "source_function", None), primary)
+    else:
+        by_its_raise = _raised_by_its_engine(exc, text)
+        by_its_raise = by_its_raise and _QUOTES.search(text, 0, text.find(MARK)) is None
+    if by_its_raise:
         return raised
     return raised if _writes_the_mark(statement, raised.sqlstate) else None
+
+
+def _raised_by_postgres(routine: str | None, message: str | None) -> bool:
+    """Whether PostgreSQL's error with ``message`` is what provisa_raise raises: a RAISE whose
+    message starts with Provisa's mark."""
+    if routine != "exec_stmt_raise" or message is None:
+        return False
+    return message.startswith(MARK)
 
 
 def _raised_by_its_engine(exc: Exception, text: str) -> bool:
@@ -1380,12 +1400,15 @@ def postgres_code(fields: Mapping[bytes, str], statement: BoundStatement) -> str
 def _marked_on_the_wire(
     fields: Mapping[bytes, str], statement: BoundStatement
 ) -> PostgresError | None:
-    """What a form of Provisa's raised under its mark in PostgreSQL's message: only by a cast
-    ``statement`` writes it in (PostgreSQL's own raise writes no mark), the value it quotes."""
-    raised = raised_in(fields.get(b"M", ""))
-    if raised is None or not _writes_the_mark(statement, raised.sqlstate):
+    """What a form of Provisa's raised under its mark in PostgreSQL's message: by provisa_raise,
+    or by a cast ``statement`` writes it in, the mark then where PostgreSQL quotes a value."""
+    message = fields.get(b"M", "")
+    raised = raised_in(message)
+    if raised is None:
         return None
-    return raised
+    if _raised_by_postgres(fields.get(b"R"), message):
+        return raised
+    return raised if _writes_the_mark(statement, raised.sqlstate) else None
 
 
 def _told_postgres(exc: Exception, fields: Mapping[str, str | None], names: _Names) -> Exception:

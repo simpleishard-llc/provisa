@@ -114,12 +114,35 @@ def test_a_later_batch_tells_the_same():
     ids=["conversion", "range", "input"],
 )
 def test_a_mark_with_an_sqlstate_provisa_does_not_raise_is_the_internal_error(state, raised_as):
+    """Where Provisa wrote the mark: in the statement a cast's refusal is raised by."""
+    sql = f"SELECT CAST('{MARK} {state}: ' || note || '{END}' AS INTEGER) FROM t"
+    writes = BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
     said = set()
     for type_ in ("UUID", "DATE"):
         marked = f"{MARK} {state}: convert 'x' to {type_}\nDETAIL: {END}"
-        err = told(raised_as(marked), _READS)
+        err = told(raised_as(marked), writes)
         said.add((getattr(err, "sqlstate", None), str(err)))
     assert said == {("XX000", _INTERNAL)}
+
+
+@pytest.mark.parametrize(
+    ("raised_as", "told_as"),
+    [
+        (lambda text: duckdb.ConversionException(_conversion(text)), _CONVERTED),
+        (
+            lambda text: duckdb.OutOfRangeException(f"Out of Range Error: {text}"),
+            "Out of Range Error: value out of range",
+        ),
+    ],
+    ids=["conversion", "range"],
+)
+def test_a_mark_the_statement_does_not_write_is_a_values(raised_as, told_as):
+    said = set()
+    for state in ("ZZ999", "22P02"):
+        marked = f"{MARK} {state}: convert 'x' to UUID\nDETAIL: {END}"
+        err = told(raised_as(marked), _READS)
+        said.add((getattr(err, "sqlstate", None), str(err)))
+    assert said == {(None, told_as)}
 
 
 def test_a_later_batch_with_such_a_mark_is_the_internal_error():
