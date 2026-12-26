@@ -18,6 +18,7 @@ they are committed to scripts/conformance/bi_tools/data/."""
 
 from __future__ import annotations
 
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -32,18 +33,26 @@ from bi_tools import capture  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
-#: The lane uploads results/ as its artifact.
-OUT = REPO / "results" / "bi_tools_data"
+
+def _out() -> Path:
+    """Beside the lane's junit.xml (results/$LANE_SLUG/), which the lane uploads with results/:
+    a directory of its own under results/ would read as a lane with no results. The test runs
+    only in a CI lane, which sets LANE_SLUG."""
+    return REPO / "results" / os.environ["LANE_SLUG"] / "bi_tools_data"
 
 
 def _reads_of_orders(statements: list[dict]) -> list[dict]:
     return [s for s in statements if "bi_order" in s["sql"]]
 
 
-def test_bi_tools_data_queries_are_captured_with_every_statement_kept(tmp_path):
-    written = capture.data(["metabase", "grafana"], tmp_path / "bi-data.jsonl", OUT)
+def test_bi_tools_data_queries_are_captured_with_every_statement_kept(tmp_path, capsys):
+    written = capture.data(["metabase", "grafana"], tmp_path / "bi-data.jsonl", _out())
     assert [p.name for p in written] == ["metabase.yaml", "grafana.yaml"]
     docs = {p.stem: yaml.safe_load(p.read_text()) for p in written}
+    with capsys.disabled():  # each file in the lane's log too, between markers, as captured
+        for p in written:
+            print(f"\n----- begin bi_tools/data/{p.name} -----\n{p.read_text()}")
+            print(f"----- end bi_tools/data/{p.name} -----")
 
     for tool, doc in docs.items():
         statements = doc["statements"]
