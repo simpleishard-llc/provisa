@@ -657,6 +657,17 @@ One run, on one connection, on a host other jobs share. The figures by Python ar
 | A list of rows cut at the role's limit | Python warns of it |
 | An answer of the response cache (`# @provisa cache=true`) | The endpoint keeps no encoded form of it |
 
+What a SELECT of two variables over two rows, sent by GET, costs, server process only, on a macOS development host (2026-12-26), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| Its answer's form | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| JSON | 2.14 ms | 0.31 ms | 396 | 10572 |
+| XML | 2.58 ms | 0.24 ms | 337 | 10417 |
+| CSV | 2.24 ms | 0.23 ms | 400 | 11060 |
+| TSV | 2.22 ms | 0.28 ms | 393 | 10321 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
 ## 9. What each job can rely on
 
 | Job | Needs from another crate | Can start |

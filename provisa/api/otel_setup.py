@@ -934,13 +934,17 @@ def _served_facts(
 ) -> dict[str, Any]:
     """The facts of a request's server span: ``facts`` and those of its own."""
     address = server[0] if server[1] == 80 else f"{server[0]}:{server[1]}"
+    # A read kept with its query string (a SPARQL GET's) is named by it: the template's is each
+    # request's, as the instrumentation wrote it.
+    _, mark, query = facts["http.url"].partition("?")
+    at = address if host is None else host
     attributes = {
         **facts,
         "net.peer.ip": client[0],
         "net.peer.port": client[1],
         "net.host.port": server[1],
         "http.host": address,
-        "http.url": f"{facts['http.scheme']}://{address if host is None else host}{facts['http.target']}",
+        "http.url": f"{facts['http.scheme']}://{at}{facts['http.target']}{mark}{query}",
         "http.status_code": 200,
     }
     attributes.pop("http.server_name", None)
