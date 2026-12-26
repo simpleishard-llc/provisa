@@ -120,6 +120,7 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
     runtime._raw_attach_lock = threading.Lock()
     runtime._released = set()
     runtime._raw_attach_ddl = {}
+    runtime._attached_as = {}
     runtime._unreachable = {}
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
@@ -156,6 +157,7 @@ def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     runtime._raw_attach_lock = threading.Lock()
     runtime._released = set()
     runtime._raw_attach_ddl = {}
+    runtime._attached_as = {}
     runtime._unreachable = {}
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]

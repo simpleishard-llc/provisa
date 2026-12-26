@@ -176,7 +176,7 @@ def _attach_as(attach: str, base: str, alias: str) -> str:
     if alias == base:
         return attach
     if ident(base) not in attach:
-        raise ValueError(f"the ATTACH for {base!r} does not name it as an identifier: {attach}")
+        raise ValueError("an ATTACH does not name its alias as an identifier", base, attach)
     return attach.replace(ident(base), ident(alias))
 
 
