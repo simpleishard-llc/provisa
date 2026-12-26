@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "Uma métrica inicia a sua própria consulta: limpe o SQL primeiro.",
     "notApproved": "Não é um relacionamento aprovado",
     "removeJoin": "Remover este join",
+    "changeJoinType": "Tipo de join: {{type}}. Alterar",
+    "joinKeeps": {
+      "inner": "Somente as linhas correspondentes",
+      "left": "Também as linhas sem correspondência em {{table}}",
+      "right": "Todas as linhas de {{table}}, com ou sem correspondência",
+      "full": "Todas as linhas dos dois lados, com ou sem correspondência"
+    },
     "alsoInSql": "Também no SQL (somente leitura)",
     "alsoKind": {
       "cte": "CTE",
