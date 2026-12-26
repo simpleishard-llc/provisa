@@ -196,9 +196,9 @@ def fetch(code: Code, registries: Sequence[Resolved], http: Http, dest: Path) ->
     return shared.fetch_kept(code, registries, dest)
 
 
-def check_lockfile(crate: Path, toolchain: str) -> dict:
+def check_lockfile(crate: Path, toolchain: str, code: Path) -> dict:
     """The crate's Cargo.toml; a crate that depends on others carries the Cargo.lock they are
-    checked against."""
+    checked against, in the code (its root ``code``)."""
     manifest = crate_manifest(crate, toolchain)
     depends = any(
         manifest.get(section) for section in ("dependencies", "build-dependencies")
@@ -206,7 +206,7 @@ def check_lockfile(crate: Path, toolchain: str) -> dict:
         isinstance(t, dict) and (t.get("dependencies") or t.get("build-dependencies"))
         for t in (manifest.get("target") or {}).values()
     )
-    if depends and not build.lock_of(crate).is_file():
+    if depends and not build.lock_of(crate, code).is_file():
         raise BundleRefused(
             "lockfile_missing",
             "the crate's Cargo.toml depends on other crates and it carries no Cargo.lock: add one "
@@ -234,8 +234,8 @@ def install_host(
 ) -> Manifest:
     """The code read and its host compiled for ``target`` at ``dest``; the manifest."""
     crate = crate_dir(root, entry)
-    package = check_lockfile(crate, toolchain.version)["package"]["name"]
-    document = read_document(reader_binary, crate, toolchain.version)
+    package = check_lockfile(crate, toolchain.version, root)["package"]["name"]
+    document = read_document(reader_binary, crate, toolchain.version, root)
     manifest = read_manifest(document, RUST_RULES)
     # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
     # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
@@ -244,6 +244,7 @@ def install_host(
         setup = registry_setup(registries, Path(scratch))
         build.build_host(
             toolchain=toolchain,
+            code=root,
             crate=crate,
             package=package,
             document=document,
@@ -251,6 +252,7 @@ def install_host(
             target=target,
             cargo_home=cargo_home,
             dest=dest,
+            staging_in=Path(scratch),
             registry_args=setup.args,
             registry_env=setup.env,
             run=run,
