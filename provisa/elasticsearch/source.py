@@ -180,21 +180,50 @@ def discover_schema(index_mapping: dict) -> list[dict]:  # REQ-252
     return columns
 
 
+def _merged_properties(into: dict, more: dict, prefix: str = "") -> dict:
+    """The fields of two indices of one pattern together. A field the two type differently has no
+    one column type, and is refused by name."""
+    merged = dict(into)
+    for name, field_def in more.items():
+        held = merged.get(name)
+        if held is None:
+            merged[name] = field_def
+            continue
+        path = f"{prefix}{name}"
+        if "properties" in held and "properties" in field_def:
+            nested = _merged_properties(held["properties"], field_def["properties"], f"{path}.")
+            merged[name] = {**held, "properties": nested}
+        elif "properties" in held or "properties" in field_def:
+            raise ValueError(f"field {path!r} is an object in one index and a value in another")
+        elif ES_TYPE_TO_IR.get(held.get("type"), "text") != ES_TYPE_TO_IR.get(
+            field_def.get("type"), "text"
+        ):
+            raise ValueError(
+                f"field {path!r} is {held.get('type')!r} in one index and "
+                f"{field_def.get('type')!r} in another"
+            )
+    return merged
+
+
 def extract_mapping_properties(mapping_response: dict, index: str) -> dict:  # REQ-252
     """Extract ``mappings.properties`` from a GET /<index>/_mapping response (REQ-252).
 
-    ES returns ``{<index>: {"mappings": {"properties": {...}}}}``. When the request used an
-    alias or the index name differs, fall back to the single key in the response.
+    ES returns ``{<index>: {"mappings": {"properties": {...}}}}``, keyed by each concrete index an
+    alias or a pattern (``logs-*``) covers: the fields of all of them are the table's (REQ-2234).
     """
     entry = mapping_response.get(index)
-    if entry is None and len(mapping_response) == 1:
-        entry = next(iter(mapping_response.values()))
-    if not entry:
+    entries = [entry] if entry is not None else list(mapping_response.values())
+    if not any(entries):
         raise ValueError(f"no mapping returned for Elasticsearch index {index!r}")
-    properties = (entry.get("mappings") or {}).get("properties")
-    if properties is None:
+    found = [(e.get("mappings") or {}).get("properties") for e in entries]
+    # An index of the pattern with no document yet has no fields to add.
+    typed = [properties for properties in found if properties is not None]
+    if not typed:
         raise ValueError(f"Elasticsearch index {index!r} has no mappings.properties")
-    return properties
+    merged = typed[0]
+    for properties in typed[1:]:
+        merged = _merged_properties(merged, properties)
+    return merged
 
 
 def fetch_index_mapping(host: str, port: int, index: str, use_ssl: bool = False) -> dict:  # REQ-252

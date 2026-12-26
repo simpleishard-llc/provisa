@@ -22,13 +22,18 @@ value for is passed as absent, so the function's own default applies.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
+from provisa.codesource.arrow_rows import row_schema, schema_text, table_of
+from provisa.codesource.landed import CodeRead
 from provisa.codesource.source import CODE_SOURCE_TYPES
 
 if TYPE_CHECKING:
+    import pyarrow as pa
+
     from provisa.core.registration_tags import SuppliedTags
+    from provisa.mongodb.pipeline_rows import OutputColumn
 
 QUERY_ARG = "query_arg"
 
@@ -257,22 +262,20 @@ def call_arguments(table: dict, export: Any, given: dict | None) -> tuple[list, 
 def landed_context(manifest: Any, export: Any) -> dict:
     """REQ-2100: the read context of a landed read -- the engine reads the table where it lands --
     empty but for its columns, every one: such a read asks for the whole table under its inputs."""
-    from provisa.codesource.arrow_rows import row_schema
-
     columns = list(row_schema(manifest, export).names)
     return {"filters": [], "order_by": [], "limit": None, "columns": columns, "keys": None}
 
 
-async def read(state: Any, table: dict, given: dict | None) -> Any:  # the app state
+async def read(state: Any, table: dict, given: dict | None) -> CodeRead:  # the app state
     """Call ``table``'s function with the arguments ``given`` and return its checked rows."""
     return await read_each(state, table, [given])
 
 
 async def read_each(
     state: Any, table: dict, argument_sets: Sequence[dict | None], *, joined: bool = False
-) -> Any:
+) -> CodeRead:
     """Call ``table``'s function once for each of ``argument_sets`` and return their checked rows
-    together (REQ-2099: a join over a relationship that feeds the table's parameters calls it
+    together, held as Arrow (REQ-2099: a join over a relationship that feeds the table's parameters calls it
     once per distinct set of the parent's values) -- every set in one request to the worker,
     which calls the function per set in its own process. A ``joined`` read of a function that
     takes a ``loader`` (REQ-2100) calls it with the sets as keys, in batches (codesource.loader);
@@ -280,8 +283,7 @@ async def read_each(
     from provisa.api.org_runtime import sources_of
     from provisa.codesource.source import context_for, prepare
     from provisa.federation.registry_view import registered_source
-    from provisa.mongodb.pipeline_rows import OutputColumn, project
-    from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
+    from provisa.mongodb.pipeline_table import landed_columns
 
     name = table["table_name"]
     source = await registered_source(state, table["source_id"], sources_of(state))
@@ -295,33 +297,37 @@ async def read_each(
     if export is None:
         raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
     calls = [call_arguments(table, export, given) for given in argument_sets]
-    outputs = [
-        OutputColumn(c["column_name"], c["data_type"], c.get("path"))
-        for c in table["columns"]
-        if c["native_filter_type"] is None
-    ]
-    from provisa.codesource.arrow_rows import row_schema, schema_text
-
+    outputs = _outputs(c for c in table["columns"] if c["native_filter_type"] is None)
+    columns = landed_columns(state, table["columns"])
     worker = prepared.worker()
-    schema = schema_text(row_schema(prepared.manifest, export))
 
-    def _run() -> list[dict]:
+    def _run() -> CodeRead:
         if joined and export.loader:
-            return [
-                project(name, row, outputs)
-                for row in _loaded(name, table, export, worker, function, argument_sets, prepared)
-            ]
+            sent, own = _loaded(name, table, export, worker, argument_sets, prepared)
+            return CodeRead(name, sent, outputs, columns, own)
+        schema = row_schema(prepared.manifest, export)
         context = landed_context(prepared.manifest, export)
-        return [
-            project(name, row, outputs)
-            for batch in worker.rows_each(
-                function, calls, schema=schema, takes=export.takes, context=context
-            )
-            for row in batch
-        ]
+        sent = table_of(
+            worker.batches_each(
+                function, calls, schema=schema_text(schema), takes=export.takes, context=context
+            ),
+            schema,
+        )
+        return CodeRead(name, sent, outputs, columns)
 
-    rows = await asyncio.to_thread(_run)
-    return PipelineRead(rows=rows, columns=landed_columns(state, table["columns"]))
+    return await asyncio.to_thread(_run)
+
+
+def _outputs(columns: Iterable[Any]) -> list[OutputColumn]:
+    """The registered value ``columns`` as a read's outputs."""
+    from provisa.mongodb.pipeline_rows import OutputColumn
+
+    return [
+        OutputColumn(
+            _get(c, "column_name") or _get(c, "name"), _get(c, "data_type"), _get(c, "path")
+        )
+        for c in columns
+    ]
 
 
 def _loaded(
@@ -329,16 +335,15 @@ def _loaded(
     table: dict,
     export: Any,
     worker: Any,
-    function: str,
     argument_sets: Sequence[dict | None],
     prepared: Any,
-) -> list[dict]:
+) -> tuple[pa.Table, dict[str, list[Any]]]:
     """REQ-2100: a join's argument sets through the function's ``loader``: their keys hashed and
-    de-duplicated, sent in batches, and each set given the rows of its own key."""
+    de-duplicated, sent in batches, and each set given the rows of its own key
+    (:func:`loader.assign`)."""
     import pyarrow as pa
 
     from provisa.codesource import loader
-    from provisa.codesource.arrow_rows import row_schema, schema_text
     from provisa.codesource.worker import ABSENT
 
     keys = [
@@ -353,33 +358,33 @@ def _loaded(
     calls = [([ABSENT for _ in names], names) for _ in batches]
     landed = landed_context(prepared.manifest, export)
     contexts = [{**landed, "keys": batch} for batch in batches]
-    rows_schema = row_schema(prepared.manifest, export).append(pa.field(loader.KEY, pa.utf8()))
-    answered = [
-        row
-        for batch in worker.rows_each(
-            function,
+    schema = row_schema(prepared.manifest, export).append(pa.field(loader.KEY, pa.utf8()))
+    answered = table_of(
+        worker.batches_each(
+            export_of(table),
             calls,
-            schema=schema_text(rows_schema),
+            schema=schema_text(schema),
             keyed=True,
             takes=export.takes,
             contexts=contexts,
-        )
-        for row in batch
-    ]
+        ),
+        schema,
+    )
     return loader.assign(name, keys, hashes, answered, set(unique))
 
 
-async def whole_rows(state: Any, source: Any, table: Any) -> list[dict]:  # the app state;
-    # a registered Source; a registered table (its model or the registry's view of it)
+async def read_whole(
+    source: Any, table: Any, columns: list[tuple[str, str]] | None = None
+) -> CodeRead:  # a registered Source; a registered table (its model or the registry's view of it)
     """A code table with no parameters read whole, as a replica reads it: its function called
-    with no arguments. A table with parameters is a function of its arguments and has no whole
-    table."""
+    with no arguments, its rows landing as ``columns`` (None: as they are registered). A table with
+    parameters is a function of its arguments and has no whole table."""
+    from provisa.api.app import state
     from provisa.codesource.source import context_for, prepare
-    from provisa.mongodb.pipeline_rows import OutputColumn, project
 
     name = _get(table, "table_name")
-    columns = list(_get(table, "columns") or [])
-    if any(_get(c, "native_filter_type") for c in columns):
+    registered = list(_get(table, "columns") or [])
+    if any(_get(c, "native_filter_type") for c in registered):
         raise CodeTableRefused(
             name, "it is read under the arguments of each statement: it has no whole table"
         )
@@ -390,41 +395,44 @@ async def whole_rows(state: Any, source: Any, table: Any) -> list[dict]:  # the 
     )
     if export is None:
         raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
-    outputs = [
-        OutputColumn(
-            _get(c, "column_name") or _get(c, "name"), _get(c, "data_type"), _get(c, "path")
-        )
-        for c in columns
-    ]
-    from provisa.codesource.arrow_rows import row_schema, schema_text
-
+    outputs = _outputs(registered)
+    lands = [(o.name, o.data_type) for o in outputs] if columns is None else columns
+    schema = row_schema(prepared.manifest, export)
     worker = prepared.worker()
-    schema = schema_text(row_schema(prepared.manifest, export))
 
-    def _run() -> list[dict]:
-        return [
-            project(name, row, outputs)
-            for batch in worker.rows(
+    def _run() -> CodeRead:
+        sent = table_of(
+            worker.batches(
                 function,
                 "table",
                 [],
                 [],
-                schema=schema,
+                schema=schema_text(schema),
                 takes=export.takes,
                 context=landed_context(prepared.manifest, export),
-            )
-            for row in batch
-        ]
+            ),
+            schema,
+        )
+        return CodeRead(name, sent, outputs, lands)
 
     return await asyncio.to_thread(_run)
 
 
 def make_code_loader() -> Any:  # an AdapterLoader (events/source_loader.py)
-    """The whole-table load of a code table with no parameters (a replica's read)."""
+    """The whole-table load of a code table with no parameters (a replica's read): as rows for a
+    land that writes rows, and as Arrow for a replica build."""
 
     async def _load(source: Any, table: Any) -> list[dict]:
-        from provisa.api.app import state
+        return (await read_whole(source, table)).rows
 
-        return await whole_rows(state, source, table)
+    def replica_source(source: Any, table: Any, columns: list[tuple[str, str]]) -> Any:
+        from provisa.federation.replica_source import ArrowDocumentSource
 
+        async def answer() -> pa.RecordBatch:
+            read = await read_whole(source, table, columns)
+            return await asyncio.to_thread(read.arrow)
+
+        return ArrowDocumentSource(answer)
+
+    _load.replica_source = replica_source  # pyright: ignore[reportFunctionMemberAccess]
     return _load

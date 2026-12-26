@@ -304,7 +304,9 @@ async def test_every_built_in_is_generated_again_from_its_record_as_it_was_saved
     plane = planes(source_type, str(spec_file) if source_type == "openapi" else service.root)
     a, b = _Server(plane, "a"), _Server(plane, "b")
     await b.apply()
-    next(b.code.glob("*.py")).write_text("# an older generator's\n")
+    # An OpenAPI source's code is data alone; an OData source's holds Python.
+    written = min(p for p in b.code.iterdir() if p.is_file())
+    written.write_text("# an older generator's\n")
     await a.apply()
     assert await b.build()
     assert content_hash(b.code) == plane.hash

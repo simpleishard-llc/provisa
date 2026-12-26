@@ -134,6 +134,26 @@ def project(
     return row
 
 
+def typed_values(
+    table: str, column: OutputColumn, values: list[Any]
+) -> tuple[list[Any], tuple[int, PipelineOutputMismatch] | None]:
+    """``values``, what each row holds in the field ``column`` is read from (its path's first
+    part), as :func:`project` reads them into the column; with the first row whose value is not of
+    the column's type, and its refusal, where one is not (REQ-2194: a table read by columns)."""
+    path = (column.path or column.name).split(".")
+    typed: list[Any] = []
+    for row, held in enumerate(values):
+        value = _read({path[0]: held}, ".".join(path))
+        try:
+            typed.append(None if value is None else _cell(value, column.data_type))
+        except ValueError:
+            refused = PipelineOutputMismatch(
+                table, column.name, column.data_type, _type_name(value)
+            )
+            return typed, (row, refused)
+    return typed, None
+
+
 def _inferred(value: Any) -> str | None:
     """The IR type a sample value suggests, or None for a null."""
     from bson import Binary, Decimal128, Int64, ObjectId

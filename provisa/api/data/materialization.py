@@ -21,6 +21,7 @@ read, never leaving the statement rewritten to a cache table that was not writte
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
@@ -965,14 +966,17 @@ async def _answer_live(
     a column keeps its ``registered`` type (:func:`_registered_value_types`) where the table
     registers it: the landing type of an API column is a projection of it (a jsonb column lands as text)."""
     from provisa.api_source.engine_cache import ensure_cache_schema
+    from provisa.codesource.landed import CodeRead
     from provisa.executor.redirect import RedirectConfig
 
     read = await answer()
-    if len(read.rows) <= RedirectConfig.from_env().threshold:
+    code_read = isinstance(read, CodeRead)
+    count = read.num_rows if code_read else len(read.rows)
+    if count <= RedirectConfig.from_env().threshold:
         names = [name for name, _ in read.columns]
         types = {name: registered.get(name, landed) for name, landed in read.columns}
         values_cte_entries[tn] = InlineRows(read.rows, names, column_types=types)
-        log.warning("[MAT] live %s: %d rows inline", tn, len(read.rows))
+        log.warning("[MAT] live %s: %d rows inline", tn, count)
         return
     scratch = _STATEMENT_SCRATCH.get()
     if scratch is None:
@@ -981,12 +985,23 @@ async def _answer_live(
     scratch_tbl = f"scratch__{secrets.token_hex(12)}"
     with engine.isolated_sync() as _c:
         ensure_cache_schema(_c, cache_loc)
+    # REQ-2194: a code table's rows are the worker's Arrow, appended as it is to the table this
+    # statement alone reads where the engine's store takes Arrow.
+    as_arrow = code_read and engine.takes_arrow
     await engine.land_source_table(
-        schema=cache_loc.schema, table=scratch_tbl, columns=read.columns, rows=read.rows
+        schema=cache_loc.schema,
+        table=scratch_tbl,
+        columns=read.columns,
+        rows=[] if as_arrow else read.rows,
     )
     scratch.append((cache_loc, scratch_tbl))
+    if as_arrow:
+        batch = await asyncio.to_thread(read.arrow)
+        await engine.append_arrow(
+            schema=cache_loc.schema, table=scratch_tbl, columns=read.columns, batch=batch
+        )
     cache_rewrites[tn] = (cache_loc, scratch_tbl)
-    log.warning("[MAT] live %s: %d rows → scratch %s", tn, len(read.rows), scratch_tbl)
+    log.warning("[MAT] live %s: %d rows → scratch %s", tn, count, scratch_tbl)
 
 
 async def drop_scratch(scratch, state) -> None:  # REQ-1986
