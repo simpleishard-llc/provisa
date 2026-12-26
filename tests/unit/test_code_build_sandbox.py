@@ -40,6 +40,7 @@ from provisa.runtime_deps.code_runtimes import RUNTIMES, CodeRuntimeResolver
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
 from provisa.rustlang import build as rust_build
 from provisa.rustlang.reader import ensure_reader as ensure_rust_reader
+from provisa.rustlang.reader import read_code as read_rust_code
 from provisa.rustlang.reader import read_document
 from provisa.rustlang.toolchain import Toolchain, ensure_toolchain, static_target
 
@@ -108,6 +109,7 @@ def test_a_go_replace_outside_the_code_is_refused_before_the_go_command_reads_it
 def test_a_go_replace_inside_the_code_is_carried_as_the_codes_directory(tmp_path):
     code = _go_code(tmp_path / "code", "./lib")
     _go_lib(code / "lib", "approved code")
+    (code / "go.sum").write_text("")  # a module required carries its go.sum, even an empty one
     go_install.check_lockfile(code)
     into = tmp_path / "host"
     into.mkdir()
@@ -177,7 +179,7 @@ def test_the_go_reader_reads_nothing_outside_the_code(go_toolchain, tmp_path):
     go, reader, gomodcache = go_toolchain
     lib = _go_lib(tmp_path / "outside" / "lib", "approved code")
     code = _go_code(tmp_path / "code", str(lib))
-    with pytest.raises(BundleRefused) as refused:
+    with pytest.raises(BundleRefused, match=REFUSED_READ):
         read_go_code(
             reader=reader,
             go=go,
@@ -186,7 +188,6 @@ def test_the_go_reader_reads_nothing_outside_the_code(go_toolchain, tmp_path):
             gomodcache=gomodcache,
             scratch=tmp_path / "scratch",
         )
-    assert refused.value.code == "codesource.go_failed"
     inside = _go_code(tmp_path / "inside", "./lib")
     _go_lib(inside / "lib", "approved code")
     manifest = read_go_code(
@@ -282,8 +283,9 @@ def test_the_rust_reader_reads_no_module_file_outside_the_crate(rust_toolchain, 
         tmp_path / "code",
         {"Cargo.toml": _cargo_toml("probe"), "src/lib.rs": f'#[path = "{outside}"]\nmod out;\n'},
     )
+    # A module file the reader cannot read is one of the code's problems, by name.
     with pytest.raises(BundleRefused, match=REFUSED_READ):
-        read_document(reader, code, rust_toolchain.version)
+        read_rust_code(reader=reader, code=code, entry=".", toolchain=rust_toolchain.version)
     (code / "src" / "inside.rs").write_text(outside.read_text())
     (code / "src" / "lib.rs").write_text('#[path = "inside.rs"]\nmod out;\n')
     assert read_document(reader, code, rust_toolchain.version)["exports"] == []

@@ -15,7 +15,9 @@ reading the directories named (the code, the runtime, the host program) and the 
 libraries; writing nothing but ``/dev/null``; running only its runtime; and connecting only to the
 egress proxy on loopback and to the minted-token listener (REQ-2226). Its worker's connections are
 inherited already connected (REQ-2323), so it connects to no socket file. A host without
-``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`)."""
+``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`). A code source's build
+runs under a profile of its own (:func:`build_profile`): it may also write its own directory and
+run the toolchain's programs, and connects nowhere."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations

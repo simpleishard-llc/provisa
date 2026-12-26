@@ -23,6 +23,10 @@ A launcher, run as ``python -m provisa.codesource.linux_sandbox``, restricts its
   does not mediate a Unix socket's connect, and a host's Docker or Postgres socket is a path
   away). The worker's own socket is already connected when it starts: it is inherited.
 
+A code source's build (``go build``, ``cargo build``, a reader of its declarations) runs under the
+same launcher with ``--write`` for its own directory, which it may write, and no port at all: its
+modules are fetched before it starts (provisa/codesource/sandbox.py, ``sandboxed_build``).
+
 Both need no privilege, user namespace or capability, so they hold under Docker's default seccomp
 profile and Kubernetes' RuntimeDefault. A kernel or a runtime that does not give them is refused
 by name (:class:`SandboxUnavailable`): a worker never runs unsandboxed.

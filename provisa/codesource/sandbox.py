@@ -15,7 +15,9 @@ under ``sandbox-exec`` (:mod:`provisa.codesource.macos_sandbox`), on Linux throu
 and seccomp launcher (:mod:`provisa.codesource.linux_sandbox`). On both the worker's connections
 are handed down already connected (REQ-2323). Either way it reads only the directories named, writes nothing,
 and reaches the network only through the egress proxy. Elsewhere (Windows) a code source is
-refused by name: a worker never runs unsandboxed."""
+refused by name: a worker never runs unsandboxed. A Go or Rust source's build and its readers run
+in the same sandbox (:func:`sandboxed_build`), reading only the code, the toolchain and the module
+or crate cache, writing only the build's own directory, and reaching no network."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations

@@ -74,25 +74,24 @@ def test_a_uv_lock_source_inside_the_code_is_installed_from(tmp_path):
     assert python.lockfile(code) == code / "uv.lock"
 
 
-def test_a_pylock_directory_or_unhashed_wheel_outside_the_code_is_refused(tmp_path):
-    for entry in (
+@pytest.mark.parametrize(
+    "entry",
+    [
         '[packages.directory]\npath = "../lib"\n',
         '[[packages.wheels]]\npath = "../lib-0.1.0-py3-none-any.whl"\n',
-    ):
-        code = tmp_path / "code"
-        if code.exists():
-            for f in code.iterdir():
-                f.unlink()
-            code.rmdir()
-        code = _code(
-            tmp_path,
-            {
-                "pyproject.toml": PYPROJECT,
-                "pylock.toml": f'lock-version = "1.0"\n\n[[packages]]\nname = "lib"\n{entry}',
-            },
-        )
-        with pytest.raises(BundleRefused, match="outside the code"):
-            python.lockfile(code)
+    ],
+    ids=["directory", "unhashed-wheel"],
+)
+def test_a_pylock_directory_or_unhashed_wheel_outside_the_code_is_refused(tmp_path, entry):
+    code = _code(
+        tmp_path,
+        {
+            "pyproject.toml": PYPROJECT,
+            "pylock.toml": f'lock-version = "1.0"\n\n[[packages]]\nname = "lib"\n{entry}',
+        },
+    )
+    with pytest.raises(BundleRefused, match="outside the code"):
+        python.lockfile(code)
 
 
 def test_a_pylock_wheel_its_hash_pins_may_be_outside_the_code(tmp_path):
