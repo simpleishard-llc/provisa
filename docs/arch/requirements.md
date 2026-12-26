@@ -29809,3 +29809,13 @@ Maintainer 2026-12-26: a source that independently pushes its data into a querya
 **Code:** —
 
 **Tests:** —
+
+### REQ-2493 · Source Connectors {#REQ-2493}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: queue a Rust JDBC code source using JNI. (Lead, the detail:) (1) A JDBC source whose URL is jdbc: with a driver jar and class ([REQ-2191](#REQ-2191)) is served by a built-in Rust code source ([REQ-2227](#REQ-2227), [REQ-2267](#REQ-2267)) that starts a JVM through the jni crate in its own process, loads the jar with a class loader of its own, and answers over pgwire; the JPype path in Provisa's own JVM (provisa/jdbc_source/jdbc.py) is removed. (2) Being a code source, it is read live on every engine with no native connector for it, as code sources are, instead of always landed. (3) The source's SQLGlot dialect (the admin's pick, ansi for none) writes the SQL sent to the driver; pushed filters, columns, sorts and limits reach it in that dialect; capability settings, Detect and the floor apply as today. (4) Who may use it is unchanged: the refusal on a server of many organizations and for a held org stays as [REQ-2191](#REQ-2191) says. (5) Same answers value for value as the JPype path, proven against a real database through its JDBC driver in CI.
+
+**Code:** —
+
+**Tests:** —
