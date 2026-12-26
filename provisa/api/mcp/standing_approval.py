@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
@@ -36,6 +37,8 @@ from provisa.nl.scope import Scope
 if TYPE_CHECKING:
     from provisa.agents.chat_page import AgentTurn
     from provisa.auth.models import AuthIdentity
+
+log = logging.getLogger(__name__)
 
 #: The model calls one unattended run may take. Nobody is there to say go on, so it is more than a
 #: message of a conversation has.
@@ -158,6 +161,12 @@ def _touched(statement: Any) -> tuple[Any, Any] | None:
     ):
         # The read would read the CTE of the table's name, and the write the table.
         raise _refused(shown, f"names a CTE {target.name!r} as its table is named")
+    from provisa.transpiler.function_macros import is_volatile
+
+    if any(part is not None and is_volatile(part) for part in (where, led)):
+        # REQ-2471 (review 3): a condition that answers otherwise each time it is evaluated picks
+        # other rows when the write runs than when its rows were read.
+        raise _refused(shown, "picks its rows by a value that differs each time it is evaluated")
     return target, where
 
 
@@ -224,6 +233,56 @@ def registered_key(gov: Any, tables: Any, target: Any) -> tuple[tuple[str, str],
     exposed = exposed_names(gov, tid)
     types = dict(gov.all_columns[tid])
     return tuple((exposed[k], types[k]) for k in key)
+
+
+def reads_as(gov: Any, target: Any) -> str:
+    """How the role ``gov`` (its governance context) was built for reads ``target``, a registered
+    table: the role, its row rule, and each column served, masked or hidden and how. Kept with the
+    earlier values a write's read returned, they are shown again only to a read that is the same
+    (REQ-2471, review 3)."""
+    import hashlib
+
+    from provisa.compiler.naming import table_id_of
+
+    tid = table_id_of(target, gov.table_map)
+    if tid is None:
+        raise RowsNotKept(f"{target.sql(dialect='postgres')} is not a registered table")
+    rule = gov.rls_rules.get(tid)
+    columns = [name for name, _type in gov.all_columns[tid]]
+    members = gov.member_reads.get(tid)
+    how = {
+        "role": gov.role_id,
+        "rows": None if rule is None else rule.sql(dialect="postgres"),
+        "served": None
+        if gov.visible_columns.get(tid) is None
+        else sorted(gov.visible_columns[tid]),
+        "governed": tid in gov.visible_columns,
+        "masks": {c: repr(gov.masking_rules.get((tid, c))) for c in columns},
+        "members": None
+        if members is None
+        else {
+            "rows": [f.sql(dialect="postgres") for f in members.flags],
+            "columns": repr(sorted(members.columns.items())),
+        },
+    }
+    return hashlib.sha256(json.dumps(how, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def still_read_as(state: Any, role: str, statement: str, read_as: str) -> bool:
+    """Whether ``role`` reads the table the kept ``statement`` changed as its earlier values were
+    read (:func:`reads_as` gave ``read_as``): only then are they shown to it."""
+    import sqlglot
+
+    try:
+        touched = _touched(sqlglot.parse_one(statement, read="postgres"))
+        if touched is None:
+            return False
+        return reads_as(_governance(state, role), touched[0]) == read_as
+    except (RowsNotKept, KeyError, PermissionError) as unread:
+        # Not read as it was: a table no longer registered, a role with no surface or no read of
+        # it. The rows are withheld, which is what this answers.
+        log.info("earlier values withheld from %s: %s", role, unread)
+        return False
 
 
 def _governance(state: Any, role: str) -> Any:
@@ -317,12 +376,13 @@ def _checked(state: Any, role: str, action: Action) -> Action:
     touched = _touched(statements[0])
     if touched is None:
         return replace(action, sql=sql, reads=None, key=())
-    key = registered_key(_governance(state, role), state.tables, touched[0])
+    gov = _governance(state, role)
+    key = registered_key(gov, state.tables, touched[0])
     reads = touched_read(statements[0])
     assert reads is not None  # it touches rows
     # Its WHERE may call what changes data: the read is held to reading, as any is.
     refuse_change(state, role, "sql", reads)
-    return replace(action, sql=sql, reads=reads, key=key)
+    return replace(action, sql=sql, reads=reads, key=key, read_as=reads_as(gov, touched[0]))
 
 
 #: The column the read of a write's rows counts every row its WHERE matched in, before a row cap
@@ -374,8 +434,16 @@ async def _earlier(state: Any, role: str, action: Action) -> tuple[dict, list[di
     return json.loads(dumps_plain({"rows": rows, "total_rows": touched})), rows
 
 
-async def _run(state: Any, role: str, action: Action, request: Any, sql: str | None) -> dict:
-    """Make the change ``action``, a statement as ``sql`` runs it: what it answers."""
+class ChangedOtherRows(RuntimeError):
+    """A write held to the keys its read returned ran, and changed another number of rows."""
+
+
+async def _run(
+    state: Any, role: str, action: Action, request: Any, sql: str | None, keys: int | None
+) -> dict:
+    """Make the change ``action``, a statement as ``sql`` runs it: what it answers. A statement
+    held to ``keys`` keys (:func:`pinned`) that changed another number of rows, or did not say how
+    many it changed, ends :class:`ChangedOtherRows` (REQ-2471, review 3)."""
     from provisa.api.mcp import tools as mcp_tools
 
     if action.command is not None:
@@ -385,7 +453,19 @@ async def _run(state: Any, role: str, action: Action, request: Any, sql: str | N
         arguments = dict(action.arguments)
         return await run_command(state, role, action.command, arguments, request=request)
     assert sql is not None  # Action.of
-    return await mcp_tools.run_sql(state, role, sql)
+    counts: list[int | None] = []
+    answer = await mcp_tools.run_sql(
+        state, role, sql, answered=lambda _plan, result: counts.append(result.rowcount)
+    )
+    if keys is not None and counts != [keys]:
+        [count] = counts or [None]
+        changed = "did not say how many rows it changed" if count is None else f"changed {count}"
+        raise ChangedOtherRows(
+            f"the write ran and {changed}, where it was held to the {keys} rows its "
+            "read returned: those rows are kept as they were before it. Do not run it again; say "
+            "what happened"
+        )
+    return answer
 
 
 async def _made(
@@ -401,13 +481,16 @@ async def _made(
         with audit_identity_scope(person, source_of(agent)):
             read = await _earlier(state, role, action)
             sql = action.sql
+            keys = None
             if read is not None:
                 earlier, rows = read
                 assert sql is not None  # only a statement reads
                 sql = pinned(sql, action.key, rows)
+                keys = len(rows)
                 async with state.model_db.acquire() as conn:
-                    await approvals.read_before(conn, kept, earlier)
-            answer = await _run(state, role, action, request, sql)
+                    assert action.read_as is not None  # derived with reads
+                    await approvals.read_before(conn, kept, earlier, action.read_as)
+            answer = await _run(state, role, action, request, sql, keys)
     except Exception as exc:
         async with state.model_db.acquire() as conn:
             await approvals.ended(conn, kept, approvals.FAILED, error=tool_error(exc))
@@ -440,10 +523,7 @@ async def act(
     if action is None:
         raise ValueError("name what to do: a command with its arguments, or sql")
     action = _checked(state, role, action)
-    async with state.model_db.acquire() as conn:
-        now = await approvals.given(conn, agent.name, approval.person)
-    if now is None or (now.text, now.roles) != (approval.text, approval.roles):
-        raise NoApproval("the person has withdrawn or changed the approval: do no more by it")
+    await _unchanged(state, agent.name, approval)
     if not standing.attended:
         await still_acts(state, role, agent, request)
     async with state.model_db.acquire() as conn:
@@ -468,14 +548,24 @@ async def act(
         )
 
 
+async def _unchanged(state: Any, agent: str, approval: Approval) -> None:
+    """:class:`NoApproval` when ``approval``, as stored now, is withdrawn or changed."""
+    async with state.model_db.acquire() as conn:
+        now = await approvals.given(conn, agent, approval.person)
+    if now is None or (now.text, now.roles) != (approval.text, approval.roles):
+        raise NoApproval("the person has withdrawn or changed the approval: do no more by it")
+
+
 async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) -> None:
-    """In a run a trigger started, :class:`NoApproval` when the person of its approval no longer
-    acts as ``role``. Nobody is there to sign in again, so the roles the run acts in are read again
-    before each step of it (REQ-2471): one taken from the person mid-run ends the run, and
-    nothing after it, a read or the run's closing words, is done or kept for them."""
+    """In a run a trigger started, :class:`NoApproval` when the approval it runs under, as stored
+    now, is withdrawn or changed, or its person no longer acts as ``role``. Nobody is there to
+    sign in again, so both are read again before each step of it (REQ-2471): an approval withdrawn
+    or a role taken mid-run ends the run, and nothing after it, a read or the run's closing words,
+    is done or kept for them."""
     standing = agent.standing
     assert standing is not None and standing.approval is not None and not standing.attended
     approval = standing.approval
+    await _unchanged(state, agent.name, approval)
     _, held = await _identity_of(state, request.state.active_org_id, approval)
     if held != role:
         raise NoApproval(

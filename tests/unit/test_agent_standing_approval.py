@@ -125,6 +125,9 @@ async def desk(org, monkeypatch):  # noqa: F811
     monkeypatch.setattr("provisa.scheduler.trigger_load.keep", AsyncMock())
 
     ran: list[SimpleNamespace] = []
+    #: What the source says a write changed: ``rows``, a count (None: it does not say); by default
+    #: the rows the read returned.
+    desk_changes: dict[str, int | None] = {}
 
     def _note(role: str, **what: Any) -> None:
         who = current_audit_identity()
@@ -135,8 +138,11 @@ async def desk(org, monkeypatch):  # noqa: F811
         _note(role, command=name, args=args)
         return [{"ok": True}]
 
-    async def run_sql(_state, role, sql, *, live=False, **_):
+    async def run_sql(_state, role, sql, *, live=False, answered=None, **_):
         _note(role, sql=sql, live=live)
+        if answered is not None:
+            # A write changes the rows the read returned (standing_approval._run counts them).
+            answered(None, SimpleNamespace(rowcount=desk_changes.get("rows", len(ROWS))))
         # The read of a write's rows also counts what it matched (standing_approval.MATCHED).
         rows = [{**r, "provisa_rows_matched": len(ROWS)} for r in ROWS] if "OVER" in sql else ROWS
         return {"columns": ["id", "status"], "rows": rows, "total_rows": 1, "truncated": False}
@@ -216,6 +222,8 @@ async def desk(org, monkeypatch):  # noqa: F811
             who=who,
             signs_in=signs_in,
             ran=ran,
+            changes=desk_changes,
+            governance=governance,
             approve=approve,
             fire=fire,
             say=say,

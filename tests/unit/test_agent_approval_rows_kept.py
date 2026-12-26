@@ -312,6 +312,45 @@ async def test_a_role_taken_after_the_last_step_keeps_no_closing_words(desk, mod
     assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
 
 
+async def _withdrawn_after_the_first_action(desk, monkeypatch) -> None:  # noqa: F811
+    real = action_exec.invoke_tracked_function
+
+    async def invoked(name, args, state, role, **kw: Any):
+        out = await real(name, args, state, role, **kw)
+        async with desk.db.acquire() as conn:
+            await approvals.withdraw(conn, "sales_desk", "alice")
+        return out
+
+    monkeypatch.setattr(action_exec, "invoke_tracked_function", invoked)
+
+
+async def test_an_approval_withdrawn_mid_run_stops_every_step_after_it(desk, model, monkeypatch):  # noqa: F811
+    """Review 3 N3: the roles were checked against the approval as loaded when the run began, so
+    after a withdrawal reads and the closing words went on."""
+    await _withdrawn_after_the_first_action(desk, monkeypatch)
+    await desk.approve()
+    model.script(
+        [_act(10), ("run_sql", {"sql": "SELECT * FROM sales.orders"}), _act(20)], "Read it."
+    )
+    record = await desk.fire()
+    assert record.outcome == "refused"
+    assert [(r.role, getattr(r, "command", None)) for r in desk.ran] == [("viewer", "reorder")]
+    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+
+
+async def test_an_approval_withdrawn_after_the_last_step_keeps_no_closing_words(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    await _withdrawn_after_the_first_action(desk, monkeypatch)
+    await desk.approve()
+    model.script([_act(10)], "Reordered, and here is what I saw.")
+    record = await desk.fire()
+    assert record.outcome == "refused"
+    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+
+
 def test_the_agent_is_offered_no_read_of_its_own():
     [act] = [
         t for t in approvals.tools(approvals.Standing(None, "t")) if t["name"] == approvals.ACT
@@ -477,37 +516,63 @@ async def test_a_merge_carries_no_trigger_that_acts_for_another(envs):  # noqa: 
 VOLATILE = "DELETE FROM t WHERE random() < 0.5"
 
 
-def test_a_volatile_where_changes_no_row_its_read_did_not_return():
-    """Review 2 R2: the read kept 499 rows; the delete then removed 541, 272 of them never read."""
+def test_a_where_that_picks_other_rows_when_it_runs_changes_no_row_its_read_did_not_return():
+    """Review 2 R2: the read kept 499 rows; the delete then removed 541, 272 of them never read.
+    Rows that came to hold the WHERE between the read and the write are not changed."""
     import duckdb
 
-    read = _read_of(VOLATILE)
+    stable = "DELETE FROM t WHERE v > 500"
+    read = _read_of(stable)
     assert read is not None
     con = duckdb.connect()
-    con.execute("CREATE TABLE t AS SELECT range::INTEGER AS id FROM range(1, 1001)")
-    con.execute("SELECT setseed(0.42)")
-    names = ["id", MATCHED]
+    con.execute("CREATE TABLE t AS SELECT range::INTEGER AS id, range AS v FROM range(1, 1001)")
+    names = ["id", "v", MATCHED]
     rows = [
         dict(zip(names, r, strict=True))
         for r in con.execute(standing_approval.counted(read)).fetchall()
     ]
     kept = {r["id"] for r in rows}
-    assert 0 < len(kept) < 1000
-    write = standing_approval.pinned(
-        VOLATILE, (("id", "integer"),), [{"id": r["id"]} for r in rows]
-    )
+    assert len(kept) == 500
+    con.execute("UPDATE t SET v = 1000 WHERE id <= 100")  # come to hold the WHERE since
+    write = standing_approval.pinned(stable, (("id", "integer"),), [{"id": r["id"]} for r in rows])
     deleted = {r[0] for r in con.execute(write + " RETURNING id").fetchall()}
-    assert deleted and deleted <= kept
+    assert deleted == kept
 
 
-async def test_a_volatile_write_through_act_is_held_to_the_rows_read(desk, model):  # noqa: F811
+@pytest.mark.parametrize(
+    "sql",
+    [
+        VOLATILE,
+        "UPDATE t SET a = 1 WHERE id IN (SELECT id FROM u ORDER BY random() LIMIT 3)",
+        "WITH k AS (SELECT id FROM u WHERE random() < 0.1) DELETE FROM t WHERE id IN "
+        "(SELECT id FROM k)",
+        "UPDATE t SET a = 1 WHERE token = gen_random_uuid()",
+        "DELETE FROM t WHERE at < clock_timestamp()",
+        "DELETE FROM t WHERE id = nextval('s')",
+    ],
+)
+def test_a_write_whose_where_differs_each_time_it_is_evaluated_is_refused(sql):
+    """Review 3 N1: with a key the source does not hold unique, a WHERE that answered otherwise
+    the second time let a row the read never returned be deleted."""
+    with pytest.raises(standing_approval.RowsNotKept, match="differs each time"):
+        _read_of(sql)
+
+
+def test_a_write_that_sets_a_value_that_differs_each_time_still_runs():
+    assert _read_of("UPDATE t SET token = gen_random_uuid() WHERE id = 7") == (
+        'SELECT * FROM "t" WHERE "id" = 7'
+    )
+
+
+async def test_a_volatile_write_through_act_is_refused(desk, model):  # noqa: F811
     await desk.approve("Delete orders in sales.orders at random.")
     model.script(
-        [_write("DELETE FROM sales.orders WHERE random() < 0.5", covered_by="at random")], "Done."
+        [_write("DELETE FROM sales.orders WHERE random() < 0.5", covered_by="at random")], "No."
     )
     await desk.say()
-    _, write = desk.ran
-    assert write.sql == 'DELETE FROM "sales"."orders" WHERE (RANDOM() < 0.5) AND ("id" IN (7))'
+    assert desk.ran == []
+    told = json.dumps(model.calls()[1].messages, default=str)
+    assert "differs each time it is evaluated" in told
 
 
 async def test_a_write_on_a_table_with_no_registered_key_is_refused_by_name(desk, model):  # noqa: F811
@@ -641,3 +706,76 @@ def test_a_key_the_role_does_not_read_whole_holds_no_write(over, why):
     target = sqlglot.parse_one('DELETE FROM "s"."t"', read="postgres").this
     with pytest.raises(standing_approval.RowsNotKept, match=why):
         standing_approval.registered_key(_keyed(**over), _TABLES, target)
+
+
+# -- a write that changed another number of rows than its read returned (review 3, N1) -------------
+
+
+@pytest.mark.parametrize(
+    ("changed", "said"), [(2, "changed 2"), (0, "changed 0"), (None, "did not say")]
+)
+async def test_a_write_that_changed_other_than_its_rows_read_ends_failed(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    changed,
+    said,
+):
+    """Review 3 N1: a key the source does not hold unique let a twin the read never returned
+    change with the row it did."""
+    desk.changes["rows"] = changed
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Hm.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed"
+    assert said in did["error"] and "held to the 1 rows" in did["error"]
+    assert did["earlier"] == {"rows": ROWS, "total_rows": 1}
+
+
+async def test_a_write_that_changed_its_rows_read_succeeds(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["outcome"] == "succeeded"
+
+
+# -- earlier values are shown only to a role that still reads them as they were read (review 3, N2)
+
+
+async def _closed_order_7(desk, model) -> None:  # noqa: F811
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert (did["earlier"], did["earlierWithheld"]) == ({"rows": ROWS, "total_rows": 1}, False)
+
+
+async def test_earlier_values_are_withheld_once_their_column_is_masked(desk, model):  # noqa: F811
+    """Review 3 N2: the earlier rows were listed under whatever role the person acts as now."""
+    await _closed_order_7(desk, model)
+    rule = MaskingRule(mask_type=MaskType.constant, value="***")
+    desk.governance.masking_rules[(1, "status")] = (rule, "text")
+    [did] = await desk.kept()
+    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+
+
+async def test_earlier_values_are_withheld_once_rows_are_filtered(desk, model):  # noqa: F811
+    await _closed_order_7(desk, model)
+    desk.governance.rls_rules[1] = sqlglot.parse_one("region = 'east'")
+    [did] = await desk.kept()
+    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+
+
+async def test_earlier_values_are_withheld_from_another_role(desk, model):  # noqa: F811
+    await _closed_order_7(desk, model)
+    desk.governance.role_id = "auditor"
+    [did] = await desk.kept()
+    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+
+
+async def test_earlier_values_are_withheld_once_their_table_is_gone(desk, model):  # noqa: F811
+    await _closed_order_7(desk, model)
+    del desk.governance.table_map["sales.orders"]
+    [did] = await desk.kept()
+    assert (did["earlier"], did["earlierWithheld"]) == (None, True)

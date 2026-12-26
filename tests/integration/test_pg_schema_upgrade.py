@@ -403,7 +403,7 @@ _CREATE_ONLY = {
     "agent_approvals": "user_id agent_name text roles given_at",
     "agent_own_actions": (
         "id user_id agent_name at trigger_id says command arguments statement reads outcome error "
-        "earlier"
+        "earlier read_as"
     ),
     "agent_setting_values": "user_id agent_name setting value",
     "api_endpoints": "id source_id path method table_name columns ttl created_at",

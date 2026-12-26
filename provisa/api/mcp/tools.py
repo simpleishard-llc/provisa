@@ -1168,8 +1168,12 @@ async def run_sql(
     redirect_format: str | None = None,
     params: list | None = None,
     live: bool = False,
+    answered: Callable[[Any, Any], None] | None = None,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``answered``: told each statement's plan and result once it has run (``execute_sql_batch``):
+    the count of the rows a write changed is on its result (REQ-2471).
 
     ``live`` (REQ-2471): read from the source itself, as a write is routed, never from a copy
     (``core.read_live``): a read that cannot be is refused (``ReadNotLive``).
@@ -1207,6 +1211,11 @@ async def run_sql(
     if live:
         from provisa.core.read_live import reading_live, refuse_a_copy
 
+        def told(plan: Any, result: Any) -> None:
+            refuse_a_copy(plan, result)
+            assert answered is not None
+            answered(plan, result)
+
         with reading_live():
             result = await execute_sql_batch(
                 sql,
@@ -1215,11 +1224,11 @@ async def run_sql(
                 deliver=delivery,
                 buffered=True,
                 params=params,
-                answered=refuse_a_copy,
+                answered=refuse_a_copy if answered is None else told,
             )
     else:
         result = await execute_sql_batch(
-            sql, role, state, deliver=delivery, buffered=True, params=params
+            sql, role, state, deliver=delivery, buffered=True, params=params, answered=answered
         )
     if result.redirect is not None:
         return {

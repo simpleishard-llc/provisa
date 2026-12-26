@@ -554,7 +554,7 @@ _VOLATILE = frozenset(
 )  # fmt: skip
 
 
-def _is_volatile(value: exp.Expr) -> bool:
+def is_volatile(value: exp.Expr) -> bool:
     return any(
         isinstance(node, (exp.Rand, exp.Uuid))
         or (isinstance(node, exp.Anonymous) and node.name.lower() in _VOLATILE)
@@ -565,7 +565,7 @@ def _is_volatile(value: exp.Expr) -> bool:
 def _repeats_volatile(named: list[str], params: tuple[str, ...], args: list[exp.Expr]) -> bool:
     """Whether a form names twice (``named``: each parameter it names, as often as it does) a
     parameter whose argument differs each time it is evaluated."""
-    return any(named.count(p) > 1 and _is_volatile(a) for p, a in zip(params, args))
+    return any(named.count(p) > 1 and is_volatile(a) for p, a in zip(params, args))
 
 
 def _held_once(
@@ -1402,7 +1402,7 @@ def _past_the_edge(node: exp.Expr, dialect: str) -> exp.Expr | None:
         values = {"v": node.this, "n": count}
         key = (type(node), True)
     present = [value for value in values.values() if value is not None]
-    if safe or any(_is_volatile(value) for value in present):
+    if safe or any(is_volatile(value) for value in present):
         return None
 
     def bound(part: exp.Expr) -> exp.Expr:

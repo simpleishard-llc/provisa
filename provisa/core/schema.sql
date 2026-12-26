@@ -1940,7 +1940,8 @@ CREATE TABLE IF NOT EXISTS agent_own_actions (
     reads      TEXT,                   -- the query of the rows the statement touches
     outcome    TEXT NOT NULL,          -- running | succeeded | failed | waiting | dismissed | said
     error      TEXT,
-    earlier    JSONB                   -- the rows as they were, as the person may see them
+    earlier    JSONB,                  -- the rows as they were, as the person may see them
+    read_as    TEXT                    -- how the role that read them reads their table
 );
 CREATE INDEX IF NOT EXISTS agent_own_actions_person ON agent_own_actions (user_id, agent_name, at);
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS agent_name TEXT;

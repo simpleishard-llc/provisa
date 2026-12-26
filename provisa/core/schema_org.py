@@ -658,6 +658,8 @@ agent_own_actions = Table(
     Column("outcome", Text, nullable=False),
     Column("error", Text),
     Column("earlier", JSON(none_as_null=True)),  # the rows as they were, as the person may see them
+    # How the role that read them reads their table: they are shown only to a read that is the same.
+    Column("read_as", Text),
     Index("agent_own_actions_person", "user_id", "agent_name", "at"),
 )
 

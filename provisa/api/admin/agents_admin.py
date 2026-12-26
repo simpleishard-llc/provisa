@@ -510,12 +510,22 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
 async def _approval(request: Request, name: str) -> dict:
     """What the caller approved the agent to do, what it did and what it asks."""
     from provisa.agents import approvals
+    from provisa.api.app import state
     from provisa.api.engine_error_names import client_value
+    from provisa.api.mcp.standing_approval import still_read_as
 
     person = _agent_user(request)
+    role = acting_role_of_request(request)
     async with _db().acquire() as conn:
         held = await approvals.given(conn, name, person)
         kept = await approvals.listed(conn, name, person)
+
+    def shown(k: Mapping[str, Any]) -> bool:
+        """Whether the earlier values kept on ``k`` are shown: only to a role that reads their
+        table as the role that read them did (review 3)."""
+        return k["earlier"] is not None and still_read_as(state, role, k["statement"], k["read_as"])
+
+    seen = {k["id"]: shown(k) for k in kept}
     return {
         "approval": None
         if held is None
@@ -531,7 +541,9 @@ async def _approval(request: Request, name: str) -> dict:
                 "statement": k["statement"],
                 "outcome": k["outcome"],
                 "error": client_value(k["error"]),
-                "earlier": k["earlier"],
+                "earlier": k["earlier"] if seen[k["id"]] else None,
+                # Kept, but not shown to the role the caller acts as now.
+                "earlierWithheld": k["earlier"] is not None and not seen[k["id"]],
             }
             for k in kept
         ],

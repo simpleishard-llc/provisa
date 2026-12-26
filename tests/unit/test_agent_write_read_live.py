@@ -173,3 +173,24 @@ async def test_a_read_live_of_a_table_replicated_row_by_row_is_refused(monkeypat
     plan = SimpleNamespace(physical_tree=None, pk_bounds=(), role_id="analyst")
     with reading_live(), pytest.raises(ReadNotLive, match="row cache"):
         await query_residency.prepare_engine_residency(SimpleNamespace(), plan)
+
+
+async def test_a_read_live_the_model_answers_of_a_table_replicated_row_by_row_is_refused(
+    monkeypatch,
+):
+    """Review 3: the check came after the early return taken when the model answers the plan."""
+    from provisa.federation import query_residency
+
+    async def row_level(_state, _tree):  # type: ignore[no-untyped-def]
+        return True
+
+    async def noted(_state, _plan):  # type: ignore[no-untyped-def]
+        return None
+
+    answers = SimpleNamespace(asks_residency=lambda _plan: False)
+    monkeypatch.setattr(query_residency, "_reads_row_level", row_level)
+    monkeypatch.setattr(query_residency, "answers_in_force", lambda _state: answers)
+    monkeypatch.setattr(query_residency, "note_stored_views", noted)
+    plan = SimpleNamespace(physical_tree=None, pk_bounds=(), role_id="analyst")
+    with reading_live(), pytest.raises(ReadNotLive, match="row cache"):
+        await query_residency.prepare_engine_residency(SimpleNamespace(), plan)
