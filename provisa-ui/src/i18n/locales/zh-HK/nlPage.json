@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "如何寫出好問題",
-    "guideDesc": "此工具根據你的結構描述產生查詢。它不會以自由文字或常識進行推理，因此請以數據中的資料表、欄位和關係來表述問題。",
-    "guideRuleNames": "使用實體的實際名稱而非同義詞（{{entity}}，而非 {{synonym}}）",
+    "guideDesc": "用你自己的說法提問。你的問題會與模型中的資料表、欄位、關係和業務術語進行配對。答案只來自你的數據，而非常識。",
+    "guideRuleNames": "同義詞通常可用，但使用模型中的名稱最準確（用 {{entity}}，而非 {{synonym}}）",
     "guideRuleFilters": "像撰寫查詢一樣指明篩選、分組及彙總",
     "guideRuleSchema": "結構描述中不存在的欄位或關係無法查詢",
     "questionPlaceholder": "以日常語言提出問題…",

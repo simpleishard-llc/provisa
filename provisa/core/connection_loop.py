@@ -604,21 +604,35 @@ class _BackgroundPool:
                     self._threads.remove(threading.current_thread())
                 return
             fut, fn, args = item
-            if fut.set_running_or_notify_cancel():
-                try:
-                    result = fn(*args)
-                except (
-                    BaseException
-                ) as exc:  # allow-ble: handed to the submitter's future, as ThreadPoolExecutor does
-                    fut.set_exception(exc)
-                else:
-                    fut.set_result(result)
-                    del result
+            del item
+            if not fut.set_running_or_notify_cancel():
+                del fn, args
+                self._now_idle()
+                del fut
+                continue
+            failure: BaseException | None = None
+            result: Any = None
+            try:
+                result = fn(*args)
+            except (
+                BaseException
+            ) as exc:  # allow-ble: handed to the submitter's future, as ThreadPoolExecutor does
+                failure = exc
             # Nothing of the finished work stays with the thread while it waits for more: its
             # context and coroutine can hold a deleted org's whole runtime (REQ-2149).
-            del item, fut, fn, args
-            with self._lock:
-                self._idle += 1
+            del fn, args
+            # Idle before the work is seen to end: once its future is done, release_idle may run,
+            # and a worker still handing the result over is one with nothing left to do.
+            self._now_idle()
+            if failure is not None:
+                fut.set_exception(failure)
+            else:
+                fut.set_result(result)
+            del fut, result, failure
+
+    def _now_idle(self) -> None:
+        with self._lock:
+            self._idle += 1
 
     def release_idle(self) -> None:
         """End the workers that wait for work; the next submission starts one again."""

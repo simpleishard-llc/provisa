@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "メトリクスは独自のクエリを開始します。先に SQL を空にしてください。",
     "notApproved": "承認されたリレーションシップではありません",
     "removeJoin": "この結合を削除",
+    "changeJoinType": "結合の種類: {{type}}。変更",
+    "joinKeeps": {
+      "inner": "一致する行のみ",
+      "left": "{{table}} に一致がない行も含む",
+      "right": "一致の有無にかかわらず {{table}} のすべての行",
+      "full": "一致の有無にかかわらず両側のすべての行"
+    },
     "alsoInSql": "SQL 内のその他の部分 (読み取り専用)",
     "alsoKind": {
       "cte": "CTE",

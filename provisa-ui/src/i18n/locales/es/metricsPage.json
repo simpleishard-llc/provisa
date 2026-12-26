@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "Una métrica inicia su propia consulta: primero vacíe el SQL.",
     "notApproved": "No es una relación aprobada",
     "removeJoin": "Quitar este join",
+    "changeJoinType": "Tipo de join: {{type}}. Cambiar",
+    "joinKeeps": {
+      "inner": "Solo las filas que coinciden",
+      "left": "También las filas sin coincidencia en {{table}}",
+      "right": "Todas las filas de {{table}}, coincidan o no",
+      "full": "Todas las filas de ambos lados, coincidan o no"
+    },
     "alsoInSql": "También en el SQL (solo lectura)",
     "alsoKind": {
       "cte": "CTE",
