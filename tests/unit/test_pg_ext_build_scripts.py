@@ -355,7 +355,8 @@ def test_extras_keep_vcpkg_source_downloads_across_runs():
     assert save["uses"] == "actions/cache/save@v4"
     assert save["with"]["key"] == "${{ steps.vcpkg-downloads-key.outputs.key }}"
     assert save["if"] == (
-        "always() && github.ref_type != 'tag' && steps.vcpkg-downloads-key.outputs.key"
+        "always() && github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/')"
+        " && steps.vcpkg-downloads-key.outputs.key"
         " != steps.vcpkg-downloads.outputs.cache-matched-key"
     )
 

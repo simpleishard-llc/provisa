@@ -80,7 +80,7 @@ def test_a_refusal_at_execution_is_answered_by_its_own_handler(monkeypatch, refu
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
     state = SimpleNamespace(federation_engine=SimpleNamespace())
     with pytest.raises(type(refusal)):
-        asyncio.run(cypher_router._run_plan(plan, state))
+        asyncio.run(cypher_router._run_plan(plan, state, sql_shown=True))
 
 
 def test_the_refusals_are_coded_api_errors_or_read_refusals():

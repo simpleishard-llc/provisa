@@ -329,7 +329,9 @@ def _run(monkeypatch, error: BaseException, engine: str):
     monkeypatch.setattr(pipeline, "_execute_plan", _refused)
     monkeypatch.setattr(pipeline, "require_governed_plan", lambda _plan: None)
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
-    return asyncio.run(_run_plan(plan, SimpleNamespace(federation_engine=_backend(engine))))
+    return asyncio.run(
+        _run_plan(plan, SimpleNamespace(federation_engine=_backend(engine)), sql_shown=True)
+    )
 
 
 def test_a_bound_value_the_engine_cannot_convert_is_400_engine_refused(monkeypatch):
