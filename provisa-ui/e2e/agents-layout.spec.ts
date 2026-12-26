@@ -191,7 +191,11 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-section-command").click();
     await page.getByTestId("agent-purpose").fill("Answers questions about sales");
     await page.getByTestId("agent-save").click();
-    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales");
+    // REQ-2478: an agent's purpose is the description it is called by as a command, so saving it
+    // rebuilds the model before the save answers.
+    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales", {
+      timeout: 60_000,
+    });
     const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
     });
