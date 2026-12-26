@@ -1448,6 +1448,26 @@ async def reschedule_org_triggers() -> None:  # REQ-1003
     await register_org_triggers(scheduler, require_current_org(), current_env.get())
 
 
+def agent_trigger_table_refusal(request: Request, trigger: dict) -> MutationResult | None:
+    """REQ-2471 (review 5, B1): an agent trigger on a table acts as its person, so it is saved,
+    and enabled, only on a table their role reads; the refusal, or None."""
+    from provisa.api.admin.capabilities import acting_role_of_request
+    from provisa.api.app import state as _state
+    from provisa.api.mcp.standing_approval import reads_table
+
+    table = trigger.get("on_table")
+    role = acting_role_of_request(request)
+    if table is None or reads_table(_state, role, table):
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Trigger {trigger['id']!r}: it is on {table!r}, which your role {role!r} does "
+        "not read. An agent trigger acts as you, so it is on a table you read",
+        code="schema.trigger_table_unread",
+        params={"trigger": trigger["id"], "table": table, "role": role},
+    )
+
+
 async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     request: Request,
     id: str,
@@ -1564,6 +1584,9 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
                 params={"trigger": id.strip()},
             )
         await agent_to_use(acting_role_of_request(request), agent)  # refused as using it is
+        refused_table = agent_trigger_table_refusal(request, trigger)
+        if refused_table is not None:
+            return refused_table
         trigger["agent"] = agent
         trigger["person"] = require_person(
             request, "auth.required", "Authentication required", unsecured="anonymous"

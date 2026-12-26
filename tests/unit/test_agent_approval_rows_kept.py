@@ -1033,7 +1033,7 @@ def test_a_table_governance_knows_no_columns_of_is_read_the_same_both_ways():
     gov.role_id = "viewer"
     gov.table_map = {"sales.orders": 1, "orders": 1, "sales.empty": 9}
     gov.all_columns = {1: [("id", "integer")]}
-    state = SimpleNamespace()
+    state = SimpleNamespace(roles={})
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(standing_approval, "_governance", lambda _state, _role: gov)
         kept = standing_approval.reads_as_every(state, "viewer")

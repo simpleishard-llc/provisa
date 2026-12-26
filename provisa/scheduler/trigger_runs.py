@@ -54,6 +54,17 @@ def _refused(exc: BaseException) -> bool:
     return isinstance(exc, (PermissionError, TriggerSqlRefused))
 
 
+#: What an agent a trigger starts is given of its firing: the table and the event, never the rows a
+#: change carried nor an event's reason and error, which may quote them. It reads the rows through
+#: run_sql as its person's role, governed as any read of theirs (REQ-2471, review 5, B1).
+_AGENT_GIVEN = ("table", "event")
+
+
+def agent_given(given: dict) -> dict:
+    """Of what a firing ``given``, what an agent trigger's agent is given (:data:`_AGENT_GIVEN`)."""
+    return {k: given[k] for k in _AGENT_GIVEN if k in given}
+
+
 async def post_webhook(url: str, trigger_id: str, args: dict) -> None:  # REQ-216, REQ-209
     """Post a trigger's webhook: the trigger's id and its arguments, as JSON. A response that is
     not a success raises."""
@@ -156,7 +167,7 @@ async def run_trigger(
                         trigger["person"],
                         trigger_id=trigger["id"],
                         fired_by=fired_by,
-                        given={**trigger["args"], **given},
+                        given={**trigger["args"], **agent_given(given)},
                     )
                 else:  # webhook
                     url = trigger["url"] or await _named_webhook_url(trigger, state)
