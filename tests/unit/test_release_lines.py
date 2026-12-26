@@ -356,7 +356,8 @@ def test_the_nightly_passes_the_cron_that_fired_and_full_history():
 
 
 def test_the_nightly_starts_every_gated_suite_and_the_dry_run_explicitly():
-    # A push by the workflow's token starts nothing, so each is dispatched on the new branch.
+    # A push by the workflow's token starts nothing, so each is dispatched on the new branch. The
+    # dry run is "Release: package"'s, on the notes commit it adds, so the cut can use it (REQ-1989).
     start = next(s for s in _nightly_steps() if "gh workflow run" in s.get("run", ""))
     run = start["run"]
     assert start["if"] == "steps.branch.outputs.version != ''"
@@ -364,9 +365,9 @@ def test_the_nightly_starts_every_gated_suite_and_the_dry_run_explicitly():
     assert 'scripts/release_gate.py --version "$VERSION" --list' in run
     assert 'gh workflow run "$workflow" --ref "release/$VERSION"' in run
     assert (
-        'gh workflow run build-dmg.yml --ref "release/$VERSION" '
-        '-f version="$VERSION" -f publish=false'
-    ) in run
+        'gh workflow run release-package.yml --ref "release/$VERSION" -f version="$VERSION"' in run
+    )
+    assert "gh workflow run build-dmg.yml" not in run
     assert "publish=true" not in run
 
 
