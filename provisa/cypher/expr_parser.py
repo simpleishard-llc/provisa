@@ -182,6 +182,34 @@ _param = pp.Combine(
 ).set_parse_action(lambda t: Parameter(str(t[0])))
 _variable = _ident.copy().set_parse_action(lambda t: Variable(str(t[0])))
 
+#: One scalar literal of a list: a number (a minus before it), a string, true, false or null; each
+#: written as the grammar's own atoms read it (_number, _sstring, _dstring, _true, _false, _null).
+_SCALAR = (
+    r"""(?:-\s*)?(?:0[xX][0-9A-Fa-f]+|0o[0-7]+|(?:\d+\.\d+|\.\d+|\d+)(?:[eE][-+]?\d+)?)(?![\w.])"""
+    r"""|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(?i:true|false|null)\b"""
+)
+_SCALAR_LIST = rf"\[\s*(?:(?:{_SCALAR})(?:\s*,\s*(?:{_SCALAR}))*\s*)?\]"
+_SCALAR_ITEM = re.compile(_SCALAR, re.DOTALL)
+
+
+def _scalar(text: str) -> CypherExpr:
+    """The tree of one scalar of :data:`_SCALAR`, as the grammar's atoms make it."""
+    first = text[0]
+    if first == "-":
+        return Unary(op="-", operand=_scalar(text[1:].lstrip()))
+    if first in "'\"":
+        return Literal(_unescaped(text[1:-1]), "string")
+    word = text.lower()
+    if word in ("true", "false"):
+        return Literal(word == "true", "boolean")
+    if word == "null":
+        return Literal(None, "null")
+    return _mk_number(cast(pp.ParseResults, [text]))
+
+
+def _scalar_list(text: str) -> ListLiteral:
+    return ListLiteral([_scalar(m.group()) for m in _SCALAR_ITEM.finditer(text, 1, len(text) - 1)])
+
 
 def _build_grammar() -> pp.ParserElement:
     expr = pp.Forward()
@@ -362,6 +390,15 @@ def _build_grammar() -> pp.ParserElement:
         lambda t: ListLiteral([_e(x) for x in t])
     )
 
+    # A list of scalar literals only, [0, 1.5, -2, 'a', true, null], read whole by one regular
+    # expression: through list_lit each element is tried by every operator-precedence level, about
+    # a millisecond an element and more once the packrat cache overflows, and a session script
+    # replays a write mode's scores as lists of thousands (REQ-2448, REQ-2446). It answers the
+    # tree list_lit answers; a list holding anything else is list_lit's.
+    scalar_list = pp.Regex(_SCALAR_LIST, flags=re.DOTALL).set_parse_action(
+        lambda t: _scalar_list(str(t[0]))
+    )
+
     # map literal: { key: value, ... }
     # A map key is a name, keyword or not ({start: a, end: b}), one in backticks, or a quoted
     # string.
@@ -391,6 +428,7 @@ def _build_grammar() -> pp.ParserElement:
         | quant
         | reduce_expr
         | func_call
+        | scalar_list
         | list_comp
         | pattern_comp
         | list_lit

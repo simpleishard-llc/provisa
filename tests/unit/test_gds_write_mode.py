@@ -371,3 +371,94 @@ async def test_a_path_takes_the_sessions_own_relationships(g):
     # Either of a node's labels finds it, and no node of either is passed.
     kept = "CALL apoc.path.spanningTree($n, {relationshipFilter: '>', labelFilter: '-Shelter'})"
     assert list(await _paths(g, kept, n=rex)) == ["rex", "rex-ada"]
+
+
+# --- every algorithm that answers a value for each node ---------------------------------------------
+
+_UNDIRECTED = (
+    "CALL gds.graph.project('g', ['Pet', 'Vet'], {TREATED_BY: {orientation: 'UNDIRECTED'}})"
+)
+#: Each algorithm's Neo4j name, the column its stream answers a node's value in, and whether it
+#: runs on undirected relationships only.
+_NODE_ALGORITHMS = [
+    ("pageRank", "score", False),
+    ("articleRank", "score", False),
+    ("eigenvector", "score", False),
+    ("betweenness", "score", False),
+    ("closeness", "score", False),
+    ("closeness.harmonic", "score", False),
+    ("degree", "score", False),
+    ("wcc", "componentId", False),
+    ("scc", "componentId", False),
+    ("labelPropagation", "communityId", False),
+    ("louvain", "communityId", False),
+    ("leiden", "communityId", True),
+    ("triangleCount", "triangleCount", True),
+    ("localClusteringCoefficient", "localClusteringCoefficient", True),
+    ("kcore", "coreValue", True),
+]
+
+
+def _declared_columns(callable_name: str) -> list[str]:
+    (command,) = [c for c in declared() if c["binding"]["callable"] == callable_name]
+    return [c["name"] for c in command["output_columns"]]
+
+
+@pytest.mark.parametrize(("name", "column", "undirected"), _NODE_ALGORITHMS)
+async def test_each_algorithm_writes_what_its_stream_answers(g, name, column, undirected):
+    await g.run(_UNDIRECTED if undirected else _PROJECT)
+    streamed = {
+        r["name"]: r["value"]
+        for r in await g.run(
+            f"CALL gds.{name}.stream('g') YIELD nodeId, {column} "
+            f"RETURN gds.util.asNode(nodeId).name AS name, {column} AS value"
+        )
+    }
+    (row,) = await g.run(f"CALL gds.{name}.write('g', {{writeProperty: 'w'}})")
+    assert row["nodePropertiesWritten"] == 5
+    assert row["configuration"]["writeProperty"] == "w"
+    assert await g.held("w") == pytest.approx(streamed)
+    # Neo4j's columns: those of mutate, writeMillis for mutateMillis, and postProcessingMillis.
+    mutated = set(_declared_columns(f"gds.{name}.mutate")) - {"mutateMillis"}
+    assert set(row) == set(_declared_columns(f"gds.{name}.write"))
+    assert set(row) == mutated | {"writeMillis", "postProcessingMillis"}
+
+
+@pytest.mark.parametrize(("name", "_column", "undirected"), _NODE_ALGORITHMS)
+async def test_each_algorithm_refuses_a_property_of_the_model(g, name, _column, undirected):
+    before = _source(g)
+    await g.run(_UNDIRECTED if undirected else _PROJECT)
+    with pytest.raises(ApiError) as caught:
+        await g.run(f"CALL gds.{name}.write('g', {{writeProperty: 'name'}})")
+    assert caught.value.code == "gds.write_property_governed"
+    assert g.h.sent == [] and _source(g) == before
+    assert await g.script() == ""
+
+
+async def test_louvain_writes_each_levels_community_when_asked(g):
+    await g.run(_PROJECT)
+    streamed = {
+        r["name"]: r["ids"]
+        for r in await g.run(
+            "CALL gds.louvain.stream('g', {includeIntermediateCommunities: true}) "
+            "YIELD nodeId, intermediateCommunityIds "
+            "RETURN gds.util.asNode(nodeId).name AS name, intermediateCommunityIds AS ids"
+        )
+    }
+    (row,) = await g.run(
+        "CALL gds.louvain.write('g', {writeProperty: 'c', includeIntermediateCommunities: true})"
+    )
+    assert row["nodePropertiesWritten"] == 5
+    held = await g.held("c")
+    assert held == streamed and all(isinstance(v, list) for v in held.values())
+
+
+async def test_label_propagation_writes_no_community_smaller_than_asked(g):
+    await g.run(_PROJECT)
+    (row,) = await g.run(
+        "CALL gds.labelPropagation.write('g', {writeProperty: 'c', minCommunitySize: 3})"
+    )
+    held = await g.held("c")
+    kept = {n for n, v in held.items() if v is not None}
+    assert row["nodePropertiesWritten"] == len(kept) == 3
+    assert len({held[n] for n in kept}) == 1

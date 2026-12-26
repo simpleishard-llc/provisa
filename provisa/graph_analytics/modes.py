@@ -9,12 +9,12 @@
 # permission from the copyright holder.
 
 """The Graph Data Science algorithms as built-in commands (REQ-2448), each under its Neo4j name,
-configuration keys, defaults and result columns (core/apoc_commands.yaml), in three modes:
-``stream`` answers a row for each node, ``stats`` one row of the run, and ``mutate`` that row with
-each node's value set as ``mutateProperty`` in the projection. PageRank and weakly connected
-components have a fourth, ``write``: that row with each node's value set as ``writeProperty`` on the
-node itself, held in the caller's graph session (:mod:`.write_back`). The algorithms that answer
-pairs of nodes or paths are in :mod:`.relationship_modes`.
+configuration keys, defaults and result columns (core/apoc_commands.yaml), in four modes:
+``stream`` answers a row for each node, ``stats`` one row of the run, ``mutate`` that row with
+each node's value set as ``mutateProperty`` in the projection, and ``write`` that row with each
+node's value set as ``writeProperty`` on the node itself, held in the caller's graph session
+(:mod:`.write_back`). The algorithms that answer pairs of nodes or paths are in
+:mod:`.relationship_modes`.
 
 An :class:`Algorithm` states what differs between them; the modes are the same for all. A
 configuration key that only tunes how Neo4j does the work (``concurrency``, ``jobId``,
@@ -189,13 +189,9 @@ class Algorithm:
     #: Columns Neo4j answers in stats and not in mutate.
     stats_only: tuple[str, ...] = ()
 
-    def modes(self) -> tuple[Mode, Mode, Mode]:
-        """Its stream, stats and mutate procedures."""
-        return self._stream, self._stats, self._mutate
-
-    def write(self) -> Mode:
-        """Its write procedure."""
-        return self._write
+    def modes(self) -> tuple[Mode, Mode, Mode, Mode]:
+        """Its stream, stats, mutate and write procedures."""
+        return self._stream, self._stats, self._mutate, self._write
 
     async def _run(
         self, args: dict, state: Any, mode: str, extra: dict[str, Any]
@@ -267,13 +263,13 @@ class Algorithm:
             extra[self.least_size] = 0
         _held, call, answer, clock = await self._run(args, state, "write", extra)
         row = self._summed(call, answer, clock)
+        kept = self._large_enough(call, answer.values)
+        # What mutate sets, as Neo4j writes it: each level's community, with
+        # includeIntermediateCommunities, for the nodes of a group large enough at the last.
+        written = kept if answer.mutates is None else {n: answer.mutates[n] for n in kept}
         with clock.phase("writeMillis"):
             row["nodePropertiesWritten"] = await write_back.write(
-                state,
-                role,
-                call.procedure,
-                call.config["writeProperty"],
-                self._large_enough(call, answer.values),
+                state, role, call.procedure, call.config["writeProperty"], written
             )
         return [{**row, **clock.millis}]
 
@@ -383,26 +379,26 @@ def _degree(call: Call) -> Answer:
 
 _DAMPED = {**WEIGHTED, "dampingFactor": 0.85, **_ITERATED}
 
-_PAGE_RANK = Algorithm("pageRank", "score", _DAMPED, _page_rank, _centrality)
-page_rank_stream, page_rank_stats, page_rank_mutate = _PAGE_RANK.modes()
-page_rank_write = _PAGE_RANK.write()
-article_rank_stream, article_rank_stats, article_rank_mutate = Algorithm(
+page_rank_stream, page_rank_stats, page_rank_mutate, page_rank_write = Algorithm(
+    "pageRank", "score", _DAMPED, _page_rank, _centrality
+).modes()
+article_rank_stream, article_rank_stats, article_rank_mutate, article_rank_write = Algorithm(
     "articleRank", "score", _DAMPED, _article_rank, _centrality
 ).modes()
-eigenvector_stream, eigenvector_stats, eigenvector_mutate = Algorithm(
+eigenvector_stream, eigenvector_stats, eigenvector_mutate, eigenvector_write = Algorithm(
     "eigenvector", "score", {**WEIGHTED, **_ITERATED}, _eigenvector, _centrality
 ).modes()
-betweenness_stream, betweenness_stats, betweenness_mutate = Algorithm(
+betweenness_stream, betweenness_stats, betweenness_mutate, betweenness_write = Algorithm(
     "betweenness",
     "score",
     {**WEIGHTED, "samplingSize": None, "samplingSeed": None},
     _betweenness,
     _centrality,
 ).modes()
-closeness_stream, closeness_stats, closeness_mutate = Algorithm(
+closeness_stream, closeness_stats, closeness_mutate, closeness_write = Algorithm(
     "closeness", "score", {"useWassermanFaust": False}, _closeness, _centrality
 ).modes()
-harmonic_stream, harmonic_stats, harmonic_mutate = Algorithm(
+harmonic_stream, harmonic_stats, harmonic_mutate, harmonic_write = Algorithm(
     "closeness.harmonic",
     "score",
     {},
@@ -410,7 +406,7 @@ harmonic_stream, harmonic_stats, harmonic_mutate = Algorithm(
     _centrality,
     stats_only=("postProcessingMillis",),
 ).modes()
-degree_stream, degree_stats, degree_mutate = Algorithm(
+degree_stream, degree_stats, degree_mutate, degree_write = Algorithm(
     "degree", "score", {**WEIGHTED, "orientation": "NATURAL"}, _degree, _centrality
 ).modes()
 
@@ -510,20 +506,23 @@ def _leiden(call: Call) -> Answer:
     return _levelled(call, found, {"nodeCount": len(call.graph), "didConverge": found.did_converge})
 
 
-_WCC = Algorithm(
+wcc_stream, wcc_stats, wcc_mutate, wcc_write = Algorithm(
     "wcc",
     "componentId",
     {**WEIGHTED, "seedProperty": None, "threshold": None, **_CONSECUTIVE},
     _wcc,
     _groups("component"),
     least_size="minComponentSize",
-)
-wcc_stream, wcc_stats, wcc_mutate = _WCC.modes()
-wcc_write = _WCC.write()
-scc_stream, scc_stats, scc_mutate = Algorithm(
+).modes()
+scc_stream, scc_stats, scc_mutate, scc_write = Algorithm(
     "scc", "componentId", _CONSECUTIVE, _scc, _groups("component")
 ).modes()
-label_propagation_stream, label_propagation_stats, label_propagation_mutate = Algorithm(
+(
+    label_propagation_stream,
+    label_propagation_stats,
+    label_propagation_mutate,
+    label_propagation_write,
+) = Algorithm(
     "labelPropagation",
     "communityId",
     {
@@ -537,7 +536,7 @@ label_propagation_stream, label_propagation_stats, label_propagation_mutate = Al
     _groups("community"),
     least_size="minCommunitySize",
 ).modes()
-louvain_stream, louvain_stats, louvain_mutate = Algorithm(
+louvain_stream, louvain_stats, louvain_mutate, louvain_write = Algorithm(
     "louvain",
     "communityId",
     {**WEIGHTED, **_LEVELLED, "maxIterations": 10, **_CONSECUTIVE},
@@ -545,7 +544,7 @@ louvain_stream, louvain_stats, louvain_mutate = Algorithm(
     _groups("community"),
     least_size="minCommunitySize",
 ).modes()
-leiden_stream, leiden_stats, leiden_mutate = Algorithm(
+leiden_stream, leiden_stats, leiden_mutate, leiden_write = Algorithm(
     "leiden",
     "communityId",
     {
@@ -615,18 +614,21 @@ def _degeneracy(answer: Answer) -> dict[str, Any]:
     return {"degeneracy": max(answer.values.values(), default=0)}
 
 
-triangle_count_stream, triangle_count_stats, triangle_count_mutate = Algorithm(
-    "triangleCount",
-    "triangleCount",
-    {"maxDegree": 2**63 - 1, "labelFilter": []},
-    _triangle_count,
-    _global_triangles,
-    undirected_only=True,
-).modes()
+triangle_count_stream, triangle_count_stats, triangle_count_mutate, triangle_count_write = (
+    Algorithm(
+        "triangleCount",
+        "triangleCount",
+        {"maxDegree": 2**63 - 1, "labelFilter": []},
+        _triangle_count,
+        _global_triangles,
+        undirected_only=True,
+    ).modes()
+)
 (
     local_clustering_coefficient_stream,
     local_clustering_coefficient_stats,
     local_clustering_coefficient_mutate,
+    local_clustering_coefficient_write,
 ) = Algorithm(
     "localClusteringCoefficient",
     "localClusteringCoefficient",
@@ -635,6 +637,6 @@ triangle_count_stream, triangle_count_stats, triangle_count_mutate = Algorithm(
     _average_coefficient,
     undirected_only=True,
 ).modes()
-k_core_stream, k_core_stats, k_core_mutate = Algorithm(
+k_core_stream, k_core_stats, k_core_mutate, k_core_write = Algorithm(
     "kcore", "coreValue", {}, _k_core, _degeneracy, undirected_only=True
 ).modes()
