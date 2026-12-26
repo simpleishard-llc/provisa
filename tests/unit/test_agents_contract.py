@@ -536,8 +536,14 @@ async def test_an_agent_saved_before_it_had_these_parts_still_reads(org):  # noq
 
 
 async def test_a_plain_page_is_drawn_from_the_contract_and_is_itself_a_layout(org):  # noqa: F811
-    await _save("sales_steward", **{**PARTS, "layout": []})
-    page = await _page()
+    """What the form starts a layout with. Saved without one, the agent has no page (REQ-2478)."""
+    parts = {**PARTS, "layout": []}
+    await _save("sales_steward", **parts)
+    with pytest.raises(ApiError) as none:
+        await _page()
+    assert (none.value.status_code, none.value.code) == (404, "agents.no_page")
+    body = agents_admin.AgentBody(domain_id="sales", roles=["seller"], **parts)
+    page = (await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body))["page"]
     assert page["page"] == "plain"
     assert [(b["widget"], b["parameters"].get("setting")) for b in page["layout"][:3]] == [
         ("setting", "within"),

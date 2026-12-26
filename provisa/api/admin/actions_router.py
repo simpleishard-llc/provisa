@@ -19,12 +19,18 @@ import logging
 from fastapi import APIRouter, Request
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.core.host_code import refuse_host_code
-from provisa.core.schema_org import tracked_functions, tracked_webhooks
+from provisa.core.command_hints import (
+    CommandHints,
+    as_admin_reads,
+    known_as_admin_reads,
+    usages,
+)
+from provisa.core.schema_org import agents, tracked_functions, tracked_webhooks
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.engine_error_names import client_text
@@ -93,6 +99,7 @@ def _row_to_function(row: dict) -> dict:
         "languageBindings": row.get("language_bindings") or {},  # REQ-2168
         "sourceType": row.get("source_type"),  # REQ-1986
         "exposedAsTable": row.get("exposed_as_table"),  # REQ-1986
+        "hints": as_admin_reads(row),  # REQ-2478
     }
 
 
@@ -110,6 +117,7 @@ def _row_to_webhook(row: dict) -> dict:
         "description": row.get("description"),
         "kind": row.get("kind", "mutation"),
         "requiresApproval": bool(row["requires_approval"]),  # REQ-209, REQ-1924
+        "hints": as_admin_reads(row),  # REQ-2478
     }
 
 
@@ -148,6 +156,7 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
 
     from provisa.core import builtin_commands
 
+    usage = await usages(state.model_db)  # REQ-2478
     # REQ-1008 (amended 2026-12-02): the system commands Provisa ships, listed first and marked
     # system; their definitions are Provisa's and are not edited here. Each is granted as the
     # org's override row says, else as shipped (defaultVisibleTo); the override row is no command.
@@ -172,6 +181,8 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
     for fn in functions:
         if fn["implKind"] == "statement" and fn["name"] in served:
             fn["contract"] = served[fn["name"]]["contract"]
+    for command in (*functions, *webhooks):
+        command["known"] = known_as_admin_reads(command["name"], False, usage)
     return {"functions": functions, "webhooks": webhooks}
 
 
@@ -216,6 +227,7 @@ class FunctionInput(BaseModel):  # REQ-205, REQ-206, REQ-304, REQ-305, REQ-306
     # table derived from it. Left out, it keeps its stored value; at registration it takes the
     # default (on unless a plain list of the same type exists).
     exposedAsTable: bool | None = None
+    hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
 
 
 class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
@@ -231,6 +243,7 @@ class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
     description: str | None = None
     kind: str = "mutation"
     requiresApproval: bool = False  # REQ-209, REQ-1924: each call approved before it is made
+    hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
 
 
 async def _as_source_operation(body: FunctionInput) -> "Operation | None":
@@ -811,6 +824,7 @@ async def register_function(
         writes_table=body.writesTable,  # REQ-1924, REQ-871
         source_type=_source_type_of(body),  # REQ-1986
         exposed_as_table=body.exposedAsTable,  # REQ-1986
+        hints=body.hints,  # REQ-2478
         language_bindings={  # REQ-2168
             k: CommandBinding(**v) for k, v in body.languageBindings.items()
         },
@@ -916,6 +930,7 @@ async def update_function(
                 language_bindings=body.languageBindings,  # REQ-2168
                 source_type=_source_type_of(body),  # REQ-1986
                 exposed_as_table=body.exposedAsTable,  # REQ-1986
+                hints=body.hints.stored(),  # REQ-2478
             ),
         )
 
@@ -974,6 +989,11 @@ async def _refuse_taken_name(conn, table, name: str, kind: str) -> None:
     if taken is not None:
         raise ApiError(
             409, f"actions.{kind}_exists", f"{kind.capitalize()} '{name}' already exists", name=name
+        )
+    held = select(agents.c.name).where(agents.c.name == name)
+    if (await conn.execute_core(held)).fetchone() is not None:  # REQ-2478: an agent is a command
+        raise ApiError(
+            409, "actions.agent_exists", f"An agent, a command too, is named '{name}'", name=name
         )
 
 
@@ -1070,6 +1090,7 @@ async def create_webhook(
                 "description": body.description,
                 "kind": body.kind,
                 "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
+                "hints": body.hints.stored(),  # REQ-2478
             },
         )
         # REQ-209: a webhook is exposed only after a steward approves it. Approval is tracked
@@ -1139,6 +1160,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
                 description=body.description,
                 kind=body.kind,
                 requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
+                hints=body.hints.stored(),  # REQ-2478
             ),
         )
 

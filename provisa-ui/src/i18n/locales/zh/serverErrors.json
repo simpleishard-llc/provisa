@@ -14,6 +14,7 @@
       "webhook_not_found": "未找到 Webhook '{{name}}'",
       "written_table_not_registered": "'{{table}}' 不是数据源 '{{source_id}}' 的已注册表",
       "function_exists": "函数 '{{name}}' 已存在",
+      "agent_exists": "已有名为“{{name}}”的代理，代理也是命令",
       "webhook_exists": "Webhook '{{name}}' 已存在",
       "mask_constant_not_text": "非文本列上的常量脱敏规则读取为 NULL；只能保存 NULL：{{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' 是系统命令：其定义不可编辑",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "无法连接控制平面",
       "not_found": "没有名为 {{name}} 的代理",
+      "no_chat_page": "代理 {{name}} 没有聊天页面",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 没有聊天页面"
+      "no_page": "代理 {{name}} 没有页面：它作为命令被调用",
+      "uses_itself": "未保存：该代理会使用它自己：{{circle}}",
+      "name_taken": "未保存：{{reason}}",
+      "in_use": "未删除：{{reason}}",
+      "call_refused": "代理 {{name}}：{{reason}}",
+      "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",
+      "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

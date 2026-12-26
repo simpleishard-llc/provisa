@@ -14,6 +14,7 @@
       "webhook_not_found": "Вебхук '{{name}}' не найден",
       "written_table_not_registered": "'{{table}}' не является зарегистрированной таблицей источника '{{source_id}}'",
       "function_exists": "Функция '{{name}}' уже существует",
+      "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
       "webhook_exists": "Вебхук '{{name}}' уже существует",
       "mask_constant_not_text": "Константная маска на нетекстовом столбце читается как NULL; сохранить можно только NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' — системная команда: её определение нельзя изменить",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "Плоскость управления недоступна",
       "not_found": "Нет агента с именем {{name}}",
+      "no_chat_page": "У агента {{name}} нет страницы чата",
       "invalid": "Агент недействителен: {{reason}}",
       "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}",
       "change_not_permitted": "Это изменит агента {{name}}: для этого нужно право {{right}} в {{domains}}",
       "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}",
-      "no_chat_page": "У агента {{name}} нет страницы чата"
+      "no_page": "У агента {{name}} нет страницы: он вызывается как команда",
+      "uses_itself": "Не сохранено: агент использовал бы сам себя: {{circle}}",
+      "name_taken": "Не сохранено: {{reason}}",
+      "in_use": "Не удалено: {{reason}}",
+      "call_refused": "Агент {{name}}: {{reason}}",
+      "call_failed": "Агент {{name}} не дал ответа: {{reason}}",
+      "called_per_row": "Агент {{name}} запрашивается один раз, а не для каждой строки: вызовите его отдельно или в FROM, со значениями и без столбцов"
     },
     "improvement_request": {
       "sign_in_required": "Войдите, чтобы попросить об исправлении.",

@@ -12,7 +12,8 @@ import { Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { toResultRedirect } from "../../api/admin";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
-import { TOP_LIMIT, formatCell, redirectOf, rowsOf } from "./answer";
+import { redirectOf, rowsOf } from "./answer";
+import { TOP_LIMIT, formatCell } from "./bars";
 
 /** The rows shown from the end of a long result. */
 const BOTTOM_LIMIT = 3;

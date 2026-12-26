@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "Nicht angegeben",
+    "notKnown": "Noch nicht bekannt",
+    "deterministic": "Deterministisch",
+    "deterministicHelp": "Dieselbe Eingabe liefert dieselbe Antwort.",
+    "idempotent": "Idempotent",
+    "idempotentHelp": "Zweimal aufgerufen bewirkt er nicht mehr als einmal.",
+    "reversible": "Umkehrbar",
+    "reversibleHelp": "Was er ändert, lässt sich rückgängig machen.",
+    "reachesOutside": "Greift nach außen",
+    "reachesOutsideHelp": "Er ruft einen Dienst auf, den Provisa nicht betreibt.",
+    "usesModel": "Verwendet ein Modell",
+    "usualTime": "Übliche Dauer",
+    "usualCost": "Übliche Kosten"
+  }
+}

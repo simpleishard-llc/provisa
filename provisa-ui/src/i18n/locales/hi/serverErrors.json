@@ -14,6 +14,7 @@
       "webhook_not_found": "वेबहुक '{{name}}' नहीं मिला",
       "written_table_not_registered": "'{{table}}' स्रोत '{{source_id}}' की पंजीकृत तालिका नहीं है",
       "function_exists": "फ़ंक्शन '{{name}}' पहले से मौजूद है",
+      "agent_exists": "एक एजेंट, जो कमांड भी है, का नाम '{{name}}' है",
       "webhook_exists": "वेबहुक '{{name}}' पहले से मौजूद है",
       "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' एक सिस्टम कमांड है: इसकी परिभाषा संपादित नहीं की जा सकती",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "कंट्रोल प्लेन तक पहुँचा नहीं जा सकता",
       "not_found": "{{name}} नाम का कोई एजेंट नहीं",
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है",
       "invalid": "एजेंट मान्य नहीं है: {{reason}}",
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
       "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
-      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है"
+      "no_page": "एजेंट {{name}} का कोई पेज नहीं है: इसे कमांड के रूप में कॉल किया जाता है",
+      "uses_itself": "सहेजा नहीं गया: एजेंट स्वयं का उपयोग करेगा: {{circle}}",
+      "name_taken": "सहेजा नहीं गया: {{reason}}",
+      "in_use": "हटाया नहीं गया: {{reason}}",
+      "call_refused": "एजेंट {{name}}: {{reason}}",
+      "call_failed": "एजेंट {{name}} ने कोई उत्तर नहीं दिया: {{reason}}",
+      "called_per_row": "एजेंट {{name}} से एक बार पूछा जाता है, हर पंक्ति के लिए कभी नहीं: इसे अकेले या FROM में, मानों के साथ और बिना कॉलम के कॉल करें"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

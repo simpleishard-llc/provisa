@@ -1970,6 +1970,7 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "arguments": _json_list(r["arguments"]),
             "visible_to": _json_list(r["visible_to"]),
             "language_bindings": _json_dict(r["language_bindings"]),  # REQ-2168
+            "hints": _json_dict(r["hints"]),  # REQ-2478
         }
         for r in fn_rows
     ]
@@ -2001,6 +2002,11 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
         if f["impl_kind"] == COLUMN_TRANSFORM
     }
     tracked_functions = [f for f in tracked_functions if f["impl_kind"] != COLUMN_TRANSFORM]
+    # REQ-2478: an agent is a command, and saving one is all the registering there is.
+    from provisa.agents.as_command import command_of
+    from provisa.core.repositories import agent as _agent_repo
+
+    tracked_functions += [command_of(a) for a in await _agent_repo.list_all(conn)]
     # REQ-2001: a statement command's contract, derived again at every build; one whose statement
     # no longer resolves against the model carries why (contract.broken), and a call is refused.
     from provisa.compiler.statement_contract import derive as _derive_contract
@@ -2022,6 +2028,7 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "arguments": _json_list(r["arguments"]),
             "inline_return_type": _json_list(r["inline_return_type"]),
             "visible_to": _json_list(r["visible_to"]),
+            "hints": _json_dict(r["hints"]),  # REQ-2478
         }
         for r in wh_rows
     ]

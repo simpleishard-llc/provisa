@@ -1047,6 +1047,10 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
     if not_a_tree is not None:
         problems.append(not_a_tree)
     problems.extend(_rights_in_two_rules(rows["rls_rules"]))  # REQ-2188
+    from provisa.core.repositories.agent import AgentCircle, circle_of
+
+    uses = {a["name"]: a["commands"] for a in rows["agents"] if a}  # REQ-2478
+    problems.extend(str(AgentCircle(c)) for n in sorted(uses) if (c := circle_of(uses, n)))
     if problems:
         raise DeployError(problems)
     return rows

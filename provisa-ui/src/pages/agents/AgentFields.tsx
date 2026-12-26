@@ -58,11 +58,16 @@ import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { assignableDomainIds } from "../../lib/internalDomains";
+import { CommandHintFields } from "../commands/CommandHints";
+import type { RoleNode } from "../../components/restrictedToRoles";
 import { AgentBlocks, LANGUAGE_NAMES } from "./AgentBlocks";
+import { ImageSourceFields } from "./ImageSourceFields";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
   asSaved,
+  imageOf,
+  lackedByRoles,
   moved,
   newBlock,
   resultsFor,
@@ -75,6 +80,9 @@ export interface AgentFieldChoices {
   domains: string[];
   roles: string[];
   commands: string[];
+  /** The agents there are, which are among the commands, and the roles as they inherit. */
+  agents: AgentDefinition[];
+  roleNodes: readonly RoleNode[];
 }
 
 interface FieldsProps {
@@ -165,11 +173,21 @@ function DefinitionFields(props: FieldsProps) {
         <MultiSelect
           label={t("agents.commands")}
           placeholder=""
-          options={withChosen(choices.commands, agent.commands)}
+          options={withChosen(
+            choices.commands.filter((c) => c !== agent.name),
+            agent.commands,
+          )}
           value={agent.commands}
           onChange={(commands) => onChange({ commands })}
         />
       </FormField>
+      {lackedByRoles(agent, choices.agents, choices.roleNodes).map((lacks) => (
+        <FormField size="full" key={lacks.role}>
+          <Alert color="yellow" data-testid={`agent-role-lacks-${lacks.role}`}>
+            {t("agents.roleLacks", { role: lacks.role, agents: lacks.agents.join(", ") })}
+          </Alert>
+        </FormField>
+      ))}
       <FormChecks>
         <FormField size="short" help={t("agents.chatPageHelp")} docs="commands/">
           <Switch
@@ -180,6 +198,7 @@ function DefinitionFields(props: FieldsProps) {
           />
         </FormField>
       </FormChecks>
+      <CommandHintFields agent hints={agent.hints} onChange={(hints) => onChange({ hints })} />
       <FormField size="full">
         <Textarea
           label={t("agents.openingMessage")}
@@ -546,7 +565,8 @@ function ContractFields({ agent, onChange }: FieldsProps) {
                 put({
                   results: at(contract.results, i, {
                     ...r,
-                    type: type as (typeof RESULT_TYPES)[0],
+                    type: type as (typeof RESULT_TYPES)[number],
+                    source: type === "image" ? imageOf("chart", contract) : null,
                   }),
                 })
               }
@@ -567,6 +587,14 @@ function ContractFields({ agent, onChange }: FieldsProps) {
               }
             />
           </FormField>
+          {r.source && (
+            <ImageSourceFields
+              source={r.source}
+              contract={contract}
+              commands={agent.commands}
+              onChange={(source) => put({ results: at(contract.results, i, { ...r, source }) })}
+            />
+          )}
         </FieldGroup>
       ))}
       <Add

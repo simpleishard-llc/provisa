@@ -226,6 +226,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "code_source_llm_usage",
         # REQ-1174: what this environment's roles spent of their LLM budgets.
         "role_llm_usage",
+        # REQ-2478: what the calls of this environment's commands took.
+        "command_usage",
         # REQ-2106: what this environment's code sources cached and indexed for themselves.
         "code_source_cache",
         "code_source_vectors",

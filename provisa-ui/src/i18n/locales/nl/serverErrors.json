@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' niet gevonden",
       "written_table_not_registered": "'{{table}}' is geen geregistreerde tabel van bron '{{source_id}}'",
       "function_exists": "Functie '{{name}}' bestaat al",
+      "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
       "webhook_exists": "Webhook '{{name}}' bestaat al",
       "mask_constant_not_text": "Een constant masker op een kolom die geen tekst is, wordt gelezen als NULL; alleen NULL kan worden opgeslagen: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+      "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
+      "uses_itself": "Niet opgeslagen: de agent zou zichzelf gebruiken: {{circle}}",
+      "name_taken": "Niet opgeslagen: {{reason}}",
+      "in_use": "Niet verwijderd: {{reason}}",
+      "call_refused": "De agent {{name}}: {{reason}}",
+      "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
+      "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

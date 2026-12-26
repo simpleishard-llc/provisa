@@ -1737,7 +1737,11 @@ _META_TABLE_VIEWS: dict[str, str] = {
                inline_return_type,
                arguments,
                visible_to,
-               domain_id, description, created_at, updated_at
+               domain_id, description, created_at, updated_at,
+               (hints->>'deterministic')::boolean AS deterministic,
+               (hints->>'idempotent')::boolean AS idempotent,
+               (hints->>'reversible')::boolean AS reversible,
+               (hints->>'reaches_outside')::boolean AS reaches_outside
         FROM tracked_webhooks
     """,
     "tracked_functions": """
@@ -1746,7 +1750,11 @@ _META_TABLE_VIEWS: dict[str, str] = {
                arguments,
                return_schema,
                visible_to,
-               domain_id, description, created_at, updated_at
+               domain_id, description, created_at, updated_at,
+               (hints->>'deterministic')::boolean AS deterministic,
+               (hints->>'idempotent')::boolean AS idempotent,
+               (hints->>'reversible')::boolean AS reversible,
+               (hints->>'reaches_outside')::boolean AS reaches_outside
         FROM tracked_functions
     """,
     # REQ-1634: data-product membership, many-to-many: one row per product and member table, and

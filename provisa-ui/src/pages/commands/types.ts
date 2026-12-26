@@ -10,11 +10,13 @@
 
 import type {
   ActionArg,
+  CommandHints,
   DatasetColumn,
   InlineField,
   LanguageBinding,
   TrackedFunction,
 } from "../../api/actions";
+import { NO_HINTS } from "./hints";
 import type { TableMetadata } from "../../api/admin";
 
 export const GRAPHQL_TYPES = [
@@ -89,6 +91,8 @@ export interface FormState {
   // table while this is on; null for a function with no table form, or one not yet registered
   // (registration sets it).
   exposedAsTable: boolean | null;
+  // REQ-2478: what its author declares of it.
+  hints: CommandHints;
   // REQ-1159 (amended 2026-11-27), REQ-1993: a "Code (entered)" command's Python, kept as the
   // entered code of the code source of the command's name, and its dependency lines.
   enteredCode: string;
@@ -183,6 +187,7 @@ export const EMPTY_FORM: FormState = {
   outputColumns: [],
   languageBindings: {},
   exposedAsTable: null,
+  hints: NO_HINTS,
   enteredCode: "",
   enteredDependencies: "",
 };

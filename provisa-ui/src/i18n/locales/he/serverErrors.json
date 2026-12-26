@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' לא נמצא",
       "written_table_not_registered": "'{{table}}' אינה טבלה רשומה של המקור '{{source_id}}'",
       "function_exists": "הפונקציה '{{name}}' כבר קיימת",
+      "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
       "webhook_exists": "ה-webhook '{{name}}' כבר קיים",
       "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "not_found": "אין סוכן בשם {{name}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
+      "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
+      "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
+      "name_taken": "לא נשמר: {{reason}}",
+      "in_use": "לא נמחק: {{reason}}",
+      "call_refused": "הסוכן {{name}}: {{reason}}",
+      "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
+      "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

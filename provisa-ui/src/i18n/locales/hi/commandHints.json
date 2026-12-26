@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "घोषित नहीं",
+    "notKnown": "अभी ज्ञात नहीं",
+    "deterministic": "नियतात्मक",
+    "deterministicHelp": "समान इनपुट से समान उत्तर मिलता है।",
+    "idempotent": "आइडेम्पोटेंट",
+    "idempotentHelp": "दो बार कॉल करने से एक बार से अधिक कुछ नहीं होता।",
+    "reversible": "प्रतिवर्ती",
+    "reversibleHelp": "जो यह बदलती है उसे वापस किया जा सकता है।",
+    "reachesOutside": "बाहर तक पहुँचती है",
+    "reachesOutsideHelp": "यह ऐसी सेवा को कॉल करती है जिसे Provisa नहीं चलाता।",
+    "usesModel": "मॉडल का उपयोग करती है",
+    "usualTime": "सामान्य समय",
+    "usualCost": "सामान्य लागत"
+  }
+}

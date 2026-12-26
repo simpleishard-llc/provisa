@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "Niet opgegeven",
+    "notKnown": "Nog niet bekend",
+    "deterministic": "Deterministisch",
+    "deterministicHelp": "Dezelfde invoer geeft hetzelfde antwoord.",
+    "idempotent": "Idempotent",
+    "idempotentHelp": "Twee keer aanroepen doet niet meer dan één keer aanroepen.",
+    "reversible": "Omkeerbaar",
+    "reversibleHelp": "Wat het wijzigt, kan ongedaan worden gemaakt.",
+    "reachesOutside": "Gaat naar buiten",
+    "reachesOutsideHelp": "Het roept een dienst aan die Provisa niet beheert.",
+    "usesModel": "Gebruikt een model",
+    "usualTime": "Gebruikelijke tijd",
+    "usualCost": "Gebruikelijke kosten"
+  }
+}

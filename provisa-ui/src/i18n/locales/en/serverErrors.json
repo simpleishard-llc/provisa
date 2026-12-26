@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' not found",
       "written_table_not_registered": "'{{table}}' is not a registered table of source '{{source_id}}'",
       "function_exists": "Function '{{name}}' already exists",
+      "agent_exists": "An agent, a command too, is named '{{name}}'",
       "webhook_exists": "Webhook '{{name}}' already exists",
       "mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
@@ -1183,7 +1184,14 @@
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
-      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}"
+      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
+      "no_page": "The agent {{name}} has no page: it is called as a command",
+      "uses_itself": "Not saved: the agent would use itself: {{circle}}",
+      "name_taken": "Not saved: {{reason}}",
+      "in_use": "Not deleted: {{reason}}",
+      "call_refused": "The agent {{name}}: {{reason}}",
+      "call_failed": "The agent {{name}} gave no answer: {{reason}}",
+      "called_per_row": "The agent {{name}} is asked once, never once for each row: call it on its own or in FROM, with values and no column"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

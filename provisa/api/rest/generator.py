@@ -24,14 +24,16 @@ from provisa.api.role_surface import role_surface
 
 # Requirements: REQ-222, REQ-256, REQ-266, REQ-267
 
+import base64
 import json
 import logging
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from graphql import GraphQLError, GraphQLNonNull, GraphQLObjectType, GraphQLSchema
 
+from provisa.agents.contract import image_of
 from provisa.api.errors import ApiError
 from provisa.cache.middleware import build_cache_headers
 from provisa.core.parameter_binding import ParameterBindingRefused
@@ -604,6 +606,17 @@ _FILE_TYPES = (
 )
 
 
+def _command_answer(request: Request, rows: list[dict]) -> Response:
+    """The rows of a command as JSON; those that are an image (REQ-2478) as the image itself, where
+    the request's Accept names its type."""
+    image = image_of(rows)
+    if image is not None:
+        taken = {t.partition(";")[0].strip() for t in request.headers.get("accept", "").split(",")}
+        if taken & {image["media_type"], "image/*"}:
+            return Response(base64.b64decode(image["content"]), media_type=image["media_type"])
+    return AppJSONResponse(content={"data": rows})
+
+
 def rest_read_graphql(  # REQ-222, REQ-2222
     surface: Any,
     domain_id: str,
@@ -1093,7 +1106,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise  # REQ-1986: the app answers it under its code (400)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
-        return AppJSONResponse(content={"data": rows})
+        return _command_answer(request, rows)
 
     @rest_router.post("/{domain_id}/commands/{command_name}")
     async def rest_command_endpoint(  # pyright: ignore[reportUnusedFunction]  # REQ-1155
@@ -1129,6 +1142,6 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
 
-        return AppJSONResponse(content={"data": rows})
+        return _command_answer(request, rows)
 
     return rest_router

@@ -30,17 +30,19 @@ current are the browser's; each request says what the results show now. The tool
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from provisa.agents import mcp_address
 from provisa.agents.contract import (
     AgentContract,
     AgentResult,
+    ChartOf,
     LayoutBlock,
     answer_filled,
     answer_made,
@@ -193,6 +195,39 @@ def _rows_of(name: str, number: Any, steps: Mapping[int, _Step]) -> _Taken:
     )
 
 
+def _chart(name: str, chart: ChartOf, rows: list[dict[str, Any]]) -> dict[str, str]:
+    """The image ``name``: the chart of ``rows`` its contract names, drawn here."""
+    from provisa.api.mcp.tools import render_chart
+
+    for column in (chart.category, chart.measure) if rows else ():
+        if column not in rows[0]:
+            raise ValueError(
+                f"the image {name!r} is a chart of the column {column!r}, and the result "
+                f"{chart.result!r} has the columns {', '.join(rows[0])}: give it that column"
+            )
+    png = render_chart(rows, chart.category, chart.measure)
+    return {
+        "media_type": "image/png",
+        "content": base64.b64encode(png).decode("ascii"),
+        "caption": f"{chart.measure} by {chart.category}",
+    }
+
+
+def _listed(result: AgentResult) -> str:
+    """A result as the model is told of it."""
+    said = f"- {result.name} ({result.type})"
+    if result.description:
+        said += f": {result.description}"
+    if result.source is None:
+        return said
+    if result.source.command:
+        return (
+            f"{said}. It is the image the command {result.source.command} returns: call that "
+            f"command before {UPDATE_RESULTS}, which takes it from the call"
+        )
+    return f"{said}. Provisa draws it from the result {result.source.chart.result}: never give it"  # type: ignore[union-attr]
+
+
 def _quoted(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -205,6 +240,11 @@ class AgentTurn:
     #: What the results show now, as the last version of them said (:meth:`updated`); None before
     #: there is one.
     showing: Mapping[str, Any] | None = None
+    #: The image each command returned in this answer, the last one of each. Its bytes are kept
+    #: here and never pass through the model (REQ-2478).
+    pictures: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Whether a query or a program called it (:class:`CalledTurn`) and no person reads its chat.
+    called: ClassVar[bool] = False
 
     @property
     def name(self) -> str:
@@ -239,7 +279,7 @@ class AgentTurn:
         return [*own, self._update_tool()] if self.keeps_results() else own
 
     def _update_tool(self) -> dict[str, Any]:
-        returned = self.contract.returned()
+        returned = [r for r in self.contract.returned() if r.type != "image"]
         return {
             "name": UPDATE_RESULTS,
             "description": (
@@ -302,10 +342,7 @@ class AgentTurn:
         return "\n\n".join(told)
 
     def _told_of_results(self, update_when: str | None) -> str:
-        listed = [
-            f"- {r.name} ({r.type})" + (f": {r.description}" if r.description else "")
-            for r in self.contract.returned()
-        ]
+        listed = [_listed(r) for r in self.contract.returned()]
         return "\n".join(
             [
                 "YOUR RESULTS: what you keep up to date for the person, shown in the view Results "
@@ -359,6 +396,21 @@ class AgentTurn:
             last += 1
             result["content"] = f"Step {last}\n{result['content']}"
 
+    def _image(self, result: AgentResult, values: Mapping[str, Any]) -> dict[str, str]:
+        source = result.source
+        assert source is not None  # an image has one
+        if source.chart is not None:
+            if source.chart.result not in values:
+                raise ValueError(f"the answer lacks its result {source.chart.result!r}")
+            return _chart(result.name, source.chart, values[source.chart.result])
+        picture = self.pictures.get(str(source.command))
+        if picture is None:
+            raise ValueError(
+                f"the image {result.name!r} is what the command {source.command!r} returns, and it "
+                "has returned no image for this message: call it first"
+            )
+        return picture
+
     def updated(self, arguments: Mapping[str, Any], convo: list[Any], nudge: str) -> dict[str, Any]:
         """The version of the results a call of :data:`UPDATE_RESULTS` makes; ValueError says why
         it makes none, and then nothing changes."""
@@ -371,14 +423,19 @@ class AgentTurn:
             raise ValueError("results is missing: every result by its name")
         declared: dict[str, AgentResult] = {r.name: r for r in self.contract.returned()}
         steps = _steps(convo, _asked_by_a_person(nudge))
+        images = [r for r in declared.values() if r.type == "image"]
+        if drawn := [r.name for r in images if r.name in given]:
+            raise ValueError(f"the result {drawn[0]!r} is an image and is not given: leave it out")
         taken = {
             name: _rows_of(name, value, steps)
             for name, value in given.items()
             if name in declared and declared[name].type != "text"
         }
+        values = {
+            name: _figures(taken[name].rows) if name in taken else v for name, v in given.items()
+        }
         answer = answer_made(
-            self.contract,
-            {name: _figures(taken[name].rows) if name in taken else v for name, v in given.items()},
+            self.contract, values | {r.name: self._image(r, values) for r in images}
         )
         filled = answer_filled(self.contract, answer)
         results = {}
@@ -398,10 +455,47 @@ class AgentTurn:
         }
 
 
+@dataclass(frozen=True)
+class CalledTurn(AgentTurn):
+    """An agent answering one call of it as a command (REQ-2478, ``agents.as_command``): the same
+    turn with nobody at the other end. It gives its results through :data:`UPDATE_RESULTS`,
+    whatever views its page offers."""
+
+    called: ClassVar[bool] = True
+
+    def keeps_results(self) -> bool:
+        return bool(self.contract.results)
+
+    def _told_of_results(self, update_when: str | None) -> str:
+        return "\n".join(
+            [
+                "YOUR RESULTS, which the caller waits for:",
+                *map(_listed, self.contract.returned()),
+                f"Make all of them for what is asked and give them in one call of {UPDATE_RESULTS}, "
+                "naming the steps. That call is your answer; without it the caller gets nothing.",
+            ]
+        )
+
+    def updated(self, arguments: Mapping[str, Any], convo: list[Any], nudge: str) -> dict[str, Any]:
+        version = super().updated(arguments, convo, nudge)
+        for name, result in version["results"].items():
+            made_by = result.get("made_by")
+            if made_by is not None and made_by["truncated"]:
+                # The caller would take the rows for all there are.
+                raise ValueError(
+                    f"the result {name!r} is cut: its step returned some of its "
+                    f"{made_by['total_rows']} rows. The caller takes it whole; make it with fewer "
+                    "rows, by grouping them or by what the ask is about"
+                )
+        return version
+
+
 def _in_short(result: Mapping[str, Any]) -> dict[str, Any]:
     """A result as the model is told of it with the next message."""
     if result["type"] == "text":
         return {"text": result["value"]}
+    if result["type"] == "image":
+        return {"image": result["value"]["caption"]}
     made_by = {k: v for k, v in result["made_by"].items() if v is not None and k != "truncated"}
     if result["type"] == "estimates":
         return {"made_by": made_by, "estimates": result["value"]}

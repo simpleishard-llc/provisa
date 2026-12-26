@@ -710,6 +710,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "description": "What the webhook does, shown to consumers",
         "created_at": "When the webhook was registered",
         "updated_at": "When the registration was last changed",
+        "deterministic": "Declared by its author: the same input gives the same answer; null when not declared",
+        "idempotent": "Declared by its author: calling it twice does no more than once; null when not declared",
+        "reversible": "Declared by its author: what it changes can be undone; null when not declared",
+        "reaches_outside": "Declared by its author: it calls a service Provisa does not run; null when not declared",
     },
     "tracked_functions": {
         "id": "Function identifier",
@@ -726,6 +730,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "description": "What the function does, shown to consumers",
         "created_at": "When the function was registered",
         "updated_at": "When the registration was last changed",
+        "deterministic": "Declared by its author: the same input gives the same answer; null when not declared",
+        "idempotent": "Declared by its author: calling it twice does no more than once; null when not declared",
+        "reversible": "Declared by its author: what it changes can be undone; null when not declared",
+        "reaches_outside": "Declared by its author: it calls a service Provisa does not run; null when not declared",
     },
     "tags": {
         "id": "Tag name, e.g. pii or deprecated",

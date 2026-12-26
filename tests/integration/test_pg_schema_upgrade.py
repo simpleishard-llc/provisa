@@ -434,6 +434,7 @@ _CREATE_ONLY = {
     ),
     "code_source_vectors": "source_id item_id vector text item_metadata",
     "column_rules": "id tag_id classification role_id action mask tenant_id",
+    "command_usage": "command calls seconds model_calls priced_calls usd",
     "config_stamp": "kind stamp",
     "connectors": (
         'name git ref "commit" path build_command language image digest code_hash arch requires'

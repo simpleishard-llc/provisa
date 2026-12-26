@@ -106,7 +106,7 @@ functions:
     sparql:
       exclude: true
 - name: provisa.list_commands
-  description: 'The commands the caller may invoke, those Provisa ships (graph algorithms and APOC procedures included) and the organization''s own: name (its SQL name), command, domain, kind, set_returning, void, description, arguments as JSON, mcp (its MCP tool), cypher (its Cypher name), and function (whether Cypher writes it in an expression, not after CALL).'
+  description: 'The commands the caller may invoke, those Provisa ships (graph algorithms and APOC procedures included) and the organization''s own: name (its SQL name), command, domain, kind, set_returning, void, description, type (function or agent), arguments as JSON, what its author declares of it (deterministic, idempotent, reversible, reaches_outside, each null when not declared), uses_model and its usual_seconds and usual_cost_usd from its calls, mcp (its MCP tool), cypher (its Cypher name), and function (whether Cypher writes it in an expression, not after CALL).'
   domain_id: meta
   kind: query
   impl_kind: builtin

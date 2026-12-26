@@ -21,7 +21,6 @@ import { kept } from "../../lib/resultWithQuery";
 import {
   EMPTY_BRANCH,
   answerOf,
-  barsOf,
   chartColumns,
   chartShape,
   everyBranch,
@@ -29,6 +28,7 @@ import {
   withCategory,
   withMeasure,
 } from "../nl/answer";
+import { barsOf } from "../nl/bars";
 
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),

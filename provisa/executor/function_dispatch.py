@@ -578,6 +578,7 @@ _EXTERNAL_KINDS = frozenset({"http", "grpc"})
 _PASSED_THROUGH_KINDS = frozenset(
     {"source_procedure", "source_operation", "source_query", "statement"}  # REQ-2001
     | {"sql_expression", "builtin"}  # REQ-2168
+    | {"agent"}  # REQ-2478
 )
 # A code_command is not passed through: its table arguments are prepared as table_ref references
 # the worker reads (REQ-2226). A command bound with fixed arguments (REQ-2228) takes the call's
@@ -836,6 +837,13 @@ async def _exec_builtin(fn: dict, args: dict, state, _payload, session) -> list[
     return await implementation(spec)(_bind_arg_names(fn, args), state, session.role_id)
 
 
+async def _exec_agent(fn: dict, args: dict, state, _payload, session) -> list[dict]:
+    """REQ-2478: an agent, asked once, in the chat engine: the rows of the result it is asked for."""
+    from provisa.agents.as_command import run
+
+    return await run(fn, _bind_arg_names(fn, args), state, session.role_id)
+
+
 _EXECUTORS = {
     "source_procedure": _exec_source_procedure,
     "source_operation": _exec_source_operation,
@@ -848,6 +856,7 @@ _EXECUTORS = {
     "sql_expression": _exec_sql_expression,  # REQ-2168
     "builtin": _exec_builtin,  # REQ-2168
     "code_command": _exec_code_command,  # REQ-2226, REQ-2228
+    "agent": _exec_agent,  # REQ-2478
 }
 
 

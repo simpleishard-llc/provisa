@@ -47,12 +47,19 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { RelativeTime } from "../../components/RelativeTime";
 import { RoleSelector } from "../../components/RoleSelector";
 import { useAuth } from "../../context/AuthContext";
-import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
+import type {
+  AgentImage,
+  AgentEstimate,
+  AgentResultValue,
+  ResultsVersion,
+} from "../../hooks/useMcpChat";
 import { explorerHandoff } from "../../lib/explorerHandoff";
+import { ReturnedImage } from "../../components/ReturnedImage";
 import { ChartPickers } from "../nl/AnswerCard";
 import { AnswerChart } from "../nl/AnswerChart";
 import { ResultTable } from "../nl/ResultTable";
-import { TOP_LIMIT, chartColumns, chartShape, type ChartShape } from "../nl/answer";
+import { chartColumns, chartShape, type ChartShape } from "../nl/answer";
+import { TOP_LIMIT } from "../nl/bars";
 import "../NlPage.css";
 import "./agents.css";
 import { given, madeFor, questionWith, readable } from "./agentPage";
@@ -414,6 +421,12 @@ function ChartBlock(props: BlockProps) {
   return <ResultCard {...props}>{(r) => <RowsChart result={r as RowsResult} />}</ResultCard>;
 }
 
+function ImageBlock(props: BlockProps) {
+  return (
+    <ResultCard {...props}>{(r) => <ReturnedImage image={r.value as AgentImage} />}</ResultCard>
+  );
+}
+
 function EstimatesBlock(props: BlockProps) {
   const { t, i18n } = useTranslation();
   const { range, basis } = props.block.parameters;
@@ -555,7 +568,9 @@ function ExplanationBlock({ block, of }: BlockProps) {
                   tool: ranFor(r),
                   count: r.made_by.total_rows,
                 })
-              : t("agents.howText", { result: readable(name) })}
+              : t(r.type === "image" ? "agents.howImage" : "agents.howText", {
+                  result: readable(name),
+                })}
           </Text>
         ))}
       </Stack>
@@ -597,6 +612,7 @@ const BLOCKS: Record<string, (props: BlockProps) => ReactNode> = {
   table: TableBlock,
   chart: ChartBlock,
   estimates: EstimatesBlock,
+  image: ImageBlock,
   queries: QueriesBlock,
   explanation: ExplanationBlock,
   steps: StepsBlock,
@@ -604,7 +620,7 @@ const BLOCKS: Record<string, (props: BlockProps) => ReactNode> = {
 };
 
 /** The widgets that draw what the agent keeps up to date. */
-const PRESENTS_RESULTS = new Set(["text", "table", "chart", "estimates"]);
+const PRESENTS_RESULTS = new Set(["text", "table", "chart", "image", "estimates"]);
 
 /** The blocks of a layout that show its results, for the results inline in Chat. */
 // eslint-disable-next-line react-refresh/only-export-components -- the one list of widgets is here

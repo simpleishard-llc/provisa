@@ -27,6 +27,15 @@ async function noWiderThanTheWindow(page: Page): Promise<void> {
   expect.soft(overflow, "page wider than the window").toBeLessThanOrEqual(0);
 }
 
+// A picture as an agent's image result holds one (REQ-2478): four bars on white.
+const PICTURE = {
+  media_type: "image/svg+xml",
+  content: Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" fill="#4f46e5">' +
+      '<path fill="#fff" d="M0 0h800v200H0z"/>' +
+      '<path d="M20 20h150v28H20zM20 64h300v28H20zM20 108h450v28H20zM20 152h600v28H20z"/></svg>',
+  ).toString("base64"),
+};
 const madeBy = {
   tool: "run_sql",
   statement: "SELECT region, amount FROM sales",
@@ -50,6 +59,7 @@ const version = (shows: string, changed: string, scale: number) => ({
         })),
         made_by: madeBy,
       },
+      picture: { type: "image", value: { ...PICTURE, caption: "amount by region" } },
       summary: { type: "text", value: "The **west** sold the most, the north the least." },
     },
     now: { scale },
@@ -92,6 +102,11 @@ for (const width of [1280, 1900]) {
           results: [
             { name: "sales", type: "rows", description: "Sales by region" },
             { name: "summary", type: "text", description: "What stands out" },
+            {
+              name: "picture",
+              type: "image",
+              source: { chart: { result: "sales", category: "region", measure: "amount" } },
+            },
           ],
         },
         settings: [{ name: "currency", type: "text", default: "USD", setter: "person" }],
@@ -106,8 +121,10 @@ for (const width of [1280, 1900]) {
           { widget: "text", parameters: { result: "summary" } },
           { widget: "chart", width: "half", parameters: { result: "sales" } },
           { widget: "table", width: "half", parameters: { result: "sales" } },
+          { widget: "image", width: "half", parameters: { result: "picture" } },
           { widget: "queries" },
         ],
+        hints: { idempotent: true, reachesOutside: false },
       },
     });
     expect(saved.status(), await saved.text()).toBe(200);
@@ -136,6 +153,7 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-question").fill("How did May go?");
     await page.getByTestId("agent-ask").click();
     await expect(page.getByTestId("agent-showing")).toContainText("Sales by region, May");
+    await expect(page.getByRole("img", { name: "amount by region" })).toBeVisible();
     await shot("agent-results");
     await page.getByTestId("agent-question").fill("Take the returns off");
     await page.getByTestId("agent-ask").click();

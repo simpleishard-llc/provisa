@@ -56,6 +56,7 @@ from urllib.parse import unquote
 
 from provisa.agents import chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
+from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
     admin_api,
     command_tools,
@@ -2111,6 +2112,12 @@ _CANNOT_EXPLORE = (
 )
 # REQ-2465: an agent answers on its own page, whatever else the person may open.
 _ON_ITS_OWN_PAGE = "THIS CHAT IS A PAGE OF ITS OWN, apart from the rest of Provisa. " + _ANSWER_HERE
+# REQ-2478: an agent called as a command answers a program, which reads its results alone.
+_CALLED_AS_A_COMMAND = (
+    "YOU WERE CALLED AS A COMMAND, by a query or a program. There is nobody to ask: where the ask "
+    "leaves something open, take the plainest reading. You can only read. Work until you have the "
+    "answer or know there can be none, and then say why in one sentence."
+)
 _TOOLS_WITHOUT_EXPLORE: dict[str, str] = {
     "generate_explore_queries": (
         "Write the query that answers one natural-language question, its table selection, joins "
@@ -2168,7 +2175,10 @@ def _tools_for(person: Person, *, hosted: bool, agent: AgentTurn | None = None) 
         theirs = [
             _without_explore(t)
             for t in tools
-            if tool_groups.agent_has(t["name"]) and person.offered(t["name"])
+            if tool_groups.agent_has(t["name"])
+            and person.offered(t["name"])
+            # REQ-2478: called as a command, it has no browser and nobody to ask.
+            and not (agent.called and t["name"] in _CLIENT_TOOL_NAMES)
         ]
         return [*theirs, *agent.tools()]
     offered = [person.described(t) for t in tools if person.offered(t["name"])]
@@ -2197,7 +2207,8 @@ def _system_prompt(
     if agent is not None:
         guidance = _guidance_for(available.difference(chat_page.ONLY_READS))
         rules = f"{agent.who()}{guidance.removeprefix(_WHO_POLLY_IS)}"
-        system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{_ON_ITS_OWN_PAGE}")
+        place = _CALLED_AS_A_COMMAND if agent.called else _ON_ITS_OWN_PAGE
+        system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{place}")
     else:
         available |= person.queries | person.mutations
         if person.explores():
@@ -2548,8 +2559,15 @@ async def _offer_download(state: Any, role: str, args: dict, *, request: Any) ->
 def _split_artifact(result: Any) -> tuple[Any, dict | None]:
     """A tool result as the model gets it, and the artifact the chat panel shows, when it has one
     (a picture, a download): the artifact goes to the browser alone, never into the model's
-    context."""
-    if not isinstance(result, dict) or "artifact" not in result:
+    context. An image a command returned as its one row is one too (REQ-2478)."""
+    if not isinstance(result, dict):
+        return result, None
+    image = image_of(result.get("rows"))
+    if image is not None:
+        content = image.pop("content")
+        told = {**result, "columns": list(image), "rows": [image]}
+        return told, {"type": "artifact", "kind": "image", "content": content, **image}
+    if "artifact" not in result:
         return result, None
     kept = dict(result)
     return kept, {"type": "artifact", **kept.pop("artifact")}
@@ -2607,9 +2625,12 @@ async def _outcome(
         return polly_lookups.Outcome(_tool_error(exc), True, None)
 
 
-def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute) -> Any:
+def _as_agent(
+    agent: AgentTurn, state: Any, role: str, convo: list[Any], execute: polly_lookups.Execute
+) -> Any:
     """``execute`` for an agent's turn (REQ-2465): every call is one made at the agent, as at its
-    MCP address, and the two tools that are its own are answered here."""
+    MCP address, and the two tools that are its own are answered here. The image a command returned
+    is kept for the result it is (REQ-2478)."""
 
     async def _execute(
         call: dict, within: contextlib.AbstractContextManager[Any]
@@ -2619,13 +2640,22 @@ def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
         ):
             if call["name"] not in chat_page.ONLY_READS:
-                return await execute(call, within)
+                outcome = await execute(call, within)
+                shown = outcome.artifact or {}
+                if call["name"] == "call_command" and shown.get("kind") == "image":
+                    command = command_tools.served(state, role, call["input"]["name"])
+                    assert command is not None  # it has just run
+                    agent.pictures[command["name"]] = {c: shown[c] for c in IMAGE_COLUMNS}
+                return outcome
             try:
                 if call["name"] == mcp_address.SKILL_TOOL:
                     return polly_lookups.Outcome(
                         dumps_plain(agent.read_skill(call["input"])), False, None
                     )
-                version = agent.updated(call["input"], convo, _ANSWER_NOW_PREFIX)
+                # On a thread: a chart is drawn by a process of its own.
+                version = await asyncio.to_thread(
+                    agent.updated, call["input"], convo, _ANSWER_NOW_PREFIX
+                )
             except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
                 return polly_lookups.Outcome(_tool_error(exc), True, None)
             return polly_lookups.Outcome(
@@ -3595,6 +3625,13 @@ def _calls_of(
     if helper:
         return {}, {}, [], calls
     proposed, refused = _proposed_commands(state, role, calls, scope)
+    if agent is not None and agent.called:
+        refused |= {
+            call: "Error: this changes data, which only a person confirms, and nobody is here to: "
+            "you were called as a command. Do without it."
+            for call in proposed
+        }
+        proposed = {}
     if agent is not None:
         offered = {t["name"] for t in tools}
         refused |= {
@@ -3922,7 +3959,7 @@ async def _run_chat_anthropic(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, convo, execute)
+        execute = _as_agent(agent, state, role, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4362,7 +4399,7 @@ async def _run_chat_aisuite(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
     if agent is not None:
-        execute = _as_agent(agent, convo, execute)
+        execute = _as_agent(agent, state, role, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4662,6 +4699,7 @@ async def run_chat(
     domains: list[str] | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     agent: AgentTurn | None = None,
+    budget: Any = None,
 ) -> AsyncGenerator[dict]:
     """Drive the model's tool-use loop, yielding UI events until it stops calling tools.
 
@@ -4688,6 +4726,10 @@ async def run_chat(
 
     ``agent`` (REQ-2465): the agent this chat is with, already found to be the caller's to chat
     with; None for Polly's. Its ``domains`` are what the caller reaches of the agent's.
+
+    ``budget`` (REQ-2478): what this turn is held to when an agent's turn called it, the caller's
+    (``polly_helpers.shared_budget``), which counts and debits what is used here; None for a turn
+    that is a start of its own.
     """
     mcp_tools.require_role(role, state)  # raises ValueError / PermissionError
     from provisa.nl.scope import selected_scope
@@ -4728,9 +4770,13 @@ async def run_chat(
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
 
-    budget = llm_budget.guard(state, role, state.model_db)
-    # REQ-2467: what became of the person's own requests, told in this turn if it answers them.
-    news = await improvement_tools.News.of(state, None if request is None else _asker(request))
+    starts = budget is None
+    if starts:
+        budget = llm_budget.guard(state, role, state.model_db)
+    # REQ-2467: what became of the person's own requests, told in this turn if it answers them. A
+    # turn called as a command answers no person.
+    told_to = None if request is None or (agent and agent.called) else _asker(request)
+    news = await improvement_tools.News.of(state, told_to)
     impl = (
         _run_chat_anthropic(
             state,
@@ -4774,7 +4820,7 @@ async def run_chat(
                     continue
                 turn_log.see(event)
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
-                if event["type"] == "usage":
+                if event["type"] == "usage" and starts:
                     await budget.debit(_event_usage(event), event["model"])
                 yield event
     except BaseException as failure:

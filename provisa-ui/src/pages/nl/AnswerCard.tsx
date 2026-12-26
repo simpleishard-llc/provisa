@@ -16,7 +16,6 @@ import { Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/co
 import { useTranslation } from "react-i18next";
 import { Select } from "../../components/Select";
 import {
-  TOP_LIMIT,
   categoryChoices,
   chartColumns,
   chartShape,
@@ -27,6 +26,7 @@ import {
   type ChartColumns,
   type ChartShape,
 } from "./answer";
+import { TOP_LIMIT } from "./bars";
 import { AnswerChart } from "./AnswerChart";
 import { HowAnswered } from "./HowAnswered";
 import { ResultTable } from "./ResultTable";

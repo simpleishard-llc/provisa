@@ -188,3 +188,31 @@ test("a node-canvas that does not load is reported with the loader's own error",
   assert.equal(out.stdout.length, 0);
   assert.match(out.stderr.toString(), /libheld\.so\.1: cannot open shared object file/);
 });
+
+test("a chart of rows is drawn as a PNG, its bars in the page's colour", async () => {
+  const rows = [
+    { category: "north", measure: 100 },
+    { category: "south", measure: -50 },
+    { category: null, measure: null },
+  ];
+  const out = render({ chart: { rows, category: "region", measure: "margin" } });
+  assert.equal(out.status, 0, out.stderr.toString());
+  assert.ok(out.stdout.subarray(0, 8).equals(PNG_SIGNATURE));
+  const image = await loadImage(out.stdout);
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0);
+  const { data } = ctx.getImageData(0, 0, image.width, image.height);
+  // How many pixels of each line of the picture are a bar's (#4f46e5).
+  const lengths = new Set();
+  for (let y = 0; y < image.height; y += 1) {
+    let filled = 0;
+    for (let x = 0; x < image.width; x += 1) {
+      const at = 4 * (y * image.width + x);
+      if (data[at] === 0x4f && data[at + 1] === 0x46 && data[at + 2] === 0xe5) filled += 1;
+    }
+    if (filled > 20) lengths.add(filled);
+  }
+  const [long, short] = [...lengths].sort((a, b) => b - a);
+  assert.ok(Math.abs(long / short - 2) < 0.05, `bars of ${[...lengths]} pixels`);
+});

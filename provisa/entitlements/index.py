@@ -302,7 +302,8 @@ def build_index(
             continue
         add(row.object_kind, row.object_id, (*tables[tid], row.name), table_id=tid)
     joins = _add_relationships(names, ctx, tables, held, out)
-    _add_flat_objects(names, products, out)
+    agents = tuple(agents)
+    _add_flat_objects(names, products, {name for name, _ in agents}, out)
     _add_agents(agents, out)
     return ObjectIndex(out, joins)
 
@@ -359,10 +360,14 @@ def _add_relationships(
 
 
 def _add_flat_objects(
-    names: NamesTable, products: Iterable[tuple[str, str]], out: list[IndexedObject]
+    names: NamesTable,
+    products: Iterable[tuple[str, str]],
+    agents: Iterable[str],
+    out: list[IndexedObject],
 ) -> None:
-    """Commands and data products: each under its domain."""
-    seen: set[str] = set()
+    """Commands and data products: each under its domain. An agent is a command (REQ-2478) and is
+    selected by the agents list alone."""
+    seen: set[str] = set(agents)
     for row in names.rows:
         if row.object_kind != COMMAND or row.object_id in seen:
             continue

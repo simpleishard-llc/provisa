@@ -28,6 +28,8 @@ from typing import Any
 
 from mcp import types
 
+from provisa.agents.contract import image_of
+
 # The surface language a command's MCP tool is named in.
 LANGUAGE = "mcp"
 
@@ -99,9 +101,37 @@ def tool_of(command: dict) -> types.Tool:
         name=command["name"],
         description=command["description"].strip() or f"The command {command['command']}.",
         inputSchema=input_schema(command["arguments"]),
-        # A query command changes nothing; a mutation may.
-        annotations=types.ToolAnnotations(readOnlyHint=command["kind"] == "query"),
+        annotations=hint_annotations(command),
     )
+
+
+def hint_annotations(command: dict) -> types.ToolAnnotations:
+    """What a visible command says of itself, as the annotations MCP defines (REQ-2478): a query
+    command changes nothing, a mutation may; and of what its author declared, whether calling it
+    twice does no more than once, whether what it does can be undone, and whether it reaches
+    outside. What is not declared is not sent."""
+    hints = command["hints"]
+    undone = hints["reversible"]
+    said = {
+        "idempotentHint": hints["idempotent"],
+        "destructiveHint": None if undone is None else not undone,
+        "openWorldHint": hints["reaches_outside"],
+    }
+    return types.ToolAnnotations(
+        readOnlyHint=command["kind"] == "query",
+        **{k: v for k, v in said.items() if v is not None},
+    )
+
+
+def as_image(rows: list[dict]) -> list[types.ContentBlock] | None:
+    """``rows`` as MCP's own image and its caption where they are one (REQ-2478), else None."""
+    image = image_of(rows)
+    if image is None:
+        return None
+    return [
+        types.ImageContent(type="image", data=image["content"], mimeType=image["media_type"]),
+        types.TextContent(type="text", text=image["caption"]),
+    ]
 
 
 def tools_for(state: Any, role: str) -> list[types.Tool]:

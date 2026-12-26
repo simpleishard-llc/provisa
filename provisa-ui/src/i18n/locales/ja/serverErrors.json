@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook「{{name}}」が見つかりません",
       "written_table_not_registered": "'{{table}}' はソース '{{source_id}}' の登録済みテーブルではありません",
       "function_exists": "関数「{{name}}」はすでに存在します",
+      "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です",
       "webhook_exists": "Webhook「{{name}}」はすでに存在します",
       "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "コントロールプレーンに接続できません",
       "not_found": "{{name}} という名前のエージェントはありません",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
-      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
+      "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
+      "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
+      "name_taken": "保存されませんでした: {{reason}}",
+      "in_use": "削除されませんでした: {{reason}}",
+      "call_refused": "エージェント {{name}}: {{reason}}",
+      "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
+      "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

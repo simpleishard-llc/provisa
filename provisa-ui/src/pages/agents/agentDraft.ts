@@ -14,12 +14,15 @@ import type {
   AgentBlock,
   AgentContract,
   AgentDefinition,
+  AgentImageSource,
   AgentSetting,
   AgentValue,
   AgentValueType,
   AgentWidget,
   WidgetParameter,
 } from "../../api/agents";
+import { allInheritingRoles, type RoleNode } from "../../components/restrictedToRoles";
+import { NO_HINTS } from "../commands/hints";
 import type { AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
 
 /** The form's sections, one tab each, the same read and edited. */
@@ -35,7 +38,7 @@ export const VALUE_TYPES: readonly AgentValueType[] = [
   "choices",
   "domains",
 ];
-export const RESULT_TYPES = ["rows", "estimates", "text"] as const;
+export const RESULT_TYPES = ["rows", "estimates", "text", "image"] as const;
 
 /** An agent with only what it must have to exist, none of it filled. */
 export const EMPTY_AGENT: AgentDefinition = {
@@ -55,6 +58,7 @@ export const EMPTY_AGENT: AgentDefinition = {
   layout: [],
   updateWhen: null,
   views: [],
+  hints: NO_HINTS,
 };
 
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
@@ -118,6 +122,32 @@ export function resultsFor(contract: AgentContract | null, type: string | null):
   return results.filter((r) => r.type === type).map((r) => r.name);
 }
 
+/** Where an image comes from, as it starts: a chart of the first result of rows, or a command. */
+export function imageOf(from: "chart" | "command", contract: AgentContract): AgentImageSource {
+  if (from === "command") return { command: "" };
+  return { chart: { result: resultsFor(contract, "rows")[0] ?? "", category: "", measure: "" } };
+}
+
+/** For each role entitled to `agent`, the agents it uses that the role is not entitled to
+ *  (REQ-2478): a person in that role is refused where one of them is called. */
+export function lackedByRoles(
+  agent: AgentDefinition,
+  agents: AgentDefinition[],
+  roles: readonly RoleNode[],
+): { role: string; agents: string[] }[] {
+  const used = agents.filter((a) => a.name !== agent.name && agent.commands.includes(a.name));
+  return agent.roles
+    .map((role) => ({
+      role,
+      agents: used
+        .filter(
+          (a) => !a.roles.includes(role) && !allInheritingRoles(a.roles, roles).includes(role),
+        )
+        .map((a) => a.name),
+    }))
+    .filter((lacks) => lacks.agents.length > 0);
+}
+
 /** What a parameter that must be filled starts as. */
 function firstOf(parameter: WidgetParameter, agent: AgentDefinition): unknown {
   if (parameter.type === "result")
@@ -143,6 +173,10 @@ export function moved<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
+const SAMPLE_IMAGE =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 160" fill="#4f46e5">' +
+  '<path d="M20 20h340v28H20zM20 66h220v28H20zM20 112h120v28H20z"/></svg>';
+
 /** Results to show the layout with, before the agent has answered anyone. */
 export function sampleVersion(contract: AgentContract, text: string): ResultsVersion {
   const madeBy = {
@@ -164,6 +198,11 @@ export function sampleVersion(contract: AgentContract, text: string): ResultsVer
       return {
         type: "estimates",
         value: [{ name: "estimate", value: 20, unit: "%", low: 10, high: 30, basis: text }],
+      };
+    if (type === "image")
+      return {
+        type: "image",
+        value: { media_type: "image/svg+xml", content: btoa(SAMPLE_IMAGE), caption: "" },
       };
     return { type: "text", value: text };
   };

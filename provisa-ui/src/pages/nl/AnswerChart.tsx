@@ -12,7 +12,8 @@
 
 import { Box, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { barsOf, formatCell, type Rows } from "./answer";
+import type { Rows } from "./answer";
+import { barsOf, formatCell } from "./bars";
 
 export type ChartType = "bar";
 

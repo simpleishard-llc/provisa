@@ -17,7 +17,14 @@ import { ActionIcon, Badge, Button, Card, Code, Group, Stack, Table, Tabs } from
 import { MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { deleteAgentDefinition, saveAgentDefinition, type AgentDefinition } from "../../api/agents";
+import { DetailFields } from "../../components/detail/DetailFields";
+import { knownFields } from "../commands/hints";
+import {
+  deleteAgentDefinition,
+  hasPage,
+  saveAgentDefinition,
+  type AgentDefinition,
+} from "../../api/agents";
 import { CopyButton } from "../../components/CopyButton";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { entityName } from "../../components/entityName";
@@ -60,7 +67,7 @@ export function AgentCommandList({
 }) {
   const { t } = useTranslation();
   const chat = (a: AgentDefinition) =>
-    a.chatPage ? t("agents.hasChatPage") : t("agents.headless");
+    hasPage(a) ? t("agents.hasChatPage") : t("agents.headless");
   const columns: ListColumn<AgentDefinition>[] = [
     { key: "name", label: t("commandsPage.colName"), sortValue: (a) => a.name },
     {
@@ -115,7 +122,7 @@ export function AgentCommandList({
                 <Table.Td>{entityName("domain", a.domainId)}</Table.Td>
                 <Table.Td>{a.purpose}</Table.Td>
                 <Table.Td>
-                  <Badge size="sm" variant="light" color={a.chatPage ? "green" : "gray"}>
+                  <Badge size="sm" variant="light" color={hasPage(a) ? "green" : "gray"}>
                     {chat(a)}
                   </Badge>
                 </Table.Td>
@@ -274,7 +281,7 @@ export function AgentPanel({
       {tabs}
       {section === "command" && (
         <Group gap="xs">
-          {agent.chatPage && mayChat && (
+          {hasPage(agent) && mayChat && (
             <Button
               component={Link}
               to={`/agents/${encodeURIComponent(agent.name)}`}
@@ -301,6 +308,9 @@ export function AgentPanel({
           <AgentFields agent={agent} onChange={noSections} choices={choices} />
         </FormSections>
       </FormRead>
+      {section === "command" && agent.known !== undefined && (
+        <DetailFields testId="agent-known" fields={knownFields(t, agent.known)} />
+      )}
       <PanelActions>
         <Group gap="sm" wrap="nowrap">
           <ActionIcon

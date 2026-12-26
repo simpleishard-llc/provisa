@@ -14,6 +14,7 @@
       "webhook_not_found": "Webhook '{{name}}' nicht gefunden",
       "written_table_not_registered": "'{{table}}' ist keine registrierte Tabelle der Quelle '{{source_id}}'",
       "function_exists": "Die Funktion '{{name}}' existiert bereits",
+      "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
       "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite"
+      "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
+      "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
+      "name_taken": "Nicht gespeichert: {{reason}}",
+      "in_use": "Nicht gelöscht: {{reason}}",
+      "call_refused": "Der Agent {{name}}: {{reason}}",
+      "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
+      "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

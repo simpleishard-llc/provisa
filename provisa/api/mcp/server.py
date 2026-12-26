@@ -1767,7 +1767,7 @@ def _install_tool_groups(
     from mcp.server.lowlevel import NotificationOptions
     from mcp.shared.exceptions import McpError
 
-    from provisa.api.mcp import tool_groups
+    from provisa.api.mcp import command_tools, tool_groups
 
     async def _offered_builtins() -> tuple[set[str], list]:
         held, commands = await offer()
@@ -1828,7 +1828,8 @@ def _install_tool_groups(
             return await mcp.call_tool(name, arguments)
         if _is_skill_tool(name):
             return list(_convert_to_content(await read_skill(arguments)))
-        return list(_convert_to_content(await call_command(name, arguments)))
+        answer = await call_command(name, arguments)
+        return command_tools.as_image(answer["rows"]) or list(_convert_to_content(answer))
 
     async def _called(name: str, arguments: dict[str, Any]) -> Any:
         # REQ-2411: every tool result carries the channel notices its person is owed, read after

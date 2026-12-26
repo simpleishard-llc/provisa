@@ -58,14 +58,20 @@ from pydantic import (
     model_validator,
 )
 
+#: The columns of the one row an image is, its content in base64.
+IMAGE_COLUMNS = ("media_type", "content", "caption")
+
 ValueType = Literal["text", "number", "boolean", "date", "choice", "choices", "domains"]
-ResultType = Literal["rows", "estimates", "text"]
+ResultType = Literal["rows", "estimates", "text", "image"]
 Width = Literal["whole", "half", "third"]
 #: How a person sees the one conversation: its results as they stand now, or all of it.
 View = Literal["results", "chat"]
 
 #: The value every start takes; no further value may be called this.
 QUESTION = "question"
+#: What a call of the agent as a command (``agents.as_command``) names the wanted result by; no
+#: value a call passes may be called this either.
+RESULT = "result"
 
 #: The languages an answer's queries are written in (``provisa.nl.job.NlTarget``).
 QUERY_LANGUAGES = ("cypher", "graphql", "sql", "grpc", "jsonapi", "openapi")
@@ -183,12 +189,48 @@ class AskValue(_TypedValue):
     required: bool = False
 
 
+class ChartOf(_Declared):
+    """A chart Provisa draws from a result of rows of the same answer, as the chart widget draws
+    it: no model is called, so picture and rows agree (REQ-2478)."""
+
+    result: str
+    kind: Literal["bar"] = "bar"
+    # The columns of the result: what each bar is of, and how long it is.
+    category: str = Field(min_length=1)
+    measure: str = Field(min_length=1)
+
+
+class ImageSource(_Declared):
+    """Where an image comes from: a chart of a result, or a command the agent uses."""
+
+    chart: ChartOf | None = None
+    command: str | None = None
+
+    @model_validator(mode="after")
+    def _is_one_of_them(self) -> "ImageSource":
+        if (self.chart is None) == (not self.command):
+            raise ValueError("an image comes from a chart of a result or from a command: name one")
+        return self
+
+
 class AgentResult(_Named):
     """A named typed value the agent returns and keeps current. How it is drawn is the layout's."""
 
     type: ResultType
     # What it holds and what should change it, in plain words: what the agent judges by.
     description: str = ""
+    # Of an image, where it comes from.
+    source: ImageSource | None = None
+
+    @model_validator(mode="after")
+    def _an_image_has_a_source(self) -> "AgentResult":
+        if (self.type == "image") != (self.source is not None):
+            raise ValueError(
+                f"the image {self.name!r} says where it comes from"
+                if self.type == "image"
+                else f"the result {self.name!r} is no image and has no source"
+            )
+        return self
 
 
 class Estimate(_Named):
@@ -303,6 +345,12 @@ WIDGETS: tuple[Widget, ...] = (
     Widget(name="table", group="answer", shows="rows as a table", parameters=(_of("rows"),)),
     Widget(name="chart", group="answer", shows="rows as a chart", parameters=(_of("rows"),)),
     Widget(
+        name="image",
+        group="answer",
+        shows="an image, with its caption",
+        parameters=(_of("image"),),
+    ),
+    Widget(
         name="estimates",
         group="answer",
         shows="estimates, each with its value and unit, and its range and basis where it has them",
@@ -375,19 +423,45 @@ class AgentContract(_Declared):
     @model_validator(mode="after")
     def _names_each_once(self) -> "AgentContract":
         for what, names in (
-            ("value", [QUESTION, *(v.name for v in self.ask)]),
+            ("value", [QUESTION, RESULT, *(v.name for v in self.ask)]),
             ("result", [r.name for r in self.results]),
         ):
             if twice := named_twice(names):
                 raise ValueError(f"the contract declares the {what} {twice} more than once")
         return self
 
+    @model_validator(mode="after")
+    def _charts_are_of_its_rows(self) -> "AgentContract":
+        rows = {r.name for r in self.results if r.type == "rows"}
+        for result in self.images():
+            assert result.source is not None  # an image has one
+            chart = result.source.chart
+            if chart is not None and chart.result not in rows:
+                raise ValueError(
+                    f"the image {result.name!r} is a chart of {chart.result!r}, which is no result "
+                    "of rows of the contract"
+                )
+        return self
+
+    def images(self) -> list[AgentResult]:
+        return [r for r in self.results if r.type == "image"]
+
+
+def images_refusal(contract: AgentContract, commands: Iterable[str]) -> str | None:
+    """Why an agent that uses ``commands`` cannot have the images of ``contract``, or None."""
+    used = set(commands)
+    for result in contract.images():
+        command = result.source.command if result.source else None
+        if command and command not in used:
+            return f"the image {result.name!r} comes from the command {command!r}, which it does not use"
+    return None
+
 
 def settings_refusal(settings: Sequence[AgentSetting], contract: AgentContract) -> str | None:
     """Why ``settings`` cannot be those of an agent with ``contract``, or None when they can."""
     if twice := named_twice([s.name for s in settings]):
         return f"the setting {twice} is declared more than once"
-    asked = {QUESTION, *(v.name for v in contract.ask)}
+    asked = {QUESTION, RESULT, *(v.name for v in contract.ask)}
     both = [s.name for s in settings if s.setter == "person" and s.name in asked]
     if both:
         # Each is an argument of a call, and a call has one argument of a name.
@@ -500,6 +574,27 @@ def _rows_named(rows: list[dict[str, Any]], path: str) -> tuple[Any, str]:
     return found[0][column], words[-1] if words else ""
 
 
+def _image_made(value: Any) -> dict[str, str]:
+    refusal = "takes an image: its media type, its content in base64 and a caption in words"
+    if not isinstance(value, Mapping) or value.keys() != set(IMAGE_COLUMNS):
+        raise ValueError(refusal)
+    if any(not isinstance(v, str) for v in value.values()):
+        raise ValueError(refusal)
+    if not value["media_type"].startswith("image/"):
+        raise ValueError(f"{refusal}; {value['media_type']!r} is no type of image")
+    return {column: value[column] for column in IMAGE_COLUMNS}
+
+
+def image_of(rows: Any) -> dict[str, str] | None:
+    """The image ``rows`` are, one row of :data:`IMAGE_COLUMNS`, or None when they are none."""
+    if not isinstance(rows, list) or len(rows) != 1:
+        return None
+    try:
+        return _image_made(rows[0])
+    except ValueError:  # any other row of any other command
+        return None
+
+
 def _estimates_made(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("takes a list of estimates")
@@ -540,6 +635,7 @@ RESULT_KINDS: dict[ResultType, ResultKind] = {
     "rows": ResultKind("table", _rows_made, _rows_named),
     "estimates": ResultKind("estimates", _estimates_made, _estimates_named),
     "text": ResultKind("text", _text_made),
+    "image": ResultKind("image", _image_made),
 }
 
 #: How a text names the value it writes: ``{{result.estimate}}``, ``{{result.estimate.low}}``,
@@ -834,8 +930,15 @@ def describe(
     }
 
 
+def is_headless(agent: Mapping[str, Any]) -> bool:
+    """Whether the stored ``agent`` has results and lays none of them out (REQ-2478): it has no
+    page, and is called as a command or by another agent."""
+    return bool(contract_of(agent).results) and not agent["layout"]
+
+
 def _plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
-    """The page of an agent that lays out none, drawn from its contract and settings."""
+    """The page of an agent that lays out none, drawn from its contract and settings; and what the
+    form starts a layout with."""
     return [
         *(
             LayoutBlock(widget="setting", parameters={"setting": s.name})

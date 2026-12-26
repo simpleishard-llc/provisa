@@ -461,16 +461,28 @@ _COMMAND_LISTS = ("arguments",)
 
 async def list_commands_command(_args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.list_commands()``: one row per command the caller may invoke, its
-    arguments as JSON."""
-    return [
-        {k: (_json(v) if k in _COMMAND_LISTS else v) for k, v in c.items()}
-        for c in list_commands(state, role)
-    ]
+    arguments as JSON; what its author declared of it, null where nothing was; and what Provisa
+    knows of it from its calls (REQ-2478)."""
+    from provisa.core.command_hints import known, usages
+
+    usage = {} if state.model_db is None else await usages(state.model_db)
+    rows = []
+    for c in list_commands(state, role):
+        row = {k: (_json(v) if k in _COMMAND_LISTS else v) for k, v in c.items() if k != "hints"}
+        rows.append({**row, **c["hints"], **known(c["command"], c["type"] == "agent", usage)})
+    return rows
 
 
 def commands_from_rows(rows: list[dict]) -> list[dict]:
-    """``provisa.list_commands``'s rows back as the MCP tool answers them."""
-    return [{k: (json.loads(v) if k in _COMMAND_LISTS else v) for k, v in r.items()} for r in rows]
+    """``provisa.list_commands``'s rows back as the MCP tool answers them: a hint that is not
+    declared, or not known yet, is left out."""
+    from provisa.core.command_hints import HINTS
+
+    unsaid = {*HINTS, "usual_seconds", "usual_cost_usd"}
+    said: list[dict[str, Any]] = [
+        {k: v for k, v in r.items() if v is not None or k not in unsaid} for r in rows
+    ]
+    return [{k: (json.loads(v) if k in _COMMAND_LISTS else v) for k, v in r.items()} for r in said]
 
 
 _ROLE_PARTS = ("role", "members", "can_do", "can_switch_to")

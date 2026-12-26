@@ -31,11 +31,13 @@ from pydantic import (
     model_validator,
 )
 
+from provisa.core.command_hints import CommandHints
 from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
     LayoutBlock,
     View,
+    images_refusal,
     layout_refusal,
     settings_refusal,
     views_refusal,
@@ -2345,6 +2347,8 @@ class Agent(BaseModel):  # REQ-2465
     # Behaviour.
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
+    # What its author declares of it as a command (REQ-2478).
+    hints: CommandHints = Field(default_factory=CommandHints)
     instructions: str | None = None
     # Folders in the Agent Skills format, each kept whole.
     skills: list[Skill] = Field(default_factory=list)
@@ -2385,10 +2389,20 @@ class Agent(BaseModel):  # REQ-2465
         return self
 
     @model_validator(mode="after")
+    def _its_answers_vary(self) -> "Agent":  # REQ-2478
+        if self.hints.deterministic is not None:
+            raise ValueError(
+                f"agent {self.name!r}: an agent's answers may always vary, so it does not declare "
+                "whether it is deterministic"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _parts_hold_together(self) -> "Agent":
         contract = self.contract or AgentContract()
         refusal = (
             settings_refusal(self.settings, contract)
+            or images_refusal(contract, self.commands)
             or layout_refusal(self.layout, contract, self.settings)
             or views_refusal(self.views)
             or plan_refusal(self.plan)
@@ -3564,6 +3578,8 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # and never registered on its own. None for a function with no table form (anything but a
     # source operation that reads rows and requires a parameter).
     exposed_as_table: bool | None = None
+    # REQ-2478: what its author declares of it, for its callers to read.
+    hints: CommandHints = Field(default_factory=CommandHints)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3580,6 +3596,14 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
         from provisa.core.void_command import check
 
         check(self.name, self.output_columns, self.returns, self.return_schema)
+        return self
+
+    @model_validator(mode="after")
+    def _agent_is_defined_as_one(self) -> "Function":  # REQ-2478
+        if self.impl_kind == "agent":
+            raise ValueError(
+                f"command {self.name!r}: an agent is a command of its own type, defined under agents"
+            )
         return self
 
     @model_validator(mode="after")
@@ -3682,6 +3706,8 @@ class Webhook(BaseModel):  # REQ-209, REQ-210, REQ-211
     # webhook is called, and is made only when the hook approves it; with no hook configured the
     # call is refused. The same approval a command declares.
     requires_approval: bool = False
+    # REQ-2478: what its author declares of it, for its callers to read.
+    hints: CommandHints = Field(default_factory=CommandHints)
 
     @model_validator(mode="before")
     @classmethod

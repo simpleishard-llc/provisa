@@ -96,6 +96,7 @@ export function enteredCommandInput(
     materialize: false,
     requiresApproval: form.requiresApproval,
     languageBindings: form.languageBindings,
+    hints: form.hints,
   };
 }
 

@@ -26,6 +26,7 @@ import type {
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { entityName } from "../../components/entityName";
+import { hintFields } from "./hints";
 import { RestrictedToCell } from "../../components/RestrictedToCell";
 import type { RoleNode } from "../../components/restrictedToRoles";
 import {
@@ -286,6 +287,7 @@ export function FunctionRead({
             label: t("commandFormFields.requiresApproval"),
             value: yesNo(Boolean(fn.requiresApproval)),
           },
+          ...hintFields(t, fn),
           ...common.tail,
         ]}
       />
@@ -376,6 +378,7 @@ export function WebhookRead({ wh, roles }: { wh: TrackedWebhook; roles: readonly
             label: t("commandFormFields.requiresApproval"),
             value: wh.requiresApproval ? t("commandsPage.yes") : t("commandsPage.no"),
           },
+          ...hintFields(t, wh),
           ...common.tail,
         ]}
       />

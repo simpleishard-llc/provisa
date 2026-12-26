@@ -182,34 +182,3 @@ export function withCategory(
     : (measures.find((m) => m !== category) as string);
   return { measure, category };
 }
-
-export interface Bar {
-  /** Where the bar starts along the track and how long it is, in percent of it. */
-  start: number;
-  length: number;
-}
-
-/** Each value's bar on one scale that always holds zero; a missing value has none. */
-export function barsOf(values: readonly unknown[]): (Bar | null)[] {
-  const numbers = values.map((v) => (v === null || v === undefined ? null : Number(v)));
-  const known = numbers.filter((n): n is number => n !== null);
-  const low = Math.min(0, ...known);
-  const span = Math.max(0, ...known) - low;
-  return numbers.map((n) =>
-    n === null
-      ? null
-      : span === 0
-        ? { start: 0, length: 0 }
-        : { start: ((Math.min(n, 0) - low) / span) * 100, length: (Math.abs(n) / span) * 100 },
-  );
-}
-
-/** The rows shown from the start of a long result. */
-export const TOP_LIMIT = 100;
-
-/** Cypher/GraphQL group-by rows carry nested maps and lists (a `nodes` collection, a related
- *  entity map); String() renders those as "[object Object]", so they are serialized instead. */
-export function formatCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
-}

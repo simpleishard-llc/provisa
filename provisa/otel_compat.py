@@ -995,6 +995,7 @@ TRANSPORT_BY_KIND: dict[str, str] = {
     "sql_expression": "sql",  # REQ-2168: a SQL expression template, through the one pipeline
     "builtin": "builtin",  # REQ-2168: a command Provisa ships (the APOC set), in process
     "code_command": "code",  # REQ-2226, REQ-2228: a code source's @command or @query, in its worker
+    "agent": "agent",  # REQ-2478: an agent, in the chat engine
 }
 
 

@@ -614,6 +614,8 @@ agents = Table(
         server_default='[{"name": "answer", "does": "model"}]',
     ),
     Column("views", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2478: what its author declares of it as a command (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
@@ -2064,6 +2066,8 @@ tracked_functions = Table(
     # REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
     # table derived from it; NULL for a function that has no table form.
     Column("exposed_as_table", Boolean),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 
@@ -2235,6 +2239,8 @@ tracked_webhooks = Table(
     Column("kind", Text, nullable=False, server_default="mutation"),
     # REQ-209, REQ-1924: each call is approved by the approval hook before the webhook is called.
     Column("requires_approval", Boolean, nullable=False, server_default=false()),
+    # REQ-2478: what its author declares of it (core.command_hints).
+    Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
 )
 
 # REQ-1003, REQ-1004: the org's scheduled triggers. Model rows (REQ-1919): the org schema is the org,
@@ -3342,6 +3348,19 @@ role_llm_usage = Table(
     Column("bucket", DateTime(timezone=True), primary_key=True),  # the bucket's start, UTC
     Column("tokens", BigInteger(), nullable=False, server_default="0"),
     Column("usd", Float, nullable=False, server_default="0"),
+)
+
+
+# REQ-2478: what the calls of each command took together (core.command_hints).
+command_usage = Table(
+    "command_usage",
+    metadata,
+    Column("command", Text, primary_key=True),
+    Column("calls", BigInteger(), nullable=False),
+    Column("seconds", Float, nullable=False),
+    Column("model_calls", BigInteger(), nullable=False),  # those a model was used in
+    Column("priced_calls", BigInteger(), nullable=False),  # those whose cost is known
+    Column("usd", Float, nullable=False),
 )
 
 

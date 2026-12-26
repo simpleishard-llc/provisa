@@ -13,6 +13,7 @@ import { Download, FileDown, Network } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toResultRedirect } from "../api/admin";
+import { ReturnedImage } from "./ReturnedImage";
 import type { ChatArtifact as Artifact } from "../hooks/useMcpChat";
 import { usePageOpen } from "../hooks/usePageOpen";
 import { ResultRedirectNotice } from "./ResultRedirectNotice";
@@ -65,6 +66,13 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
           </Button>
         </Group>
       </Paper>
+    );
+  }
+  if (artifact.kind === "image") {
+    return (
+      <Box mt="xs">
+        <ReturnedImage image={artifact} />
+      </Box>
     );
   }
   if (artifact.kind === "file") {

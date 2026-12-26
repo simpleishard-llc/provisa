@@ -10,6 +10,7 @@
 
 // REQ-2465: the agents a person may use, each with its page, and the definitions their owners edit.
 
+import type { CommandHints, KnownHints } from "./actions";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -18,7 +19,7 @@ export type AgentValueType =
   "text" | "number" | "boolean" | "date" | "choice" | "choices" | "domains";
 export type AgentValue = string | number | boolean | string[] | null;
 export type AgentView = "results" | "chat";
-export type AgentResultType = "rows" | "estimates" | "text";
+export type AgentResultType = "rows" | "estimates" | "text" | "image";
 export type BlockWidth = "whole" | "half" | "third";
 
 /** An agent as a person who may use it is offered it. */
@@ -50,10 +51,18 @@ export interface AgentSetting extends TypedValue {
   setter: "definer" | "person";
 }
 
+/** Where an image comes from (REQ-2478): a chart of a result of rows, or a command the agent uses. */
+export interface AgentImageSource {
+  chart?: { result: string; category: string; measure: string } | null;
+  command?: string | null;
+}
+
 export interface AgentResultDeclared {
   name: string;
   type: AgentResultType;
   description: string;
+  /** Of an image alone. */
+  source?: AgentImageSource | null;
 }
 
 export interface AgentBlock {
@@ -104,6 +113,15 @@ export interface AgentDefinition {
   views: AgentView[];
   /** Its steps, as the server gives them; an agent not saved yet has none. The form keeps them. */
   plan?: { name: string; does: string }[];
+  /** What its author declares of it as a command (REQ-2478). */
+  hints: CommandHints;
+  /** What the server knows of it from its calls; an agent not saved yet has none. */
+  known?: KnownHints;
+}
+
+/** Whether the agent has a page people open: one with results and no layout has none (REQ-2478). */
+export function hasPage(agent: Pick<AgentDefinition, "chatPage" | "contract" | "layout">): boolean {
+  return agent.chatPage && !((agent.contract?.results.length ?? 0) > 0 && !agent.layout.length);
 }
 
 export interface WidgetParameter {
@@ -189,6 +207,7 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   const body: Partial<AgentDefinition> = { ...agent };
   delete body.name;
   delete body.uri;
+  delete body.known;
   return body as Omit<AgentDefinition, "name" | "uri">;
 }
 

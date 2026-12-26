@@ -17,10 +17,11 @@ A mutation-kind command is run with POST. JSON:API serves both at /<domain>/comm
 real routers, schema and GraphQL action-field execution run; only the command executor is
 replaced by a recorder that answers fixed rows."""
 
-# Requirements: REQ-1929
+# Requirements: REQ-1929, REQ-2478
 
 from __future__ import annotations
 
+import base64
 import json
 from types import SimpleNamespace
 
@@ -130,10 +131,11 @@ def api(monkeypatch):
         schema_build_cache={"domains": _DOMAINS},
     )
     calls: list[tuple[str, dict, str]] = []
+    answer = list(_ROWS)
 
     async def _invoke(name, args, _state, role_id):
         calls.append((name, dict(args), role_id))
-        return [dict(r) for r in _ROWS]
+        return [dict(r) for r in answer]
 
     monkeypatch.setattr(mutations, "invoke_tracked_function", _invoke)
     monkeypatch.setattr(action_exec, "invoke_tracked_function", _invoke)
@@ -148,7 +150,7 @@ def api(monkeypatch):
     app.include_router(rest_generator.create_rest_router(state))
     app.include_router(jsonapi_generator.create_jsonapi_router(state))
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-    return SimpleNamespace(client=client, calls=calls)
+    return SimpleNamespace(client=client, calls=calls, answer=answer)
 
 
 def _as(role: str, extra: dict | None = None) -> dict:
@@ -248,6 +250,39 @@ async def test_a_role_whose_schema_lacks_the_command_is_told_it_is_unknown(api, 
     )
     assert resp.status_code == 404
     assert api.calls == []
+
+
+@pytest.mark.parametrize(
+    ("accept", "answered"),
+    [
+        ("image/png", "image/png"),
+        ("image/*;q=0.8", "image/png"),
+        ("image/webp", "application/json"),
+        ("*/*", "application/json"),
+    ],
+)
+async def test_an_image_is_given_as_itself_where_the_accept_names_its_type(api, accept, answered):
+    """REQ-2478."""
+    picture = base64.b64encode(b"\x89PNG").decode()
+    api.answer[:] = [{"media_type": "image/png", "content": picture, "caption": "Margin"}]
+    resp = await api.client.post(
+        "/data/rest/petstore/commands/add_pet", json={}, headers=_as("analyst", {"accept": accept})
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith(answered)
+    if answered == "image/png":
+        assert resp.content == b"\x89PNG"
+    else:
+        assert resp.json()["data"][0]["caption"] == "Margin"
+
+
+async def test_rows_are_json_whatever_image_the_accept_names(api):
+    resp = await api.client.post(
+        "/data/rest/petstore/commands/add_pet",
+        json={},
+        headers=_as("analyst", {"accept": "image/png"}),
+    )
+    assert resp.json() == {"data": _ROWS}
 
 
 # --- JSON:API -----------------------------------------------------------------------------------

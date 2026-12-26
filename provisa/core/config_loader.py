@@ -2090,7 +2090,7 @@ async def _load_after_tables(  # REQ-1919
     from provisa.core.repositories import agent as agent_repo
 
     for agent in config.agents:
-        await agent_repo.upsert(conn, agent)
+        await agent_repo.upsert(conn, agent, beside=config.agents)
     for ta in config.tag_assignments:
         if ta.object_type == "agent":
             await tag_repo.assign(conn, ta)

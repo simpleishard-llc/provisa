@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "Non dichiarato",
+    "notKnown": "Non ancora noto",
+    "deterministic": "Deterministico",
+    "deterministicHelp": "Lo stesso input dà la stessa risposta.",
+    "idempotent": "Idempotente",
+    "idempotentHelp": "Chiamarlo due volte non fa più che chiamarlo una volta.",
+    "reversible": "Reversibile",
+    "reversibleHelp": "Ciò che modifica può essere annullato.",
+    "reachesOutside": "Accede all'esterno",
+    "reachesOutsideHelp": "Chiama un servizio che Provisa non gestisce.",
+    "usesModel": "Usa un modello",
+    "usualTime": "Tempo abituale",
+    "usualCost": "Costo abituale"
+  }
+}

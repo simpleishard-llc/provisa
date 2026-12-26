@@ -14,6 +14,7 @@
       "webhook_not_found": "No se encontró el webhook '{{name}}'",
       "written_table_not_registered": "'{{table}}' no es una tabla registrada del origen '{{source_id}}'",
       "function_exists": "La función '{{name}}' ya existe",
+      "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'",
       "webhook_exists": "El webhook '{{name}}' ya existe",
       "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' es un comando del sistema: su definición no se puede editar",
@@ -1179,11 +1180,18 @@
     "agents": {
       "database_unavailable": "No se puede acceder al plano de control",
       "not_found": "No hay ningún agente llamado {{name}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat"
+      "no_page": "El agente {{name}} no tiene página: se llama como un comando",
+      "uses_itself": "No se guardó: el agente se usaría a sí mismo: {{circle}}",
+      "name_taken": "No se guardó: {{reason}}",
+      "in_use": "No se eliminó: {{reason}}",
+      "call_refused": "El agente {{name}}: {{reason}}",
+      "call_failed": "El agente {{name}} no dio respuesta: {{reason}}",
+      "called_per_row": "Al agente {{name}} se le pregunta una vez, nunca una vez por fila: llámelo solo o en FROM, con valores y sin columnas"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

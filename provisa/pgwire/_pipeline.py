@@ -2081,7 +2081,7 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     call — so the outer statement only ever sees ordinary local relations. Returns True on any hit
     (the caller then forces engine execution). No-op when no command is composed in the statement."""
     from provisa.api.data.action_exec import invoke_tracked_function, usable_commands
-    from provisa.executor.command_localize import localize_commands
+    from provisa.executor.command_localize import localize_commands, refuse_agents_per_row
 
     # Only the commands this role may call: one it may not reads as an unregistered relation.
     commands = usable_commands(state, role_id, webhooks=False)
@@ -2089,6 +2089,7 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
         return False
 
     _refuse_composed_mutators(tree, commands)
+    refuse_agents_per_row(tree, commands)
 
     async def _run(name: str, args: dict) -> list[dict]:
         return await invoke_tracked_function(name, args, state, role_id)

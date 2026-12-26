@@ -1895,7 +1895,8 @@ CREATE TABLE IF NOT EXISTS agents (
     purpose             TEXT,
     update_when         TEXT,               -- what should update its results, in plain words
     plan                JSONB NOT NULL DEFAULT '[{"name": "answer", "does": "model"}]',
-    views               JSONB NOT NULL DEFAULT '[]'
+    views               JSONB NOT NULL DEFAULT '[]',
+    hints               JSONB NOT NULL DEFAULT '{}'  -- REQ-2478: what its author declares of it
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
@@ -1905,6 +1906,7 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS update_when TEXT;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS plan JSONB NOT NULL
     DEFAULT '[{"name": "answer", "does": "model"}]';
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS views JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
@@ -2456,6 +2458,7 @@ CREATE TABLE IF NOT EXISTS tracked_functions (
     writes_table  TEXT,  -- REQ-1924, REQ-871: "schema.table" of the registered table it writes
     language_bindings JSONB NOT NULL DEFAULT '{}',  -- REQ-2168: the command's name per language
     source_type   TEXT,  -- REQ-1986: the returned row's type as the source's schema names it
+    hints         JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
     exposed_as_table BOOLEAN,  -- REQ-1986: also a parameterized table, derived from it (NULL: no table form)
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2466,6 +2469,7 @@ ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS writes_table TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS language_bindings JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS source_type TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS exposed_as_table BOOLEAN;
+ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
 
 -- Tracked webhooks exposed as GraphQL mutations (REQ-211)
 CREATE TABLE IF NOT EXISTS tracked_webhooks (
@@ -2481,10 +2485,12 @@ CREATE TABLE IF NOT EXISTS tracked_webhooks (
     domain_id          TEXT NOT NULL DEFAULT '',
     description        TEXT,
     requires_approval  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-209, REQ-1924: each call approved by the hook
+    hints              JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
 
 -- REQ-1003, REQ-1004: the org's scheduled triggers, in its model (REQ-1919). The schema is the org:
 -- a trigger runs bound to the org whose model holds it, and only prod's are scheduled.
@@ -3591,6 +3597,17 @@ CREATE TABLE IF NOT EXISTS role_llm_usage (
     tokens  BIGINT NOT NULL DEFAULT 0,
     usd     DOUBLE PRECISION NOT NULL DEFAULT 0,
     PRIMARY KEY (role_id, grain, bucket)
+);
+
+-- REQ-2478: what the calls of each command took together, from which its usual time and cost are
+-- read (core/command_hints.py). Mirrors schema_org.command_usage.
+CREATE TABLE IF NOT EXISTS command_usage (
+    command      TEXT PRIMARY KEY,
+    calls        BIGINT NOT NULL,
+    seconds      DOUBLE PRECISION NOT NULL,
+    model_calls  BIGINT NOT NULL,                -- those a model was used in
+    priced_calls BIGINT NOT NULL,                -- those whose cost is known
+    usd          DOUBLE PRECISION NOT NULL
 );
 
 

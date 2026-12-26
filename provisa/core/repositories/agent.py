@@ -21,13 +21,14 @@ name in the agent, and a removal is refused naming the agents.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
 from provisa.core import builtin_commands, model_change, model_uri
+from provisa.core.command_bindings import CommandBindingRefused, check_names
 from provisa.core.models import Agent
 from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
@@ -69,11 +70,70 @@ class AgentDeleteRefused(ValueError):
         )
 
 
+class AgentCircle(ValueError):
+    """An agent that would use itself, directly or through the agents it uses (REQ-2478)."""
+
+    def __init__(self, circle: list[str]) -> None:
+        self.circle = circle
+        super().__init__(f"agent {circle[0]!r} would use itself: {' -> '.join(circle)}")
+
+
 async def _names(conn: "Connection", statement: Any) -> set[str]:
     return {r[0] for r in (await conn.execute_core(statement)).fetchall()}
 
 
-async def _refuse_unknown(conn: "Connection", agent: Agent) -> None:
+def circle_of(uses: Mapping[str, Iterable[str]], name: str) -> list[str] | None:
+    """How the agent ``name`` comes back to itself, or None. ``uses``: each agent's commands."""
+    ways, seen = [[name]], set()
+    while ways:
+        way = ways.pop()
+        for used in uses.get(way[-1], ()):  # a command that is no agent uses none
+            if used == name:
+                return [*way, used]
+            if used not in seen:
+                seen.add(used)
+                ways.append([*way, used])
+    return None
+
+
+async def _refuse_circle(conn: "Connection", agent: Agent, others: Mapping[str, Agent]) -> None:
+    """Refuse an agent the agents it uses lead back to, naming the circle (REQ-2478)."""
+    result = await conn.execute_core(select(agents.c.name, agents.c.commands))
+    uses = {r.name: list(r.commands) for r in result.fetchall()}
+    uses |= {n: a.commands for n, a in others.items()} | {agent.name: agent.commands}
+    circle = circle_of(uses, agent.name)
+    if circle is not None:
+        raise AgentCircle(circle)
+
+
+async def _refuse_name_held(conn: "Connection", agent: Agent) -> None:
+    """Refuse an agent whose name another command is called by in a language
+    (``CommandBindingRefused``, naming both), as a command's save is refused (REQ-2478): the build
+    refuses two commands of one name, and with them the whole model."""
+    from provisa.agents.as_command import command_of
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+
+    f, w = tracked_functions.c, tracked_webhooks.c
+    functions = (
+        await conn.execute_core(select(f.name, f.impl_kind, f.language_bindings))
+    ).fetchall()
+    held = [
+        *builtin_commands.declared(),
+        *(
+            dict(r._mapping)
+            for r in functions
+            if r.impl_kind not in (builtin_commands.SYSTEM_GRANT, COLUMN_TRANSFORM)
+        ),
+        *({"name": n} for n in await _names(conn, select(w.name))),
+    ]
+    if any(c["name"] == agent.name for c in held):
+        raise CommandBindingRefused(
+            f"the name {agent.name!r} is held by another command, and an agent is a command"
+        )
+    check_names([*held, command_of(agent.model_dump())])
+
+
+async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str, Agent]) -> None:
     named = {
         # REQ-2248: a retired domain is out of service and holds nothing new.
         "domain": (
@@ -85,7 +145,9 @@ async def _refuse_unknown(conn: "Connection", agent: Agent) -> None:
             agent.commands,
             await _names(conn, select(tracked_functions.c.name))
             | await _names(conn, select(tracked_webhooks.c.name))
-            | builtin_commands.shipped_kinds().keys(),  # REQ-1008: the commands Provisa ships
+            | builtin_commands.shipped_kinds().keys()  # REQ-1008: the commands Provisa ships
+            | await _names(conn, select(agents.c.name))  # REQ-2478: an agent is a command
+            | {agent.name, *others},
         ),
     }
     for kind, (names, known) in named.items():
@@ -94,10 +156,15 @@ async def _refuse_unknown(conn: "Connection", agent: Agent) -> None:
             raise AgentReferenceUnknown(agent.name, kind, unknown)
 
 
-async def upsert(conn: "Connection", agent: Agent) -> None:
+async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = ()) -> None:
     """Create the agent, or replace its definition. :class:`AgentReferenceUnknown` when it names a
-    domain, a role or a command that does not exist."""
-    await _refuse_unknown(conn, agent)
+    domain, a role or a command that does not exist, :class:`AgentCircle` when it would use itself,
+    and ``CommandBindingRefused`` when another command holds its name. ``beside`` are the agents a
+    configuration saves with it, in whatever order it names them."""
+    others = {a.name: a for a in beside}
+    await _refuse_unknown(conn, agent, others)
+    await _refuse_circle(conn, agent, others)
+    await _refuse_name_held(conn, agent)
     assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
     if not assessment.passes(None):
         raise RuntimeError(
@@ -107,7 +174,7 @@ async def upsert(conn: "Connection", agent: Agent) -> None:
     model_change.name(  # REQ-1524
         "upsert", model_change.uri(model_uri.agent_uri, agent.domain_id, agent.name)
     )
-    row = agent.model_dump()
+    row = agent.model_dump() | {"hints": agent.hints.stored()}
     await conn.upsert(
         agents,
         row,
@@ -137,7 +204,7 @@ async def list_all(conn: "Connection") -> list[dict]:
 
 async def delete(conn: "Connection", name: str) -> bool:
     """Delete one agent with its tags and the values people keep for it; False when there is none. It passes the consequences gate
-    (REQ-1969); no kind of object refers to an agent. The caller holds the transaction."""
+    (REQ-1969), which refuses one that another agent uses. The caller holds the transaction."""
     held = await get(conn, name)
     if held is None:
         return False

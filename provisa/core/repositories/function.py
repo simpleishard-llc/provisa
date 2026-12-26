@@ -92,6 +92,7 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         },
         "source_type": func.source_type,  # REQ-1986
         "exposed_as_table": func.exposed_as_table,  # REQ-1986
+        "hints": func.hints.stored(),  # REQ-2478
     }
     update_cols = [
         "source_id",
@@ -113,6 +114,7 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         "language_bindings",
         "source_type",
         "exposed_as_table",
+        "hints",
     ]
     function_id = await conn.upsert_returning(
         tracked_functions,
@@ -315,6 +317,7 @@ async def upsert_webhook(
         "description": wh.description,
         "kind": wh.kind,
         "requires_approval": wh.requires_approval,  # REQ-209, REQ-1924
+        "hints": wh.hints.stored(),  # REQ-2478
     }
     webhook_id = await conn.upsert_returning(
         tracked_webhooks,
@@ -333,6 +336,7 @@ async def upsert_webhook(
             "description",
             "kind",
             "requires_approval",
+            "hints",
         ],
     )
     return webhook_id
@@ -398,6 +402,7 @@ def function_from_dict(d: dict) -> Function:  # REQ-205, REQ-304
         language_bindings=d["language_bindings"],  # REQ-2168
         source_type=d.get("source_type"),  # REQ-1986
         exposed_as_table=d.get("exposed_as_table"),  # REQ-1986
+        hints=d["hints"],  # REQ-2478
     )
 
 
@@ -416,4 +421,5 @@ def webhook_from_dict(d: dict) -> Webhook:  # REQ-209, REQ-210
         description=d.get("description"),
         kind=d.get("kind", "mutation"),
         requires_approval=bool(d["requires_approval"]),  # REQ-209, REQ-1924
+        hints=d["hints"],  # REQ-2478
     )

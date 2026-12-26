@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "未聲明",
+    "notKnown": "尚不清楚",
+    "deterministic": "確定性",
+    "deterministicHelp": "相同的輸入會得出相同的答案。",
+    "idempotent": "冪等",
+    "idempotentHelp": "呼叫兩次的效果與呼叫一次相同。",
+    "reversible": "可還原",
+    "reversibleHelp": "它所作的更改可以還原。",
+    "reachesOutside": "存取外部",
+    "reachesOutsideHelp": "它呼叫並非由 Provisa 運行的服務。",
+    "usesModel": "使用模型",
+    "usualTime": "一般用時",
+    "usualCost": "一般費用"
+  }
+}

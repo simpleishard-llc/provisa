@@ -48,7 +48,7 @@ export async function fileToBase64(file: Blob): Promise<string> {
 }
 
 /** What Polly hands over besides text (the server's `artifact` event): a graph render_graph drew,
- *  a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
+ *  an image a command returned (REQ-2478), a result run_sql delivered as a file, or a file offer_download handed back (REQ-2114). Shown in
  *  the reply, never sent back to the model. */
 export type ChatArtifact =
   | { kind: "graph"; png: string; cypher: string; nodes: number; relationships: number }
@@ -59,6 +59,7 @@ export type ChatArtifact =
       expires_in: number | null;
       content_type: string | null;
     }
+  | ({ kind: "image" } & AgentImage)
   | { kind: "download"; filename: string; content_type: string; size: number; data: string };
 
 /** The artifact an `artifact` stream event carries: the event minus its `type` tag. Shared by every
@@ -81,7 +82,15 @@ export type AgentResultValue = {
   | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
   | { type: "estimates"; value: AgentEstimate[] }
   | { type: "text"; value: string }
+  | { type: "image"; value: AgentImage }
 );
+
+/** An image a command or an agent returned: its content in base64, and its caption. */
+export interface AgentImage {
+  media_type: string;
+  content: string;
+  caption: string;
+}
 
 export interface AgentEstimate {
   name: string;

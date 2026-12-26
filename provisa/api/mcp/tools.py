@@ -1344,11 +1344,6 @@ def render_graph(
     own Cytoscape stylesheet and layouts (force, hierarchy, or the ERD's elk) on the page's
     background for the theme. Drawn by Node (provisa-ui/graph-render), one process per call,
     within mcp.render_timeout_s."""
-    import shutil
-    import subprocess
-
-    from provisa.core import settings_registry
-
     if layout not in GRAPH_LAYOUTS:
         raise ValueError(f"layout must be one of {list(GRAPH_LAYOUTS)}, not {layout!r}")
     if theme not in GRAPH_THEMES:
@@ -1374,12 +1369,42 @@ def render_graph(
             if e["data"].get(end) not in ids:
                 raise ValueError(f"edge {e['data']['id']!r} {end} names no node in elements")
 
+    return _drawn_by_node(
+        "render_graph",
+        {
+            "elements": {"nodes": nodes, "edges": edges},
+            "layout": layout,
+            "theme": theme,
+            "width": int(width),
+            "height": int(height),
+        },
+    )
+
+
+def render_chart(rows: list[dict], category: str, measure: str) -> bytes:
+    """``rows`` drawn as the UI's chart draws them (REQ-2478), as a PNG: a bar of ``measure`` for
+    each row, named by its ``category``, by the renderer of :func:`render_graph`."""
+    drawn = [{"category": r[category], "measure": r[measure]} for r in rows]
+    for value in (r["measure"] for r in drawn):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            raise ValueError(f"a chart draws numbers, and the column {measure!r} holds {value!r}")
+    chart = {"rows": drawn, "category": category, "measure": measure}
+    return _drawn_by_node("the chart", {"chart": chart})
+
+
+def _drawn_by_node(what: str, request: dict) -> bytes:
+    """The PNG the renderer draws for ``request``. ``what`` names the drawing in its errors."""
+    import shutil
+    import subprocess
+
+    from provisa.core import settings_registry
+
     node = shutil.which("node")
     if node is None:
-        raise RuntimeError("render_graph draws with Node, and `node` is not on this host's PATH")
+        raise RuntimeError(f"{what} draws with Node, and `node` is not on this host's PATH")
     if not GRAPH_RENDERER.is_file():
         raise RuntimeError(
-            f"render_graph's renderer is not built: {GRAPH_RENDERER} is missing "
+            f"{what}'s renderer is not built: {GRAPH_RENDERER} is missing "
             "(npm ci && npm run build in provisa-ui/graph-render)"
         )
     timeout = settings_registry.value("mcp.render_timeout_s")
@@ -1389,13 +1414,6 @@ def render_graph(
     # 2026-11-26). Elsewhere the variable is unset and node inherits this environment unchanged.
     nix_ld_path = os.environ.get("NIX_LD_LIBRARY_PATH")
     env = None if nix_ld_path is None else {**os.environ, "LD_LIBRARY_PATH": nix_ld_path}
-    request = {
-        "elements": {"nodes": nodes, "edges": edges},
-        "layout": layout,
-        "theme": theme,
-        "width": int(width),
-        "height": int(height),
-    }
     try:
         done = subprocess.run(  # noqa: S603 -- the host's node, our own bundled script
             [node, str(GRAPH_RENDERER)],
@@ -1406,11 +1424,9 @@ def render_graph(
             env=env,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            f"render_graph took longer than mcp.render_timeout_s ({timeout} s)"
-        ) from exc
+        raise RuntimeError(f"{what} took longer than mcp.render_timeout_s ({timeout} s)") from exc
     if done.returncode != 0:
-        raise RuntimeError(f"render_graph failed: {done.stderr.decode(errors='replace').strip()}")
+        raise RuntimeError(f"{what} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout
 
 

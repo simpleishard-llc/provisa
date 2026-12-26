@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import httpx
 
+from provisa.agents.as_command import AGENT, is_agent, withheld
+from provisa.core.command_hints import declared as declared_hints, metered, used_model
 from provisa.api.data.action_governance import ActionEnforcement, govern_action_rows
 from provisa.api.data.argument_literals import UnknownLiteral, read_literal
 from provisa.api.errors import ApiError
@@ -68,7 +70,9 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
             field_name=exc.field_name,
             reason=exc.reason,
         ) from exc
-    assert role is not None  # admit_command refuses a call without one
+    assert role is not None and role_id is not None  # admit_command refuses a call without one
+    if withheld(state, role_id, command):  # REQ-2478: an agent takes the person's entitlement too
+        raise unknown_command(name)
     # REQ-2253, REQ-2465: an AI-assisted call runs no command of a domain outside its own; one
     # Provisa ships reads the domains itself.
     if not is_system(command):
@@ -221,6 +225,8 @@ async def _run_recorded(fn: dict, args: dict, state, role_id: str) -> list[dict]
     finally:
         facts = RUN_FACTS.get()
         RUN_FACTS.reset(token)
+        if facts is not None and facts["embed"]:
+            used_model(None)  # REQ-2478
         ended = _pending(facts["embed"] if facts is not None else [])
         if ended is not None and opened is not None:
             ended.start = opened.start
@@ -249,7 +255,7 @@ def _recorded(value):
 # never edits them (core/identity_caches, REQ-2149), so the objects a role's commands were read
 # from are the version the answer is for; each entry holds them, so no id is reused while it
 # answers. REQ-2403: the SQL surfaces ask on every statement (function_call.standalone_call).
-_USABLE: dict[int, tuple[Any, dict[tuple[Any, ...], tuple[Any, Any, dict[str, dict]]]]] = (
+_USABLE: dict[int, tuple[Any, dict[tuple[Any, ...], tuple[Any, Any, "_Usable"]]]] = (
     identity_caches.registered({})
 )
 _MAX_REGISTRIES = 64
@@ -264,12 +270,28 @@ def usable_commands(
     recognizes a command by its name in the statement (SQL, Cypher) recognizes only these, so a
     command the role may not use reads exactly like a name that was never registered.
 
-    Worked out once per role and model (REQ-2403) and shared: a caller reads it, never changes it."""
+    Worked out once per role and model (REQ-2403) and shared: a caller reads it, never changes it.
+    An agent (REQ-2478) is among them for a person entitled to it, which is asked on every call."""
+    usable = _usable_by_role(state, role_id, webhooks, language)
+    hidden = {n for n in usable.agents if withheld(state, role_id, usable.commands[n])}
+    if not hidden:
+        return usable.commands
+    return {n: c for n, c in usable.commands.items() if n not in hidden}
+
+
+class _Usable(NamedTuple):
+    """The commands a role may call, and the names among them that are agents."""
+
+    commands: dict[str, dict]
+    agents: tuple[str, ...]
+
+
+def _usable_by_role(state, role_id: str, webhooks: bool, language: str) -> _Usable:
     from provisa.core import domain_policy
 
     role = (getattr(state, "roles", None) or {}).get(role_id)
     if role is None:
-        return {}
+        return _Usable({}, ())
     # The model's own objects, by identity: an empty list read as ``or {}`` would be a new one on
     # every call.
     functions = getattr(state, "tracked_functions", None)
@@ -281,6 +303,7 @@ def usable_commands(
         if kept is not None and kept[0] is role and kept[1] is hooks:
             return kept[2]
     commands = _usable_commands(role, functions, hooks, language)
+    usable = _Usable(commands, tuple(n for n, c in commands.items() if is_agent(c)))
     if held is None or held[0] is not functions:
         if len(_USABLE) >= _MAX_REGISTRIES:
             _USABLE.pop(next(iter(_USABLE)), None)
@@ -288,8 +311,8 @@ def usable_commands(
         identity_caches.keep(_USABLE, functions, held)
     if len(held[1]) >= _MAX_PER_REGISTRY:
         held[1].pop(next(iter(held[1])), None)
-    held[1][key] = (role, hooks, commands)
-    return commands
+    held[1][key] = (role, hooks, usable)
+    return usable
 
 
 def _usable_commands(
@@ -359,7 +382,12 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
         name = fn.get("name")
         if not name or name in seen:
             continue
-        if role_id is not None and not command_reachable(fn, require_role(state.roles, role_id)):
+        if role_id is None:
+            if is_agent(fn):  # REQ-2478: it is offered to a person, and no role names none
+                continue
+        elif not command_reachable(fn, require_role(state.roles, role_id)) or withheld(
+            state, role_id, fn
+        ):
             continue
         seen.add(name)
         # REQ-2168: listed by its command binding in the surface's language; one excluded from
@@ -390,6 +418,9 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
                     if a.get("name")
                 ],
                 "description": fn.get("description", "") or "",
+                # REQ-2478: what it is, and what its author declared of it.
+                "type": AGENT if is_agent(fn) else "function",
+                "hints": declared_hints(fn),
             }
         )
     return sorted(out, key=lambda c: (c["domain"], c["name"]))
@@ -620,10 +651,12 @@ async def invoke_command(
         args = await _approved(name, fn, args, state, role_id)
         assert role_id is not None
         if fn.get("impl_kind") == "statement":
-            rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
+            async with metered(name, state):  # REQ-2478
+                rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
             return await _answered(rows, fn, role_id, state)
-        with _recorded_call(name, args, state, role_id):
-            rows = await dispatch_function(fn, args, state, role_id)
+        async with metered(name, state):  # REQ-2478
+            with _recorded_call(name, args, state, role_id):
+                rows = await dispatch_function(fn, args, state, role_id)
         # A statement command's write passed the pipeline's own write terminal, which already
         # did what follows a write to its table (REQ-2001).
         if fn.get("writes_table") and fn.get("impl_kind") != "statement":
@@ -634,7 +667,8 @@ async def invoke_command(
     # POST — the function dispatcher rejects scalar-only external calls (they can't batch).
     webhook = (getattr(state, "tracked_webhooks", None) or {}).get(name)
     if webhook is not None:
-        return await _invoke_webhook(name, _with_defaults(webhook, args), state, role_id)
+        async with metered(name, state):  # REQ-2478
+            return await _invoke_webhook(name, _with_defaults(webhook, args), state, role_id)
     reason = state.undefined_commands.get(name)
     if reason is not None:
         # REQ-1942: a command of a source bound to a synthetic store is not defined in a Test (synthetic)

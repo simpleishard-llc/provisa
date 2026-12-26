@@ -85,12 +85,29 @@ export interface TrackedFunction {
   // REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
   // table derived from it; null for a function with no table form.
   exposedAsTable?: boolean | null;
+  hints?: CommandHints;
+  known?: KnownHints;
   // REQ-1008: a system command Provisa ships (provisa.<name>); its definition is not editable.
   system?: boolean;
   // REQ-1008 (amended 2026-12-02): a system command's shipped grant, and whether this org
   // grants it otherwise (visibleTo is then the org's grant).
   defaultVisibleTo?: string[];
   grantOverridden?: boolean;
+}
+
+/** What the author of a command declares of it (REQ-2478): null, or left out, is not declared. */
+export interface CommandHints {
+  deterministic?: boolean | null;
+  idempotent?: boolean | null;
+  reversible?: boolean | null;
+  reachesOutside?: boolean | null;
+}
+
+/** What Provisa knows of a command from its calls (REQ-2478): null until it has answered one. */
+export interface KnownHints {
+  usesModel: boolean;
+  usualSeconds: number | null;
+  usualCostUsd: number | null;
 }
 
 /** What a statement command's statement declares (REQ-2001), as the server derived it. */
@@ -125,6 +142,8 @@ export interface TrackedWebhook {
   // REQ-209: false when registered but not yet steward-approved — the webhook is absent from
   // the GraphQL schema and every other surface until its latest creation_request is executed.
   approved?: boolean;
+  hints?: CommandHints;
+  known?: KnownHints;
 }
 
 export async function fetchActions(): Promise<{
@@ -173,6 +192,7 @@ export async function saveFunction(
     languageBindings?: Record<string, LanguageBinding>;
     // REQ-1986: left out, the server keeps it, or at registration takes its default.
     exposedAsTable?: boolean;
+    hints?: CommandHints;
   },
   /** The name of the command saved over (an update), or null for a new one (a create, which
    *  refuses a name that exists). */
@@ -205,6 +225,7 @@ export async function saveWebhook(
     kind?: string;
     // REQ-209, REQ-1924: each call is approved by the deployment's approval hook before it is made.
     requiresApproval?: boolean;
+    hints?: CommandHints;
   },
   /** The name of the webhook saved over (an update), or null for a new one. */
   existingName: string | null,

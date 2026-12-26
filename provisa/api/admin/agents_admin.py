@@ -58,6 +58,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
+from provisa.agents.as_command import command_of, withheld
 from provisa.agents.contract import (
     WIDGETS,
     AgentContract,
@@ -67,6 +68,7 @@ from provisa.agents.contract import (
     contract_of,
     describe,
     describe_page,
+    is_headless,
     setting_refusal,
     settings_of,
     values_in_force,
@@ -85,6 +87,13 @@ from provisa.api.admin.capabilities import (
     right_reach,
 )
 from provisa.api.errors import ApiError
+from provisa.core.command_bindings import CommandBindingRefused
+from provisa.core.command_hints import (
+    CommandHints,
+    as_admin_reads,
+    known_as_admin_reads,
+    usages,
+)
 from provisa.core.model_uri import agent_uri
 from provisa.security.rights import Capability
 
@@ -108,6 +117,7 @@ class AgentBody(BaseModel):
     purpose: str | None = None
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
+    hints: CommandHints = Field(default_factory=CommandHints)
     instructions: str | None = None
     # Checked with the agent, as its contract is.
     skills: list[dict[str, Any]] = Field(default_factory=list)
@@ -162,8 +172,10 @@ def _reach(request: Request) -> Reach:
 
     def _command(name: str) -> bool:
         # A command the running model does not serve is offered to nobody.
-        return name in commands and any(
-            command_reachable(commands[name], {"id": r, **state.roles[r]}) for r in roles
+        return (
+            name in commands
+            and any(command_reachable(commands[name], {"id": r, **state.roles[r]}) for r in roles)
+            and not withheld(state, role, commands[name])  # REQ-2478: an agent it uses
         )
 
     return Reach(
@@ -230,7 +242,7 @@ async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
     _require_user(request)
     require_capability_request(request, Capability.CHAT.value)
     held = await agent_to_use(acting_role_of_request(request), name)
-    if not held["chat_page"]:
+    if not held["chat_page"] or is_headless(held):
         raise ApiError(
             404,
             "agents.no_chat_page",
@@ -248,7 +260,9 @@ async def list_agents(request: Request) -> dict:
     reach = _reach(request)
     async with _db().acquire() as conn:
         held = await agent_repo.list_all(conn)
-    return {"agents": [_answer(request, o) for a in held if (o := offered(a, reach)) is not None]}
+    # REQ-2478: one with no page is not offered among those to open.
+    opened = [o for a in held if not is_headless(a) and (o := offered(a, reach)) is not None]
+    return {"agents": [_answer(request, o) for o in opened]}
 
 
 @router.get("/agents/{name}")
@@ -269,9 +283,18 @@ async def list_definitions(request: Request) -> dict:
     within = right_reach(getattr(request.state, "identity", None), state, AGENT_RW)
     async with _db().acquire() as conn:
         held = await agent_repo.list_all(conn)
+    usage = await usages(_db())  # REQ-2478
     return {
-        "agents": [_answer(request, a) for a in held if within is None or a["domain_id"] in within]
+        "agents": [
+            {**_definition(request, a), "known": known_as_admin_reads(a["name"], True, usage)}
+            for a in held
+            if within is None or a["domain_id"] in within
+        ]
     }
+
+
+def _definition(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
+    return {**_answer(request, agent), "hints": as_admin_reads(agent)}
 
 
 @router.get("/agent-definitions/{name}")
@@ -284,7 +307,7 @@ async def get_definition(request: Request, name: str) -> dict:
     if held is None:
         raise _not_found(name)
     require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
-    return _answer(request, held)
+    return _definition(request, held)
 
 
 def _checked(name: str, body: AgentBody) -> "Agent":
@@ -302,6 +325,7 @@ def _checked(name: str, body: AgentBody) -> "Agent":
 
 @router.put("/agent-definitions/{name}")
 async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+    from provisa.api.mcp.tool_groups import check_command_names
     from provisa.core.repositories import agent as agent_repo
 
     require_capability_request(request, AGENT_RW)
@@ -313,6 +337,7 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             stored = set() if held is None else {held["domain_id"]}
             require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
             try:
+                check_command_names([command_of(agent.model_dump())])  # REQ-2478
                 await agent_repo.upsert(conn, agent)
             except agent_repo.AgentReferenceUnknown as exc:
                 raise ApiError(
@@ -322,8 +347,14 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                     kind=exc.kind,
                     names=", ".join(exc.unknown),
                 ) from exc
+            except agent_repo.AgentCircle as exc:
+                raise ApiError(
+                    422, "agents.uses_itself", str(exc), circle=" -> ".join(exc.circle)
+                ) from exc
+            except CommandBindingRefused as exc:
+                raise ApiError(422, "agents.name_taken", str(exc), reason=str(exc)) from exc
     await _serve_agents_as_stored()
-    return _answer(request, agent.model_dump())
+    return _definition(request, agent.model_dump())
 
 
 @router.post("/agent-definitions/{name}/page")
@@ -337,7 +368,7 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
     parts = _Offered(contract_of(held), settings_of(held), layout, held["views"], domains)
     return {
-        "page": parts.page({}),
+        "page": parts.page(name, {}),
         "contract": describe(parts.contract, parts.settings, domains, {}),
     }
 
@@ -353,15 +384,19 @@ async def delete_definition(request: Request, name: str) -> dict:
             if held is None:
                 raise _not_found(name)
             require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
-            await agent_repo.delete(conn, name)
+            try:
+                await agent_repo.delete(conn, name)
+            except agent_repo.AgentDeleteRefused as exc:  # REQ-2478: an agent uses it
+                raise ApiError(409, "agents.in_use", str(exc), name=name, reason=str(exc)) from exc
     await _serve_agents_as_stored()
     return {"deleted": name}
 
 
 async def _serve_agents_as_stored() -> None:
     """Build the model again where what it holds of the agents changed: each one's name, domain and
-    roles, which the entitlement lists are read against (REQ-2219). A change of the rest (its text,
-    say) builds nothing (config_stamp.NOT_READ_BY_THE_BUILD)."""
+    roles, which the entitlement lists are read against (REQ-2219), and the signature it is called
+    by as a command (REQ-2478). A change of the rest (its instructions, say) builds nothing
+    (config_stamp.NOT_READ_BY_THE_BUILD)."""
     from provisa.api.app import _rebuild_schemas
 
     await _rebuild_schemas(if_stale=True)
@@ -421,11 +456,19 @@ class _Offered:
 
     contract: AgentContract
     settings: list[AgentSetting]
-    layout: list[LayoutBlock]
+    #: None for one with no page (REQ-2478).
+    layout: list[LayoutBlock] | None
     views: list[View]
     domains: list[str]
 
-    def page(self, kept: Mapping[str, Any]) -> dict[str, Any]:
+    def page(self, name: str, kept: Mapping[str, Any]) -> dict[str, Any]:
+        if self.layout is None:
+            raise ApiError(
+                404,
+                "agents.no_page",
+                f"The agent {name!r} has no page: it is called as a command",
+                name=name,
+            )
         return describe_page(
             self.contract, self.settings, self.layout, self.views, self.domains, kept
         )
@@ -439,7 +482,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
     offer = None if held is None else offered(held, _reach(request))
     if held is None or offer is None:
         raise _not_found(name)
-    layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
+    layout = None if is_headless(held) else [LayoutBlock.model_validate(b) for b in held["layout"]]
     return _Offered(contract_of(held), settings_of(held), layout, held["views"], offer["domains"])
 
 
@@ -461,7 +504,7 @@ async def get_contract(request: Request, name: str) -> dict:
 @router.get("/agents/{name}/page")
 async def get_page(request: Request, name: str) -> dict:
     parts, kept = await _offered_and_kept(request, name)
-    return parts.page(kept)
+    return parts.page(name, kept)
 
 
 @router.put("/agents/{name}/settings")
@@ -483,7 +526,7 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
                         reason=reason,
                     )
             await agent_repo.keep_values(conn, name, person, body.values)
-    return parts.page(body.values)
+    return parts.page(name, body.values)
 
 
 @router.get("/agent-widgets")
