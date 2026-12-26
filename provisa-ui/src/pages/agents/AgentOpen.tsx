@@ -153,7 +153,17 @@ export function AgentOpen({
 
   const has = (widget: string) => page.layout.some((b) => b.widget === widget);
   const byAgent: ChatAuthor = { kind: "bot", name: title };
-  const placeholder = t("agents.followUp", { name: title });
+  // "Ask Ask your data" says nothing: the shipped agent's name is itself what is done there.
+  const placeholder = offer.shipped
+    ? t("agents.questionPlaceholder")
+    : t("agents.followUp", { name: title });
+  // An answer with a heading of its own is one piece: the heading says what it is of, and none of
+  // it is drawn before there is one.
+  const headed = has("answer_heading");
+  const laidOut =
+    headed && version === null
+      ? page.layout.filter((b) => !resultBlocks(page.layout).includes(b))
+      : page.layout;
   const conversation = (place: "page" | "follow_up"): ReactNode => {
     // Until something is said there is nothing to follow, unless it is the one way to ask.
     if (place === "follow_up" && messages.length === 0 && has("question_box")) return null;
@@ -379,10 +389,10 @@ export function AgentOpen({
                 {version !== null && ` ${t("agents.lastGood")}`}
               </Alert>
             )}
-            {(version !== null || busy) && (
+            {((version !== null && !headed) || busy || older) && (
               <Group gap="sm" role="status" data-testid="agent-showing">
                 {busy && <Loader size="xs" aria-label={t("agents.stateWorking")} />}
-                {version !== null && <Text fw={600}>{version.shows}</Text>}
+                {version !== null && !headed && <Text fw={600}>{version.shows}</Text>}
                 {older && (
                   <>
                     <Text size="sm" c="dimmed">
@@ -404,9 +414,9 @@ export function AgentOpen({
               blocks={
                 // A reply that changes no result is still shown beside them.
                 has("conversation")
-                  ? page.layout
+                  ? laidOut
                   : [
-                      ...page.layout,
+                      ...laidOut,
                       {
                         widget: "conversation",
                         width: "whole",

@@ -501,6 +501,17 @@ describe("the answer", () => {
     expect(screen.getByTestId("agent-answer-title")).toHaveTextContent(/^Pets$/);
   });
 
+  it("draws nothing of an answer before there is one, and then heads it by its question", async () => {
+    open();
+    await screen.findByTestId("agent-question");
+    expect(screen.queryByTestId("agent-result-answer")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-result-summary")).not.toBeInTheDocument();
+    await (await askFor("pets")).answer(...answer(PETS));
+    expect(card().getByRole("cell", { name: "Siamese" })).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-showing")).not.toBeInTheDocument();
+    expect(screen.getByTestId("agent-answer-title")).toHaveTextContent("Pets");
+  });
+
   it("builds a second question on the first, and the chat holds both", async () => {
     await askedAnd("pets", PETS);
     const next = await askFor("only the dogs");
