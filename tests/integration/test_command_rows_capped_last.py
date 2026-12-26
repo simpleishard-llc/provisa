@@ -15,7 +15,8 @@ REQ-2448).
 ``capped`` holds no FULL_RESULTS and a cap of 5 rows. Its graph of 4 people and 4 teams is 8
 nodes, each label read within the cap; every person is in team 4, the node PageRank ranks first,
 and the last node the projection holds. ``events`` has 8 rows, more than the cap: a projection of
-them would be built from the first 5, so it is refused by name.
+them would be built from the first 5, so it is refused by name. The command ``ranked`` answers
+those 8 rows on every surface (the gds procedures are called over Cypher and Bolt only).
 """
 
 # Requirements: REQ-005, REQ-2448
@@ -74,6 +75,27 @@ def server():
                     "target_column": "id",
                     "cardinality": "many-to-one",
                     "graphql_alias": "team",
+                }
+            ],
+            # A command every surface reaches whose rows are more than the cap: native SQL run
+            # on the source, so only its governance caps them (REQ-1988).
+            "functions": [
+                {
+                    "name": "ranked",
+                    "source_id": "sales-pg",
+                    "schema": "public",
+                    "function_name": "ranked",
+                    "returns": "",
+                    "kind": "query",
+                    "impl_kind": "source_query",
+                    "binding": {"sql": "SELECT id, name FROM public.events"},
+                    "domain_id": "sales",
+                    "visible_to": [_ROLE],
+                    "arguments": [],
+                    "output_columns": [
+                        {"name": "id", "type": "integer"},
+                        {"name": "name", "type": "text"},
+                    ],
                 }
             ],
             "roles": [
@@ -175,9 +197,6 @@ _TOP = (
 )
 _ALL = "CALL gds.pageRank.stream('g') YIELD nodeId, score RETURN nodeId, score LIMIT 100"
 _COUNT = "CALL gds.pageRank.stream('g') YIELD nodeId RETURN count(*) AS n"
-_SQL_TOP = "SELECT \"nodeId\" FROM gds_page_rank_stream('g') ORDER BY score DESC LIMIT 1"
-_SQL_ALL = "SELECT * FROM gds_page_rank_stream('g') ORDER BY score DESC"
-_SQL_COUNT = "SELECT count(*) AS n FROM gds_page_rank_stream('g')"
 
 
 def _clear(boot) -> None:
@@ -200,11 +219,6 @@ def projected(server):
         _clear(server)
 
 
-def _top_team_id(boot) -> int:
-    (row,) = _cypher(boot, "MATCH (t:Teams) WHERE t.name = 't4' RETURN id(t) AS id")
-    return row["id"]
-
-
 def test_cypher_over_http_ranks_every_node_and_answers_within_the_cap(projected):
     assert _cypher(projected, _TOP) == [{"name": "t4"}]
     assert len(_cypher(projected, _ALL)) == _CAP
@@ -221,19 +235,62 @@ def test_cypher_over_bolt_ranks_every_node_and_answers_within_the_cap(server):
     assert counted == [{"n": _CAP}]
 
 
-def test_sql_over_http_ranks_every_node_and_answers_within_the_cap(projected):
-    top = _top_team_id(projected)
-    assert _sql(projected, _SQL_TOP) == [{"nodeId": top}]
-    assert len(_sql(projected, _SQL_ALL)) == _CAP
-    assert _sql(projected, _SQL_COUNT) == [{"n": _CAP}]
+_RANKED_TOP = "SELECT id FROM ranked() ORDER BY id DESC LIMIT 2"
+_RANKED_ALL = "SELECT * FROM ranked() ORDER BY id DESC"
+_RANKED_MANY = "SELECT * FROM ranked() LIMIT 100"
+_RANKED_COUNT = "SELECT count(*) AS n FROM ranked()"
+_RANKED_PAGE = "SELECT id FROM ranked() ORDER BY id OFFSET 5"
 
 
-def test_sql_over_pgwire_ranks_every_node_and_answers_within_the_cap(projected):
-    top = _top_team_id(projected)
-    ranked, every, counted = _pgwire(projected, [_SQL_TOP, _SQL_ALL, _SQL_COUNT])
-    assert ranked == [(top,)]
-    assert len(every) == _CAP
+def test_sql_over_http_orders_every_row_and_answers_within_the_cap(server):
+    assert _sql(server, _RANKED_TOP) == [{"id": 8}, {"id": 7}]
+    assert [r["id"] for r in _sql(server, _RANKED_ALL)] == [8, 7, 6, 5, 4]
+    assert len(_sql(server, _RANKED_MANY)) == _CAP
+    assert _sql(server, _RANKED_COUNT) == [{"n": _CAP}]
+    assert _sql(server, _RANKED_PAGE) == []
+
+
+def test_sql_over_pgwire_orders_every_row_and_answers_within_the_cap(server):
+    top, every, many, counted, page = _pgwire(
+        server, [_RANKED_TOP, _RANKED_ALL, _RANKED_MANY, _RANKED_COUNT, _RANKED_PAGE]
+    )
+    assert top == [(8,), (7,)]
+    assert [r[0] for r in every] == [8, 7, 6, 5, 4]
+    assert len(many) == _CAP
     assert counted == [(_CAP,)]
+    assert page == []
+
+
+def _graphql(boot, query: str) -> list[dict]:
+    status, answer = _call(boot, "/data/graphql", {"query": query})
+    assert status == 200 and not answer.get("errors"), answer
+    return answer["data"]["ranked"]
+
+
+def test_graphql_orders_every_row_and_answers_within_the_cap(server):
+    top = _graphql(server, '{ ranked(order_by: "id desc", limit: 2) { id } }')
+    assert top == [{"id": 8}, {"id": 7}]
+    assert [r["id"] for r in _graphql(server, '{ ranked(order_by: "id desc") { id } }')] == [
+        8,
+        7,
+        6,
+        5,
+        4,
+    ]
+    assert len(_graphql(server, "{ ranked(limit: 100) { id } }")) == _CAP
+    assert _graphql(server, "{ ranked(offset: 5) { id } }") == []
+
+
+_CYPHER_RANKED_TOP = "CALL ranked() YIELD id RETURN id ORDER BY id DESC LIMIT 2"
+_CYPHER_RANKED_COUNT = "CALL ranked() YIELD id RETURN count(*) AS n"
+
+
+def test_cypher_orders_a_commands_every_row_over_http_and_bolt(server):
+    assert _cypher(server, _CYPHER_RANKED_TOP) == [{"id": 8}, {"id": 7}]
+    assert _cypher(server, _CYPHER_RANKED_COUNT) == [{"n": _CAP}]
+    top, counted = _bolt(server, [_CYPHER_RANKED_TOP, _CYPHER_RANKED_COUNT])
+    assert top == [{"id": 8}, {"id": 7}]
+    assert counted == [{"n": _CAP}]
 
 
 def test_a_projection_past_the_cap_is_refused_by_name(server):
