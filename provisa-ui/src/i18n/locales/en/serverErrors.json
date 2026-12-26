@@ -209,7 +209,13 @@
       "vendor_unknown": "{{vendor}} lists no models here; enter the model name.",
       "answer_unreadable": "The model's answer held no readable list.",
       "source_tables_outside_domains": "The chosen source tables are outside the domains selected in the domain filter: {{names}}.",
-      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}."
+      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}.",
+      "defined_table_field_required": "A {{field}} is required.",
+      "defined_table_key_pattern_unreadable": "This engine reads the Redis table {{table}} only from the keys {{expected}}, not {{pattern}}. Name the table after its key prefix.",
+      "defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
+      "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
+      "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
+      "defined_table_registered": "Table {{table}} of this source is already registered."
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",

@@ -733,6 +733,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
+            # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
+            only=node.args.get("only") if truncated else None,
         )
         if isinstance(node.parent, exp.Join):
             # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on

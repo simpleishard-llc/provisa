@@ -23,7 +23,13 @@ import pytest
 import provisa.licensing.state
 from provisa.api import app, startup_seed
 from provisa.api.admin import _text_proposal, schema_helpers
-from tests.stand_in_state import give_back_the_pool, give_back_the_state, pool_replacements
+from tests.stand_in_state import (
+    give_back_the_methods,
+    give_back_the_pool,
+    give_back_the_state,
+    pool_replacements,
+    pytest_runtest_teardown,
+)
 
 _UNIT = Path(__file__).parent
 # This file replaces it to prove the check. test_admin_read_gates.py, itself a guard, replaces the
@@ -87,6 +93,29 @@ def test_a_module_first_imported_under_a_stand_in_pool_is_named_and_given_the_re
     assert give_back_the_pool() == [name]
     assert vars(again)["_get_pool"] is schema_helpers._get_pool
     assert give_back_the_pool() == []
+
+
+def test_a_method_replaced_on_the_state_itself_leaves_the_classs_own_in_place(monkeypatch):
+    with monkeypatch.context() as replaced:
+        replaced.setattr(app.state, "_active_runtime", lambda: "one test's")
+        assert give_back_the_methods() == []  # still replaced: the test's own stays
+        assert app.state._active_runtime() == "one test's"
+    assert give_back_the_methods() == ["_active_runtime"]
+    assert give_back_the_methods() == []
+    monkeypatch.setattr(type(app.state), "_active_runtime", lambda _state: "a later test's")
+    assert app.state._active_runtime() == "a later test's"
+
+
+def test_the_end_of_a_test_gives_back_the_methods_it_replaced(request):
+    replaced = pytest.MonkeyPatch()
+    replaced.setattr(app.state, "_active_runtime", lambda: None)
+    replaced.undo()
+    assert "_active_runtime" in vars(app.state)
+    ending = pytest_runtest_teardown(request.node)
+    next(ending)
+    with pytest.raises(StopIteration):
+        next(ending)
+    assert "_active_runtime" not in vars(app.state)
 
 
 @pytest.mark.parametrize(

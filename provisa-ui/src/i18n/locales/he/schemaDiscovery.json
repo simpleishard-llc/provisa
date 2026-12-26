@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "גילוי סכמה: {{sourceId}}",
-    "close": "סגירה",
     "collection": "אוסף",
     "collectionPlaceholder": "למשל users",
-    "indexPattern": "תבנית אינדקס",
-    "indexPatternPlaceholder": "למשל nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "למשל analytics",
     "table": "טבלה",
     "tablePlaceholder": "למשל user_events",
-    "metricName": "שם מדד",
-    "metricNamePlaceholder": "למשל http_request_duration_seconds",
     "kafkaTopic": "נושא (Topic)",
     "kafkaTopicPlaceholder": "לדוגמה: orders",
     "kafkaSchemaRegistryUrl": "כתובת Schema Registry (אופציונלי)",
@@ -20,12 +14,8 @@
     "kafkaBootstrapServers": "Bootstrap Servers (אופציונלי)",
     "kafkaBootstrapServersPlaceholder": "לדוגמה: localhost:9092",
     "kafkaBootstrapServersDescription": "משמש רק בדגימה (כתובת Schema Registry ריקה); ברירת המחדל היא host:port של המקור עצמו",
-    "discover": "גילוי סכמה",
-    "discovering": "מגלה...",
     "addColumn": "+ הוספת עמודה",
     "noColumnsDiscovered": "לא התגלו עמודות. ייתכן שהמקור זקוק לנתוני חיבור חי, או שאפשר להוסיף עמודות ידנית.",
-    "selectColumnRequired": "יש לבחור לפחות עמודה אחת עם שם",
-    "domainTableRequired": "מזהה דומיין ושם טבלה הם שדות חובה",
     "selectAllColumns": "בחירת כל העמודות",
     "selectedOfAll": "נבחרו {{selected}} מתוך {{total}} עמודות, בכל הדפים",
     "selectColumn": "בחירת עמודה {{name}}",
@@ -42,13 +32,7 @@
     "aliasOptional": "אופציונלי",
     "descriptionOptional": "אופציונלי",
     "removeColumn": "הסרת עמודה {{name}}",
-    "registerTableHeading": "רישום טבלה",
-    "domainId": "מזהה דומיין",
-    "domainIdPlaceholder": "למשל analytics",
-    "schema": "סכמה",
-    "tableName": "שם טבלה",
-    "tableNamePlaceholder": "למשל user_events",
-    "register": "רישום טבלה",
-    "registering": "רושם..."
+    "rowColumns": "בכל שורה יש גם: {{columns}}.",
+    "readColumns": "קריאת עמודות"
   }
 }
