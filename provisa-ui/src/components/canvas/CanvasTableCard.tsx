@@ -33,6 +33,9 @@ export interface CanvasTableCardProps {
   onStartConnect: (colName: string) => void;
   /** Absent where the canvas selects no columns. */
   selection?: ColumnSelection;
+  /** REQ-2429: the header's text where it is not ``ct.tableName`` (a table read under an alias
+   * is keyed by the alias and headed by its table and alias). */
+  label?: string;
 }
 
 function Box({ state }: { state: "on" | "off" | "some" }) {
@@ -85,6 +88,7 @@ export function CanvasTableCard({
   onRemove,
   onStartConnect,
   selection,
+  label,
 }: CanvasTableCardProps) {
   const { t } = useTranslation();
   const dragRef = useRef<{
@@ -126,6 +130,7 @@ export function CanvasTableCard({
 
   return (
     <div
+      data-testid={`canvas-table-card-${ct.tableName}`}
       style={{
         position: "absolute",
         left: ct.x,
@@ -164,7 +169,7 @@ export function CanvasTableCard({
           fw={600}
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {ct.tableName}
+          {label === undefined ? ct.tableName : label}
         </Text>
         <ActionIcon
           type="button"

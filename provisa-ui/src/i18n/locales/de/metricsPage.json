@@ -68,6 +68,27 @@
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",
     "dimensionsHeading": "Dimensionen",
-    "noDimensions": "Keine zugehörigen Dimensionsspalten gefunden"
+    "noDimensions": "Keine zugehörigen Dimensionsspalten gefunden",
+    "count": "Tabellen: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Tabellen aus der Seitenleiste auf diese Arbeitsfläche ziehen",
+    "sqlError": "Das SQL hat einen Fehler in Zeile {{line}}, Spalte {{col}}: {{message}}. Die Arbeitsfläche zeigt die Abfrage, wie sie zuletzt gelesen wurde.",
+    "sqlErrorNoPosition": "Das SQL hat einen Fehler: {{message}}. Die Arbeitsfläche zeigt die Abfrage, wie sie zuletzt gelesen wurde.",
+    "readFailed": "Die Arbeitsfläche konnte das SQL nicht lesen: {{reason}}",
+    "editRefused": "Nicht geändert: {{reason}}",
+    "readOnly": "Die Arbeitsfläche zeigt diese Abfrage schreibgeschützt; bearbeiten Sie sie im SQL.",
+    "metricNeedsEmpty": "Eine Metrik beginnt eine eigene Abfrage: leeren Sie zuerst das SQL.",
+    "notApproved": "Keine genehmigte Beziehung",
+    "removeJoin": "Diesen Join entfernen",
+    "alsoInSql": "Außerdem im SQL (schreibgeschützt)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Unterabfrage oder andere Quelle",
+      "select": "Ausdruck",
+      "on": "Join-Bedingung",
+      "using": "USING-Join",
+      "union": "UNION-Zweig",
+      "statement": "Anweisung",
+      "statements": "Weitere Anweisungen"
+    }
   }
 }

@@ -1099,12 +1099,12 @@ export function SqlPage() {
           }}
         >
           <JoinCanvas
+            key={activeTabId}
             tables={tables}
             metrics={metrics}
-            onGenerateSql={(generatedSql) => {
-              setSqlText(generatedSql);
-              setTopTab("sql");
-            }}
+            sql={sqlText}
+            onSqlChange={setSqlText}
+            active={topTab === "canvas"}
           />
         </div>
 
