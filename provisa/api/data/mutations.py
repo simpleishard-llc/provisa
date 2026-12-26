@@ -394,26 +394,40 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
 
     filter_args = {k: raw_args.pop(k) for k in list(raw_args) if k in _ACTION_FILTER_ARGS}
     args = raw_args
+    # REQ-005: the role's row cap bounds the field's answer, after its where, order_by and limit
+    # choose from the command's rows, as it bounds a table read. A field that skips rows
+    # (offset) is answered from the command's capped rows, as before.
+    capped = bool(filter_args.get("offset"))
+
+    def answered(rows: list[dict]) -> list[dict]:
+        rows = _apply_action_filters(rows, filter_args, field_name)
+        if capped:
+            return rows
+        from provisa.api.data.action_governance import answer_cap
+
+        assert role_id is not None  # the command admitted it (action_exec.admit_command)
+        cap = answer_cap(state, role_id)
+        return rows if cap is None else rows[:cap]
 
     fn = state.tracked_functions.get(field_name)
     if fn:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
-            rows = await invoke_tracked_function(field_name, bound, state, role_id)
+            rows = await invoke_tracked_function(field_name, bound, state, role_id, capped=capped)
         rows = await _maybe_resolve_relationships(
             rows, field_node, fn.get("returns", ""), ctx, state, role_id, variables
         )
-        return _apply_action_filters(rows, filter_args, field_name)
+        return answered(rows)
 
     wh = state.tracked_webhooks.get(field_name)
     if wh:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
-            rows = await invoke_tracked_webhook(field_name, bound, state, role_id)
+            rows = await invoke_tracked_webhook(field_name, bound, state, role_id, capped=capped)
         rows = await _maybe_resolve_relationships(
             rows, field_node, wh.get("returns", ""), ctx, state, role_id, variables
         )
-        return _apply_action_filters(rows, filter_args, field_name)
+        return answered(rows)
 
     raise ApiError(
         400,

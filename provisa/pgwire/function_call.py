@@ -120,6 +120,10 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # inline — that is localization's path (REQ-1159), not the standalone executor path.
     if tree.args.get("where") is not None:
         return None
+    # An ordering, a cut or a grouping of the rows is the statement's own: localization's path,
+    # where it is answered as written and the role's row cap bounds its answer (REQ-005).
+    if any(tree.args.get(k) for k in ("order", "limit", "offset", "distinct", "group", "having")):
+        return None
     exprs = tree.expressions
     # Accept the table-valued form (SELECT * FROM fn(args)) OR the scalar form (SELECT fn(args)).
     # The scalar form has the command call as the single expression (no FROM clause, no tables).

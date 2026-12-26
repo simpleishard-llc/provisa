@@ -149,7 +149,7 @@ def _off_contract(action_name: str, rows: list[dict], names: list[str]) -> str |
 def _governance_context(
     action: dict, cols: list[dict], role_id: str, state: Any
 ) -> tuple[Any, ActionEnforcement]:
-    from provisa.compiler.stage2 import GovernanceContext, resolve_row_cap
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.security.inheritance import expand_grants
     from provisa.security.masking import resolve, validate_masking_rule
     from provisa.security.meta_role import reader_chain
@@ -222,17 +222,62 @@ def _governance_context(
             # Rendered for the record of what was applied; nothing reads it back (REQ-913).
             enforcement.rls_filters_applied.append(rule_text(expr))
 
-    gov.limit_ceiling = resolve_row_cap(role, role.get("max_rows"))
+    gov.limit_ceiling = answer_cap(state, role_id)
     return gov, enforcement
 
 
+def capped_by_its_statement(tree: Any) -> bool:
+    """Whether a statement that composes a command's rows is one the role's row cap bounds as the
+    final answer, after it orders and limits them, as it bounds a table read (REQ-005): a read
+    that filters, projects, orders or limits the rows, and nothing else. Its rows are then read
+    whole by the command (:func:`govern_action_rows` ``capped=False``) and the statement's own
+    governance caps its answer. A statement that writes, aggregates (a count, a collected list),
+    groups, deduplicates, numbers rows in a window or skips rows is answered over the command's
+    capped rows, as before: none learns of the rows past the cap through such a form."""
+    import sqlglot.expressions as exp
+
+    if not isinstance(tree, (exp.Select, exp.SetOperation)):
+        return False  # a write, or a statement that is no query
+    if tree.find(
+        exp.AggFunc,
+        exp.Group,
+        exp.Window,
+        exp.Distinct,
+        exp.Offset,
+        exp.Insert,
+        exp.Update,
+        exp.Delete,
+        exp.Merge,
+    ):
+        return False
+    for node in tree.find_all(exp.SetOperation, exp.Anonymous):
+        if isinstance(node, exp.SetOperation):
+            if node.args.get("distinct"):
+                return False
+        elif node.name.lower().endswith("_agg"):
+            return False  # an aggregate the parser names by its text only
+    return True
+
+
+def answer_cap(state: Any, role_id: str) -> int | None:
+    """The role's row cap on an answer (REQ-005), as a command's rows are governed under it."""
+    from provisa.compiler.stage2 import resolve_row_cap
+
+    role = model_in_force(state).roles.get(role_id) or {}
+    return resolve_row_cap(role, role.get("max_rows"))
+
+
 async def govern_action_rows(
-    rows: list[dict], action: dict, role_id: str, state: Any
+    rows: list[dict], action: dict, role_id: str, state: Any, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """The response ``rows`` of ``action`` as ``role_id`` may see them, plus what was applied.
 
     ``None`` enforcement means the action declares no column contract, so there was nothing to
     bind; the rows are returned unchanged.
+
+    ``capped``: the role's row cap bounds these rows, which are the answer. False only where the
+    rows feed a statement whose own governance caps its answer after it orders and limits them
+    (:func:`capped_by_its_statement`): row rules, visibility and masks still apply here.
     """
     cols = contract_columns(action)
     if cols is None:
@@ -251,6 +296,9 @@ async def govern_action_rows(
     import sqlglot.expressions as exp
 
     gov, enforcement = _governance_context(action, cols, role_id, state)
+    if not capped:
+        # REQ-005: the composing statement's governance applies the cap to its final answer.
+        gov.limit_ceiling = None
     rel = relation_name(action["name"])
     # REQ-039: the read names only the columns the role is served -- a column it is not served
     # does not exist in its governed relation. The governed relation exposes each served column,
