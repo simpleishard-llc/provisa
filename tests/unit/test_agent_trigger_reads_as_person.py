@@ -91,18 +91,21 @@ async def test_the_rows_a_change_carried_are_not_given_to_the_agent(desk, model)
 
 async def test_a_trigger_on_a_table_the_role_does_not_read_does_not_run(desk, model):  # noqa: F811
     """REQ-2471 (review 6, N6): a trigger on hr.salaries, which the role does not read (written by
-    config, or saved before the role lost it), is refused before the run starts: the model is
-    never called, nothing is kept, and the run's record names only the person, role and table."""
+    config, or saved before the role lost it), is refused before the run starts: the run's record
+    names only the person, the role and the table, nothing is read, and nothing is kept. A run
+    that started would have ended otherwise (the model is given no reply to make)."""
     desk.state.tables.append(
         {"id": 5, "source_id": "pg", "schema_name": "hr", "table_name": "salaries", "columns": []}
     )
     await desk.approve()
-    model.script("hr.salaries changed just now (an update).")
-    table = "pg.hr.salaries"
-    given = {"table": table, "changes": [{"operation": "update", "row": {"s": SECRET}}]}
-    assert await _fire(table, given) == "refused"
-    assert model.calls() == []
-    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+    record = await desk.fire(on_table="pg.hr.salaries")
+    assert record.outcome == "refused"
+    assert record.error == (
+        "'alice' acting as 'viewer' does not read pg.hr.salaries, so sales_desk does not run on "
+        "its changes"
+    )
+    assert desk.ran == []
+    assert await desk.kept() == []
 
 
 async def test_the_reason_and_error_of_an_event_are_not_given_to_the_agent(desk, model):  # noqa: F811

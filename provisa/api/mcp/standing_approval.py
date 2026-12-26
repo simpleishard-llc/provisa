@@ -256,7 +256,10 @@ def _read_how(gov: Any, tid: int, values: Mapping[str, str]) -> str:
     mask over it (REQ-2219), and each column served, masked or hidden and how."""
     import hashlib
 
+    from sqlglot import exp
+
     from provisa.core.session_terms import settings_named
+    from provisa.transpiler.metadata_settings import setting_expr
 
     rule = gov.rls_rules.get(tid)
     # A table governance knows no columns of has none, as governance itself reads it (stage2).
@@ -267,6 +270,12 @@ def _read_how(gov: Any, tid: int, values: Mapping[str, str]) -> str:
     # only those it reads, so a value no rule reads (a token's own claims) changes nothing.
     rules = [*([] if rule is None else [rule]), *([] if members is None else members.flags)]
     read = sorted({name for r in rules for name in settings_named(r)})
+    # REQ-2471 (review 6, N8): a catalog view's row rule reads the role's meta row scope
+    # (metadata_settings.in_scope), told to the statement from gov.meta_scope and from no session
+    # value. Only such a rule's table reads it: a table registered since, which moves the scope,
+    # changes how no other table reads.
+    told_scope = setting_expr("scope").this
+    reads_scope = any(node == told_scope for r in rules for node in r.find_all(exp.Anonymous))
     how = {
         "values": {name: values.get(name) for name in read},
         "entitled": None
@@ -278,9 +287,7 @@ def _read_how(gov: Any, tid: int, values: Mapping[str, str]) -> str:
         if gov.visible_columns.get(tid) is None
         else sorted(gov.visible_columns[tid]),
         "governed": tid in gov.visible_columns,
-        # REQ-2471 (review 6, N8): the catalog views' row rule reads the role's meta row scope
-        # (metadata_settings.in_scope), set from this, not from a session value.
-        "meta_scope": gov.meta_scope,
+        "meta_scope": gov.meta_scope if reads_scope else None,
         "masks": {c: repr(gov.masking_rules.get((tid, c))) for c in columns},
         "members": None
         if members is None
@@ -602,13 +609,15 @@ async def _made(
     request: Any,
     allowed: Callable[[], Awaitable[None]] | None,
     read_as: str | None,
+    model_at: tuple[str, int] | None,
 ) -> dict:
     """Run ``action``, whose row is ``kept`` with ``read_as``, and keep how it ended. The rows it
     touches are read and kept on its row before it runs, so a write that fails after it took
     effect keeps them; a rule changed since the row was kept withholds them and the row (review 5,
     B2). ``allowed``, when given, is awaited after that read and just before the change runs: an
     approval withdrawn while the rows were read stops it (REQ-2471, review 4). None when the
-    person's own answer is the yes."""
+    person's own answer is the yes. ``model_at`` is the model's version ``read_as`` was taken at
+    (:func:`model_now`): one rebuilt since withholds the rows (review 6, N7)."""
     from provisa.api.mcp.chat import tool_error
     from provisa.audit.context import audit_identity_scope
 
@@ -624,10 +633,11 @@ async def _made(
                 sql = pinned(sql, action.key, rows)
                 keys = len(rows)
                 now = reads_as_every(state, role)
+                # A model rebuilt since ``model_at`` withholds them, as a rule loosened and
+                # restored while they were read leaves the fingerprint as it was (review 6, N7).
+                same = now == read_as and model_now(state) == model_at
                 async with state.model_db.acquire() as conn:
-                    await approvals.read_before(
-                        conn, kept, earlier, read_as=now if now == read_as else None
-                    )
+                    await approvals.read_before(conn, kept, earlier, read_as=now if same else None)
             if allowed is not None:
                 await allowed()
             answer = await _run(state, role, action, request, sql, keys)
@@ -640,7 +650,7 @@ async def _made(
     if earlier is None:
         return answer
     # The earlier values go back only as the role reads their table still (review 4, N2-bis).
-    if not still_read_as(state, role, action.read_as):
+    if not still_read_as(state, role, action.read_as) or model_now(state) != model_at:
         return {**answer, "earlierWithheld": True}
     return {**answer, "earlier": earlier}
 
@@ -700,6 +710,7 @@ async def act(
             request=request,
             allowed=allowed,
             read_as=read_as,
+            model_at=standing.model_at,
         )
 
 
@@ -788,6 +799,8 @@ async def answer(
             request=request,
             # The person answering is the yes: no approval is looked at.
             allowed=None,
+            # The model's version, taken before the read it goes with (review 6, N7).
+            model_at=model_now(state),
             # The question may have waited days, and a table registered since changes nothing
             # (read_the_same): the role's read now, while it still reads what the question did.
             read_as=reads_as_every(state, role)

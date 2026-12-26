@@ -590,11 +590,8 @@ When Polly needs a decision from you, she shows a choice widget in the panel: ye
 The assistant runs on the model your organization configures, whether that is Anthropic, Ollama, OpenRouter, or any endpoint that speaks an OpenAI-compatible API. Tool calling works across vendors. With Anthropic, answers stream token by token and hosted web search and fetch are available.
 { #chat-assistant-models }
 
-Polly can do the work as well as describe it. She can search for data sources, register a source or table, create data products, metrics and glossary terms, and build a query and open it in the right explorer with the query filled in. Everything she does runs with the signed-in person's own roles and capabilities, so she can never do more than you could. Admin pages refresh on their own after she changes something.
+Polly can do the work as well as describe it. She can search for data sources, register a source or table, create data products, metrics and glossary terms, and build a query and open it in the right explorer with the query filled in. Everything she does runs with the signed-in person's own roles and capabilities, so she can never do more than you could. Admin pages refresh on their own after she changes something. A row rule or a mask applies to every read she makes after it changes. Rows she already showed you earlier in a conversation, while you were allowed to read them, stay in that conversation, and a later turn can quote them or act on them. To apply a tightened rule to everything, start a new conversation.
 { #chat-assistant-actions }
-
-A row rule or a mask applies to every read Polly makes after it changes. Rows she already showed you earlier in a conversation, while you were allowed to read them, stay in that conversation, and a later turn can quote them or act on them. To apply a tightened rule to everything, start a new conversation.
-{ #chat-assistant-rule-changes }
 
 ### Product tour and named demos
 

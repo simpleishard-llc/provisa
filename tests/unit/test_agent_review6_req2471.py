@@ -228,18 +228,34 @@ def test_unstubbed_governance_reads_table_and_mask(monkeypatch):
     assert standing_approval.still_read_as(state, ROLE, first) is False
 
 
-def test_the_meta_row_scope_is_in_the_fingerprint(monkeypatch):
-    """N8: the catalog views' row rule reads the role's meta row scope, not a session value. A
-    relationship removed narrows it, and what was kept before is no longer read the same."""
-    holder = {"gov": _real_gov()}
+def test_the_meta_row_scope_is_in_the_fingerprint_of_a_table_whose_rule_reads_it(monkeypatch):
+    """N8: a catalog view's row rule reads the role's meta row scope, told from gov.meta_scope and
+    from no session value. A relationship removed narrows it: what was kept from the table whose
+    rule reads it is no longer read the same, and a table whose rule does not read it reads as
+    before."""
+    from sqlglot import exp
+
+    from provisa.transpiler.metadata_settings import in_scope
+
+    scoped = {1: in_scope(exp.column("id"))}
+
+    def built(scope: str) -> object:
+        gov = _real_gov(rules=scoped)
+        gov.meta_scope = scope
+        return gov
+
+    holder = {"gov": built("{1,2,4}")}
     monkeypatch.setattr(standing_approval, "_governance", lambda _s, _r: holder["gov"])
-    holder["gov"].meta_scope = "{1,2,4}"
     state = _state()
-    first = standing_approval.reads_as_every(state, ROLE)
-    assert standing_approval.still_read_as(state, ROLE, first) is True
-    holder["gov"] = _real_gov()
-    holder["gov"].meta_scope = "{1,4}"
-    assert standing_approval.still_read_as(state, ROLE, first) is False
+    gov = holder["gov"]
+    [orders] = [n for n, t in gov.table_map.items() if t == 1 and n.count(".") == 1]
+    [prices] = [n for n, t in gov.table_map.items() if t == 4 and n.count(".") == 1]
+    kept_orders = standing_approval.reads_as(state, ROLE, gov, exp.to_table(orders))
+    kept_prices = standing_approval.reads_as(state, ROLE, gov, exp.to_table(prices))
+    assert standing_approval.still_read_as(state, ROLE, kept_orders) is True
+    holder["gov"] = built("{1,4}")
+    assert standing_approval.still_read_as(state, ROLE, kept_orders) is False
+    assert standing_approval.still_read_as(state, ROLE, kept_prices) is True
 
 
 # -- N7: a rule loosened and restored inside one run -----------------------------------------------
@@ -279,6 +295,41 @@ async def test_a_rule_loosened_and_restored_inside_one_run_withholds_its_words(
     assert "West order 7" not in json.dumps(said)
 
 
+async def test_a_rule_loosened_and_restored_while_a_writes_rows_are_read_withholds_them(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    """N7 where the rows a write touches are read and kept: the rule on sales.orders is lifted
+    for that read and restored before they are kept. The fingerprints match; the model, rebuilt
+    by each change, withholds the rows kept and the earlier values the agent is told."""
+    from tests.unit.test_agent_approval_rows_kept import COVERS, _write
+
+    east = sqlglot.parse_one("region = 'east'")
+    desk.governance.rls_rules[1] = east
+    read = mcp_tools.run_sql
+
+    async def lifted_for_the_rows_read(*args, **kwargs):
+        if "OVER" not in args[2]:
+            return await read(*args, **kwargs)
+        desk.governance.rls_rules.pop(1, None)
+        desk.state.schema_version += 1
+        try:
+            return await read(*args, **kwargs)
+        finally:
+            desk.governance.rls_rules[1] = east
+            desk.state.schema_version += 1
+
+    monkeypatch.setattr(mcp_tools, "run_sql", lifted_for_the_rows_read)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert (did["outcome"], did["earlier"]) == ("succeeded", None)
+    told = json.dumps(model.calls()[-1].messages, default=str)
+    assert "earlierWithheld" in told
+
+
 async def test_a_run_with_the_model_unchanged_shows_its_words(desk, model):  # noqa: F811
     """The version is compared, not just taken: a run in which nothing was rebuilt is shown."""
     await desk.approve()
@@ -308,28 +359,31 @@ async def test_a_config_trigger_on_a_table_the_role_does_not_read_is_refused_whe
         desk, "alice", _trigger("alice", cron=None, on_table="pg.hr.salaries", on_event="change")
     )
     await desk.approve()
-    model.script("hr.salaries changed just now (an update).")
     async with desk.db.acquire() as conn:
         [trigger] = await repo.on_table(conn, "pg.hr.salaries", "change")
     given = {"table": "pg.hr.salaries", "changes": [{"operation": "update", "row": {"s": SECRET}}]}
     outcome = await run_trigger(
         trigger, ORG, given=given, fired_by="change:pg.hr.salaries", due_at=datetime.now(UTC)
     )
+    # A run that started would have ended otherwise: the model is given no reply to make.
     assert outcome == "refused"
-    assert model.calls() == []
-    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+    assert desk.ran == []
+    assert await desk.kept() == []
 
 
 async def test_a_trigger_saved_before_the_role_lost_its_table_is_refused(desk, model):  # noqa: F811
     """The role read sales.stock when the trigger was saved; every column of it is withheld now,
     so a change to it starts no run."""
     await desk.approve()
-    model.script("sales.stock changed just now.")
     desk.governance.visible_columns[2] = frozenset()
     record = await desk.fire()
     assert record.outcome == "refused"
-    assert "pg.sales.stock" in record.error and SECRET not in record.error
-    assert model.calls() == []
+    assert record.error == (
+        "'alice' acting as 'viewer' does not read pg.sales.stock, so sales_desk does not run on "
+        "its changes"
+    )
+    assert desk.ran == []
+    assert await desk.kept() == []
 
 
 # -- rows an earlier turn showed stay in the conversation ------------------------------------------
