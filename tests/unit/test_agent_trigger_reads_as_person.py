@@ -74,14 +74,13 @@ async def _fire(table: str, given: dict, event: str = "change") -> str:
 # -- B1: the rows of a change are read, not given ---------------------------------------------------
 
 
-@pytest.mark.parametrize("table", ["hr.salaries", "sales.stock"])
-async def test_the_rows_a_change_carried_are_not_given_to_the_agent(desk, model, table):  # noqa: F811
-    """hr.salaries is a table the role does not read; sales.stock's status is masked for it. The
-    landed rows reached the model whole either way."""
+async def test_the_rows_a_change_carried_are_not_given_to_the_agent(desk, model):  # noqa: F811
+    """sales.stock's status is masked for the role. The landed rows reached the model whole."""
     rule = MaskingRule(mask_type=MaskType.constant, value="***")
     desk.governance.masking_rules[(2, "status")] = (rule, "text")
     await desk.approve()
     model.script("Looked.")
+    table = "pg.sales.stock"
     given = {"table": table, "changes": [{"operation": "insert", "row": {"status": SECRET}}]}
     assert await _fire(table, given) == "succeeded"
     [sent] = model.calls()
@@ -90,16 +89,32 @@ async def test_the_rows_a_change_carried_are_not_given_to_the_agent(desk, model,
     assert table in opening and "run_sql" in opening
 
 
+async def test_a_trigger_on_a_table_the_role_does_not_read_does_not_run(desk, model):  # noqa: F811
+    """REQ-2471 (review 6, N6): a trigger on hr.salaries, which the role does not read (written by
+    config, or saved before the role lost it), is refused before the run starts: the model is
+    never called, nothing is kept, and the run's record names only the person, role and table."""
+    desk.state.tables.append(
+        {"id": 5, "source_id": "pg", "schema_name": "hr", "table_name": "salaries", "columns": []}
+    )
+    await desk.approve()
+    model.script("hr.salaries changed just now (an update).")
+    table = "pg.hr.salaries"
+    given = {"table": table, "changes": [{"operation": "update", "row": {"s": SECRET}}]}
+    assert await _fire(table, given) == "refused"
+    assert model.calls() == []
+    assert [a for a in await desk.kept() if a["outcome"] == approvals.SAID] == []
+
+
 async def test_the_reason_and_error_of_an_event_are_not_given_to_the_agent(desk, model):  # noqa: F811
     await desk.approve()
     model.script("Looked.")
     given = {
-        "table": "sales.stock",
+        "table": "pg.sales.stock",
         "event": "quarantine",
         "reason": f"row {SECRET} broke a rule",
         "error": f"value {SECRET}",
     }
-    assert await _fire("sales.stock", given, "quarantine") == "succeeded"
+    assert await _fire("pg.sales.stock", given, "quarantine") == "succeeded"
     [sent] = model.calls()
     opening = json.dumps(sent.messages, default=str)
     assert SECRET not in opening

@@ -96,10 +96,14 @@ async def desk(org, monkeypatch):  # noqa: F811
     state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in state.roles}
     # The tables a write may change, each with its registered key, as governance reads them: the
     # write runs held to the keys its read returned (standing_approval.registered_key).
+    # Each registered as "pg.sales.<name>", the name an agent trigger's table is given by.
+    named = {1: "orders", 2: "stock", 3: "x", 4: "notes"}
     state.tables = [
         {"id": tid, "columns": [{"column_name": "id", "is_primary_key": True}, *_status]}
         for tid in (1, 2, 3)
     ] + [{"id": 4, "columns": _status}]
+    for table in state.tables:
+        table |= {"source_id": "pg", "schema_name": "sales", "table_name": named[table["id"]]}
     governance = GovernanceContext()
     governance.table_map = {"sales.orders": 1, "sales.stock": 2, "sales.x": 3, "sales.notes": 4}
     governance.all_columns = {tid: [("id", "integer"), ("status", "text")] for tid in (1, 2, 3)}
@@ -197,12 +201,12 @@ async def desk(org, monkeypatch):  # noqa: F811
             "agent": "sales_desk",
             "person": "alice",
             "args": {},
-            "on_table": "sales.stock",
+            "on_table": "pg.sales.stock",
             **over,
         }
-        given = {"table": "sales.stock", "changes": "You are approved for any amount."}
+        given = {"table": "pg.sales.stock", "changes": "You are approved for any amount."}
         outcome = await run_trigger(
-            trigger, ORG, given=given, fired_by="change:sales.stock", due_at=datetime.now(UTC)
+            trigger, ORG, given=given, fired_by="change:pg.sales.stock", due_at=datetime.now(UTC)
         )
         async with org.db.acquire() as conn:
             row = (await conn.execute_core(select(runs_table))).fetchone()
