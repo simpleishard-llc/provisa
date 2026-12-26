@@ -195,7 +195,7 @@ class _Delta(_Replica):
 
     async def build(self, record: Any, *, keep_if_empty: bool) -> BuildOutcome:
         if record is None or record.delta_cursor is None:
-            return await self._whole()
+            return await self._whole(keep_if_empty=keep_if_empty)
         table = SimpleNamespace(
             table_name="orders",
             schema_name="main",
@@ -221,8 +221,10 @@ class _Delta(_Replica):
             await replica_state.record_delta_applied(conn, KEY, cursor=cursor)
         return BuildOutcome(rows_copied=applied, method=replica_state.DELTA_METHOD)
 
-    async def _whole(self) -> BuildOutcome:
+    async def _whole(self, *, keep_if_empty: bool) -> BuildOutcome:
         rows = self.source.rows()
+        if not rows and keep_if_empty:
+            return kept_on_no_rows("stream_batches")
         names = [name for name, _ in COLUMNS]
         await store_writer.land(
             self.dsn,
@@ -472,3 +474,28 @@ def _counts(path: str) -> dict[str, int]:
         }
     finally:
         con.close()
+
+
+async def test_a_group_read_that_kept_a_table_keeps_where_it_reached_for_none(tmp_path):
+    """REQ-926: the next read must give the kept table's rows again, not the changes since."""
+    broker = get_broker(str(tmp_path / "store.duckdb"))
+    names = [name for name, _ in COLUMNS]
+    rows = [dict(zip(names, r, strict=True)) for r in ROWS]
+
+    async def committed() -> None:
+        return None
+
+    def part(table: str, keep: bool) -> GroupPart:
+        target = DuckDBStoreTarget(broker, schema=SCHEMA, table=table, columns=COLUMNS)
+        return GroupPart(target, _ReadsStore(), keep_if_empty=keep)
+
+    async def progress(_table: str, _copied: int) -> None:
+        return None
+
+    for keep, expected in ((False, committed), (True, None)):
+        read = _GroupSource({"a": rows, "b": [] if keep else rows})
+        read.committed = committed
+        built = await ReplicaGroupJob(
+            read, {"a": part("a", keep), "b": part("b", keep)}, batch_rows=100
+        ).run(progress)
+        assert {t: o.committed for t, o in built.items()} == {"a": expected, "b": expected}

@@ -635,6 +635,10 @@ class ReplicaGroupJob:
         # The source's ``committed`` rides on every table's outcome; the runner awaits it once,
         # and only when every table of the read was recorded as completed.
         committed = getattr(self._source, "committed", None)
+        if any(isinstance(o, BuildOutcome) and o.no_rows_kept for o in results.values()):
+            # REQ-926: a table kept its copy, so where the read reached is not kept for any:
+            # the next read gives every table's rows again, not the changes since this one.
+            committed = None
         if committed is not None:
             results = {
                 table: outcome

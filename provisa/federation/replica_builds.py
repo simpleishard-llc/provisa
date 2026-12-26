@@ -749,7 +749,10 @@ async def run_build(state: Any, key: ReplicaKey, progress: Progress) -> BuildOut
         raise
     async with state.tenant_db.acquire() as conn:
         await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=True)
-        await baseline.keep(conn, node)
+        if not outcome.no_rows_kept:
+            # REQ-926: a kept copy was not built by this read: the probe still compares with the
+            # read the copy came from, so the next refresh reads again and may empty it.
+            await baseline.keep(conn, node)
         if outcome.changed:
             await _post_built(state, conn, key, node, outcome.rows_copied)
     landed = getattr(state, "on_input_landed", None)
@@ -1035,7 +1038,8 @@ async def _group_results(
                 results[key] = outcome
                 continue
             await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=True)
-            await baseline.keep(conn, node)
+            if not outcome.no_rows_kept:  # REQ-926, as run_build
+                await baseline.keep(conn, node)
             if outcome.changed and key in (getattr(state, "replica_nodes", None) or {}):
                 # The replica changed: post it to the table's event-loop node, as a single
                 # build does (run_build), so the views that read it ripple (REQ-981).

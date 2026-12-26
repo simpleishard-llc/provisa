@@ -436,6 +436,17 @@ describe("replicaNoteLines", () => {
     ]);
   });
 
+  it("counts the copy that stands when a build kept it on an empty answer (REQ-926)", () => {
+    const kept = build({
+      state: "idle",
+      completedAt: "2026-12-26T00:00:00Z",
+      rowsCopied: 0,
+      completedRows: 3,
+      buildNotes: [{ code: "replication.source_answered_no_rows", params: {} }],
+    });
+    expect(replicaBuildLine(kept, t, num, when, msg)).toContain('"rows":"#3"');
+  });
+
   it("says a copy was kept because its source answered no rows (REQ-926)", () => {
     const noted = build({
       buildNotes: [{ code: "replication.source_answered_no_rows", params: {} }],

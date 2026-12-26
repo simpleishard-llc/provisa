@@ -397,6 +397,7 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
             exists_in=lambda asked: asked == store,
             asked_by_operator=False,
             answered_no_rows=False,
+            holds_rows=True,
         )
 
     wiring["record"] = record("store-a")
@@ -908,6 +909,35 @@ async def test_a_table_that_lands_once_tells_the_views_that_read_it(queue, monke
     assert queue.fanned == [(1, views)]
 
 
+@pytest.mark.parametrize("kept", [False, True], ids=["copied", "kept_on_no_rows"])
+async def test_a_copy_kept_on_an_empty_answer_keeps_the_probes_older_baseline(
+    queue, monkeypatch, kept
+):
+    """REQ-926: the copy kept was not made by the read that answered no rows, so the probe keeps
+    comparing with the read it was: the source has changed since, and the next refresh reads it."""
+    from provisa.federation.data_replicator import BuildOutcome, kept_on_no_rows
+
+    kept_baselines: list[str] = []
+
+    class _Baseline:
+        async def keep(self, conn, node):
+            kept_baselines.append(node)
+
+    async def read_baseline(state, nodes):
+        return _Baseline()
+
+    monkeypatch.setattr("provisa.events.probe_baseline.read_baseline", read_baseline)
+    key = ("s1", "public", "events")
+    state = SimpleNamespace(tenant_db=_Db(), replica_nodes={key: "s1/public.events"})
+    built = kept_on_no_rows("stream_batches") if kept else BuildOutcome(3, "stream_batches")
+    _built(monkeypatch, built)
+    await replica_builds.run_build(state, key, _noop)
+    assert kept_baselines == ([] if kept else ["s1/public.events"])
+    assert queue.events == (
+        [] if kept else [("s1/public.events", "replace", {"built": True, "rows": 3})]
+    )
+
+
 async def test_a_table_with_no_node_and_no_view_over_it_posts_nothing(queue, monkeypatch):
     from provisa.federation.data_replicator import BuildOutcome
 
@@ -981,7 +1011,7 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     wiring["record"] = SimpleNamespace(
         delta_cursor="7", definition_hash=None, requested_reason="refresh", content_hash=None,
         exists_in=lambda store: store == "store-a", asked_by_operator=False,
-        answered_no_rows=False,
+        answered_no_rows=False, holds_rows=True,
     )  # fmt: skip
 
     backend = _Backend()
@@ -996,6 +1026,43 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     assert captured["address"] == ("org_acme_replicas", "s1__public__events")
     assert captured["recorded_cursor"] == 42  # advanced
     assert wiring["started"][1] == "delta"
+
+
+@pytest.mark.parametrize("counted", [False, True], ids=["first_empty_answer", "second"])
+async def test_a_delta_answered_with_no_rows_keeps_the_copy_the_first_time(
+    wiring, monkeypatch, counted
+):
+    """REQ-926: the delta is told whether the empty answer is believed; one it does not believe
+    leaves the copy and its cursor, and the build says so."""
+    from provisa.federation.key_compare import SourceAnsweredNoRows
+
+    told: dict = {}
+
+    async def _apply(
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted,
+        believe_no_rows,
+    ):  # fmt: skip
+        told["believed"] = believe_no_rows
+        if not believe_no_rows:
+            raise SourceAnsweredNoRows("main.events", 3)
+        return 3, None
+
+    async def _record_delta(conn, key, *, cursor):
+        told["cursor"] = cursor
+
+    monkeypatch.setattr("provisa.federation.delta.apply_sql_delta", _apply)
+    monkeypatch.setattr("provisa.federation.replica_state.record_delta_applied", _record_delta)
+    wiring["record"] = SimpleNamespace(
+        delta_cursor="7", definition_hash=None, requested_reason="refresh", content_hash=None,
+        exists_in=lambda store: store == "store-a", asked_by_operator=False,
+        answered_no_rows=counted, holds_rows=True,
+    )  # fmt: skip
+    outcome = await replica_builds.build_replica(
+        _delta_state(_Backend()), ("s1", "public", "events"), _noop
+    )
+    assert told["believed"] is counted
+    assert outcome.no_rows_kept is not counted
+    assert ("cursor" in told) is counted and told.get("cursor") is None
 
 
 async def test_a_delta_table_without_a_cursor_whole_rebuilds_and_records_the_skip(

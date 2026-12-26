@@ -393,6 +393,15 @@ class ReplicaRecord:
         )
 
     @property
+    def holds_rows(self) -> bool:
+        """Whether the copy holds rows, as its builds recorded: after a delta, unless that delta
+        emptied it (it clears the cursor); after a whole build, its count. A build that kept the
+        copy changes neither (:func:`record_completed`)."""
+        if self.build_method == DELTA_METHOD:
+            return self.delta_cursor is not None
+        return bool(self.completed_rows)
+
+    @property
     def answered_no_rows(self) -> bool:
         """Whether the last completed build kept the copy because its source answered no rows
         (REQ-926): the count of empty answers in a row stands at one."""
@@ -504,14 +513,15 @@ def believes_no_rows(record: ReplicaRecord | None, store: str) -> bool:
     answers no rows without an error (REQ-926, amended 2026-12-12: an empty answer is believed the
     second time). THE one place this is decided, for a whole copy and for a delta alike.
 
-    Believed: when there is no copy in ``store`` to keep; when an operator asked for this build;
+    Believed: when there is no copy in ``store`` to keep, or it holds no rows (nothing is kept
+    and nothing counted); when an operator asked for this build;
     and when the last completed build already kept the copy on an empty answer. Otherwise the
     copy is kept and the build completes with the note :data:`SOURCE_ANSWERED_NO_ROWS`
     (:func:`record_completed`). The count is that note on the shared record, so it survives a
     restart and is the same on every worker: a completed build with rows replaces the notes and
     starts the count again, and a failed one (:func:`record_failed`) leaves them, so a read that
     fails never counts."""
-    if record is None or not record.exists_in(store):
+    if record is None or not record.exists_in(store) or not record.holds_rows:
         return True
     return record.asked_by_operator or record.answered_no_rows
 
@@ -1356,7 +1366,7 @@ async def record_completed(
 
     A build that kept the copy because its source answered no rows (its notes carry
     :data:`SOURCE_ANSWERED_NO_ROWS`, REQ-926) leaves what the copy was built from as it was: its
-    content hash, definition, columns, probe token, store and whole-copy count still describe
+    content hash, definition, columns, probe token, store, method and counts still describe
     the copy that stands, and the next build compares with them."""
     kept = any(note.code == SOURCE_ANSWERED_NO_ROWS for note in notes)
     built: dict[str, Any] = (
@@ -1368,6 +1378,8 @@ async def record_completed(
             "built_store": store,
             "definition_hash": definition_hash,
             "built_columns": built_columns,
+            "build_method": method,
+            "rows_copied": rows_copied,
         }
     )
     # A delta copies the changes only: its count says nothing of the table's size, so the last
@@ -1398,9 +1410,7 @@ async def record_completed(
                     else_=IDLE,
                 ),
                 build_holder=None,
-                rows_copied=rows_copied,
                 **built,
-                build_method=method,
                 completed_at=now,
                 verified_at=None,
                 next_refresh_at=next_refresh_at,

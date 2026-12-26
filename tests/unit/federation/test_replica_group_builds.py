@@ -416,6 +416,7 @@ async def test_a_replica_built_from_another_definition_is_copied_whole_again(in_
         exists_in=lambda store: True,
         asked_by_operator=False,
         answered_no_rows=False,
+        holds_rows=True,
     )
     state = _in_place_state(in_place)
     await replica_builds.build_group(state, KEYS, _noop)

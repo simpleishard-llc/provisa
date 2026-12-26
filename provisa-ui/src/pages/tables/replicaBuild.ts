@@ -146,7 +146,12 @@ export function replicaBuildLine(
   serverText: ServerText,
 ): string {
   if (!build) return t("replicaBuild.none");
-  const rows = formatNumber(build.rowsCopied ?? 0);
+  // REQ-926: a build that kept the copy because its source answered no rows copied none; the
+  // line counts the copy that stands.
+  const kept = (build.buildNotes ?? []).some(
+    (note) => note.code === "replication.source_answered_no_rows",
+  );
+  const rows = formatNumber((kept ? build.completedRows : build.rowsCopied) ?? 0);
   switch (build.state) {
     case "retired":
       return t("replicaBuild.retired");
