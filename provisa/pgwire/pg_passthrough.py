@@ -297,8 +297,8 @@ def _source_failure(payload: bytes, sql: str) -> PassthroughFailure:
     from provisa.transpiler.bind_style import BoundStatement
 
     fields = _error_fields(payload)
-    said = postgres_said(fields, BoundStatement(sql, (), None, of_a_role=True))
-    return PassthroughFailure(said, postgres_code(fields))
+    statement = BoundStatement(sql, (), None, of_a_role=True)
+    return PassthroughFailure(postgres_said(fields, statement), postgres_code(fields, statement))
 
 
 def _kept_statement_unusable(payload: bytes) -> bool:
