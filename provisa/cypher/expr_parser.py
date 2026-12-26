@@ -52,7 +52,16 @@ from provisa.gql.expr_ast import (
     walk,
 )
 
-pp.ParserElement.enable_packrat()
+# Each level of a nested literal is tried by every operator-precedence alternative, so a parse
+# reaches the same position again through each one; pyparsing's default 128 entries forget it
+# before then, and a parse grows faster than the nesting (a 40-deep literal took 200 000 tries,
+# 13 times those of 15 000 a cache holding it needs). 16 384 entries hold the openCypher TCK's 40-deep literal whole (15 000), so the
+# parse grows with the text; the cache is emptied after each parse (_parse_cached), so it holds
+# one parse's entries at most. Unbounded, a 5 000-item list of maps held 4 GB.
+_PACKRAT_CACHE_SIZE = 16384
+# force: pyiceberg and matplotlib enable packrat at 128 entries as they are imported, and a later
+# enable_packrat without force keeps whichever size came first. The cache is one per process.
+pp.ParserElement.enable_packrat(_PACKRAT_CACHE_SIZE, force=True)
 
 
 # The grammar descends about 170 Python frames per level of nesting (its operator precedence
