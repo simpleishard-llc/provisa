@@ -190,6 +190,8 @@ export function AgentOpen({
       setChanged((unseen) => new Set([...unseen].filter((name) => name !== result))),
     [setChanged],
   );
+  // Asked for once: the results and the chat show the same questions.
+  const suggestions = useSuggestions(offer, page.layout, askedWithin({ offer, page, domains }));
   const blocksOf: AgentBlocksOf = {
     offer,
     page,
@@ -207,6 +209,7 @@ export function AgentOpen({
       setDomains(chosen);
     },
     conversation,
+    suggestions,
   };
 
   /** An update of the results, a line of its own under the reply that made it: what it changed, the
@@ -249,11 +252,6 @@ export function AgentOpen({
   const older = version !== null && latest !== undefined && version !== latest;
 
   const suggested = page.layout.find((b) => b.widget === "suggested_questions");
-  const { questions } = useSuggestions(
-    offer,
-    (suggested?.parameters.source ?? "written") as "written" | "model",
-    askedWithin({ offer, page, domains }),
-  );
   const opening = offer.openingMessage !== null && (
     <div className="agent-text" data-testid="agent-opening">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>
@@ -436,7 +434,7 @@ export function AgentOpen({
             session={session}
             answeredBy={byAgent}
             placeholder={placeholder}
-            suggestions={questions}
+            suggestions={suggestions.questions}
             opening={opening}
             under={under}
             stepsInline

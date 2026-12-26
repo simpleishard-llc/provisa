@@ -79,6 +79,8 @@ export interface AgentBlocksOf {
   onDomains: (domains: string[]) => void;
   /** The conversation, as a block draws it. */
   conversation: (place: "page" | "follow_up") => ReactNode;
+  /** The questions to start from, made once for the page (useSuggestions) and read by every view. */
+  suggestions: Suggestions;
 }
 
 export interface BlockProps {
@@ -158,18 +160,29 @@ export function askedWithin({
   return domains ?? (kept?.value as string[] | undefined) ?? offer.domains;
 }
 
-/** Questions to start from: the agent's written ones, or ones made from the model. */
+export interface Suggestions {
+  questions: string[];
+  /** Why the model wrote none; null when it did, or when they are the agent's written ones. */
+  error: string | null;
+}
+
+/** Questions to start from for a page laid out as `layout`: the agent's written ones, or ones made
+ *  from the model, as its suggested questions block says. A page asks for them once, however many
+ *  of its views show them: each is a call to the model. */
 // eslint-disable-next-line react-refresh/only-export-components -- read by the Chat view too
 export function useSuggestions(
   offer: AgentOffer,
-  source: "written" | "model",
+  layout: AgentBlock[],
   /** The domains a question is asked within, which its examples are too (REQ-2253). */
   within: string[],
-): { questions: string[]; error: string | null } {
+): Suggestions {
+  const suggested = layout.find((b) => b.widget === "suggested_questions");
+  // A page with no such block shows the agent's written questions (AgentOpen).
+  const source = (suggested?.parameters.source ?? "written") as "written" | "model";
   const { i18n } = useTranslation();
   const { actingRoles } = useAuth();
   const language = i18n.resolvedLanguage!;
-  const [made, setMade] = useState<{ questions: string[]; error: string | null }>({
+  const [made, setMade] = useState<Suggestions>({
     questions: [],
     error: null,
   });
@@ -188,13 +201,9 @@ export function useSuggestions(
   return source === "model" ? made : { questions: offer.suggestedQuestions, error: null };
 }
 
-function SuggestedQuestions({ block, of }: BlockProps) {
+function SuggestedQuestions({ of }: BlockProps) {
   const { t } = useTranslation();
-  const { questions, error } = useSuggestions(
-    of.offer,
-    block.parameters.source as "written" | "model",
-    askedWithin(of),
-  );
+  const { questions, error } = of.suggestions;
   if (error !== null)
     return (
       <Text size="sm" c="dimmed" role="status">

@@ -58,7 +58,7 @@ import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { assignableDomainIds } from "../../lib/internalDomains";
-import { AgentBlocks } from "./AgentBlocks";
+import { AgentBlocks, askedWithin, useSuggestions } from "./AgentBlocks";
 import { LANGUAGE_NAMES } from "./languages";
 import {
   RESULT_TYPES,
@@ -869,6 +869,47 @@ function useDrawnPage(agent: AgentDefinition): { drawn: Drawn | null; refused: s
   return { drawn, refused };
 }
 
+/** The blocks of the drawn page, with sample results and the questions it would start from. */
+function LivePage({ drawn }: { drawn: Drawn }) {
+  const { t } = useTranslation();
+  const offer = {
+    ...drawn.of,
+    domains: [drawn.of.domainId, ...drawn.of.otherDomains],
+    uri: "",
+    shipped: false,
+  };
+  const suggestions = useSuggestions(
+    offer,
+    drawn.page.layout,
+    askedWithin({ offer, page: drawn.page, domains: null }),
+  );
+  return (
+    <AgentBlocks
+      blocks={drawn.page.layout}
+      of={{
+        offer,
+        page: drawn.page,
+        ask: furtherValues(drawn.page, drawn.contract),
+        version: sampleVersion(drawn.contract, t("agents.sample")),
+        made: { question: t("agents.sampleQuestion"), plan: undefined },
+        changed: new Set(),
+        onSeen: () => {},
+        held: true,
+        onAsk: () => {},
+        onSetting: () => {},
+        domains: null,
+        onDomains: () => {},
+        conversation: () => (
+          <Text size="sm" c="dimmed" className="agent-live__chat">
+            {t("agents.conversationHere")}
+          </Text>
+        ),
+        suggestions,
+      }}
+    />
+  );
+}
+
 /** The page the layout makes, with sample results: a picture of it, nothing in it can be used. */
 function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
   const { t } = useTranslation();
@@ -882,35 +923,8 @@ function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
       )}
       {drawn !== null && (
         <div inert>
-          <AgentBlocks
-            // Its blocks start from their parameters, so a changed layout is drawn anew.
-            key={JSON.stringify(drawn.page)}
-            blocks={drawn.page.layout}
-            of={{
-              offer: {
-                ...drawn.of,
-                domains: [drawn.of.domainId, ...drawn.of.otherDomains],
-                uri: "",
-                shipped: false,
-              },
-              page: drawn.page,
-              ask: furtherValues(drawn.page, drawn.contract),
-              version: sampleVersion(drawn.contract, t("agents.sample")),
-              made: { question: t("agents.sampleQuestion"), plan: undefined },
-              changed: new Set(),
-              onSeen: () => {},
-              held: true,
-              onAsk: () => {},
-              onSetting: () => {},
-              domains: null,
-              onDomains: () => {},
-              conversation: () => (
-                <Text size="sm" c="dimmed" className="agent-live__chat">
-                  {t("agents.conversationHere")}
-                </Text>
-              ),
-            }}
-          />
+          {/* Its blocks start from their parameters, so a changed layout is drawn anew. */}
+          <LivePage key={JSON.stringify(drawn.page)} drawn={drawn} />
         </div>
       )}
     </section>

@@ -479,6 +479,12 @@ describe("the example questions", () => {
     expect(
       new Set(fetchNlExamples.mock.calls.map((c) => JSON.stringify([c[0], [...c[1]], c[2]]))),
     ).toEqual(new Set([JSON.stringify(["analyst,steward", DOMAINS, "en"])]));
+    // Each is a call to the model: asked once for the page, whichever view shows them.
+    expect(fetchNlExamples).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("radio", { name: /^Chat/ }));
+    await screen.findByTestId("agent-chat");
+    await userEvent.click(screen.getByRole("radio", { name: /^Results/ }));
+    await screen.findByTestId("agent-suggestions");
     expect(fetchNlExamples).toHaveBeenCalledTimes(1);
   });
 
@@ -496,7 +502,9 @@ describe("the example questions", () => {
     fetchNlExamples.mockResolvedValue([]);
     open();
     await waitFor(() => expect(fetchNlExamples).toHaveBeenCalled());
+    await screen.findByTestId("agent-question");
     expect(screen.queryByText("Try:")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-suggestions")).not.toBeInTheDocument();
   });
 
   it("say why when they could not be written, until they can", async () => {
@@ -509,6 +517,7 @@ describe("the example questions", () => {
     try {
       await screen.findByTestId("agent-suggestions");
       expect(shown()).toEqual(EXAMPLES);
+      expect(fetchNlExamples).toHaveBeenLastCalledWith("analyst,steward", new Set(DOMAINS), "de");
       expect(screen.queryByText("The language model did not write any")).not.toBeInTheDocument();
     } finally {
       await act(async () => void (await i18n.changeLanguage("en")));
@@ -711,7 +720,17 @@ describe("how this was answered", () => {
 
   it("stands beside the answer with the tables, the joins, what was sent and the rules", async () => {
     await answeredHow();
-    expect(within(screen.getByTestId("agent-explanation")).getByTestId("nl-how")).toBeVisible();
+    const explanation = screen.getByTestId("agent-explanation");
+    expect(within(explanation).getByTestId("nl-how")).toBeVisible();
+    expect(explanation).toHaveTextContent("How this was answered");
+    // Beside the answer: the chart and the account of it share a row, half each.
+    const chart = screen.getByTestId("agent-result-answer").closest("[data-widget]")!;
+    const beside = explanation.closest("[data-widget]")!;
+    expect([chart.getAttribute("data-width"), beside.getAttribute("data-width")]).toEqual([
+      "half",
+      "half",
+    ]);
+    expect(chart.nextElementSibling).toBe(beside);
     expect(fact("tables")).toHaveTextContent("users and inquiries");
     expect(fact("joins")).toHaveTextContent("inquiries.user_id = users.id");
     expect(fact("sent")).toHaveTextContent("Your question and the names of 9 tables");
