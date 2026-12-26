@@ -41,7 +41,7 @@ _ROLES = {
     "masked": lambda **kw: _gov(hidden=False, **kw),
     "regex masked": lambda **kw: _gov(mask=_DIGITS, **kw),
     "faked": lambda **kw: _gov(mask=_FAKED, **kw),
-    "row rule": lambda **kw: _gov(rules={1: "region = 'w'"}, **kw),
+    "row rule": lambda **kw: _gov(rules={1: "region <> 'nope'"}, **kw),
 }
 
 _ON = "MERGE INTO sales.customer AS t USING hr.badge AS b ON t.id = b.id "
@@ -70,19 +70,35 @@ def _rows_read(tree: exp.Expr) -> dict[str, set[str]]:
     """The columns ``tree`` reads of ``old`` and ``new``, by row."""
     read: dict[str, set[str]] = {"old": set(), "new": set()}
     for col in tree.find_all(exp.Column):
-        if col.table in read:
-            read[col.table].add(col.name)
+        said = col.args.get("table")
+        if not isinstance(said, exp.Identifier):
+            continue
+        row = said.name if said.quoted else said.name.lower()
+        if row in read:
+            read[row].add(col.name)
     return read
+
+
+def _refused(sql: str, gov: Any) -> str | None:
+    """Why ``sql`` is refused, by the kind of refusal; None where it is governed."""
+    try:
+        apply_governance(sql, gov)
+    except PermissionError as refused:
+        return type(refused).__name__
+    return None
 
 
 @pytest.mark.parametrize("role", list(_ROLES))
 @pytest.mark.parametrize("write", list(_WRITES))
 def test_old_and_new_are_returned_on_postgres(write, role):
-    """Each is the target's row, before and after: its served, unmasked column is read as it is."""
-    tree = _governed(
-        f"{_WRITES[write]} RETURNING old.region, new.region, old.id AS was",
-        _ROLES[role](dialect="postgres"),
-    )
+    """Each is the target's row, before and after: its served, unmasked column is read as it is.
+    A write the role may not make with ``RETURNING t.region`` it may not make with these."""
+    sql = f"{_WRITES[write]} RETURNING old.region, new.region, old.id AS was"
+    refused = _refused(f"{_WRITES[write]} RETURNING t.region", _ROLES[role](dialect="postgres"))
+    if refused is not None:
+        assert _refused(sql, _ROLES[role](dialect="postgres")) == refused
+        return
+    tree = _governed(sql, _ROLES[role](dialect="postgres"))
     read = _rows_read(tree)
     assert read["old"] >= {"region", "id"} and "region" in read["new"], tree.sql("postgres")
 
@@ -122,8 +138,17 @@ def test_old_and_new_read_a_masked_column_as_its_mask(write, row, returned):
     regex = _governed(sql, _gov(mask=_DIGITS, dialect="postgres"))
     for col in regex.find_all(exp.Column):
         if col.table == row and col.name == "name":
-            assert col.find_ancestor(exp.RegexpReplace) is not None, regex.sql("postgres")
+            masks = [a for a in _ancestors(col) if isinstance(a, exp.Anonymous)]
+            assert any(m.name.upper() == "PROVISA_REGEX_REPLACE" for m in masks), regex.sql()
     assert "name" in _rows_read(regex)[row], regex.sql("postgres")
+
+
+def _ancestors(node: exp.Expr) -> list[exp.Expr]:
+    above = []
+    while node.parent is not None:
+        node = node.parent
+        above.append(node)
+    return above
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
@@ -135,11 +160,18 @@ def test_a_star_of_old_or_new_is_the_served_columns_of_that_row(write, row):
 
 @pytest.mark.parametrize("write", list(_WRITES))
 def test_the_rows_old_returns_are_those_the_role_may_write(write):
-    """The row rule bounds the rows written, and so the rows returned, before and after."""
-    tree = _governed(
-        f"{_WRITES[write]} RETURNING old.region", _ROLES["row rule"](dialect="postgres")
-    )
-    assert "'w'" in tree.sql("postgres") and _rows_read(tree)["old"] == {"region"}
+    """The row rule bounds the rows written, and so the rows returned, before and after: a write
+    the rule lets through holds it; one it cannot be applied to is refused, as without old."""
+    gov = _ROLES["row rule"]
+    sql = f"{_WRITES[write]} RETURNING old.region"
+    refused = _refused(f"{_WRITES[write]} RETURNING t.region", gov(dialect="postgres"))
+    if refused is not None:
+        assert _refused(sql, gov(dialect="postgres")) == refused
+        return
+    tree = _governed(sql, gov(dialect="postgres"))
+    assert _rows_read(tree)["old"] == {"region"}
+    # An INSERT's rows are judged by their values at admission; it has no row before it.
+    assert write == "insert" or "'nope'" in tree.sql("postgres"), tree.sql("postgres")
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", None])
@@ -225,3 +257,34 @@ def test_a_quoted_alias_in_another_case_leaves_old_the_row_before():
         _gov(dialect="postgres"),
     )
     assert _rows_read(tree)["old"] == {"region"}, tree.sql("postgres")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE bank.customer SET name = 'a' RETURNING old.name, new.id",
+        "UPDATE bank.customer SET name = 'a' RETURNING (SELECT old.name)",
+        "DELETE FROM bank.customer RETURNING old.*",
+        "INSERT INTO bank.customer (id) VALUES (3) RETURNING new.id, old.id",
+        "WITH w AS (UPDATE bank.customer SET name = 'a' RETURNING old.name AS was) SELECT was FROM w",
+    ],
+)
+def test_the_validator_lets_old_and_new_through_to_governance_in_returning(sql):
+    from tests.unit.test_v003_stopgap import _codes
+
+    assert _codes(sql) == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE bank.customer SET name = old.name RETURNING id",
+        "UPDATE bank.customer SET name = (SELECT old.name) RETURNING id",
+        "DELETE FROM bank.customer WHERE (SELECT new.id) = 1",
+        "SELECT old.name FROM bank.customer",
+    ],
+)
+def test_the_validator_refuses_old_and_new_outside_returning(sql):
+    from tests.unit.test_v003_stopgap import _codes
+
+    assert set(_codes(sql)) & {"V003", "V006"}

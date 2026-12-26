@@ -4614,6 +4614,7 @@ def _read_returned(
     tid: int,
     gov_ctx: GovernanceContext,  # pyright: ignore[reportPrivateImportUsage]
     beside: bool = False,
+    rows: Sequence[tuple[exp.Column, str]] = (),
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """The write's RETURNING read over the rows it returns as the role reads them: the write
     returns its served columns, masked, under an internal name, and the role's RETURNING list is
@@ -4623,7 +4624,9 @@ def _read_returned(
     the CTEs the write was led by lead the statement, every name reading what it read before
     (``cte_utils.keep_reads``). ``beside``: the list reads the relations the write read too, so
     each row written is joined, by its key, to the row of the key CTE that wrote it
-    (:func:`_keyed_write`), which holds what the list reads of them."""
+    (:func:`_keyed_write`), which holds what the list reads of them. ``rows``: the columns of the
+    list that read the target's row before the write or after it (:func:`_returned_rows`), each
+    returned by the write too, governed, under a name of governance's own."""
     reads = reads_of(tree)
     returning = write.args["returning"]
     served = _served_returning(target, tid, gov_ctx)
@@ -4631,12 +4634,12 @@ def _read_returned(
     alias = _alias_for(target)
     name = f"{KEY_MARK}w"
     _as_exposed(returning, tid, gov_ctx)
-    if beside:
+    listed = [exp.column(e.alias, table=alias, quoted=True) for e in served.expressions]
+    _returned_as_carried(returning, served, alias, tid, gov_ctx, rows)
+    if beside or rows:
         # The rows written carry their key here, which no star of the list stands for.
         for star in [e for e in returning.expressions if _is_star(e)]:
-            star.replace(
-                [exp.column(e.alias, table=alias, quoted=True) for e in served.expressions]
-            )
+            star.replace([c.copy() for c in listed])
     # The role's list itself, not a copy: ``reads`` holds its references.
     read = exp.select(*returning.expressions, copy=False).from_(
         exp.Table(this=exp.to_identifier(name, quoted=True), alias=_table_alias(alias)), copy=False
@@ -4679,6 +4682,67 @@ def _read_returned(
     tree.set("with_", led)
     keep_reads(led, reads)
     return tree
+
+
+def _returned_as_carried(
+    returning: exp.Returning,
+    served: exp.Returning,
+    alias: str,
+    tid: int,
+    gov_ctx: GovernanceContext,
+    rows: Sequence[tuple[exp.Column, str]],
+) -> None:
+    """Each of ``rows``, a column of ``returning`` that reads the target's row before the write or
+    after it, returned by the write as ``served`` returns the rest -- a served column, masked; one
+    the role is not served refused (V003), and a faked one (V006) -- under a name of governance's
+    own, which the list reads it by; a star of one is its every such column."""
+    from provisa.compiler.naming import apply_sql_name
+
+    carried: dict[tuple[str, str], str] = {}
+
+    def carry(row: str, physical: str) -> exp.Column:
+        if (row, physical) not in carried:
+            carried[(row, physical)] = f"{KEY_MARK}{row}{len(carried)}"
+            value: exp.Expr = _source_column(gov_ctx, tid, physical, row)  # pyright: ignore[reportPrivateImportUsage]
+            entry = gov_ctx.masking_rules.get((tid, physical))
+            if entry is not None:
+                value = mask_expression(entry[0], value, entry[1])
+            served.append(
+                "expressions",
+                exp.Alias(this=value, alias=_key_identifier(carried[(row, physical)])),
+            )
+        return exp.Column(
+            this=_key_identifier(carried[(row, physical)]),
+            table=exp.to_identifier(alias, quoted=True),
+        )
+
+    for col, row in rows:
+        if isinstance(col.this, exp.Star):
+            if col.parent is not returning:
+                raise PermissionError(
+                    "[V003] a write names each column it reads, not * inside an expression"
+                )
+            columns = [c for c, _ in gov_ctx.all_columns.get(tid, []) if _served(gov_ctx, tid, c)]
+            for physical in columns:
+                _refuse_faked(tid, physical, gov_ctx)
+            col.replace(
+                [
+                    exp.alias_(
+                        carry(row, p),
+                        gov_ctx.published_name.get((tid, p), apply_sql_name(p)),
+                        quoted=True,
+                    )
+                    for p in columns
+                ]
+            )
+            continue
+        physical = _registered_as(col.this, tid, gov_ctx, False)
+        if physical is None or not _served(gov_ctx, tid, physical):
+            raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
+        _refuse_faked(tid, physical, gov_ctx)
+        held = carry(row, physical)
+        in_list = col.parent is returning
+        col.replace(exp.alias_(held, col.name, quoted=True) if in_list else held)
 
 
 def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -5166,6 +5230,49 @@ _LIST_LAMBDAS = frozenset(
 )
 
 
+#: What a write's RETURNING reads the row before the write and after it by (PostgreSQL 18).
+_RETURNED_ROWS = frozenset({"old", "new"})
+
+
+def _named_by(item: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+    """What the relation ``item`` is read by, as PostgreSQL folds it: its alias, or its name."""
+    alias = item.args.get("alias")
+    ident = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if ident is None and isinstance(item, exp.Table):
+        ident = item.this
+    return folded_identifier(ident) if isinstance(ident, exp.Identifier) else None
+
+
+def _returned_rows(reads: _WriteReads, returning: exp.Returning) -> list[tuple[exp.Column, str]]:
+    """Each column of the write's RETURNING that reads the row before the write or after it, and
+    which. Refused by name (V006): either, where the target's engine has no such form; and either
+    whole row, as no RETURNING reads one but its served columns."""
+    rows: list[tuple[exp.Column, str]] = []
+    for col in returning.find_all(exp.Column):
+        row = reads.row_of(col)
+        if row is None and not col.table and isinstance(col.this, exp.Identifier):
+            if (
+                folded_identifier(col.this) in _RETURNED_ROWS
+                and not reads.target_registers(col.name)
+                and reads.near_gives(col, col.this) is False
+                and not any(reads.gives(i, col.this) is not False for i in reads.source)
+                and not any(_named_by(i) == folded_identifier(col.this) for i in reads.source)
+                and _named_by(reads.target) != folded_identifier(col.this)
+            ):
+                raise PermissionError(
+                    f"[V006] RETURNING may not read the whole row {col.name!r}: name each column "
+                    "of old or new to return"
+                )
+        if row is not None:
+            rows.append((col, row))
+    if rows and not reads.postgres:
+        raise PermissionError(
+            "[V006] RETURNING old and new, the row before the write and after it, are read on "
+            "PostgreSQL 18 alone: the target's engine has no such form"
+        )
+    return rows
+
+
 @dataclass(frozen=True)
 class _WriteReads:  # REQ-039
     """What the expressions of a write read by each name they hold: a relation of the queries they
@@ -5273,6 +5380,25 @@ class _WriteReads:  # REQ-039
         return bool(col.args.get("db")) or all(
             qualifier != folded(item.alias_or_name) for item in self.source
         )
+
+    def row_of(self, col: exp.Column) -> str | None:
+        """``old`` or ``new`` where ``col``, in the write's own RETURNING, reads the row before the
+        write or after it (PostgreSQL 18): qualified by that name, as PostgreSQL folds it, which no
+        relation goes by -- of a query round it, the target, or one the write reads beside it."""
+        said = col.args.get("table")
+        if not isinstance(said, exp.Identifier) or col.args.get("db") is not None:
+            return None
+        name = folded_identifier(said)
+        returning = self.write.args.get("returning")
+        if name not in _RETURNED_ROWS or returning is None:
+            return None
+        if col.find_ancestor(exp.Returning) is not returning:
+            return None
+        if self.near(col, list(col.parts)) is not None:
+            return None
+        if any(_named_by(item) == name for item in [self.target, *self.source]):
+            return None
+        return name
 
     def target_registers(self, name: str) -> bool:
         """Whether the target registers a column by ``name``, served or not, in any letter case."""
@@ -5475,6 +5601,12 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
             continue  # its served columns (_govern_returning)
         if reads.reads_nothing(node, parts):
             continue
+        if col is not None and reads.row_of(col) is not None:
+            # The target's row before the write or after it: its column, read by that name.
+            if _REGISTERED not in col.meta:
+                _name_as_registered(reads, col, bool(reads.write.meta.get(STORED_NAMES)))
+            _target_column(reads.target, col, reads.tid, reads.gov_ctx)
+            continue
         targets = col is not None and (not col.table or reads.names_target(col))
         if col is not None and targets and col.name in SERVED_WITH_EVERY_TABLE:
             continue
@@ -5523,6 +5655,8 @@ def _judge_returned_reads(reads: _WriteReads, returning: exp.Returning) -> None:
     for node, parts in _names_read(returning):
         if reads.reads_nothing(node, parts):
             continue
+        if isinstance(node, exp.Column) and reads.row_of(node) is not None:
+            continue  # the target's row before the write or after it (_read_returned)
         said = [folded(p.name) for p in parts]
         ours = said[0] in rows and len(parts) > 1
         if reads.near(node, parts) if ours else reads.near_gives(node, _name_of(node)):
@@ -5744,6 +5878,7 @@ def _govern_write(
     returning = write.args.get("returning")
     reads = returning is not None and returning.find(exp.Query) is not None
     written = _WriteReads(write, target, tid, gov_ctx)
+    rows = _returned_rows(written, returning) if returning is not None else []
     brought: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if isinstance(write, exp.Update):
         # REQ-039: a column the role is not served cannot be set.
@@ -5770,18 +5905,24 @@ def _govern_write(
         return tree
     if reads:
         _judge_returned_reads(written, returning)
-        return _read_returned(tree, write, target, tid, gov_ctx, beside=bool(brought))
+        return _read_returned(tree, write, target, tid, gov_ctx, beside=bool(brought), rows=rows)
     _govern_returned_names(written, returning)
-    _govern_returning(write, gov_ctx)
+    _govern_returning(write, gov_ctx, frozenset(row for _, row in rows))
     return tree
 
 
-def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
+def _govern_returning(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    rows: AbstractSet[str] = frozenset(),
+) -> None:
     """The rows a write returns (``RETURNING``) are read like a SELECT's: a star is the role's
     served columns, masked; a named column the role is not served is refused (V003), and one it
     reads as a fake (V006), by name or star, as only the serving engine computes it; a served
     column is masked, and any other expression computes over the masked values. Without this a
-    write handed back what the role may not read -- ``DELETE ... RETURNING *`` every column."""
+    write handed back what the role may not read -- ``DELETE ... RETURNING *`` every column.
+    ``rows``: ``old`` and ``new`` where they read the target's row before the write and after it
+    (:func:`_returned_rows`), each governed as the target is; a star of one is its columns."""
     from provisa.compiler.write_admission import _target  # noqa: PLC0415
 
     returning = tree.args.get("returning")
@@ -5791,7 +5932,7 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
     tid = _table_id_for_node(table, gov_ctx)
     if tid is None:
         return  # an unregistered target is refused by the write's admission
-    alias_to_tid = {_alias_for(table): tid, table.name: tid}
+    alias_to_tid = {**dict.fromkeys(rows, tid), _alias_for(table): tid, table.name: tid}
     governed: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for expr in returning.expressions:
         if isinstance(expr, exp.Star) or (
@@ -5800,7 +5941,9 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
             for column, _dtype in gov_ctx.all_columns.get(tid, []):
                 if _served(gov_ctx, tid, column):
                     _refuse_faked(tid, column, gov_ctx)
-            governed.extend(_expand_star({_alias_for(table): tid}, gov_ctx))
+            said = expr.args.get("table") if isinstance(expr, exp.Column) else None
+            row = folded_identifier(said) if isinstance(said, exp.Identifier) else ""
+            governed.extend(_expand_star({row if row in rows else _alias_for(table): tid}, gov_ctx))
             continue
         col = expr.this if isinstance(expr, exp.Alias) else expr
         for ref in list(expr.find_all(exp.Column)) if not isinstance(expr, exp.Column) else [expr]:
