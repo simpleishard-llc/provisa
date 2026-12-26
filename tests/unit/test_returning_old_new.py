@@ -1,0 +1,227 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 9d1f4e62-3b7a-4c0e-8f25-6a1d0c7b9e43
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""``old`` and ``new`` in a write's RETURNING (REQ-039, REQ-2204).
+
+PostgreSQL 18 answers ``RETURNING old.c, new.c``: the row before the write and after it. Both are
+the target's rows, governed as the target is: a column the role is not served is refused, a
+masked one is its mask, a faked one is refused, and the rows are those the write may touch. An
+engine that has no such form refuses them by name. A table or alias really named ``old`` or
+``new`` keeps its own meaning, and outside RETURNING neither name is a row."""
+
+# Requirements: REQ-039, REQ-2204
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from provisa.compiler.name_binding import NameNotBound
+from provisa.security.masking import MaskingRule, MaskType
+from tests.governed_pg import governed_database
+from tests.sql_text import apply_governance
+from tests.unit.test_merge_target_columns import _TABLES, _Duck, _gov
+
+_DIGITS = MaskingRule(MaskType.regex, pattern="[0-9]", replace="X")
+_FAKED = MaskingRule(MaskType.fake, fake="name")
+
+#: Each kind of role the target is governed for.
+_ROLES = {
+    "not served": lambda **kw: _gov(**kw),
+    "masked": lambda **kw: _gov(hidden=False, **kw),
+    "regex masked": lambda **kw: _gov(mask=_DIGITS, **kw),
+    "faked": lambda **kw: _gov(mask=_FAKED, **kw),
+    "row rule": lambda **kw: _gov(rules={1: "region = 'w'"}, **kw),
+}
+
+_ON = "MERGE INTO sales.customer AS t USING hr.badge AS b ON t.id = b.id "
+#: Each write, read in place (its expressions read only its target) and in steps (they read more).
+_WRITES = {
+    "update": "UPDATE sales.customer AS t SET region = 'z' WHERE t.id = 2",
+    "update from": (
+        "UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS b WHERE t.id = b.id"
+    ),
+    "delete": "DELETE FROM sales.customer AS t WHERE t.id = 2",
+    "delete using": "DELETE FROM sales.customer AS t USING hr.badge AS b WHERE t.id = b.id",
+    "insert": "INSERT INTO sales.customer AS t (id, region) VALUES (9, 'q')",
+    "upsert": (
+        "INSERT INTO sales.customer AS t (id, region) VALUES (2, 'q') "
+        "ON CONFLICT (id) DO UPDATE SET region = excluded.region"
+    ),
+    "merge": f"{_ON}WHEN MATCHED THEN UPDATE SET region = 'z'",
+}
+
+
+def _governed(sql: str, gov: Any) -> exp.Expr:
+    return sqlglot.parse_one(apply_governance(sql, gov), read="postgres")
+
+
+def _rows_read(tree: exp.Expr) -> dict[str, set[str]]:
+    """The columns ``tree`` reads of ``old`` and ``new``, by row."""
+    read: dict[str, set[str]] = {"old": set(), "new": set()}
+    for col in tree.find_all(exp.Column):
+        if col.table in read:
+            read[col.table].add(col.name)
+    return read
+
+
+@pytest.mark.parametrize("role", list(_ROLES))
+@pytest.mark.parametrize("write", list(_WRITES))
+def test_old_and_new_are_returned_on_postgres(write, role):
+    """Each is the target's row, before and after: its served, unmasked column is read as it is."""
+    tree = _governed(
+        f"{_WRITES[write]} RETURNING old.region, new.region, old.id AS was",
+        _ROLES[role](dialect="postgres"),
+    )
+    read = _rows_read(tree)
+    assert read["old"] >= {"region", "id"} and "region" in read["new"], tree.sql("postgres")
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize(
+    "returned", ["{r}.ssn", "upper({r}.ssn)", "{r}.ssn AS s", "(SELECT {r}.ssn)", "{r}.secret"]
+)
+def test_old_and_new_refuse_a_column_the_role_is_not_served(write, row, returned):
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(
+            f"{_WRITES[write]} RETURNING {returned.format(r=row)}", _gov(dialect="postgres")
+        )
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("returned", ["{r}.name", "{r}.*", "upper({r}.name)", "(SELECT {r}.name)"])
+def test_old_and_new_refuse_a_faked_column(write, row, returned):
+    with pytest.raises(PermissionError, match="V006"):
+        apply_governance(
+            f"{_WRITES[write]} RETURNING {returned.format(r=row)}",
+            _gov(mask=_FAKED, dialect="postgres"),
+        )
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("returned", ["{r}.name", "{r}.*", "upper({r}.name)", "(SELECT {r}.name)"])
+def test_old_and_new_read_a_masked_column_as_its_mask(write, row, returned):
+    """A constant mask leaves nothing of the column; a regex mask reads it only through the mask.
+    A column served masked (``ssn`` with no column list) is read only as its mask too."""
+    sql = f"{_WRITES[write]} RETURNING {returned.format(r=row)}"
+    constant = _governed(sql, _gov(hidden=False, dialect="postgres"))
+    assert not _rows_read(constant)[row] & {"name", "ssn"}, constant.sql("postgres")
+    regex = _governed(sql, _gov(mask=_DIGITS, dialect="postgres"))
+    for col in regex.find_all(exp.Column):
+        if col.table == row and col.name == "name":
+            assert col.find_ancestor(exp.RegexpReplace) is not None, regex.sql("postgres")
+    assert "name" in _rows_read(regex)[row], regex.sql("postgres")
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+@pytest.mark.parametrize("row", ["old", "new"])
+def test_a_star_of_old_or_new_is_the_served_columns_of_that_row(write, row):
+    tree = _governed(f"{_WRITES[write]} RETURNING {row}.*", _gov(dialect="postgres"))
+    assert _rows_read(tree)[row] == {"id", "region"}, tree.sql("postgres")
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+def test_the_rows_old_returns_are_those_the_role_may_write(write):
+    """The row rule bounds the rows written, and so the rows returned, before and after."""
+    tree = _governed(
+        f"{_WRITES[write]} RETURNING old.region", _ROLES["row rule"](dialect="postgres")
+    )
+    assert "'w'" in tree.sql("postgres") and _rows_read(tree)["old"] == {"region"}
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", None])
+@pytest.mark.parametrize("write", list(_WRITES))
+@pytest.mark.parametrize("returned", ["old.region", "new.region", "old.*", "upper(new.id)"])
+def test_an_engine_with_no_such_form_refuses_old_and_new_by_name(write, returned, dialect):
+    with pytest.raises(PermissionError, match=r"V006\].*\bold\b.*\bnew\b"):
+        apply_governance(f"{_WRITES[write]} RETURNING {returned}", _gov(dialect=dialect))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE sales.customer AS t SET region = old.region WHERE t.id = 2 RETURNING t.id",
+        "UPDATE sales.customer AS t SET region = 'z' WHERE old.id = 2 RETURNING t.id",
+        "DELETE FROM sales.customer AS t WHERE new.id = 2 RETURNING t.id",
+        f"{_ON}AND old.id = 2 WHEN MATCHED THEN UPDATE SET region = 'z' RETURNING t.id",
+        f"{_ON}WHEN MATCHED THEN UPDATE SET region = new.region RETURNING t.id",
+        (
+            "INSERT INTO sales.customer AS t (id, region) VALUES (2, 'q') "
+            "ON CONFLICT (id) DO UPDATE SET region = old.region RETURNING t.id"
+        ),
+        (
+            "INSERT INTO sales.customer AS t (id, region) VALUES (2, 'q') "
+            "ON CONFLICT (id) DO UPDATE SET region = 'z' RETURNING excluded.region"
+        ),
+    ],
+    ids=["set", "where", "delete where", "merge on", "merge set", "conflict set", "excluded"],
+)
+def test_old_and_new_are_no_rows_outside_returning(sql):
+    with pytest.raises((NameNotBound, PermissionError), match="V00[36]"):
+        apply_governance(sql, _gov(dialect="postgres"))
+
+
+@pytest.fixture(scope="module")
+def pg(embedded_postgres):
+    return governed_database(embedded_postgres, "test_returning_old_new")
+
+
+@pytest.fixture(params=["postgres", "duckdb"])
+def engine(request):
+    return request.getfixturevalue("pg") if request.param == "postgres" else _Duck()
+
+
+def _dialect(engine: Any) -> str:
+    return "duckdb" if isinstance(engine, _Duck) else "postgres"
+
+
+@pytest.mark.parametrize("name", ["old", "new", "OLD"])
+def test_a_target_aliased_old_or_new_is_that_target(engine, name):
+    """On every engine, the alias names the target, as it did before PostgreSQL 18."""
+    governed = apply_governance(
+        f"UPDATE sales.customer AS {name} SET region = 'z' WHERE {name}.id = 2 "
+        f"RETURNING {name}.id, {name}.region",
+        _gov(dialect=_dialect(engine)),
+    )
+    assert engine.written(governed, _TABLES).returned == [(2, "z")]
+
+
+@pytest.mark.parametrize("name", ["old", "new"])
+def test_a_target_aliased_old_or_new_is_governed_as_the_target(name):
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(
+            f"UPDATE sales.customer AS {name} SET region = 'z' RETURNING {name}.ssn",
+            _gov(dialect="postgres"),
+        )
+
+
+@pytest.mark.parametrize("name", ["old", "new"])
+def test_a_source_named_old_or_new_is_that_source(pg, name):
+    governed = apply_governance(
+        f"UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS {name} "
+        f"WHERE t.id = {name}.id RETURNING t.id, {name}.code",
+        _gov(dialect="postgres"),
+    )
+    assert sorted(pg.written(governed, _TABLES).returned) == [(2, "b2"), (3, "b3")]
+
+
+def test_a_quoted_alias_in_another_case_leaves_old_the_row_before():
+    """``"OLD"`` is not ``old``: unquoted, ``OLD`` folds to the row before the write."""
+    tree = _governed(
+        'UPDATE sales.customer AS "OLD" SET region = \'z\' WHERE "OLD".id = 2 RETURNING OLD.region',
+        _gov(dialect="postgres"),
+    )
+    assert _rows_read(tree)["old"] == {"region"}, tree.sql("postgres")
