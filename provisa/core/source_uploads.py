@@ -262,7 +262,7 @@ def locations(source_type: str, fields: dict[str, Any]) -> list[str]:
             found.extend(v for v in value if isinstance(v, str) and v)
     # A CSV or Parquet source's download_from (REQ-2113) and a code source's directory
     # (REQ-2121): each read from where it names, by source_downloads.checked_mount and
-    # codesource.source.checked_directory.
+    # codesource.install.checked_directory.
     download = fields.get("download_from")
     if isinstance(download, str) and download:
         found.append(download)

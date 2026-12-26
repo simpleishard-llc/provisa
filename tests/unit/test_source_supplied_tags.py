@@ -391,10 +391,13 @@ async def test_preparing_a_code_source_applies_its_waiting_tables_tags(
     language's install and read stood in for by the manifest they would give."""
     from provisa.codesource import source as code_source
     from provisa.codesource.table import forget_settled
+    from provisa.codesource.worker import HostCommand
     from provisa.python import prepare as python_prepare
 
     def build(source_id, config, code, lock, ctx):
-        return code_source.Prepared(source_id, "hash-1", _CODE, None, ctx.org_id)
+        # A host given no services grant: it declares no secrets (code_source.granted).
+        host = HostCommand(argv=lambda _a: [], env={}, cwd=tmp_path)
+        return code_source.Prepared(source_id, "hash-1", _CODE, host, ctx.org_id)
 
     async def no_code(config, ctx):
         return None

@@ -177,7 +177,7 @@ describe("a source save through GraphQL", () => {
 });
 
 describe("a code source", () => {
-  const code = "code:rates@0123456789abcdef";
+  const code = `code:rates@${"0123456789abcdef".repeat(4)}`;
   const TO_CODE = {
     code: "secrets.other_host",
     params: { uses: [{ name: "PG", saved_for: ["db.example.com"], used_for: [code] }] },

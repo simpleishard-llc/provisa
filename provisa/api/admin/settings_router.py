@@ -13,6 +13,7 @@
 
 # Requirements: REQ-164, REQ-165, REQ-194, REQ-253, REQ-302, REQ-303, REQ-416, REQ-2410
 
+import asyncio
 import copy
 import os
 from pathlib import Path
@@ -20,8 +21,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from provisa.api.admin._secret_hosts import require_each_saved_for
-from provisa.core.secret_hosts import config_uses
+from provisa.api.admin._secret_hosts import asked_config_uses, require_each_saved_for
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.admin._platform_guard import (
     has_deployment_settings,
@@ -239,7 +239,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
     # REQ-2457: before anything in it is resolved or written.
-    await require_each_saved_for(request, config_uses(uploaded))
+    await require_each_saved_for(request, await asyncio.to_thread(asked_config_uses, uploaded))
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
     try:
         await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465

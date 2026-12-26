@@ -50,7 +50,13 @@ from provisa.codesource import remote_sources, services
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.bundle import content_hash as hash_of
 from provisa.codesource.entered import ENTERED
-from provisa.codesource.install import DIRECTORY_SKIPPED, DirectoryCode, GitCode, Lockfile
+from provisa.codesource.install import (
+    DIRECTORY_SKIPPED,
+    DirectoryCode,
+    GitCode,
+    Lockfile,
+    checked_directory,
+)
 from provisa.codesource.languages import BUILTIN_KIND, BUILTIN_TYPES, CODE_SOURCE_TYPES, LANGUAGES
 from provisa.codesource.manifest import Manifest
 from provisa.codesource.worker import HostCommand, Worker, pool
@@ -189,45 +195,6 @@ def _builtin_config(source_type: str, mapping: dict) -> CodeConfig:
         settings=services.declared_settings(mapping.get("settings")),
         workers=_workers(mapping),
     )
-
-
-def checked_directory(path: str) -> Path:
-    """A code directory on this server (REQ-2121): a directory under the operator's allowed
-    directories (``sources.download_roots``, as a file source's mount path is, REQ-2113) once its
-    symlinks are followed; refused by name otherwise, and for a held org outside its own folder
-    unless its demo declares it (REQ-1997, ``source_uploads.require_own_disk``)."""
-    import os
-
-    from provisa.core.source_downloads import download_roots
-    from provisa.core.source_uploads import LocalPathRefused, require_own_disk
-
-    try:
-        require_own_disk(path)
-    except LocalPathRefused as exc:
-        raise BundleRefused(
-            "directory_refused",
-            f"{path}: this organization runs no code from the server's own disk outside its "
-            "own folder",
-            path=path,
-        ) from exc
-    expanded = os.path.expanduser(path)
-    if not os.path.isabs(expanded):
-        raise BundleRefused(
-            "directory_relative", f"{path}: name the directory by its full path", path=path
-        )
-    real = os.path.realpath(expanded)
-    roots = download_roots()
-    if not any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
-        raise BundleRefused(
-            "directory_outside_roots",
-            f"{path} resolves to {real}, outside the directories code may be read from: "
-            f"{', '.join(roots) or 'none are listed'}",
-            path=path,
-            roots=", ".join(roots),
-        )
-    if not os.path.isdir(real):
-        raise BundleRefused("directory_missing", f"{path}: there is no directory there", path=path)
-    return Path(real)
 
 
 @dataclass(frozen=True)
@@ -434,8 +401,20 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
     from provisa.codesource.lifecycle import refuse_in_dev
 
     refuse_in_dev(source_id, ready.manifest)  # REQ-2221: only a connector's host runs them
-    # REQ-2457: its secrets go to this code, its content hash included -- the directory's as it is
-    # now, else the hash this prepare reports, which a save pins.
+    if found is not None:
+        # REQ-2457: what was copied is what the directory held when it was hashed. One edited
+        # while it was prepared is refused, so new code is never prepared under the hash, and the
+        # yes, of the code it replaced.
+        now = await asyncio.to_thread(hash_of, Path(config.code["path"]), DIRECTORY_SKIPPED)
+        if now != found:
+            raise BundleRefused(
+                "directory_changed",
+                f"{config.code['path']}: the code directory changed while it was prepared; it is "
+                "prepared again at the next use",
+                path=config.code["path"],
+            )
+    # REQ-2457: its secrets go to this code, its content hash included -- the directory's as it
+    # was copied, else the hash this prepare reports, which a save pins.
     held_to = ready.content_hash if found is None else found
     ready = _sent_to_its_code(ready, source_id, source_type, mapping, held_to)
     with _lock:
@@ -451,8 +430,7 @@ def _sent_to_its_code(
     saved) may not know that hash yet."""
     from provisa.core.secret_hosts import code_of, sent_with
 
-    # A source with no host here (a built one, REQ-2098) has no grant for its code to read with.
-    grant = None if ready.command is None else ready.command.services
+    grant = ready.command.services
     destination = code_of(source_type, source_id, {**mapping, "content_hash": content_hash})
     if grant is None or destination is None:
         return ready

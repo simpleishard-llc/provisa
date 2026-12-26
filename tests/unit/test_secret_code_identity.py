@@ -23,14 +23,22 @@ from typing import Any, cast
 import pytest
 
 from provisa.api.admin import _secret_hosts as sh
+from provisa.api.admin.types import SourceInput
 from provisa.codesource import services
 from provisa.codesource import source as code_source
 from provisa.codesource.manifest import Manifest
 from provisa.codesource.worker import HostCommand
-from provisa.core.secret_hosts import code_of, with_code_hash
+from provisa.core.secret_hosts import code_of
 from tests.unit.test_secret_hosts import ORG, A, _info, _input, _put, admin, vault  # noqa: F401
 
 VALUE = "tok-VALUE-c0de"
+
+
+@pytest.fixture(autouse=True)
+def code_roots(monkeypatch, tmp_path):
+    """The operator lists the test's folder as one code may be read from (REQ-2121)."""
+    monkeypatch.setattr("provisa.core.source_downloads.download_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr("provisa.core.secrets_providers.many_organisations", lambda: False)
 
 
 def _git(content_hash: str | None = None) -> dict:
@@ -77,18 +85,18 @@ def test_the_content_hash_is_part_of_the_code_destination():
 
 def test_a_code_directory_is_named_by_what_it_holds_now(tmp_path):
     (tmp_path / "main.py").write_text("x = 1\n")
-    before = code_of("python", "rates", with_code_hash("python", _directory(tmp_path)))
+    before = code_of("python", "rates", sh.with_code_hash("python", _directory(tmp_path)))
     (tmp_path / "main.py").write_text("x = 2\n")
-    after = code_of("python", "rates", with_code_hash("python", _directory(tmp_path)))
+    after = code_of("python", "rates", sh.with_code_hash("python", _directory(tmp_path)))
     assert before != after
 
 
 def test_a_hash_written_into_a_directory_mapping_is_not_the_code(tmp_path):
     (tmp_path / "main.py").write_text("x = 1\n")
-    told = with_code_hash("python", _directory(tmp_path, "f" * 64))
+    told = sh.with_code_hash("python", _directory(tmp_path, "f" * 64))
     assert told["content_hash"] != "f" * 64
     assert code_of("python", "rates", told) == code_of(
-        "python", "rates", with_code_hash("python", _directory(tmp_path))
+        "python", "rates", sh.with_code_hash("python", _directory(tmp_path))
     )
 
 
@@ -215,8 +223,6 @@ async def test_an_edited_code_directory_is_not_given_the_value(  # noqa: F811
     monkeypatch,
 ):
     _installed, ctx = prepared_here
-    monkeypatch.setattr("provisa.core.source_downloads.download_roots", lambda: [str(tmp_path)])
-    monkeypatch.setattr("provisa.core.secrets_providers.many_organisations", lambda: False)
     code = tmp_path / "code"
     code.mkdir()
     (code / "main.py").write_text("x = 1\n")
@@ -230,3 +236,120 @@ async def test_an_edited_code_directory_is_not_given_the_value(  # noqa: F811
     )
     with pytest.raises(services.ServiceRefused):
         await _read(edited)
+
+
+async def test_a_directory_edited_while_it_is_prepared_is_not_given_the_value(  # noqa: F811
+    admin,  # noqa: F811
+    prepared_here,
+    no_audit,
+    tmp_path,
+    monkeypatch,
+):
+    import provisa.python.prepare as python_prepare
+    from provisa.codesource.bundle import BundleRefused
+
+    _installed, ctx = prepared_here
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "main.py").write_text("x = 1\n")
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    await _yes("rates", _directory(code))
+    build = python_prepare.prepare
+
+    def _edited_while_copied(source_id, config, code_ref, lock, ctx):
+        (code / "main.py").write_text("x = 2\n")  # after it was hashed, before it is used
+        return build(source_id, config, code_ref, lock, ctx)
+
+    monkeypatch.setattr(python_prepare, "prepare", _edited_while_copied)
+    with pytest.raises(BundleRefused) as refused:
+        await code_source._prepare("rates", "python", _as_saved("rates", _directory(code)), ctx)
+    assert refused.value.code == "codesource.directory_changed"
+    monkeypatch.setattr(python_prepare, "prepare", build)
+    again = await code_source._prepare("rates", "python", _as_saved("rates", _directory(code)), ctx)
+    with pytest.raises(services.ServiceRefused):
+        await _read(again)
+
+
+async def test_a_directory_code_may_not_be_read_from_is_refused_by_name(admin, tmp_path):  # noqa: F811
+    await _put(admin, value=VALUE, hosts=[A], replace=False)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    refused = await sh.source_refusal(_info(), _given("rates", _directory(outside)))
+    assert refused is not None and refused.code == "secrets.unreadable_code"
+    assert "outside the directories code may be read from" in refused.message
+
+
+async def test_a_directory_is_named_as_its_prepare_reads_it(admin, tmp_path, monkeypatch):  # noqa: F811
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "main.py").write_text("x = 1\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert (
+        sh.with_code_hash("python", _directory(Path("~/code")))["content_hash"]
+        == (sh.with_code_hash("python", _directory(code))["content_hash"])
+    )
+
+
+# ---------------------------------------------------------------- the save asks once it is pinned
+
+
+async def test_an_update_asks_with_the_code_its_save_pinned(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    import provisa.api.admin._change_feed as change_feed
+    import provisa.api.admin._code_source_registration as registration
+    import provisa.api.admin._connector_values as connector_values
+    import provisa.api.admin.schema_mutation as schema_mutation
+    import provisa.api.app as app_mod
+    from provisa.api.admin.schema_mutation import Mutation
+    from provisa.api.admin.types import MutationResult
+    from provisa.core.repositories import source as source_repo
+    from tests.unit.gate_identity import grant
+
+    order: list[tuple[str, Any]] = []
+    asked = MutationResult(success=False, message="asked", code=sh.CODE)
+
+    async def _record_code(source_id, source_type, mapping, path, base_url):
+        order.append(("pinned", None))
+        mapping["content_hash"] = "d" * 64
+        return None
+
+    async def _source_refusal(info, input, **kw):
+        order.append(("asked", dict(kw.get("pinned") or {})))
+        return asked
+
+    conn = MagicMock()
+    acquire = MagicMock()
+    acquire.__aenter__ = AsyncMock(return_value=conn)
+    acquire.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr("provisa.api.app.state.model_db", MagicMock(acquire=lambda: acquire))
+    monkeypatch.setattr(
+        source_repo, "get", AsyncMock(return_value={"mapping": {}, "base_url": None})
+    )
+    monkeypatch.setattr(schema_mutation, "engine_unreachable", lambda *a: None)
+    monkeypatch.setattr(schema_mutation, "landing_ttl_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(change_feed, "source_change_feed_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(connector_values, "fixed_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(registration, "record_code", _record_code)
+    monkeypatch.setattr(sh, "source_refusal", _source_refusal)
+    given = SourceInput(id="rates", type="python", cache_ttl=5, mapping_json=json.dumps(_git()))
+    info = grant(monkeypatch, "source_registration", state=app_mod.state)[0]
+
+    assert await Mutation().update_source(info, given) is asked
+    assert order == [("pinned", None), ("asked", {**_git(), "content_hash": "d" * 64})]
+
+
+def test_a_create_asks_once_its_code_is_pinned():
+    """createSource asks a code source after ``record_code`` pins its code, with what it pinned,
+    and asks every other source before anything connects."""
+    import inspect
+
+    from provisa.api.admin.schema_mutation import Mutation
+
+    text = inspect.getsource(Mutation.create_source)
+    early = text.index(
+        "None if asks_once_pinned(input.type) else await source_refusal(info, input)"
+    )
+    pinned = text.index("_code_refusal = await record_code(")
+    late = text.index("await source_refusal(info, input, pinned=_mapping)")
+    assert early < text.index("_add_source_pool(") < pinned < late

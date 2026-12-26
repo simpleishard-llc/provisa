@@ -32,7 +32,7 @@ setting that is none (``database: "x;Address=other.example"``), which a driver w
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -175,6 +175,8 @@ def destinations(service: str, settings: Mapping[str, Any]) -> list[str]:
     address that cannot be read for certain."""
     if isinstance(service, CodeOf):
         return [str(service)]
+    if isinstance(service, CodeUnread):
+        raise UnreadableCode(str(service))
     settings = _as_driver_reads(service, settings)
     hosts = set()
     for field, address in _addresses("", settings):
@@ -225,7 +227,7 @@ class CodeOf(str):
 
 #: What a code source's mapping holds besides its code: what it is given, not what runs.
 _NOT_THE_CODE = frozenset({"secrets", "settings", "llm", "workers"})
-_CODE_TEXT = re.compile(r"code:(.+)@[0-9a-f]{16}")
+_CODE_TEXT = re.compile(r"code:(.+)@[0-9a-f]{64}")
 
 
 def code_of(source_type: str, source_id: str, mapping: Any) -> CodeOf | None:
@@ -242,25 +244,25 @@ def code_of(source_type: str, source_id: str, mapping: Any) -> CodeOf | None:
     held = mapping if isinstance(mapping, Mapping) else {}
     defining = {str(k): v for k, v in held.items() if k not in _NOT_THE_CODE}
     written = json.dumps([source_type, defining], sort_keys=True, default=str)
-    return CodeOf(f"code:{source_id}@{hashlib.sha256(written.encode()).hexdigest()[:16]}")
+    return CodeOf(f"code:{source_id}@{hashlib.sha256(written.encode()).hexdigest()}")
 
 
-def with_code_hash(source_type: str, mapping: Any) -> Any:
-    """``mapping`` as :func:`code_of` reads it: a code directory's code is never pinned
-    (REQ-2121), so its content hash is the directory's as it is now, whatever the mapping says.
-    Every other mapping as given: its content hash is the one its save pinned. Reads the directory."""
-    from pathlib import Path
+class CodeUnread(str):
+    """A code source whose code directory was refused, as the refusal says: where its secrets go
+    cannot be told (:class:`UnreadableCode`)."""
 
-    from provisa.codesource.bundle import content_hash
-    from provisa.codesource.install import DIRECTORY_SKIPPED
-    from provisa.codesource.languages import LANGUAGES
 
-    if source_type not in LANGUAGES or not isinstance(mapping, Mapping):
-        return mapping
-    code = mapping.get("code")
-    if not isinstance(code, Mapping) or code.get("kind") != "directory":
-        return mapping
-    return {**mapping, "content_hash": content_hash(Path(str(code["path"])), DIRECTORY_SKIPPED)}
+class UnreadableCode(UnreadableAddress):
+    """A code source's code directory cannot be read, so where its secrets go cannot be told."""
+
+    code = "secrets.unreadable_code"
+
+    def __init__(self, refusal: str) -> None:
+        ValueError.__init__(
+            self, f"{refusal}. A secret is not sent to code that cannot be read as it is now."
+        )
+        self.field = "code"
+        self.params = {"field": "code", "refusal": refusal}
 
 
 def code_source_of(destination: str) -> str | None:
@@ -278,6 +280,17 @@ def shown(destination: str) -> str:
 def source_service(source_type: str, hints: Any, source_id: str, mapping: Any) -> str:
     """:func:`service_of` for a source whose id and mapping are known: its code for a code source."""
     return code_of(source_type, source_id, mapping) or service_of(source_type, hints)
+
+
+#: Where a source (its id and its row or item) sends its secrets.
+SourceService = Callable[[Any, Mapping[str, Any]], str]
+
+
+def _source_service_of(source_id: Any, row: Mapping[str, Any]) -> str:
+    """:func:`source_service` of a source's row or configuration item, as it is stored."""
+    return source_service(
+        str(row.get("type")), row.get("federation_hints"), str(source_id), row.get("mapping")
+    )
 
 
 def names_in(value: Any) -> set[str]:
@@ -447,16 +460,13 @@ def of_row(row: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
-def _item_service(section: str, item: Mapping[str, Any]) -> str:
-    """What an item of a configuration's section is one of, as the call it is used in says it."""
+def _item_service(
+    section: str, item: Mapping[str, Any], service_of: SourceService = _source_service_of
+) -> str:
+    """What an item of a configuration's section is one of, as the call it is used in says it: a
+    source where ``service_of`` says it sends its secrets."""
     if section == "sources":
-        kind = str(item.get("type"))
-        return source_service(
-            kind,
-            item.get("federation_hints"),
-            str(item.get("id")),
-            with_code_hash(kind, item.get("mapping")),
-        )
+        return service_of(item.get("id"), item)
     if section == "vector_models":
         return str(item.get("provider"))
     if section == "ai_endpoints":
@@ -464,15 +474,20 @@ def _item_service(section: str, item: Mapping[str, Any]) -> str:
     return section
 
 
-def config_uses(data: Mapping[str, Any]) -> list[Use]:
+def config_uses(
+    data: Mapping[str, Any], *, service_of: SourceService = _source_service_of
+) -> list[Use]:
     """Everything a configuration connects to, each with its own settings: every item of a list
-    (a source, a webhook, an AI endpoint), every mail provider, and every other section whole."""
+    (a source, a webhook, an AI endpoint), every mail provider, and every other section whole. A
+    source sends its secrets where ``service_of`` says."""
     uses: list[Use] = []
     for section, held in data.items():
         if section == "mail" and isinstance(held, Mapping):
             uses += [(name, own) for name, own in held.items() if isinstance(own, Mapping)]
         elif isinstance(held, (list, tuple)):
-            uses += [(_item_service(section, i), i) for i in held if isinstance(i, Mapping)]
+            uses += [
+                (_item_service(section, i, service_of), i) for i in held if isinstance(i, Mapping)
+            ]
         else:
             uses.append((section, held if isinstance(held, Mapping) else {section: held}))
     return uses
@@ -556,22 +571,21 @@ async def require_sendable(
 Placed = tuple[str, str, Mapping[str, Any]]
 
 
-def placed_uses(stored: Iterable[Any], extra: Iterable[Placed] = ()) -> list[Placed]:
+def placed_uses(
+    stored: Iterable[Any],
+    extra: Iterable[Placed] = (),
+    *,
+    service_of: SourceService = _source_service_of,
+) -> list[Placed]:
     """Each stored row (``secret_references.StoredUse``) as the use it is: a source's settings sent
-    where the source sends them, any other row's where its addresses say, else to its table."""
+    where the source sends them (``service_of``), any other row's where its addresses say, else to
+    its table."""
     found: list[Placed] = list(extra)
     for use in stored:
         row = use.row
         if use.table == "sources":
             # As a reader of the row marks it (of_row): every address of the row counts.
-            kind = str(row.get("type"))
-            service = source_service(
-                kind,
-                row.get("federation_hints"),
-                str(use.id),
-                with_code_hash(kind, row.get("mapping")),
-            )
-            found.append((use.place, service, row))
+            found.append((use.place, service_of(use.id, row), row))
         else:
             found.append((use.place, use.table, row))
     return found

@@ -38,8 +38,7 @@ from pydantic import BaseModel
 from provisa.agents.contract import AgentContract, AgentSetting, LayoutBlock
 from provisa.agents.skills import Skill
 from provisa.api.admin.agents_admin import require_agents_importable
-from provisa.api.admin._secret_hosts import require_each_saved_for
-from provisa.core.secret_hosts import config_uses
+from provisa.api.admin._secret_hosts import asked_config_uses, require_each_saved_for
 from provisa.api.admin._platform_guard import is_anonymous, platform_rights
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
@@ -596,7 +595,9 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     try:
         _require_section_rights_as_written(request, raw)
         refuse_entered(raw)
-        await require_each_saved_for(request, config_uses(raw))  # REQ-2457
+        await require_each_saved_for(
+            request, await asyncio.to_thread(asked_config_uses, raw)
+        )  # REQ-2457
         config = parse_config_dict(raw)
     except ValueError as exc:
         raise ApiError(

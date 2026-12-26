@@ -25,6 +25,7 @@ A save that does not ask sends nothing either: the vault refuses the value where
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -34,13 +35,14 @@ from provisa.core.connection_failure import carries_credential
 from provisa.api.admin.types import MutationResult
 from provisa.api.errors import ApiError
 from provisa.core.secret_hosts import (
+    CodeUnread,
     OtherHost,
     UnreadableAddress,
     Use,
+    config_uses,
     names_in,
     source_service,
     used_elsewhere,
-    with_code_hash,
 )
 
 if TYPE_CHECKING:
@@ -151,21 +153,17 @@ async def source_refusal(
     on ``conn``. ``pinned``: a code source's mapping as its save pinned it (``record_code``): its
     code's content hash is part of where its secrets go (``secret_hosts.code_of``), so a code
     source is asked with it (:func:`asks_once_pinned`)."""
-    import asyncio
-
     settings = _input_settings(input)
     if pinned is not None:
         settings["mapping"] = dict(pinned)
     if stored is not None and conn is not None:
         # REQ-1919: the save keeps the row's base URL, which the form does not send.
         settings |= {"base_url": stored["base_url"], **await api_settings(conn, input.id)}
-    # A code directory is hashed as it is now: reading it blocks, off the event loop.
-    held = await asyncio.to_thread(with_code_hash, input.type, settings["mapping"])
+    # A code directory is read as it is now: reading it blocks, off the event loop.
+    row = {"type": input.type, **settings}
+    service = await asyncio.to_thread(asked_source_service, input.id, row)
     try:
-        uses = await _unconfirmed(
-            info.context["request"],
-            [(source_service(input.type, settings["federation_hints"], input.id, held), settings)],
-        )
+        uses = await _unconfirmed(info.context["request"], [(service, settings)])
     except UnreadableAddress as unread:
         return MutationResult(
             success=False,
@@ -181,6 +179,46 @@ async def source_refusal(
         code=CODE,
         params={"source": input.id, "uses": [u.as_dict() for u in uses]},
     )
+
+
+def with_code_hash(source_type: str, mapping: Any) -> Any:
+    """``mapping`` as :func:`code_of` reads it: a code directory's code is never pinned
+    (REQ-2121), so its content hash is the directory's as it is now -- read as a prepare reads it,
+    the directory checked first (``codesource.install.checked_directory``, which refuses one by
+    name) -- whatever the mapping says. Every other mapping as given: its content hash is the one
+    its save pinned. Reads the directory: call it off the event loop."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.codesource.install import DIRECTORY_SKIPPED, checked_directory
+    from provisa.codesource.languages import LANGUAGES
+
+    if source_type not in LANGUAGES or not isinstance(mapping, Mapping):
+        return mapping
+    code = mapping.get("code")
+    if not isinstance(code, Mapping) or code.get("kind") != "directory":
+        return mapping
+    found = content_hash(checked_directory(str(code.get("path") or "")), DIRECTORY_SKIPPED)
+    return {**mapping, "content_hash": found}
+
+
+def asked_source_service(source_id: Any, row: Mapping[str, Any]) -> str:
+    """Where a source sends its secrets, as a question about it reads it: its code for a code
+    source, a code directory read as it is now. One whose directory is refused (``BundleRefused``)
+    sends nowhere that can be told: ``secret_hosts.destinations`` refuses it by the refusal's words, so it
+    adds no host where uses are recorded and is refused by name where it is asked about."""
+    from provisa.codesource.bundle import BundleRefused
+
+    kind = str(row.get("type"))
+    try:
+        held = with_code_hash(kind, row.get("mapping"))
+    except BundleRefused as refused:
+        return CodeUnread(str(refused))
+    return source_service(kind, row.get("federation_hints"), str(source_id), held)
+
+
+def asked_config_uses(data: Mapping[str, Any]) -> list[Use]:
+    """``secret_hosts.config_uses`` for a question about saving ``data``: a code directory is read
+    as it is now (:func:`asked_source_service`). Reads the directory."""
+    return config_uses(data, service_of=asked_source_service)
 
 
 def asks_once_pinned(source_type: str) -> bool:
@@ -280,18 +318,22 @@ async def org_uses(org_id: str) -> "list[Placed]":
     deployment's own org."""
     from provisa.api.admin._config_io import read_config
     from provisa.api.app import state
-    from provisa.core.secret_hosts import config_uses, placed_uses
+    from provisa.core.secret_hosts import placed_uses
     from provisa.core.secret_references import stored_uses
 
     assert state.admin_db is not None  # the platform plane holds the org's secrets
     stored = await stored_uses(state.admin_db, org_id, environments=await model_planes(org_id))
-    configured: list[Placed] = []
-    if org_id == state.org_id:
-        configured = [
+    config = read_config() if org_id == state.org_id else {}
+
+    def _placed() -> "list[Placed]":
+        configured: list[Placed] = [
             (f"the configuration's {service}", service, settings)
-            for service, settings in config_uses(read_config())
+            for service, settings in config_uses(config, service_of=asked_source_service)
         ]
-    return placed_uses(stored, configured)
+        return placed_uses(stored, configured, service_of=asked_source_service)
+
+    # A code directory is read as it is now: reading it blocks, off the event loop.
+    return await asyncio.to_thread(_placed)
 
 
 #: The orgs whose older secrets have been held to their uses' hosts in this process.

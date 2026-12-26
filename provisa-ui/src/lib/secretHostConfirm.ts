@@ -28,7 +28,7 @@ export interface OtherHostUse {
 /** REQ-2457: the source whose code a destination is (a code source's secrets go to its code, not
  *  to a host), or null for a host. The server names it `code:<source>@<digest>`. */
 export function codeSourceOf(destination: string): string | null {
-  const found = /^code:(.+)@[0-9a-f]{16}$/.exec(destination);
+  const found = /^code:(.+)@[0-9a-f]{64}$/.exec(destination);
   return found ? found[1] : null;
 }
 

@@ -149,3 +149,21 @@ def test_a_runtime_build_no_longer_records():
     from provisa.api import redaction_load
 
     assert "record_older_secrets" not in inspect.getsource(redaction_load)
+
+
+async def test_a_code_directory_that_cannot_be_read_does_not_stop_the_start(platform, tmp_path):
+    await _older(platform, ORG)
+    await _source(ORG, "prod", "orders", A)
+    planes = await sh.model_planes(ORG)
+    async with planes["prod"].acquire() as conn:
+        await conn.execute_core(
+            insert(schema_org.sources).values(
+                id="rates",
+                type="python",
+                host="",
+                mapping={"code": {"kind": "directory", "path": str(tmp_path)}, "secrets": ["PG"]},
+            )
+        )
+    assert await sh.record_older_secrets_at_start(platform) == [ORG]
+    # Its code adds no host: a use of it is refused where it is used.
+    assert await _hosts(platform, ORG) == [A]

@@ -75,6 +75,45 @@ class UploadCode:
 DIRECTORY_SKIPPED = frozenset({"node_modules", ".venv", "__pycache__", ".git"})
 
 
+def checked_directory(path: str) -> Path:
+    """A code directory on this server (REQ-2121): a directory under the operator's allowed
+    directories (``sources.download_roots``, as a file source's mount path is, REQ-2113) once its
+    symlinks are followed; refused by name otherwise, and for a held org outside its own folder
+    unless its demo declares it (REQ-1997, ``source_uploads.require_own_disk``)."""
+    import os
+
+    from provisa.core.source_downloads import download_roots
+    from provisa.core.source_uploads import LocalPathRefused, require_own_disk
+
+    try:
+        require_own_disk(path)
+    except LocalPathRefused as exc:
+        raise BundleRefused(
+            "directory_refused",
+            f"{path}: this organization runs no code from the server's own disk outside its "
+            "own folder",
+            path=path,
+        ) from exc
+    expanded = os.path.expanduser(path)
+    if not os.path.isabs(expanded):
+        raise BundleRefused(
+            "directory_relative", f"{path}: name the directory by its full path", path=path
+        )
+    real = os.path.realpath(expanded)
+    roots = download_roots()
+    if not any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+        raise BundleRefused(
+            "directory_outside_roots",
+            f"{path} resolves to {real}, outside the directories code may be read from: "
+            f"{', '.join(roots) or 'none are listed'}",
+            path=path,
+            roots=", ".join(roots),
+        )
+    if not os.path.isdir(real):
+        raise BundleRefused("directory_missing", f"{path}: there is no directory there", path=path)
+    return Path(real)
+
+
 @dataclass(frozen=True)
 class DirectoryCode:
     """A directory on this server, read where it is (REQ-2121): copied afresh each time the source
