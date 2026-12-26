@@ -196,7 +196,13 @@ def data(monkeypatch):
             raise ValueError("no such table")
         rows = [{"name": "churn", "value": 4.5, "unit": "%"}] if "drivers" in sql else ROWS
         columns = list(rows[0])
-        return {"columns": columns, "rows": rows, "total_rows": len(rows), "truncated": False}
+        return {
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "total_rows": len(rows),
+            "truncated": False,
+        }
 
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
     return seen
@@ -452,7 +458,13 @@ async def test_exact_decimals_sent_as_text_are_figures_in_a_text_and_whole_in_th
 
     async def run_sql(*_, **__):
         columns = ["region", "total"]
-        return {"columns": columns, "rows": rows, "total_rows": 1, "truncated": False}
+        return {
+            "columns": columns,
+            "rows": rows,
+            "row_count": 1,
+            "total_rows": 1,
+            "truncated": False,
+        }
 
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
     contract = {"results": [r for r in CONTRACT["results"] if r["name"] != "drivers"]}
