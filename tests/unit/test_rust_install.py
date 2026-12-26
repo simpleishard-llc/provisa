@@ -194,9 +194,9 @@ def test_a_workspace_members_lock_is_its_workspaces(tmp_path):
     (tmp_path / "Cargo.toml").write_text('[workspace]\nmembers = ["rows"]\n')
     (tmp_path / "rows").mkdir()
     (tmp_path / "rows" / "Cargo.toml").write_text('[package]\nname = "rows"\nversion = "0.1.0"\n')
-    assert build.lock_of(tmp_path / "rows") == tmp_path / "Cargo.lock"
+    assert build.lock_of(tmp_path / "rows", tmp_path) == tmp_path / "Cargo.lock"
     (tmp_path / "rows" / "Cargo.lock").write_text("")
-    assert build.lock_of(tmp_path / "rows") == tmp_path / "rows" / "Cargo.lock"
+    assert build.lock_of(tmp_path / "rows", tmp_path) == tmp_path / "rows" / "Cargo.lock"
 
 
 # -- the install ----------------------------------------------------------------------------------
@@ -210,14 +210,14 @@ def _crate(tmp_path: Path, manifest: str) -> Path:
 def test_a_crate_that_depends_on_others_carries_its_lock(tmp_path):
     crate = _crate(tmp_path, '\n[dependencies]\nserde = "1"\n')
     with pytest.raises(BundleRefused) as missing:
-        check_lockfile(crate, "1.95.0")
+        check_lockfile(crate, "1.95.0", crate)
     assert missing.value.code == "codesource.lockfile_missing"
     (crate / "Cargo.lock").write_text("version = 4\n")
-    assert check_lockfile(crate, "1.95.0")["package"]["name"] == "rows"
+    assert check_lockfile(crate, "1.95.0", crate)["package"]["name"] == "rows"
 
 
 def test_a_crate_of_no_dependencies_needs_no_lock(tmp_path):
-    assert check_lockfile(_crate(tmp_path, ""), "1.95.0")["package"]["name"] == "rows"
+    assert check_lockfile(_crate(tmp_path, ""), "1.95.0", tmp_path)["package"]["name"] == "rows"
 
 
 def _registry(address: str, *, mirror: bool = True, ca: str | None = None) -> Resolved:

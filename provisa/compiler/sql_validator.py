@@ -1469,6 +1469,8 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
             tbl_ref = col.table
             col_name = col.name
             if _names_no_relation(col, scopes):
+                if _reads_a_returned_row(col):
+                    continue  # the target's row, governed as the target (stage2._returned_rows)
                 violations.append(_no_relation_violation(col))
                 continue
             if col_name in SERVED_WITH_EVERY_TABLE:
@@ -1925,6 +1927,21 @@ def _names_no_relation(col: exp.Column, scopes: dict[int, set[str]]) -> bool:  #
             return False
         scope = scope.find_ancestor(*_SCOPES)
     return True
+
+
+def _reads_a_returned_row(col: exp.Column) -> bool:  # REQ-039
+    """Whether ``col``, qualified by a name no relation round it goes by, reads ``old`` or ``new``
+    of a write whose RETURNING it stands in: the row before the write or after it (PostgreSQL
+    18), which no FROM names."""
+    said = col.args.get("table")
+    if not isinstance(said, exp.Identifier) or col.args.get("db") is not None:
+        return False
+    if (said.name if said.quoted else said.name.lower()) not in ("old", "new"):
+        return False
+    returning = col.find_ancestor(exp.Returning)
+    return returning is not None and isinstance(
+        returning.parent, (exp.Update, exp.Delete, exp.Insert, exp.Merge)
+    )
 
 
 def _no_relation_violation(col: exp.Column) -> ValidationViolation:

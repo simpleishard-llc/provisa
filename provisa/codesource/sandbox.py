@@ -15,7 +15,9 @@ under ``sandbox-exec`` (:mod:`provisa.codesource.macos_sandbox`), on Linux throu
 and seccomp launcher (:mod:`provisa.codesource.linux_sandbox`). On both the worker's connections
 are handed down already connected (REQ-2323). Either way it reads only the directories named, writes nothing,
 and reaches the network only through the egress proxy. Elsewhere (Windows) a code source is
-refused by name: a worker never runs unsandboxed."""
+refused by name: a worker never runs unsandboxed. A Go or Rust source's build and its readers run
+in the same sandbox (:func:`sandboxed_build`), reading only the code, the toolchain and the module
+or crate cache, writing only the build's own directory, and reaching no network."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations
@@ -136,3 +138,38 @@ def sandboxed_once(
         readable = _linux_readable(executable, read, env)
         return launcher_argv(sys.executable, read=readable, proxy_port=proxy.port, argv=argv), env
     raise SandboxUnavailable(f"a code source cannot run on {system}: it has no code-source sandbox")
+
+
+def sandboxed_build(
+    argv: Sequence[str],
+    *,
+    executable: Path,
+    tools: Sequence[Path],
+    read: Sequence[Path],
+    write: Sequence[Path],
+    env: dict[str, str],
+) -> list[str]:
+    """``argv`` for one confined run of a code source's build -- ``go build``, ``cargo build``, or
+    a reader of its declarations -- with the code's modules or crates already fetched: it reads
+    ``tools`` (the toolchain's directories, ``executable``'s among them), ``read`` (the code's
+    hashed copy and the module or crate cache) and ``write`` (the build's own directory); writes
+    only under ``write``; and reaches no network. A build script, a procedural macro or an
+    ``include!`` of the code's runs or reads inside it, so nothing outside the hashed copy reaches
+    the binary (REQ-2200, REQ-2227). ``env`` is the environment it runs with (on a Nix host,
+    what nix-ld loads it with)."""
+    system = platform.system()
+    if system == "Darwin":
+        return macos_sandbox.confined_build_argv(argv, tools=tools, read=read, write=write)
+    if system == "Linux":
+        readable = [str(p) for p in (*tools, *read)]
+        readable += nix_store_grant(str(executable), readable, env)
+        return launcher_argv(
+            sys.executable,
+            read=readable,
+            proxy_port=None,
+            argv=argv,
+            write=[str(p) for p in write],
+        )
+    raise SandboxUnavailable(
+        f"a code source cannot build on {system}: it has no code-source sandbox"
+    )

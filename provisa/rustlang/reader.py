@@ -19,8 +19,10 @@ parses the crate's source -- its library's root file and every module file it de
 prints what its public functions say; :mod:`provisa.codesource.manifest` applies the rules.
 
 Reading parses the code and runs none of it, compiling nothing of the code's (Node's reader reads
-declarations the same way), so the reader is not sandboxed and needs none of the code's
-dependencies.
+declarations the same way), and needs none of the code's dependencies. A module's file is named
+by the code (``#[path]``), so the reader runs inside the code-source sandbox
+(:func:`provisa.codesource.sandbox.sandboxed_build`): it reads only the code, writes nothing and
+reaches no network.
 
 A Rust source is a crate: its ``Cargo.toml`` names a package and a library. A crate whose
 ``rust-version`` is newer than the pinned toolchain is refused, as Go's ``go`` line is.
@@ -42,6 +44,7 @@ from typing import Any
 
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.manifest import RUST_RULES, Manifest, read_manifest
+from provisa.codesource.sandbox import sandboxed_build
 from provisa.rustlang.toolchain import Toolchain
 
 READER = Path(__file__).with_name("reader")
@@ -209,13 +212,22 @@ def ensure_reader(
     return binary
 
 
-def read_document(reader: Path, crate: Path, toolchain: str) -> dict[str, Any]:
-    """What the reader prints of the crate: every public function at its root, with its tags
-    and its types as trees (docs/arch/code-sources.md, section 2)."""
+def read_document(reader: Path, crate: Path, toolchain: str, code: Path) -> dict[str, Any]:
+    """What the reader prints of the crate (a directory of the code, whose root is ``code``):
+    every public function at its root, with its tags and its types as trees
+    (docs/arch/code-sources.md, section 2). It reads nothing outside the code."""
     manifest = crate_manifest(crate, toolchain)
     root = library_root(crate, manifest)
-    argv = [str(reader), str(root.resolve()), *sdk_crates(manifest)]
-    out = run_cargo(argv, {"PATH": ""}, crate)
+    env = {"PATH": ""}
+    argv = sandboxed_build(
+        [str(reader), str(root.resolve()), *sdk_crates(manifest)],
+        executable=reader,
+        tools=[reader.parent],
+        read=[code],
+        write=[],
+        env=env,
+    )
+    out = run_cargo(argv, env, crate)
     return json.loads(out)
 
 
@@ -223,4 +235,5 @@ def read_code(*, reader: Path, code: Path, entry: str, toolchain: str) -> Manife
     """The code's tables, commands and streams, read from the public functions of the crate at
     ``entry``; refused with every problem by name
     (:func:`provisa.codesource.manifest.read_manifest`)."""
-    return read_manifest(read_document(reader, crate_dir(code, entry), toolchain), RUST_RULES)
+    document = read_document(reader, crate_dir(code, entry), toolchain, code)
+    return read_manifest(document, RUST_RULES)

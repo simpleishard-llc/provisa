@@ -11,9 +11,17 @@ name = "pgwire_encoder"
 # An rlib: provisa._encoders (rust/encoders) links it as its pgwire submodule.
 crate-type = ["rlib"]
 
+# REQ-2404: the crate builds without Python (docs/arch/pgwire-adapter-design.md, section 7): the
+# compiled core names no pyo3, and reads a kept read's rows through `kept` alone. The `python`
+# feature (rust/encoders turns it on) adds the module provisa._encoders.pgwire serves.
+[features]
+python = ["dep:pyo3", "arrow/pyarrow"]
+
 [dependencies]
-pyo3 = { version = "0.25", features = ["extension-module"] }
-arrow = { version = "56", default-features = false, features = ["pyarrow", "ffi"] }
+pyo3 = { version = "0.25", features = ["extension-module"], optional = true }
+arrow = { version = "56", default-features = false, features = ["ffi"] }
+# REQ-2404: the results the compiled execute reads (kept.rs), through psycopg's libpq.
+ops_pgexec = { path = "../ops/pgexec" }
 itoa = "1"
 # Ryu's shortest digits: as Python's repr takes them (json.dumps) ...
 ryu = "1.0.23"

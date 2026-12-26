@@ -293,6 +293,7 @@ _ARM_FUNCTIONS = (
     "release_set",
     "phase_index",
     "phase_reached",
+    "rollback_reached",
     "slot_coordinator",
     "slot_sandbox",
     "slot_coordinator_address",
@@ -317,13 +318,16 @@ _ARM_STAND_INS = (
     "verify_api",
     "require_gone",
     "delete_test_copy",
+    "front_door_refresh",
 )
 
 
 def _arm(deployment: _Deployment, call: str, phase: str, **env: str):
     """The release arms' steps as written, on a deployment whose new slot is ``phase``."""
-    names = re.findall(r'^RELEASE_(?:KEYS|PHASES)="[^"]*"$', _SCRIPT.read_text(), re.M)
-    assert len(names) == 2
+    names = re.findall(
+        r'^(?:RELEASE_KEYS|RELEASE_PHASES|ROLLBACK_PHASES)="[^"]*"$', _SCRIPT.read_text(), re.M
+    )
+    assert len(names) == 3
     active = "base" if phase == "live" else "new"
     slots = {
         "coordinator_slots": {"base": {}, "new": {"provisa_version": _TAG}},
