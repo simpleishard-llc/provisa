@@ -25,6 +25,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import adbc_driver_flightsql.dbapi as flightsql
+import adbc_driver_manager
 import duckdb
 import psycopg
 import pyarrow.flight as flight
@@ -32,7 +33,10 @@ import pytest
 import sqlglot
 from sqlglot import expressions as exp
 
+from provisa.compiler.definitions import NotAvailableHere
+from provisa.executor.drivers.mysql import MySQLDriver
 from provisa.executor.pool import SourcePool
+from provisa.executor.result import QueryResult
 from tests.unit import test_mutation_answers_by_role as shop
 from tests.unit.test_sql_endpoint_governance import sql_client  # noqa: F401  # a fixture
 
@@ -195,11 +199,24 @@ class _Fronts:
                 cursor.execute(sql)
                 return cursor.fetchall()
 
+        def update(sql: str) -> Any:
+            headers = {"adbc.flight.sql.rpc.call_header.x-provisa-role": role}
+            with (
+                flightsql.connect(uri, db_kwargs=headers) as conn,
+                adbc_driver_manager.AdbcStatement(conn.adbc_connection) as asked,
+            ):
+                asked.set_sql_query(sql)
+                if how == "prepared update":
+                    asked.prepare()
+                return asked.execute_update()
+
+        ways = {"ticket": ticket, "statement": statement}
+
         def ask() -> list[Any]:
             said: list[Any] = []
             for sql in sqls:
                 try:
-                    said.append((ticket if how == "ticket" else statement)(sql))
+                    said.append(ways.get(how, update)(sql))
                 except Exception as exc:  # each client raises its own classes
                     said.append(exc)
             return said
@@ -434,6 +451,276 @@ async def test_a_write_is_served(fronts):
     assert status == 200, body
     status, body = await fronts.http("whole", "SELECT id FROM public.people ORDER BY id")
     assert [row["id"] for row in body["data"]["sql"]] == [2, 3, 4]
+
+
+#: Writes in a form no role is served, and the words each is refused in.
+_FORMS = {
+    "INSERT OVERWRITE public.people (id, name, region) VALUES (9, 'z', 'z')": (
+        "'people' does not take INSERT OVERWRITE"
+    ),
+    "TRUNCATE public.people CASCADE": "'people' does not take TRUNCATE ... CASCADE",
+    "INSERT INTO public.people REPLACE USING (id) SELECT 1, 'z', 'z'": (
+        "'people' does not take INSERT ... REPLACE USING"
+    ),
+    "INSERT INTO public.people REPLACE WHERE id = 1 SELECT 1, 'z', 'z'": (
+        "'people' does not take INSERT ... REPLACE WHERE"
+    ),
+    "INSERT INTO public.people (id, name, region) VALUES (1, 'z', 'z') "
+    "ON CONFLICT (id) UPDATE SET region = 'z'": (
+        "'people' does not take INSERT ... ON CONFLICT with any other action"
+    ),
+    "INSERT INTO public.people PARTITION (region = 'z') (id, name) VALUES (9, 'z')": (
+        "'people' does not take INSERT ... PARTITION (column = value)"
+    ),
+    "INSERT INTO public.people STORED AS PARQUET SELECT 9, 'z', 'z'": (
+        "'people' does not take this form of INSERT"
+    ),
+    "DELETE public.people, public.people FROM public.people": (
+        "'people' does not take DELETE naming its tables before FROM"
+    ),
+    "DELETE FROM public.people TABLESAMPLE (10)": "'people' does not take this form of DELETE",
+    "DELETE FROM public.people PARTITION (p0)": "'people' does not take this form of DELETE",
+    "UPDATE public.people PARTITION (p0) SET region = 'z'": (
+        "'people' does not take this form of UPDATE"
+    ),
+    "UPDATE public.people AS a JOIN public.people AS b ON a.id = b.id SET region = 'z'": (
+        "'people' does not take a table joined to the one it writes"
+    ),
+}
+
+
+async def _held(fronts) -> list[int]:
+    _status, body = await fronts.http("whole", "SELECT id FROM public.people ORDER BY id")
+    return [row["id"] for row in body["data"]["sql"]]
+
+
+def _holding(fronts, *operations: str) -> None:
+    """Leave role ``whole`` its write grants for ``operations`` alone."""
+    (people,) = [t for t in fronts.state.tables if t["table_name"] == "people"]
+    people["write_grants"] = [
+        g for g in people["write_grants"] if g["role"] == "whole" and g["operation"] in operations
+    ]
+
+
+@pytest.mark.parametrize("operations", [("insert", "update", "delete"), ("insert",)])
+async def test_every_surface_refuses_a_write_form_no_role_is_served(fronts, operations):
+    from provisa.api.mcp import tools
+
+    _holding(fronts, *operations)
+    asked = list(_FORMS)
+    for sql, words in _FORMS.items():
+        status, body = await fronts.http("whole", sql)
+        assert (status, body["code"]) == (400, "data.write_form_not_supported"), body
+        assert words in body["detail"], body
+        assert body["params"]["table"] == "people", body
+        with pytest.raises(NotAvailableHere) as refused:
+            await tools.run_sql(fronts.state, "whole", sql)
+        assert words in str(refused.value)
+    for prepare in (False, True):
+        said = await fronts.pgwire("whole", asked, prepare=prepare)
+        for (sql, words), answer in zip(_FORMS.items(), said, strict=True):
+            assert getattr(answer, "sqlstate", None) == "0A000", (sql, answer)
+            assert words in str(answer), (sql, answer)
+    # Flight takes a write as a Flight SQL update, plain or prepared.
+    for how in ("update", "prepared update"):
+        said = await fronts.flight(how, "whole", asked)
+        for (sql, words), answer in zip(_FORMS.items(), said, strict=True):
+            assert isinstance(answer, Exception) and words in str(answer), (sql, answer)
+    assert fronts.routed == []
+    assert await _held(fronts) == [1, 2, 3]
+
+
+async def test_a_role_holding_only_an_insert_grant_adds_rows_and_changes_none(fronts):
+    _holding(fronts, "insert")
+    row = "INSERT INTO public.people (id, name, region) VALUES ({}, 'z', 'z')"
+    status, body = await fronts.http("whole", row.format(4))
+    assert status == 200, body
+    assert not isinstance((await fronts.pgwire("whole", [row.format(5)]))[0], Exception)
+    assert not isinstance((await fronts.flight("update", "whole", [row.format(6)]))[0], Exception)
+    for sql in ("DELETE FROM public.people WHERE id = 1", "UPDATE public.people SET region = 'z'"):
+        status, body = await fronts.http("whole", sql)
+        assert status == 403, (sql, body)
+    assert await _held(fronts) == [1, 2, 3, 4, 5, 6]
+
+
+#: An INSERT that changes a row the table holds, with the grants it needs beside the insert grant.
+_REPLACE = "INSERT OR REPLACE INTO public.people (id, name, region) VALUES (1, '{0}', '{0}')"
+_DUPLICATE = (
+    "INSERT INTO public.people (id, name, region) VALUES (1, '{0}', '{0}') "
+    "ON DUPLICATE KEY UPDATE region = '{0}'"
+)
+
+
+async def _rows(fronts) -> list[tuple]:
+    read = "SELECT id, name, region FROM public.people ORDER BY id"
+    _status, body = await fronts.http("whole", read)
+    return [tuple(row.values()) for row in body["data"]["sql"]]
+
+
+async def test_every_surface_replaces_a_row_for_a_role_holding_every_grant(fronts):
+    held = await _rows(fronts)
+    status, body = await fronts.http("whole", _REPLACE.format("http"))
+    assert status == 200, body
+    assert await _rows(fronts) == [(1, "http", "http"), *held[1:]]
+    for prepare in (False, True):
+        said = await fronts.pgwire("whole", [_REPLACE.format(f"pg{prepare}")], prepare=prepare)
+        assert not isinstance(said[0], Exception), said
+        assert (await _rows(fronts))[0] == (1, f"pg{prepare}", f"pg{prepare}")
+    for how in ("update", "prepared update"):
+        said = await fronts.flight(how, "whole", [_REPLACE.format(how)])
+        assert not isinstance(said[0], Exception), said
+        assert await _rows(fronts) == [(1, how, how), *held[1:]]
+
+
+class _MySQL(MySQLDriver):
+    """A MySQL source that takes each statement as sent and runs none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list[str] = []
+
+    async def execute(self, statement: Any) -> QueryResult:
+        self.sent.append(statement.text)
+        return QueryResult(rows=[], column_names=[], rowcount=1)
+
+    async def execute_reporting_generated(self, statement: Any) -> QueryResult:
+        return await self.execute(statement)
+
+    async def close(self) -> None:
+        pass
+
+
+async def _on_mysql(fronts) -> _MySQL:
+    """The served table on a MySQL source: the one whose own form ON DUPLICATE KEY UPDATE is."""
+    driver, state = _MySQL(), fronts.state
+    await state.source_pools.remove("shop")
+    await state.source_pools.add_driver("shop", driver, "mysql", made_at=0)
+    state.source_types, state.source_dialects = {"shop": "mysql"}, {"shop": "mysql"}
+    return driver
+
+
+async def test_every_surface_sends_on_duplicate_key_update_for_a_role_holding_its_grants(fronts):
+    driver = await _on_mysql(fronts)
+    _holding(fronts, "insert", "update")
+    sql = _DUPLICATE.format("z")
+    status, body = await fronts.http("whole", sql)
+    assert status == 200, body
+    said = [
+        *await fronts.pgwire("whole", [sql]),
+        *await fronts.pgwire("whole", [sql], prepare=True),
+        *await fronts.flight("update", "whole", [sql]),
+        *await fronts.flight("prepared update", "whole", [sql]),
+    ]
+    assert not [answer for answer in said if isinstance(answer, Exception)], said
+    written = [sent for sent in driver.sent if sent.startswith("INSERT")]
+    assert written == 5 * [
+        "INSERT INTO `public`.`people` (`id`, `name`, `region`) VALUES (1, 'z', 'z') "
+        "ON DUPLICATE KEY UPDATE region = 'z'"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("form", "missing"),
+    [(_REPLACE, "the update and delete grants"), (_DUPLICATE, "the update grant")],
+    ids=["replace", "duplicate"],
+)
+async def test_every_surface_refuses_a_role_holding_only_an_insert_grant_a_change_of_a_held_row(
+    fronts, form, missing
+):
+    _holding(fronts, "insert")
+    held, sql = await _rows(fronts), form.format("z")
+    fronts.routed.clear()
+    status, body = await fronts.http("whole", sql)
+    assert status == 403 and f"needs {missing}" in body["detail"], body
+    said = [
+        *await fronts.pgwire("whole", [sql]),
+        *await fronts.pgwire("whole", [sql], prepare=True),
+        *await fronts.flight("update", "whole", [sql]),
+        *await fronts.flight("prepared update", "whole", [sql]),
+    ]
+    for answer in said:
+        assert isinstance(answer, Exception) and f"needs {missing}" in str(answer), answer
+    assert fronts.routed == []
+    assert await _rows(fronts) == held
+
+
+async def test_a_delete_naming_several_tables_by_alias_is_refused(fronts):
+    sql = "DELETE a, b FROM public.people AS a JOIN public.people AS b ON a.id = b.id"
+    status, body = await fronts.http("whole", sql)
+    assert status in (400, 403), body
+    for answers in (
+        await fronts.pgwire("whole", [sql]),
+        await fronts.flight("update", "whole", [sql]),
+    ):
+        assert isinstance(answers[0], Exception)
+    assert fronts.routed == []
+    assert await _held(fronts) == [1, 2, 3]
+
+
+#: Writes on a session's own temporary table that would do other than they say.
+_TEMP_FORMS = [
+    "INSERT OVERWRITE t (id, region) VALUES (9, 'z')",
+    "INSERT OVERWRITE t SELECT 9, 'z'",
+    "INSERT OR REPLACE INTO t (id, region) VALUES (1, 'z')",
+    "INSERT INTO t REPLACE WHERE id = 1 SELECT 9, 'z'",
+    "INSERT INTO t REPLACE USING (id) SELECT 1, 'z'",
+    "INSERT INTO t (id, region) VALUES (1, 'z') ON CONFLICT (id) DO UPDATE SET region = 'z'",
+    "INSERT INTO t (id, region) VALUES (1, 'z') ON CONFLICT (id) DO NOTHING",
+    "INSERT INTO t (id, region) VALUES (1, 'z') ON DUPLICATE KEY UPDATE region = 'z'",
+    "INSERT INTO t BY NAME SELECT 'z' AS region, 9 AS id",
+    "DELETE public.people FROM t",
+    "DELETE FROM t USING public.people p WHERE t.id = 1",
+    "DELETE FROM t ORDER BY id LIMIT 1",
+    "DELETE FROM t TABLESAMPLE (10)",
+    "UPDATE t SET region = 'z' FROM public.people p WHERE t.id = 1",
+    "UPDATE t SET region = 'z' ORDER BY id LIMIT 1",
+]
+
+
+async def test_a_temporary_table_refuses_a_write_it_would_not_do_as_written(fronts):
+    made = "CREATE TEMP TABLE t AS SELECT id, region FROM public.people"
+    read = "SELECT id, region FROM t ORDER BY id"
+    whole = [[1, "north"], [2, "north"], [3, "south"]]
+    for sql in _TEMP_FORMS:
+        status, body = await fronts.http("whole", f"{made}; {sql}; {read}", results="each")
+        assert status == 200, (sql, body)
+        _made, refused, left = body["results"]
+        assert refused.get("error", {}).get("status") == 400, (sql, refused)
+        assert "temporary table t" in refused["error"]["body"]["detail"], (sql, refused)
+        assert left["data"] == whole, (sql, left)
+    said = await fronts.pgwire("whole", [made, *_TEMP_FORMS, read])
+    assert said[-1] == [tuple(row) for row in whole]
+    for sql, answer in zip(_TEMP_FORMS, said[1:-1], strict=True):
+        assert getattr(answer, "sqlstate", None) == "0A000", (sql, answer)
+
+
+async def test_a_temporary_table_takes_the_writes_it_does_as_written(fronts):
+    asked = [
+        "CREATE TEMP TABLE t AS SELECT id, region FROM public.people",
+        "INSERT INTO t AS x (id, region) VALUES (4, 'a')",
+        "INSERT OR IGNORE INTO t (id, region) VALUES (5, 'b')",
+        "INSERT INTO t (id, region) VALUES (6, 'c') ON CONFLICT DO NOTHING",
+        "UPDATE t AS x SET region = 'd' WHERE x.id < 3",
+        "DELETE t FROM t WHERE id = 3",
+        "SELECT id, region FROM t ORDER BY id",
+    ]
+    status, body = await fronts.http("whole", "; ".join(asked), results="each")
+    assert status == 200, body
+    assert [r.get("error") for r in body["results"]] == [None] * len(asked), body
+    assert body["results"][-1]["data"] == [[1, "d"], [2, "d"], [4, "a"], [5, "b"], [6, "c"]]
+
+
+async def test_a_temporary_table_refusal_answers_400_in_its_own_words(fronts):
+    sql, words = "CREATE TEMP TABLE t (a)", "give each column a name and a type"
+    status, body = await fronts.http("hidden", sql)
+    assert status == 400 and words in body["detail"], body
+    status, body = await fronts.http("hidden", sql, results="each")
+    (refused,) = body["results"]
+    assert refused["error"]["status"] == 400, body
+    assert words in refused["error"]["body"]["detail"], body
+    status, body = await fronts.http("hidden", "CREATE TEMP TABLE t AS EXECUTE p")
+    assert status == 400 and body["detail"] != "Internal server error", body
+    assert fronts.routed == []
 
 
 async def test_a_temporary_tables_rows_may_not_come_from_what_is_not_served(fronts):
