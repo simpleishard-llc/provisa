@@ -1527,6 +1527,10 @@ mv_build_state = Table(
     Column("writer", Text),
     Column("lease_until", DateTime(timezone=True)),
     Column("materialized_definition_version", Text),
+    # REQ-2131: of a view that keeps its history, the time of the first version recorded by a build
+    # of that definition (its append stamp, ISO 8601), or "whole" when every version its log holds
+    # is of it; NULL = not known.
+    Column("log_since", Text),
     Column("materialized_input_version", Text),
     Column("snapshot_id", Text),
     # REQ-2015: the indexes the view's standing landing asked for and how each stands, as a

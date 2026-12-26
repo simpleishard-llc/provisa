@@ -79,6 +79,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
 from provisa.core import registry_generation, request_deadline
+from provisa.core.statement_cache import StatementCache
 from provisa.core.sync_pool import POOL_IDLE_S, kept_pool, watch_sqlalchemy_pools
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
@@ -2750,6 +2751,8 @@ def _signed_in(url: str, make: Callable[[], Engine]) -> Engine:
     except BaseException:
         login.release()
         raise
+    # REQ-2149: it keeps no statement of one org's schema (statement_cache).
+    engine.update_execution_options(compiled_cache=StatementCache())
     _logins[engine] = login
     event.listen(engine, "do_connect", login.hold)
     event.listen(engine, "engine_disposed", login.release)
