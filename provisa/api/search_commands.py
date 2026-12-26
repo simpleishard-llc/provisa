@@ -23,10 +23,14 @@ as SQL clients read it.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
+from provisa.api.json_response import dumps, loads
+
+if TYPE_CHECKING:
+    from provisa.nl.job import BranchResult, NlTarget
 
 
 def _require_text(argument: str, value: str) -> str:
@@ -247,7 +251,7 @@ async def generate_explore_queries(  # REQ-1852
     state: Any, role: str, question: str, domains: list[str] | None = None
 ) -> dict:
     """Generate ready-to-run queries for EVERY Explore query surface from one natural-language
-    question, using the SAME pipeline the NL Explore page runs (REQ-355..359) — an LLM call of
+    question, using the SAME pipeline Ask your data runs (REQ-355..359) — an LLM call of
     its own that resolves table selection, joins, and aggregation shape, not a guess. Use this
     (never graphql_field_names/cypher_field_names plus hand-built SQL/filters) for anything beyond
     browsing one table's plain columns: aggregation, GROUP BY, a business-term filter, or a
@@ -255,8 +259,8 @@ async def generate_explore_queries(  # REQ-1852
     right, cheaper choice only for a flat single-table query with no aggregation.
 
     Returns {target: {"query": ..., "error": ...}} for sql/graphql/cypher/grpc/jsonapi/openapi,
-    and for the three surfaces built on those (REQ-2114): nl (the question itself, for the
-    Natural Language tab), python (a Python-tab script reading the SQL through provisa_client)
+    and for the three surfaces built on those (REQ-2114): nl (the question itself, for Ask
+    your data), python (a Python-tab script reading the SQL through provisa_client)
     and notebook (``"cells"`` in place of ``"query"``: the Notebook tab's cells running the SQL).
     The python and notebook entries carry the sql entry's error when it has one.
     A target with `error` set could not answer this question on that surface — say so plainly to
@@ -268,6 +272,22 @@ async def generate_explore_queries(  # REQ-1852
 
     ``domains`` (REQ-2253): the domains to work within, intersected with the role's; ``None`` is
     every domain the role reaches."""
+    branches = await _generated(state, role, question, domains)
+    queries: dict[str, dict] = {
+        target: {"query": branch.query, "error": client_value(branch.error)}
+        for target, branch in branches.items()
+    }
+    return {**queries, **science_surfaces(question, queries.get("sql"))}
+
+
+async def _generated(
+    state: Any, role: str, question: str, domains: list[str] | None
+) -> "dict[NlTarget, BranchResult]":
+    """What the one query generator made of ``question``: each language's query, run, or why it
+    has none. An agent's settings that are the generator's own bind it
+    (``agents.contract.GENERATOR_SETTINGS``, REQ-2465): whether the model's definitions are
+    followed strictly, and the languages it writes."""
+    from provisa.agents import mcp_address
     from provisa.api.mcp.tools import require_role
 
     require_role(role, state)
@@ -298,9 +318,11 @@ async def generate_explore_queries(  # REQ-1852
     job_id = new_job_id()
     from provisa.nl.runner import effective_strict
 
-    # REQ-603: non-strict, as this tool asks, only for a role that may bypass the relationship
-    # guard; any other runs strict.
-    strict = effective_strict(False, role, state)
+    served = mcp_address.current()
+    settings = {} if served is None else served.settings
+    # REQ-603: non-strict, as this tool asks unless the agent says otherwise, only for a role that
+    # may bypass the relationship guard; any other runs strict.
+    strict = effective_strict(settings.get("strict", False), role, state)
     await job_store.put(NlJob(job_id=job_id, nl_query=question, role=role, strict=strict))
 
     cfg = await resolve_org_config(state.model_db)
@@ -316,17 +338,79 @@ async def generate_explore_queries(  # REQ-1852
     # REQ-2465: at an agent's address, its domains bound the ones asked for.
     scope = narrowed(selected_scope(_role_of(state.roles, role), domains))
     await run_nl_job(
-        job_id, question, role, state, job_store, llm, strict=strict, deliver=None, scope=scope
+        job_id,
+        question,
+        role,
+        state,
+        job_store,
+        llm,
+        strict=strict,
+        deliver=None,
+        scope=scope,
+        languages=settings.get("languages"),
     )
 
     job = await job_store.get(job_id)
     if job is None:
         raise ValueError("NL job vanished from its own job store")
-    queries: dict[str, dict] = {
-        target: {"query": branch.query, "error": client_value(branch.error)}
-        for target, branch in job.branches.items()
+    return job.branches
+
+
+#: The languages whose result is a table of rows, in the order the answer is taken from them.
+_ANSWERING: "tuple[NlTarget, ...]" = ("sql", "cypher")
+
+
+def _page_of(result: Any) -> Any:
+    """A query's ``result`` as it is shown: its rows, as many as every tool's answer holds
+    (``mcp.max_rows``), or the document its protocol answers with (GraphQL's data, say)."""
+    from provisa.api.mcp.tools import _page_size, capped_rows
+
+    if not (isinstance(result, dict) and {"columns", "rows"} <= result.keys()):
+        return result
+    return capped_rows(result["rows"], _page_size(None), columns=list(result["columns"]))
+
+
+async def answer_with_rows(
+    state: Any, role: str, question: str, domains: list[str] | None = None
+) -> dict:
+    """The question answered by the one query generator, for an agent's chat (REQ-2465): the rows
+    of the query it ran, so that nothing is asked or run twice.
+
+    ``answer`` is what the agent is told: the rows and the query they are of, or why there are none.
+    ``detail`` is for the page alone: each language's query with its own rows, how the answer was
+    reached, how long it took and its route; without an answer, the languages alone."""
+    branches = await _generated(state, role, question, domains)
+    languages: dict[NlTarget, dict[str, Any]] = {
+        target: {
+            "query": branch.query,
+            "error": client_value(branch.error),
+            "result": None if branch.query is None else _page_of(branch.result),
+        }
+        for target, branch in branches.items()
     }
-    return {**queries, **science_surfaces(question, queries.get("sql"))}
+    by: NlTarget | None = next(
+        (t for t in _ANSWERING if t in branches and branches[t].query is not None), None
+    )
+    if by is None:
+        unanswered = {"how": None, "elapsed_ms": None, "route": None}
+        return {
+            "answer": {"error": languages["sql"]["error"]},
+            "detail": {"queries": languages, **unanswered},
+        }
+    how, page = branches[by].how, languages[by]["result"]
+    if how is not None:
+        # The agent's model reads the rows it answers from, and the account of what it was sent
+        # says so.
+        how = {**how, "model_input": {**how["model_input"], "rows": page["row_count"]}}
+    return {
+        "answer": {"language": by, "query": branches[by].query, **page},
+        "detail": {
+            "queries": languages,
+            "how": how,
+            "elapsed_ms": branches[by].elapsed_ms,
+            "route": branches[by].route,
+        },
+    }
 
 
 def science_surfaces(question: str, sql: dict | None) -> dict[str, dict]:
@@ -362,10 +446,16 @@ def domain_list(domains: list[str] | None) -> str:
 async def generate_explore_queries_command(args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.generate_explore_queries(question, domains)``: ``domains`` is
     comma-separated domain ids, empty for every domain the caller reaches. One row per surface:
-    target, query, cells (the notebook's, as JSON) and error."""
+    target, query, cells (the notebook's, as JSON) and error. ``with_rows``: the answer itself
+    instead, one row whose ``answer`` and ``detail`` are JSON (:func:`answer_with_rows`)."""
     from provisa.vector.text_runtime import names_list
 
     within = names_list(args["domains"])
+    if args["with_rows"]:
+        found = await answer_with_rows(
+            state, role, str(args["question"]), None if within is None else sorted(within)
+        )
+        return [{part: dumps(held).decode() for part, held in found.items()}]
     found = await generate_explore_queries(
         state, role, str(args["question"]), None if within is None else sorted(within)
     )
@@ -378,6 +468,11 @@ async def generate_explore_queries_command(args: dict, state: Any, role: str) ->
         }
         for target, entry in found.items()
     ]
+
+
+def answer_from_rows(rows: list[dict]) -> tuple[dict, dict]:
+    """The answer and its detail of ``provisa.generate_explore_queries`` called with_rows."""
+    return loads(rows[0]["answer"]), loads(rows[0]["detail"])
 
 
 def explore_from_rows(rows: list[dict]) -> dict:

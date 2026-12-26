@@ -56,6 +56,13 @@ from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
 from tests.unit.test_agents_definition import _held, _request, _save, org  # noqa: F401
 from tests.unit.test_apply_writes_org_naming import db, runtime  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def _chooses_strict(monkeypatch):
+    """A role that may choose it; one held to it is test_agents_ask_your_data.py's (REQ-603)."""
+    monkeypatch.setattr("provisa.nl.runner.nl_may_bypass", lambda *_: True)
+
+
 SETTINGS: list[dict[str, Any]] = [
     {"name": "within", "type": "domains", "setter": "person"},
     {"name": "strict", "type": "boolean", "default": True, "setter": "person"},

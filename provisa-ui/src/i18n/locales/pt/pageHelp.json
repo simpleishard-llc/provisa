@@ -15,7 +15,6 @@
       "roles": "Defina funções: os seus direitos, os seus domínios e as colunas restritas a elas.",
       "rls": "Escreva regras de segurança em nível de linha que limitam quais linhas de uma tabela uma função pode ler.",
       "schema": "Navegue pelo modelo que a sua função vê, como SDL do GraphQL ou como um diagrama de tabelas e relacionamentos.",
-      "nl": "Faça uma pergunta em linguagem natural e receba primeiro a resposta, como gráfico ou tabela, com a consulta correspondente em cada linguagem.",
       "graphql": "Escreva e execute consultas GraphQL no modelo como a sua função o vê.",
       "cypher": "Consulte o modelo como um grafo de propriedades em Cypher e explore o resultado como nós e arestas.",
       "sparql": "Consulte o modelo como RDF em SPARQL e explore o resultado como um grafo.",

@@ -76,9 +76,9 @@ import {
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
 import { fetchMcpServer, type McpServerStatus } from "../api/admin";
-import { fetchAgentDefinitions, type AgentDefinition } from "../api/agents";
+import { fetchAgentDefinition, fetchAgentDefinitions, type AgentDefinition } from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
-import { EMPTY_AGENT, draftOf, type AgentSection } from "./agents/agentDraft";
+import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
 import { mcpAddressOf } from "./agents/agentPage";
 import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
@@ -165,18 +165,32 @@ export function CommandsPage() {
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
   const [mcpServer, setMcpServer] = useState<McpServerStatus | null>(null);
   // The Agents page's links here open an agent to be edited, or the form of a new one.
+  const [error, setError] = useState("");
   const arrived = useLocation();
   const navigate = useNavigate();
-  const arrival = arrived.state as { editAgent?: string; newAgent?: boolean } | null;
+  const arrival = arrived.state as {
+    editAgent?: string;
+    newAgent?: boolean;
+    copyAgent?: string;
+  } | null;
   const [editingAgent, setEditingAgent] = useState<string | null>(arrival?.editAgent ?? null);
   const [newAgent, setNewAgent] = useState<AgentDefinition | null>(
     arrival?.newAgent ? EMPTY_AGENT : null,
   );
+  // The agent a new one starts as a copy of: the form opens once its definition is read.
+  const copied = arrival?.copyAgent;
+  useEffect(() => {
+    if (copied === undefined) return;
+    fetchAgentDefinition(copied).then(
+      (agent) => setNewAgent(copyOf(agent)),
+      (e) => setError(e instanceof Error ? e.message : String(e)),
+    );
+  }, [copied]);
   // Taken once: a reload shows the page, not the form again.
   useEffect(() => {
-    if (arrival?.editAgent === undefined && !arrival?.newAgent) return;
+    if (arrival?.editAgent === undefined && !arrival?.newAgent && copied === undefined) return;
     navigate(`${arrived.pathname}${arrived.search}`, { replace: true, state: null });
-  }, [arrival, arrived.pathname, arrived.search, navigate]);
+  }, [arrival, copied, arrived.pathname, arrived.search, navigate]);
   const [typeShown, setTypeShown] = useUrlFilter("type");
   const orgId = activeOrgId ?? "root";
   const domainHints = domains.map((d) => d.id);
@@ -184,7 +198,6 @@ export function CommandsPage() {
   const [webhooks, setWebhooks] = useState<TrackedWebhook[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [cmdSearch, setCmdSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });

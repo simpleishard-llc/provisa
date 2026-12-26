@@ -1183,7 +1183,8 @@
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 没有聊天页面"
+      "no_chat_page": "代理 {{name}} 没有聊天页面",
+      "name_taken": "名称 {{name}} 已被 Provisa 自带的代理使用。请选择其他名称。"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

@@ -167,7 +167,8 @@ async def nl_examples(body: NlExamplesRequest, request: Request) -> JSONResponse
     from provisa.nl.scope import selected_scope
     from provisa.security.rights import require_role
 
-    require_capability_request(request, "query_development")  # REQ-2469, as a question's
+    # REQ-2469: a page's questions are offered to whoever may ask one of an agent.
+    require_capability_request(request, "chat")
     role_id = acting_role(request, None, None, "default")
 
     async def _admit() -> None:

@@ -610,7 +610,9 @@ functions:
   description: 'Ready-to-run queries for one natural-language question on every Explore surface,
     built by the Natural Language pipeline as the caller, within domains (comma-separated ids, empty
     for every domain the caller reaches). One row per surface: target, query, cells (the notebook''s,
-    as JSON) and error.'
+    as JSON) and error. with_rows gives the answer itself instead: one row, answer (the rows of the
+    query that answered, and the queries) and detail (each language''s own rows, how the answer was
+    reached, its time and route), both as JSON.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -625,6 +627,9 @@ functions:
   - name: domains
     type: text
     default: ''
+  - name: with_rows
+    type: boolean
+    default: false
   visible_to:
   - viewer
   language_bindings:

@@ -23,14 +23,9 @@ import {
   SegmentedControl,
   Stack,
   Text,
-  Textarea,
   Title,
 } from "@mantine/core";
-import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
-import { useNavigate } from "react-router-dom";
-import remarkGfm from "remark-gfm";
 import type {
   AgentAskValue,
   AgentBlock,
@@ -41,22 +36,27 @@ import type {
 import { fetchNlExamples } from "../../api/admin";
 import { ChatPlan } from "../../components/ChatPlan";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
-import { CopyButton } from "../../components/CopyButton";
-import { MarkdownLink } from "../../components/DocsLink";
-import { MultiSelect } from "../../components/MultiSelect";
 import { RelativeTime } from "../../components/RelativeTime";
-import { RoleSelector } from "../../components/RoleSelector";
 import { useAuth } from "../../context/AuthContext";
 import type { AgentEstimate, AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
-import { explorerHandoff } from "../../lib/explorerHandoff";
-import { ChartPickers } from "../nl/AnswerCard";
+import { ChartPickers } from "../nl/ChartPickers";
 import { AnswerChart } from "../nl/AnswerChart";
+import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
-import { TOP_LIMIT, chartColumns, chartShape, type ChartShape } from "../nl/answer";
-import "../NlPage.css";
+import { TOP_LIMIT, chartColumns, chartShape, opensAsChart, type ChartShape } from "../nl/answer";
+import "../nl/nl.css";
 import "./agents.css";
-import { given, madeFor, questionWith, readable } from "./agentPage";
-import { TypedValueInput } from "./TypedValueInput";
+import { madeFor, readable } from "./agentPage";
+import {
+  DomainsBlock,
+  GuidanceBlock,
+  QuestionBox,
+  RoleBlock,
+  SettingBlock,
+  drawnInBox,
+} from "./AskBlocks";
+import { QueriesOf } from "./QueriesBlock";
+import { Written } from "./Written";
 
 /** What the blocks of one page draw and act on. */
 export interface AgentBlocksOf {
@@ -81,22 +81,16 @@ export interface AgentBlocksOf {
   conversation: (place: "page" | "follow_up") => ReactNode;
 }
 
-interface BlockProps {
+export interface BlockProps {
   block: AgentBlock;
   of: AgentBlocksOf;
 }
 
-const MARKDOWN = { a: MarkdownLink };
-
-function Written({ text }: { text: string }) {
-  return (
-    <div className="agent-text">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-}
+/** What the shipped agent's results are called (provisa/agents/ask_your_data.py). */
+const SHIPPED: Readonly<Record<string, string>> = {
+  answer: "nlPage.answer",
+  summary: "agents.summary",
+};
 
 /** A result in its card, marked while the person has not seen what changed in it. */
 function ResultCard({
@@ -108,6 +102,8 @@ function ResultCard({
   const name = String(block.parameters.result);
   const result = of.version?.results[name];
   const changed = of.changed.has(name);
+  // The shipped agent's results are named in the reader's language, as its page is.
+  const title = of.offer.shipped && name in SHIPPED ? t(SHIPPED[name]) : readable(name);
   return (
     <Paper
       component="section"
@@ -115,7 +111,7 @@ function ResultCard({
       radius="md"
       p="md"
       className="agent-result"
-      aria-label={readable(name)}
+      aria-label={title}
       data-testid={`agent-result-${name}`}
       data-changed={changed ? "" : undefined}
       onPointerEnter={changed ? () => of.onSeen(name) : undefined}
@@ -123,7 +119,7 @@ function ResultCard({
     >
       <Group gap="xs" mb="xs">
         <Text component="h3" fw={600} size="sm" m={0}>
-          {readable(name)}
+          {title}
         </Text>
         {changed && (
           <Badge size="sm" variant="light" data-testid={`agent-changed-${name}`}>
@@ -150,64 +146,16 @@ function HeadingBlock({ block }: BlockProps) {
   );
 }
 
-function GuidanceBlock({ block }: BlockProps) {
-  return <Written text={String(block.parameters.text)} />;
-}
-
-function QuestionBox({ block, of }: BlockProps) {
-  const { t } = useTranslation();
-  const [question, setQuestion] = useState("");
-  const [values, setValues] = useState<Record<string, AgentValue>>(() =>
-    Object.fromEntries(of.ask.map((v) => [v.name, v.default])),
-  );
-  const missing = of.ask.some((v) => v.required && !given(values[v.name]));
-  const mayAsk = !of.held && question.trim() !== "" && !missing;
-  const ask = () => {
-    if (!mayAsk) return;
-    of.onAsk(questionWith(question, of.ask, values));
-    setQuestion("");
-  };
-  return (
-    <Paper withBorder radius="lg" className="nl-ask" data-testid="agent-question-box">
-      <Textarea
-        variant="unstyled"
-        size="md"
-        aria-label={t("agents.question")}
-        placeholder={String(block.parameters.placeholder) || t("agents.questionPlaceholder")}
-        value={question}
-        autosize
-        minRows={2}
-        maxRows={8}
-        onChange={(e) => setQuestion(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            ask();
-          }
-        }}
-        data-testid="agent-question"
-      />
-      <Group gap="sm" align="flex-end">
-        {of.ask.map((v) => (
-          <TypedValueInput
-            key={v.name}
-            {...v}
-            value={values[v.name]}
-            onChange={(value) => setValues((held) => ({ ...held, [v.name]: value }))}
-          />
-        ))}
-        <Button
-          leftSection={<Play size={14} fill="currentColor" />}
-          disabled={!mayAsk}
-          onClick={ask}
-          data-changes="true" // the agent acts on the question at once
-          data-testid="agent-ask"
-        >
-          {t("agents.ask")}
-        </Button>
-      </Group>
-    </Paper>
-  );
+/** The domains a question is asked within: those chosen for it, else those the person keeps as
+ *  their setting, else every one the agent offers them. */
+// eslint-disable-next-line react-refresh/only-export-components -- read by the Chat view too
+export function askedWithin({
+  offer,
+  page,
+  domains,
+}: Pick<AgentBlocksOf, "offer" | "page" | "domains">): string[] {
+  const kept = page.settings.find((s) => s.name === "domains" && s.type === "domains");
+  return domains ?? (kept?.value as string[] | undefined) ?? offer.domains;
 }
 
 /** Questions to start from: the agent's written ones, or ones made from the model. */
@@ -215,6 +163,8 @@ function QuestionBox({ block, of }: BlockProps) {
 export function useSuggestions(
   offer: AgentOffer,
   source: "written" | "model",
+  /** The domains a question is asked within, which its examples are too (REQ-2253). */
+  within: string[],
 ): { questions: string[]; error: string | null } {
   const { i18n } = useTranslation();
   const { actingRoles } = useAuth();
@@ -223,7 +173,7 @@ export function useSuggestions(
     questions: [],
     error: null,
   });
-  const domains = offer.domains.join("\n");
+  const domains = within.join("\n");
   useEffect(() => {
     if (source !== "model" || actingRoles === null) return;
     let live = true;
@@ -243,6 +193,7 @@ function SuggestedQuestions({ block, of }: BlockProps) {
   const { questions, error } = useSuggestions(
     of.offer,
     block.parameters.source as "written" | "model",
+    askedWithin(of),
   );
   if (error !== null)
     return (
@@ -274,78 +225,62 @@ function SuggestedQuestions({ block, of }: BlockProps) {
   );
 }
 
-function DomainsBlock({ of }: BlockProps) {
-  const { t } = useTranslation();
-  return (
-    <MultiSelect
-      label={t("agents.domains")}
-      options={of.offer.domains.map((d) => ({ id: d, label: d }))}
-      value={of.domains ?? of.offer.domains}
-      onChange={of.onDomains}
-    />
-  );
-}
-
-function RoleBlock() {
-  return <RoleSelector radius="xl" testId="agent-role" />;
-}
-
-/** A setting. The person changes one that is theirs to set; one its owners set is only shown. */
-function SettingBlock({ block, of }: BlockProps) {
-  const setting = of.page.settings.find((s) => s.name === block.parameters.setting)!;
-  const [draft, setDraft] = useState({ of: of.page, value: setting.value });
-  // Each save, kept or refused, gives the page again: its value replaces the one being set.
-  if (draft.of !== of.page) setDraft({ of: of.page, value: setting.value });
-  const typed = setting.type === "text" || setting.type === "number" || setting.type === "date";
-  return (
-    <TypedValueInput
-      {...setting}
-      value={draft.value}
-      disabled={setting.setter !== "person" || of.held}
-      onChange={(value) => {
-        setDraft({ of: of.page, value });
-        if (!typed) of.onSetting(setting.name, value);
-      }}
-      onDone={() => {
-        if (draft.value !== setting.value) of.onSetting(setting.name, draft.value);
-      }}
-    />
-  );
-}
-
 /** What was run for a result, in a reader's words: a command by its name, else the tool. */
 function ranFor({ made_by }: AgentResultValue): string | null {
   if (!made_by) return null;
   return made_by.command ?? made_by.tool.replaceAll("_", " ");
 }
 
+/** The route an answer took, by the server's own names of it (its audit log's). */
+const ROUTE_KEYS: Readonly<Record<string, string>> = {
+  direct: "nlPage.routeDirect",
+  engine: "nlPage.routeEngine",
+  cache: "nlPage.routeCache",
+};
+
+/** What was asked, with how many rows answered it, how long that took and by which route. An
+ *  answer whose steps do not say how long they took has when it was made. */
 function AnswerHeading({ block, of }: BlockProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { version } = of;
   if (version === null) return null;
   const results = Object.values(version.results);
-  const made = results.flatMap((r) => (r.made_by ? [r.made_by] : []));
+  // One step may have given several results.
+  const made = [
+    ...new Map(results.flatMap(({ made_by: m }) => (m ? [[m.call, m] as const] : []))).values(),
+  ];
+  const timed = made.flatMap((m) => (m.detail?.elapsed_ms != null ? [m.detail.elapsed_ms] : []));
+  const took = new Intl.NumberFormat(i18n.language, { style: "unit", unit: "millisecond" });
+  const routes = made.flatMap((m) => m.detail?.route?.split(",") ?? []);
+  const by =
+    routes.length > 0
+      ? routes.map((r) => (r in ROUTE_KEYS ? t(ROUTE_KEYS[r]) : r))
+      : results.map(ranFor).filter((r) => r !== null);
   const facts = [
-    block.parameters.rows &&
+    block.parameters.rows === true &&
       made.length > 0 &&
       t("nlPage.rowCount", { count: made.reduce((n, m) => n + m.total_rows, 0) }),
-    block.parameters.route && [...new Set(results.map(ranFor).filter(Boolean))].join(", "),
+    block.parameters.time === true &&
+      timed.length > 0 &&
+      took.format(timed.reduce((n, ms) => n + ms, 0)),
+    block.parameters.route === true && [...new Set(by)].join(", "),
   ].filter(Boolean);
+  const question = of.made?.question ?? version.shows;
   return (
-    <Stack gap={2} data-testid="agent-answer-heading">
-      <Text component="h3" fw={600} m={0}>
-        {of.made?.question ?? version.shows}
+    <Group gap="sm" align="baseline" data-testid="agent-answer-heading">
+      <Text component="h3" fw={600} m={0} data-testid="agent-answer-title">
+        {question.charAt(0).toLocaleUpperCase() + question.slice(1)}
       </Text>
-      <Text size="sm" c="dimmed">
+      <Text size="sm" c="dimmed" data-testid="agent-answer-facts">
         {facts.join(" · ")}
-        {block.parameters.time === true && (
+        {block.parameters.time === true && timed.length === 0 && (
           <>
             {facts.length > 0 && " · "}
             <RelativeTime value={version.at} />
           </>
         )}
       </Text>
-    </Stack>
+    </Group>
   );
 }
 
@@ -381,37 +316,81 @@ function TableBlock(props: BlockProps) {
   );
 }
 
-function RowsChart({ result }: { result: RowsResult }) {
+/** Rows as a chart. `tableSwitch`: the reader has a table of them too, which is what rows a chart
+ *  does not suit open as; without it they are a chart wherever one can be drawn. */
+function RowsChart({ result, tableSwitch }: { result: RowsResult; tableSwitch: boolean }) {
   const { t } = useTranslation();
   const [chosen, setChosen] = useState<ChartShape | null>(null);
+  // The reader's choice is of these columns: other ones open as they suit.
+  const [view, setView] = useState<{ of: string; as: "chart" | "table" } | null>(null);
   const rows = { columns: result.columns, rows: result.value };
   const columns = chartColumns(rows);
-  if (columns === null)
-    return (
-      <Stack gap="xs">
-        <Text size="xs" c="dimmed">
-          {t("nlPage.chartNeeds")}
-        </Text>
-        <ResultTable result={rows} />
-      </Stack>
-    );
+  const of = result.columns.join("\n");
+  const suits = columns !== null && (!tableSwitch || opensAsChart(rows, columns));
+  const as =
+    columns === null
+      ? "table"
+      : view !== null && view.of === of
+        ? view.as
+        : suits
+          ? "chart"
+          : "table";
   // The reader's choice stands while an update still has its columns.
   const holds =
     chosen !== null &&
+    columns !== null &&
     columns.measures.includes(chosen.measure) &&
     columns.categories.includes(chosen.category);
-  const shape = holds ? chosen : chartShape(columns);
+  const shape = columns === null ? null : holds ? chosen : chartShape(columns);
+  const switched = tableSwitch && rows.rows.length > 0;
   return (
     <Stack gap="sm">
-      <ChartPickers columns={columns} shape={shape} onChange={setChosen} />
-      <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
+      {(switched || columns === null) && (
+        <Group gap="xs" justify="flex-end">
+          {columns === null && rows.rows.length > 0 && (
+            <Text size="xs" c="dimmed" data-testid="agent-no-chart">
+              {t("nlPage.chartNeeds")}
+            </Text>
+          )}
+          {switched && (
+            <SegmentedControl
+              size="xs"
+              aria-label={t("nlPage.answerView")}
+              value={as}
+              onChange={(v) => setView({ of, as: v as "chart" | "table" })}
+              data={[
+                { value: "chart", label: t("nlPage.chart"), disabled: columns === null },
+                { value: "table", label: t("nlPage.table") },
+              ]}
+              data-testid="agent-answer-view"
+            />
+          )}
+        </Group>
+      )}
+      {as === "chart" && columns !== null && shape !== null ? (
+        <>
+          <ChartPickers columns={columns} shape={shape} onChange={setChosen} />
+          <AnswerChart rows={rows.rows} type="bar" {...shape} limit={TOP_LIMIT} />
+        </>
+      ) : (
+        <ResultTable result={rows} />
+      )}
       <PartOfRows result={result} />
     </Stack>
   );
 }
 
 function ChartBlock(props: BlockProps) {
-  return <ResultCard {...props}>{(r) => <RowsChart result={r as RowsResult} />}</ResultCard>;
+  return (
+    <ResultCard {...props}>
+      {(r) => (
+        <RowsChart
+          result={r as RowsResult}
+          tableSwitch={props.block.parameters.table_switch === true}
+        />
+      )}
+    </ResultCard>
+  );
 }
 
 function EstimatesBlock(props: BlockProps) {
@@ -471,83 +450,35 @@ function Folded({
   );
 }
 
-// eslint-disable-next-line react-refresh/only-export-components -- the form names them too
-export const LANGUAGE_NAMES: Record<string, string> = {
-  sql: "SQL",
-  cypher: "Cypher",
-  graphql: "GraphQL",
-  grpc: "gRPC",
-  jsonapi: "JSON:API",
-  openapi: "OpenAPI",
-};
-
-/** The statements the results came from. Every tool of an agent that runs one runs SQL. */
+/** The queries the results came from (REQ-2427), in the languages its block names. */
 function QueriesBlock({ block, of }: BlockProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const languages = block.parameters.languages as string[];
-  const [chosen, setChosen] = useState<string>(languages[0]);
   if (of.version === null) return null;
-  const statements = Object.entries(of.version.results).flatMap(([name, r]) =>
-    r.made_by?.statement ? [{ name, text: r.made_by.statement }] : [],
-  );
-  const shown = chosen === "sql" ? statements : [];
   return (
-    <Folded block={block} of={of} title={t("agents.queries")}>
-      <Stack gap="sm">
-        {languages.length > 1 && (
-          <SegmentedControl
-            size="xs"
-            aria-label={t("agents.queryLanguage")}
-            value={chosen}
-            onChange={setChosen}
-            data={languages.map((l) => ({ value: l, label: LANGUAGE_NAMES[l] }))}
-            style={{ alignSelf: "flex-start" }}
-          />
-        )}
-        {shown.length === 0 && (
-          <Text size="sm" c="dimmed">
-            {t("agents.noQueries", { language: LANGUAGE_NAMES[chosen] })}
-          </Text>
-        )}
-        {shown.map(({ name, text }) => (
-          <Stack key={name} gap={4}>
-            <Group gap="xs">
-              <Text size="sm" fw={600}>
-                {readable(name)}
-              </Text>
-              {block.parameters.copy === true && (
-                <CopyButton text={text} size={14} hint={t("agents.copyQuery")} />
-              )}
-              {block.parameters.open === true && (
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  onClick={() =>
-                    navigate("/sql", { state: explorerHandoff("/sql", { sql: text }, null) })
-                  }
-                >
-                  {t("agents.openQuery")}
-                </Button>
-              )}
-            </Group>
-            <Text component="pre" size="sm" className="nl-query">
-              {text}
-            </Text>
-          </Stack>
-        ))}
-      </Stack>
+    <Folded block={block} of={of} title={t("nlPage.queries")}>
+      <QueriesOf block={block} version={of.version} />
     </Folded>
   );
 }
 
+/** How it was answered: the generator's own account of a query it wrote, and in a line each what
+ *  any other result came from. */
 function ExplanationBlock({ block, of }: BlockProps) {
   const { t } = useTranslation();
   if (of.version === null) return null;
+  const results = Object.entries(of.version.results);
+  const accounts = new Map(
+    results.flatMap(([, { made_by: m }]) => (m?.detail?.how ? [[m.call, m.detail.how]] : [])),
+  );
+  const how = [...accounts.values()];
+  const others = results.filter(([, r]) => !r.made_by?.detail?.how);
   return (
     <Folded block={block} of={of} title={t("agents.how")}>
+      {how.map((h, i) => (
+        <HowAnswered key={i} how={h} />
+      ))}
       <Stack component="ul" gap={4} m={0} style={{ paddingInlineStart: 18 }}>
-        {Object.entries(of.version.results).map(([name, r]) => (
+        {others.map(([name, r]) => (
           <Text component="li" size="sm" key={name}>
             {r.made_by
               ? t("agents.howRows", {
@@ -583,15 +514,15 @@ function ConversationBlock({ block, of }: BlockProps) {
   return of.conversation(block.parameters.place as "page" | "follow_up");
 }
 
-/** The component of each widget of the layout's list. */
-const BLOCKS: Record<string, (props: BlockProps) => ReactNode> = {
+/** The component of each widget of the layout's list. `inBox`: the blocks a question box draws. */
+const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => ReactNode> = {
   heading: HeadingBlock,
   guidance: GuidanceBlock,
   question_box: QuestionBox,
   suggested_questions: SuggestedQuestions,
-  domains: DomainsBlock,
+  domains: (props) => <DomainsBlock {...props} inBox={false} />,
   role: RoleBlock,
-  setting: SettingBlock,
+  setting: (props) => <SettingBlock {...props} inBox={false} />,
   answer_heading: AnswerHeading,
   text: TextBlock,
   table: TableBlock,
@@ -613,15 +544,17 @@ export const resultBlocks = (layout: AgentBlock[]): AgentBlock[] =>
 
 export function AgentBlocks({ blocks, of }: { blocks: AgentBlock[]; of: AgentBlocksOf }) {
   const { t } = useTranslation();
+  const inBox = blocks.filter((b) => drawnInBox(b, blocks));
   return (
     <div className="agent-blocks-room">
       <div className="agent-blocks" data-testid="agent-blocks">
         {blocks.map((block, i) => {
+          if (inBox.includes(block)) return null;
           const Draw = BLOCKS[block.widget];
           return (
             <div key={i} data-width={block.width} data-widget={block.widget}>
               {Draw ? (
-                <Draw block={block} of={of} />
+                <Draw block={block} of={of} inBox={inBox} />
               ) : (
                 <Alert color="yellow">{t("agents.unknownWidget", { widget: block.widget })}</Alert>
               )}

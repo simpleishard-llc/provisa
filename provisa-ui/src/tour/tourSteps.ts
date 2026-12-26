@@ -463,10 +463,11 @@ export const TOUR_STEPS: TourStep[] = [
     key: "stepNotebook",
   },
   {
-    route: "/nl",
+    // The queries it shows, and the narration names, are drawn for a query developer.
+    route: "/agents/ask_your_data",
     capability: "query_development",
     prep: "seedNl",
-    element: '[data-testid="nl-question-input"]',
+    element: '[data-testid="agent-question"]',
     key: "step13",
   },
   // ─── DIVIDER: the core is done; everything past here is optional depth. A natural bail point. ───

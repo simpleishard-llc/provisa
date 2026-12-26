@@ -304,10 +304,16 @@ async def test_definitions_are_read_by_the_stewards_of_their_domain(org):
 # --- who is offered it, and what ------------------------------------------------------------------
 
 
+async def _own(request: Any) -> list[dict]:
+    """The organization's agents offered; the one Provisa ships is test_agents_ask_your_data.py's."""
+    offers = (await agents_admin.list_agents(request))["agents"]
+    return [a for a in offers if not a["shipped"]]
+
+
 async def test_a_role_not_granted_it_does_not_see_it_and_is_refused_its_address(org):
     await _save("sales_steward")
     for role_id in ("outsider", "sales_steward"):
-        assert await agents_admin.list_agents(_request(role_id)) == {"agents": []}
+        assert await _own(_request(role_id)) == []
         with pytest.raises(ApiError) as ungranted:
             await agents_admin.get_agent(_request(role_id), "sales_desk")
         with pytest.raises(ApiError) as absent:
@@ -328,7 +334,7 @@ async def test_a_public_visitor_is_refused_though_its_role_is_granted_it(org):
             await asked
         assert (refused.value.status_code, refused.value.code) == (401, "auth.required")
     # The same role held by a person who signed in.
-    [offer] = (await agents_admin.list_agents(_request(PUBLIC_ROLE)))["agents"]
+    [offer] = await _own(_request(PUBLIC_ROLE))
     assert offer["name"] == "sales_desk"
 
 
@@ -337,10 +343,10 @@ async def test_a_public_visitor_is_refused_though_its_role_is_granted_it(org):
 )
 async def test_a_sandbox_visitor_and_a_deployment_with_no_sign_in_are_offered_theirs(org, user_id):
     await _save("sales_steward")
-    [offer] = (await agents_admin.list_agents(_request("seller", user_id)))["agents"]
+    [offer] = await _own(_request("seller", user_id))
     assert offer["name"] == "sales_desk"
     assert await agents_admin.get_agent(_request("seller", user_id), "sales_desk") == offer
-    assert await agents_admin.list_agents(_request("outsider", user_id)) == {"agents": []}
+    assert await _own(_request("outsider", user_id)) == []
 
 
 async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
@@ -353,12 +359,12 @@ async def test_a_granted_role_is_offered_only_what_it_may_itself_use(org):
     assert offer["suggestedQuestions"] == ["What sold best?"]
     assert offer["chatPage"] is True
     assert not {"instructions", "skills", "roles"} & offer.keys()
-    assert (await agents_admin.list_agents(_request("seller")))["agents"] == [offer]
+    assert await _own(_request("seller")) == [offer]
 
 
 async def test_a_role_that_inherits_from_a_granted_one_is_offered_it(org):
     await _save("sales_steward")
-    [offer] = (await agents_admin.list_agents(_request("junior")))["agents"]
+    [offer] = await _own(_request("junior"))
     assert offer["name"] == "sales_desk"
 
 

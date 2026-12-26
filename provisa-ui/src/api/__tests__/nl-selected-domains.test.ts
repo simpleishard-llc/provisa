@@ -14,13 +14,13 @@
 // whole surface.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { nlToSql, submitNlQuery } from "../admin";
+import { fetchNlExamples, nlToSql } from "../admin";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn().mockResolvedValue(
-    new Response(JSON.stringify({ job_id: "j1", sql: "", attempts: 1 }), {
+    new Response(JSON.stringify({ examples: [], sql: "", attempts: 1 }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }),
@@ -48,13 +48,13 @@ describe("NL requests carry the selected domains", () => {
     expect(body()).not.toHaveProperty("domains");
   });
 
-  it("submitNlQuery sends the selection", async () => {
-    await submitNlQuery("how many orders", "analyst", false, new Set(["sales"]));
+  it("fetchNlExamples sends the selection", async () => {
+    await fetchNlExamples("analyst", new Set(["sales"]), "en");
     expect(body().domains).toEqual(["sales"]);
   });
 
-  it("submitNlQuery sends no domains when the view is not narrowed", async () => {
-    await submitNlQuery("how many orders", "analyst", false, null);
+  it("fetchNlExamples sends no domains when the view is not narrowed", async () => {
+    await fetchNlExamples("analyst", null, "en");
     expect(body()).not.toHaveProperty("domains");
   });
 });

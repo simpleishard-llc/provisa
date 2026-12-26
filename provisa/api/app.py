@@ -4532,6 +4532,7 @@ async def _rebuild_schemas_impl(
         state.user_attributes = await _attr_repo.org_by_user(conn)
         # REQ-2219: what Provisa holds of its members' entitlements, and the products, agents,
         # glossary terms and judgment bases a list can name, so a request's mask reads nothing.
+        from provisa.agents import ask_your_data as _ask_your_data
         from provisa.core.repositories import agent as _agent_repo
         from provisa.core.repositories import data_product as _product_repo
         from provisa.core.repositories import glossary as _glossary_repo
@@ -4542,7 +4543,10 @@ async def _rebuild_schemas_impl(
         state.role_owner_rows = await _entitlement_store.load_role_owner_rows(conn)
         state.idp_entitlements = await _entitlement_store.load_idp(conn)
         state.data_product_refs = await _product_repo.refs(conn)
-        state.agent_refs = await _agent_repo.refs(conn)
+        state.agent_refs = (
+            _ask_your_data.ref(r["id"] for r in roles),
+            *await _agent_repo.refs(conn),
+        )
         state.glossary_term_refs = await _glossary_repo.term_refs(conn)
         state.judgment_basis_ids = await _bases.basis_ids(conn)
         await _check_fakes(conn)  # REQ-1494

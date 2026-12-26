@@ -269,7 +269,7 @@ class TestExploreSurfaces:
 
     def test_sparql_is_a_surface_with_its_state_key(self):
         system = _flat(chat_mod._SYSTEM)
-        assert "TEN query surfaces" in system
+        assert "NINE query surfaces" in system
         assert "SPARQL /sparql (state.query)" in system
         tool = _flat(_navigate_tool()["description"])
         assert "/sparql (SPARQL)" in tool

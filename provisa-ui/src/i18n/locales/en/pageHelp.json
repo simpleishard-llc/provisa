@@ -15,7 +15,6 @@
       "roles": "Define roles: their rights, their domains and the columns restricted to them.",
       "rls": "Write row-level security rules that limit which rows of a table a role can read.",
       "schema": "Browse the model your role sees, as GraphQL SDL or as a diagram of tables and relationships.",
-      "nl": "Ask a question in plain language and get the answer first, as a chart or a table, with the query behind it in each language.",
       "graphql": "Write and run GraphQL queries against the model as your role sees it.",
       "cypher": "Query the model as a property graph in Cypher and explore the result as nodes and edges.",
       "sparql": "Query the model as RDF in SPARQL and explore the result as a graph.",

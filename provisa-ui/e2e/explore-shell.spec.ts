@@ -65,7 +65,6 @@ const SURFACES: Surface[] = [
   },
   { route: "/openapi", shell: "openapi-page" },
   { route: "/explore", shell: "mcp-explore" },
-  { route: "/nl", shell: "nl-page" },
   // The test instance serves no Python runtime: the tab says so in its shell (its editor and
   // output stack is held by DataSciencePage.test.tsx).
   { route: "/python", shell: "python-panel-shell" },

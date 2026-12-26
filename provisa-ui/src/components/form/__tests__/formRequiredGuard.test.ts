@@ -57,7 +57,6 @@ const NOT_YET_CONVERTED: Readonly<Record<string, string>> = {
   "components/lifecycle/RetireDialog.tsx": "the primary <Button> disabled by reason, successor",
   "components/relationships/JoinThroughAction.tsx": "<FormFooter>'s Save disabled by name",
   "pages/MetricsPage.tsx": "<FormFooter>'s Save disabled by form.name, form.expression",
-  "pages/NlPage.tsx": "<Button> disabled by empty question",
   "pages/SecurityPage.tsx": "<FormFooter>'s Save disabled by roleForm.description",
   "pages/TablesPage.tsx": "the primary <Button> disabled by regenReason",
   "pages/TeamPage.tsx": "the primary <Button> disabled by roleId",

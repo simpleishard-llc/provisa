@@ -97,7 +97,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    route: "/nl",
+    route: "/agents/ask_your_data",
     filename: "natural-language.png",
     label: "Natural Language Query",
     prep: async (page) => {
@@ -106,18 +106,17 @@ const SCREENS: Screen[] = [
       // in place until the answer has rows and the GraphQL and Cypher tabs are
       // ready. Generation streams from a non-deterministic LLM, so some runs
       // leave branches empty.
-      await page.goto(`${FRONTEND_URL}/nl`, { waitUntil: "networkidle", timeout: 20_000 }).catch(() => {});
+      await page.goto(`${FRONTEND_URL}/agents/ask_your_data`, { waitUntil: "networkidle", timeout: 20_000 }).catch(() => {});
       await page.waitForTimeout(3500);
-      await page.getByTestId("nl-question-input").fill(NL_PROMPT);
       for (let attempt = 1; attempt <= 6; attempt++) {
-        await page.getByTestId("nl-submit-button").click();
+        await page.getByTestId("agent-question").fill(NL_PROMPT);
+        await page.getByTestId("agent-ask").click();
         await page
           .waitForFunction(
             () => {
-              const states = Array.from(document.querySelectorAll("[data-testid^='nl-tab-state-']"));
-              return (
-                states.length > 0 && states.every((s) => s.getAttribute("data-state") !== "working")
-              );
+              // A new conversation may be started once the turn has ended.
+              const again = document.querySelector("[data-testid='agent-new-conversation']");
+              return again !== null && !again.hasAttribute("disabled");
             },
             undefined,
             { timeout: 90_000 },
@@ -126,11 +125,11 @@ const SCREENS: Screen[] = [
         await page.waitForTimeout(2000);
         const ready = await page.evaluate(
           () =>
-            !!document.querySelector("[data-testid='nl-answer-facts']") &&
+            !!document.querySelector("[data-testid='agent-answer-facts']") &&
             ["graphql", "cypher"].every(
               (t) =>
                 document
-                  .querySelector(`[data-testid='nl-tab-state-${t}']`)
+                  .querySelector(`[data-testid='agent-query-state-${t}']`)
                   ?.getAttribute("data-state") === "ready",
             ),
         );

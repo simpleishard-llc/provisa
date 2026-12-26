@@ -58,7 +58,8 @@ import { useFormRead } from "../../components/form/formRead";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { assignableDomainIds } from "../../lib/internalDomains";
-import { AgentBlocks, LANGUAGE_NAMES } from "./AgentBlocks";
+import { AgentBlocks } from "./AgentBlocks";
+import { LANGUAGE_NAMES } from "./languages";
 import {
   RESULT_TYPES,
   VALUE_TYPES,
@@ -890,6 +891,7 @@ function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
                 ...drawn.of,
                 domains: [drawn.of.domainId, ...drawn.of.otherDomains],
                 uri: "",
+                shipped: false,
               },
               page: drawn.page,
               ask: furtherValues(drawn.page, drawn.contract),

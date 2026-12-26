@@ -93,7 +93,6 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
 
   // Explore: the query editors are work surfaces without a PageTitle.
   "/schema": { purpose: p("schema"), docs: "modeling/", placement: "list" },
-  "/nl": { purpose: p("nl"), docs: "api-reference/#post-querynl", placement: "list" },
   "/query": { purpose: p("graphql"), docs: "api-reference/#post-datagraphql", placement: "list" },
   "/graph": { purpose: p("cypher"), docs: "cypher/", placement: "list" },
   "/sparql": { purpose: p("sparql"), docs: "conformance/sparql/", placement: "list" },

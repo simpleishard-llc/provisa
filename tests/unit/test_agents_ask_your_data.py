@@ -1,0 +1,443 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1c63e1fa-fd06-42f7-bcae-5cbb4a2fac90
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Ask your data is an agent, the one Provisa ships (REQ-2465, REQ-2469).
+
+Defined by the parts every agent has, it is offered to every role over the domains each person
+reaches, takes no row of the model, and can be read to be copied. A question of its chat is answered
+by the one query generator: the rows are those of the query it ran, under the agent's settings, and
+the page is given how it was answered beside them. No generated query reaches a person who may not
+open Explore.
+"""
+
+# Requirements: REQ-2465, REQ-2469, REQ-603
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import insert, select
+
+from provisa.agents import ask_your_data, chat_page, mcp_address
+from provisa.agents.chat_page import AgentTurn
+from provisa.agents.contract import LANGUAGES, QUERY_LANGUAGES, STRICT, WIDGETS
+from provisa.agents.mcp_address import ServedAgent
+from provisa.api import search_commands
+from provisa.api.admin import agents_admin
+from provisa.api.errors import ApiError
+from provisa.api.mcp import chat as chat_mod
+from provisa.api.mcp import tool_commands
+from provisa.core.models import Agent
+from provisa.core.repositories import agent as agent_repo
+from provisa.core.schema_org import agents, domains
+from provisa.entitlements import runtime
+from provisa.nl import runner
+from provisa.nl.job import BranchResult, InMemoryJobStore, NlJob, new_job_id
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
+from tests.unit.test_agents_chat_page import _say, _versions, model  # noqa: F401
+from tests.unit.test_agents_entitlement_kind import (
+    _hold,
+    _identity,
+    _request,
+    org,  # noqa: F401
+)
+from tests.unit.test_entitlements_api import api  # noqa: F401
+from tests.unit.test_mcp_chat import _a_configured_vendor_key  # noqa: F401  (autouse)
+
+NAME = ask_your_data.NAME
+
+
+# -- its definition --------------------------------------------------------------------------------
+
+
+def test_it_is_defined_as_any_agent_is():
+    held = ask_your_data.definition(["finance", "meta", "sales"], ["viewer"])
+    assert Agent.model_validate(held).model_dump() | {"layout": held["layout"]} == held
+    assert (held["domain_id"], held["other_domains"]) == ("meta", ["finance", "sales"])
+    assert {s["name"] for s in held["settings"]} == {"domains", STRICT, LANGUAGES}
+    assert {r["type"] for r in held["contract"]["results"]} == {"rows", "text"}
+
+
+def test_every_feature_of_the_page_it_replaces_is_a_block_of_its_layout():
+    laid = [b["widget"] for b in ask_your_data.definition([], ["r"])["layout"]]
+    assert {
+        "guidance",
+        "question_box",
+        "role",
+        "setting",
+        "suggested_questions",
+        "answer_heading",
+        "text",
+        "chart",
+        "explanation",
+        "queries",
+        "conversation",
+    } == set(laid)
+    assert set(laid) <= {w.name for w in WIDGETS}
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        ({"name": STRICT, "type": "text", "default": "yes"}, "is a boolean"),
+        (
+            {"name": LANGUAGES, "type": "choices", "default": [], "options": ["sql", "malloy"]},
+            "is made of cypher",
+        ),
+    ],
+)
+def test_a_setting_of_the_generators_is_of_its_type(setting, reason):
+    given = {"name": "desk", "domain_id": "d", "roles": ["r"]}
+    with pytest.raises(ValueError, match=reason):
+        Agent.model_validate(given | {"settings": [setting | {"setter": "person"}]})
+
+
+# -- who it is offered to --------------------------------------------------------------------------
+
+
+async def _listed(role: str = "viewer") -> list[dict]:
+    identity = _identity("alice", role)
+    with runtime.entitlements_scope(identity):
+        return (await agents_admin.list_agents(_request(identity)))["agents"]
+
+
+async def _page(role: str) -> dict:
+    identity = _identity("alice", role)
+    with runtime.entitlements_scope(identity):
+        return await agents_admin.get_page(_request(identity), NAME)
+
+
+@pytest.fixture
+async def shipped(org):  # noqa: F811
+    org.state.agent_refs = (ask_your_data.ref(org.state.roles), *org.state.agent_refs)
+    return org
+
+
+async def test_it_comes_first_for_every_role_over_the_domains_each_reaches(shipped):
+    async with shipped.db.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="secret"))
+    shipped.state.roles["narrow"] = {
+        **shipped.state.roles["viewer"],
+        "id": "narrow",
+        "domain_access": ["sales"],
+        "own_domain_access": ["sales"],
+    }
+    shipped.state.role_chains["narrow"] = ["narrow"]
+    for role in ("viewer", "chatter"):
+        first = (await _listed(role))[0]
+        assert (first["name"], first["shipped"], first["chatPage"]) == (NAME, True, True)
+        assert {"sales", "finance", "hr", "secret"} <= set(first["domains"])
+    narrow = (await _listed("narrow"))[0]
+    assert "sales" in narrow["domains"] and "secret" not in narrow["domains"]
+    assert not any(a["shipped"] for a in (await _listed())[1:])
+
+
+async def test_a_persons_list_of_agents_leaves_it_out(shipped):
+    await _hold(shipped, ["sales.sales_desk"])
+    assert NAME not in [a["name"] for a in await _listed()]
+    identity = _identity("alice", "viewer")
+    with runtime.entitlements_scope(identity), pytest.raises(ApiError) as refused:
+        await agents_admin.get_page(_request(identity), NAME)
+    assert refused.value.code == "agents.not_found"
+
+
+async def test_it_is_no_row_of_the_model_and_its_name_is_taken(shipped):
+    async with shipped.db.acquire() as conn:
+        assert NAME not in [a["name"] for a in await agent_repo.list_all(conn)]
+        mine = Agent(name=NAME, domain_id="sales", roles=["viewer"])
+        with pytest.raises(agent_repo.AgentNameTaken, match=NAME):
+            await agent_repo.upsert(conn, mine)
+        assert not (await conn.execute_core(select(agents).where(agents.c.name == NAME))).all()
+
+
+async def test_whoever_defines_agents_reads_it_to_copy_it(shipped):
+    shipped.state.roles["definer"] = {
+        **shipped.state.roles["viewer"],
+        "id": "definer",
+        "capabilities": ["agent_rw"],
+        "domain_access": ["sales"],
+        "own_domain_access": ["sales"],
+    }
+    shipped.state.role_chains["definer"] = ["definer"]
+    read = await agents_admin.get_definition(_request(_identity("bo", "definer")), NAME)
+    body = {k: v for k, v in read.items() if k not in ("name", "uri")}
+    copy = agents_admin._checked(  # noqa: SLF001
+        "my_questions",
+        agents_admin.AgentBody.model_validate(
+            body | {"domainId": "sales", "otherDomains": ["finance"], "roles": ["viewer"]}
+        ),
+    )
+    held = ask_your_data.definition([], ["viewer"])
+    for part in ("instructions", "contract", "settings", "layout", "views"):
+        assert copy.model_dump()[part] == Agent.model_validate(held).model_dump()[part]
+
+
+# -- what a role changes of its page ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("explores", [True, False])
+async def test_only_who_may_open_explore_is_laid_out_the_queries(shipped, explores):
+    role = shipped.state.roles["chatter"]
+    role["capabilities"] = ["chat", *(["query_development"] if explores else [])]
+    page = await _page("chatter")
+    about = [
+        b
+        for b in page["layout"]
+        if b["widget"] == "queries" or b["parameters"].get("setting") == LANGUAGES
+    ]
+    assert len(about) == (2 if explores else 0)
+    [languages] = [s for s in page["settings"] if s["name"] == LANGUAGES]
+    assert languages["value"] == (list(QUERY_LANGUAGES) if explores else [])
+
+
+@pytest.mark.parametrize("bypasses", [True, False])
+async def test_a_role_that_may_not_bypass_the_guard_is_held_to_strict(
+    shipped, monkeypatch, bypasses
+):
+    monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: bypasses)
+    identity = _identity("alice", "viewer")
+    with runtime.entitlements_scope(identity):
+        request = _request(identity)
+        body = agents_admin.SettingValuesBody(values={STRICT: False})
+        page = await agents_admin.save_setting_values(request, NAME, body)
+        served = await agents_admin.agent_at_mcp_address(request, NAME)
+    [strict] = [s for s in page["settings"] if s["name"] == STRICT]
+    assert (strict["value"], strict["fixed"]) == (not bypasses, not bypasses)
+    assert served.settings[STRICT] is not bypasses
+
+
+async def test_what_a_person_chose_of_a_fixed_setting_is_kept_for_a_role_that_may(
+    shipped, monkeypatch
+):
+    may = {"bypass": True}
+    monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: may["bypass"])
+    identity = _identity("alice", "viewer")
+
+    async def _save(**values: Any) -> dict[str, Any]:
+        with runtime.entitlements_scope(identity):
+            body = agents_admin.SettingValuesBody(values=values)
+            page = await agents_admin.save_setting_values(_request(identity), NAME, body)
+        return {s["name"]: s["value"] for s in page["settings"]}
+
+    assert (await _save(strict=False))[STRICT] is False
+    may["bypass"] = False
+    held = await _save(domains=["sales"], strict=True)
+    assert (held["domains"], held[STRICT]) == (["sales"], True)
+    may["bypass"] = True
+    page = await _page("viewer")
+    assert {s["name"]: s["value"] for s in page["settings"]}[STRICT] is False
+
+
+async def test_an_answer_in_another_language_stands_where_sql_has_none(model, jobs):  # noqa: F811
+    jobs.made["sql"] = BranchResult(error="Not available: no table holds it")
+    model.script([ASKED], [UPDATED], "The north leads.")
+    [version] = _versions(await _say(AgentTurn(_served())))
+    assert version["results"]["answer"]["value"] == ROWS
+    assert version["results"]["answer"]["made_by"]["statement"] == CYPHER
+
+
+# -- the one query generator, under its settings ---------------------------------------------------
+
+SQL = "SELECT region, total FROM sales.orders"
+CYPHER = "MATCH (o:Sales:Orders) RETURN o.region, o.total"
+GRAPHQL = "{ orders { region total } }"
+ROWS = [{"region": "north", "total": 12}, {"region": "south", "total": 3}]
+HOW = {"tables": ["orders"], "joins": [], "model_input": {"tables_named": 3, "attempts": 1}}
+
+
+def _served(**settings: Any) -> ServedAgent:
+    held = ask_your_data.definition(["sales"], ["analyst"])
+    values = {"domains": ["sales"], STRICT: True, LANGUAGES: list(QUERY_LANGUAGES)}
+    return ServedAgent(held, ("sales",), (), values | settings)
+
+
+@pytest.fixture
+def jobs(monkeypatch):
+    """The generator's jobs, each answered by ``made`` in place of the language model; what each
+    was run with."""
+    ran: list[SimpleNamespace] = []
+    made: dict[str, BranchResult] = {
+        "sql": BranchResult(
+            query=SQL,
+            result={"columns": ["region", "total"], "rows": ROWS},
+            elapsed_ms=41,
+            route="cache",
+            how=HOW,
+        ),
+        "cypher": BranchResult(query=CYPHER, result={"columns": ["region"], "rows": ROWS}),
+        # A protocol answers with a document of its own, not with rows.
+        "graphql": BranchResult(query=GRAPHQL, result={"data": {"orders": ROWS}}),
+        "openapi": BranchResult(query="GET /data/orders", result=ROWS),
+        "grpc": BranchResult(error="Not available: no rpc answers it"),
+    }
+
+    async def _run(job_id, question, role, state, store, llm, *, strict, deliver, scope, languages):
+        ran.append(SimpleNamespace(question=question, strict=strict, languages=languages))
+        for target, branch in made.items():
+            await store.update_branch(job_id, target, branch)
+
+    monkeypatch.setattr(runner, "run_nl_job", _run)
+    monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: True)
+    monkeypatch.setattr("provisa.nl.job.make_job_store", InMemoryJobStore)
+    monkeypatch.setattr("provisa.core.org_settings.resolve_org_config", AsyncMock(return_value={}))
+    monkeypatch.setattr("provisa.core.org_secrets.read_org_api_keys", AsyncMock(return_value={}))
+
+    async def _call(state: Any, role: str, tool: str, arguments: dict) -> list[dict]:
+        assert tool == "generate_explore_queries"
+        given = {"with_rows": False} | arguments
+        return await search_commands.generate_explore_queries_command(given, state, role)
+
+    monkeypatch.setattr(tool_commands, "call", _call)
+    return SimpleNamespace(ran=ran, made=made)
+
+
+ASKED = ("generate_explore_queries", {"question": "Total by region?"})
+UPDATED = (
+    chat_page.UPDATE_RESULTS,
+    {
+        "shows": "Total by region",
+        "changed": "All regions",
+        "results": {"answer": 1, "summary": "The north leads with {{answer.0.total}}."},
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("settings", "strict", "languages"),
+    [
+        ({}, True, list(QUERY_LANGUAGES)),
+        ({STRICT: False, LANGUAGES: ["cypher"]}, False, ["cypher"]),
+    ],
+)
+async def test_its_settings_bind_the_generator_whatever_the_model_says(
+    model,  # noqa: F811
+    jobs,
+    settings,
+    strict,
+    languages,
+):
+    model.script([ASKED], "Done.")
+    await _say(AgentTurn(_served(**settings)))
+    [ran] = jobs.ran
+    assert (ran.strict, ran.languages) == (strict, languages)
+
+
+async def test_outside_an_agent_the_generator_runs_as_it_did(jobs):
+    state = chat_mod_state()
+    found = await search_commands.generate_explore_queries(state, "analyst", "Total by region?")
+    assert (jobs.ran[0].strict, jobs.ran[0].languages) == (False, None)
+    assert found["sql"] == {"query": SQL, "error": None}
+
+
+def chat_mod_state() -> Any:
+    from tests.unit.test_mcp_chat import _developer_state
+
+    return _developer_state()
+
+
+async def test_an_answer_is_the_rows_the_generator_read(model, jobs):  # noqa: F811
+    """One question, one generator, one run of its query: nothing is asked or read twice."""
+    model.script([ASKED], [UPDATED], "The north leads.")
+    events = await _say(AgentTurn(_served()))
+    [version] = _versions(events)
+    answer = version["results"]["answer"]
+    assert (answer["value"], answer["columns"]) == (ROWS, ["region", "total"])
+    assert answer["made_by"]["statement"] == SQL
+    assert version["results"]["summary"]["value"] == "The north leads with 12."
+    assert len(jobs.ran) == 1
+    # What the page shows beside the rows, found by the call the rows came from.
+    [made] = [e for e in events if e["type"] == chat_page.MADE]
+    assert made["call"] == answer["made_by"]["call"]
+    assert (made["elapsed_ms"], made["route"]) == (41, "cache")
+    assert made["how"]["tables"] == ["orders"]
+    assert made["how"]["model_input"]["rows"] == 2  # the agent's model read them
+    assert made["queries"]["cypher"]["query"] == CYPHER
+    assert made["queries"]["cypher"]["result"]["rows"] == ROWS
+    assert made["queries"]["graphql"]["result"] == {"data": {"orders": ROWS}}
+    assert made["queries"]["openapi"]["result"] == ROWS
+    assert made["queries"]["grpc"] == {
+        "query": None,
+        "result": None,
+        "error": "Not available: no rpc answers it",
+    }
+    # The model is told the rows and the one query they are of.
+    told = json.dumps(model.calls()[1].messages, default=str)
+    assert "north" in told and "elapsed_ms" not in told and "MATCH" not in told
+
+
+async def test_a_question_with_no_answer_says_why_and_makes_no_result(model, jobs):  # noqa: F811
+    jobs.made.clear()
+    jobs.made["sql"] = BranchResult(error="Not available: no table holds it")
+    model.script([ASKED], [UPDATED], "There is no answer.")
+    events = await _say(AgentTurn(_served()))
+    assert _versions(events) == []
+    told = json.dumps(model.calls()[1].messages, default=str)
+    assert "no table holds it" in told
+
+
+async def test_no_generated_query_reaches_a_person_who_may_not_open_explore(
+    model,  # noqa: F811
+    jobs,
+    monkeypatch,
+):
+    def _chats_only(state: Any, role: str, request: Any) -> Any:
+        person = as_told(state, role, request)
+        return dataclasses.replace(person, rights=person.rights - {"query_development"} | {"chat"})
+
+    as_told = chat_mod.person_of
+    monkeypatch.setattr(chat_mod, "person_of", _chats_only)
+    model.script([ASKED], [UPDATED], "The north leads.")
+    events = await _say(AgentTurn(_served()))
+    [version] = _versions(events)
+    assert version["results"]["answer"]["value"] == ROWS
+    assert SQL not in json.dumps(events) and "MATCH" not in json.dumps(events)
+
+
+async def test_its_generator_is_told_to_the_model_as_the_one_that_answers(model):  # noqa: F811
+    model.script("Fine.")
+    await _say(AgentTurn(_served()))
+    [sent] = model.calls()
+    said = sent.tools["generate_explore_queries"]["description"]
+    assert "runs it under your role" in said and "Explore" not in said
+    assert "run its sql query with run_sql" not in sent.system
+    assert mcp_address.current() is None
+
+
+# -- the languages a job writes --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("languages", "run", "answered"),
+    [
+        (None, set(QUERY_LANGUAGES), set(QUERY_LANGUAGES)),
+        ([], {"sql"}, {"sql"}),
+        (["cypher"], {"sql", "cypher"}, {"sql", "cypher"}),
+        # gRPC is rewritten from the GraphQL, which nobody asked to see.
+        (["grpc"], {"sql", "graphql", "grpc"}, {"sql", "grpc"}),
+    ],
+)
+def test_a_job_writes_the_languages_asked_for_and_always_sql(languages, run, answered):
+    ran, shown = runner._branches_for(languages)  # noqa: SLF001
+    assert (set(ran), set(shown)) == (run, answered)
+
+
+async def test_a_language_there_is_not_is_refused_before_the_job_begins():
+    store, job_id = InMemoryJobStore(), new_job_id()
+    await store.put(NlJob(job_id=job_id, nl_query="q", role="analyst"))
+    with pytest.raises(ValueError, match="'malloy'"):
+        await runner.run_nl_job(
+            job_id, "q", "analyst", None, store, None, deliver=None, languages=["malloy"]
+        )
+    assert (await store.get(job_id)).state == "pending"

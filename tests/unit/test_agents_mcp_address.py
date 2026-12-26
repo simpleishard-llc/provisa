@@ -323,7 +323,8 @@ def _commands_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
         if tool == "list_commands":
             return catalog_commands.list_commands(state, role)
         assert tool == "generate_explore_queries"
-        return await search_commands.generate_explore_queries_command(arguments, state, role)
+        given = {"with_rows": False} | arguments
+        return await search_commands.generate_explore_queries_command(given, state, role)
 
     monkeypatch.setattr(tool_commands, "call", _call)
     monkeypatch.setattr(catalog_commands, "commands_from_rows", lambda rows: rows)

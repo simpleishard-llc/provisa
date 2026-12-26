@@ -9,13 +9,14 @@
 // permission from the copyright holder.
 
 // REQ-2465: Agents, a section of its own: the agents a person may use, each with its purpose, its
-// domain, its chat and its address for MCP clients. The first is the chat over everything the
-// person may read. Defining one is the Commands page's (REQ-2478); whoever may define an agent has
+// domain, its chat and its address for MCP clients. The first is Ask your data, which Provisa ships:
+// it answers over everything the person may read, and an organization copies it as the start of an
+// agent of its own. Defining one is the Commands page's (REQ-2478); whoever may define an agent has
 // the way to its form here, and no one else is shown it.
 
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Code, Group, Paper, SimpleGrid, Text } from "@mantine/core";
-import { Bot, MessageCircle, Pencil } from "lucide-react";
+import { Bot, Copy, MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { fetchMcpServer } from "../api/admin";
@@ -34,7 +35,7 @@ import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
 import { matchesQuery } from "../lib/searchItems";
 import "./agents/agents.css";
-import { NEW_AGENT, editAgent, mcpAddressOf, readable } from "./agents/agentPage";
+import { NEW_AGENT, copyAgent, editAgent, mcpAddressOf, titled } from "./agents/agentPage";
 
 interface Held {
   agents: AgentOffer[];
@@ -51,6 +52,7 @@ function AgentCard({
   to,
   mcpAddress,
   edit,
+  copy,
   testId,
 }: {
   title: string;
@@ -60,6 +62,7 @@ function AgentCard({
   to: string | null;
   mcpAddress: string | null;
   edit: ReturnType<typeof editAgent> | null;
+  copy: ReturnType<typeof copyAgent> | null;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -124,6 +127,20 @@ function AgentCard({
             {t("agents.edit")}
           </Button>
         )}
+        {copy !== null && (
+          <Button
+            component={Link}
+            to={copy.to}
+            state={copy.state}
+            size="xs"
+            variant="subtle"
+            leftSection={<Copy size={14} aria-hidden />}
+            aria-label={t("agents.copyNamed", { name: title })}
+            data-testid={`${testId}-copy`}
+          >
+            {t("agents.copyAsNew")}
+          </Button>
+        )}
       </Group>
     </Paper>
   );
@@ -153,19 +170,14 @@ export function AgentsPage() {
     };
   }, [actingRoles, mayDefine]);
 
-  // The chat over everything is the first entry, for whoever may chat.
-  const general = {
-    title: t("agents.generalTitle"),
-    purpose: t("agents.generalPurpose"),
-  };
   const shown = useMemo(
     () =>
-      (held?.agents ?? []).filter((a) =>
-        matchesQuery([a.name, readable(a.name), a.domainId, a.purpose], search),
-      ),
-    [held, search],
+      (held?.agents ?? []).filter((a) => {
+        const { title, purpose } = titled(t, a);
+        return matchesQuery([a.name, title, a.domainId, purpose], search);
+      }),
+    [held, search, t],
   );
-  const showsGeneral = mayChat && matchesQuery([general.title, general.purpose], search);
 
   return (
     <div className="page" data-testid="agents-page">
@@ -193,30 +205,20 @@ export function AgentsPage() {
       {held !== null && (
         <>
           <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} data-testid="agents-list">
-            {showsGeneral && (
-              <AgentCard
-                {...general}
-                domain={null}
-                to="/explore"
-                mcpAddress={held.server.enabled ? (held.server.url ?? null) : null}
-                edit={null}
-                testId="agent-general"
-              />
-            )}
             {shown.map((a) => (
               <AgentCard
                 key={a.name}
-                title={readable(a.name)}
-                purpose={a.purpose}
-                domain={a.domainId}
+                {...titled(t, a)}
+                domain={a.shipped ? null : a.domainId}
                 to={mayChat && a.chatPage ? `/agents/${encodeURIComponent(a.name)}` : null}
                 mcpAddress={mcpAddressOf(held.server, a.name)}
                 edit={held.defined.has(a.name) ? editAgent(a.name) : null}
+                copy={a.shipped && mayDefine ? copyAgent(a.name) : null}
                 testId={`agent-${a.name}`}
               />
             ))}
           </SimpleGrid>
-          {!showsGeneral && shown.length === 0 && (
+          {shown.length === 0 && (
             <EmptyState
               testId="agents-none"
               {...(search

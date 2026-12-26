@@ -58,6 +58,7 @@ vi.mock("../../../api/admin", async (original) => ({
 }));
 const api = vi.hoisted(() => ({
   fetchAgentDefinitions: vi.fn(),
+  fetchAgentDefinition: vi.fn(),
   saveAgentDefinition: vi.fn(),
   previewAgentPage: vi.fn(),
   fetchAgentWidgets: vi.fn(),
@@ -184,6 +185,40 @@ describe("agents on the Commands page", () => {
       }),
     );
     expect(await screen.findByTestId("agent-form")).toBeInTheDocument();
+  });
+
+  it("starts one as a copy of another, which is given its own name, domain and roles", async () => {
+    api.fetchAgentDefinition.mockResolvedValue({
+      ...EMPTY_AGENT,
+      name: "ask_your_data",
+      domainId: "meta",
+      roles: ["seller", "steward"],
+      otherDomains: ["returns", "sales"],
+      instructions: "You answer questions from data.",
+      layout: PLAIN,
+    });
+    stored = [];
+    open("/commands", { copyAgent: "ask_your_data" });
+    const name = await screen.findByTestId("agent-name");
+    expect(api.fetchAgentDefinition).toHaveBeenCalledWith("ask_your_data");
+    expect(name).toHaveValue("");
+    fireEvent.change(name, { target: { value: "my_questions" } });
+    fireEvent.click(screen.getByTestId("agent-domain"));
+    fireEvent.click(await screen.findByRole("option", { name: "sales", hidden: true }));
+    fireEvent.click(screen.getByRole("combobox", { name: /Roles/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "seller", hidden: true }));
+    save();
+    await waitFor(() =>
+      expect(api.saveAgentDefinition).toHaveBeenCalledWith({
+        ...EMPTY_AGENT,
+        name: "my_questions",
+        domainId: "sales",
+        roles: ["seller"],
+        otherDomains: ["returns"],
+        instructions: "You answer questions from data.",
+        layout: PLAIN,
+      }),
+    );
   });
 
   it("does not save a new agent over one of the same name", async () => {

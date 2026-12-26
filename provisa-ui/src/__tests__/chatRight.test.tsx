@@ -35,7 +35,6 @@ vi.mock("../context/AuthContext", async (importOriginal) => ({
 
 vi.mock("../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/admin")>()),
-  fetchNlMode: vi.fn(async () => ({ non_strict: true })),
   convertSql: vi.fn(async () => {
     const has = (query: unknown) => ({ query, clause: null, reason: null });
     return {
@@ -56,7 +55,6 @@ import { NAV_GROUPS, barPage, landingPath, pageRequirement } from "../components
 import { QueryIt } from "../components/QueryIt";
 import { RELATIONSHIP_SURFACES } from "../components/relationships/relationshipQueries";
 import { meetsRequirement } from "../lib/capabilities";
-import { NlPage } from "../pages/NlPage";
 import { ConvertToApiModal } from "../pages/sql/ConvertToApiModal";
 import { renderWithProviders } from "../test-utils/render";
 import { TOUR_STEPS, tourItinerary } from "../tour/tourSteps";
@@ -190,13 +188,11 @@ describe("an object's Query it links", () => {
     expect(screen.queryAllByTestId("sql-convert-tab-mcp")).toHaveLength(shown);
   });
 
-  it.each([
-    [BUILDER, 0],
-    [[...BUILDER, "chat"], 1],
-  ])("hands a question to the chat for a holder of chat: %j", async (held, shown) => {
-    auth.capabilities = held;
-    renderWithProviders(<NlPage />);
-    expect(await screen.findByTestId("nl-question-input")).toBeInTheDocument();
-    expect(screen.queryAllByTestId("nl-mcp-chat-button")).toHaveLength(shown);
+  it("asks the chat right alone of Ask your data's page", () => {
+    // REQ-2469: query_development is asked of its generated queries, not of its page.
+    const asks = pageRequirement("/agents/ask_your_data");
+    expect(asks).not.toBeNull();
+    expect(meetsRequirement(ASKER, asks!)).toBe(true);
+    expect(meetsRequirement(BUILDER, asks!)).toBe(false);
   });
 });

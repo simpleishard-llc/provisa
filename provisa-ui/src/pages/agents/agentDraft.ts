@@ -64,6 +64,12 @@ export function draftOf(agent: AgentDefinition): AgentDefinition {
   ) as unknown as AgentDefinition;
 }
 
+/** The start of an agent made from `agent`: all of it but its name, its domain and who may use it,
+ *  which are the copy's own. */
+export function copyOf(agent: AgentDefinition): AgentDefinition {
+  return { ...draftOf(agent), name: "", domainId: "", roles: [] };
+}
+
 /** The value a setting starts from when its type is chosen: every setting but domains has one. */
 export function startValue(type: AgentValueType, options: string[]): AgentValue {
   if (type === "text") return "";
@@ -96,6 +102,8 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
   const { contract } = agent;
   return {
     ...agent,
+    // The domain it sits in is its own, and never one of its others.
+    otherDomains: agent.otherDomains.filter((d) => d !== agent.domainId),
     purpose: orNone(agent.purpose),
     instructions: orNone(agent.instructions),
     openingMessage: orNone(agent.openingMessage),
@@ -146,6 +154,7 @@ export function moved<T>(items: T[], from: number, to: number): T[] {
 /** Results to show the layout with, before the agent has answered anyone. */
 export function sampleVersion(contract: AgentContract, text: string): ResultsVersion {
   const madeBy = {
+    call: "sample",
     tool: "run_sql",
     statement: "SELECT item, amount FROM sample",
     command: null,

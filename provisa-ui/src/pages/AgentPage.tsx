@@ -19,8 +19,9 @@ import { fetchMcpChatStatus, type McpChatStatus } from "../api/mcpChat";
 import { PageLoading } from "../components/PageLoading";
 import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
+import type { ChatMsg } from "../hooks/useMcpChat";
 import { AgentOpen } from "./agents/AgentOpen";
-import { editAgent, mcpAddressOf } from "./agents/agentPage";
+import { editAgent, keptConversation, mcpAddressOf } from "./agents/agentPage";
 
 export function AgentPage() {
   const name = useParams().name!;
@@ -30,6 +31,7 @@ export function AgentPage() {
 
 interface Held {
   opened: AgentOpened;
+  begun: ChatMsg[];
   model: McpChatStatus;
   mcpAddress: string | null;
   mayEdit: boolean;
@@ -45,15 +47,17 @@ function OneAgent({ name }: { name: string }) {
     let live = true;
     Promise.all([
       fetchAgent(name),
+      keptConversation(name),
       fetchMcpChatStatus(),
       fetchMcpServer(),
       mayDefine ? fetchAgentDefinitions() : [],
     ]).then(
-      ([opened, model, server, definitions]) => {
+      ([opened, begun, model, server, definitions]) => {
         if (!live) return;
         setError(null);
         setHeld({
           opened,
+          begun,
           model,
           mcpAddress: mcpAddressOf(server, name),
           mayEdit: definitions.some((d) => d.name === name),
@@ -81,6 +85,7 @@ function OneAgent({ name }: { name: string }) {
       {held !== null && (
         <AgentOpen
           opened={held.opened}
+          begun={held.begun}
           onPage={(page) =>
             setHeld((h) => (h === null ? h : { ...h, opened: { ...h.opened, page } }))
           }

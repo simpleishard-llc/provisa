@@ -42,7 +42,6 @@ import {
   ListOrdered,
   Lock,
   Mail,
-  MessageCircle,
   Network,
   Notebook,
   Package,
@@ -148,7 +147,6 @@ export function activeGroupId(pathname: string): string | null {
 }
 
 /** Explore's pages by what they are for, as its list groups them (REQ-2277). */
-const ASK = "navBar.clusterAsk";
 const LANGUAGES = "navBar.clusterLanguages";
 const APIS = "navBar.clusterApis";
 const NOTEBOOKS = "navBar.clusterNotebooks";
@@ -248,14 +246,6 @@ export const NAV_GROUPS: NavGroup[] = [
         to: "/schema",
         labelKey: "navBar.itemSchema",
         icon: Network,
-        capability: "query_development",
-      },
-      {
-        to: "/nl",
-        labelKey: "navBar.itemNl",
-        shortLabelKey: "navBar.shortNl",
-        icon: MessageCircle,
-        cluster: ASK,
         capability: "query_development",
       },
       {
@@ -798,7 +788,7 @@ export const NAV_BAR: NavBarEntry[] = [
   { kind: "group", group: group("explore") },
   // REQ-2465: Agents, a peer of Products and Explore, shown to whoever may chat or may define an
   // agent, so it is never empty; a visitor who has signed in nowhere is offered no agent. The
-  // general chat is its first entry.
+  // first entry is Ask your data, which Provisa ships; Polly's chat page has no entry there.
   {
     kind: "link",
     to: "/agents",
@@ -806,7 +796,11 @@ export const NAV_BAR: NavBarEntry[] = [
     tour: "nav-agents",
     capability: "chat",
     anyOf: ["agent_rw"],
-    pages: [{ to: "/explore", labelKey: "agents.generalTitle", capability: "chat" }], // REQ-2469
+    // REQ-2469: each asks the chat right alone.
+    pages: [
+      { to: "/agents/ask_your_data", labelKey: "nlPage.title", capability: "chat" },
+      { to: "/explore", labelKey: "agents.generalTitle", capability: "chat" },
+    ],
   },
   { kind: "group", group: group("security"), apart: true },
 ];

@@ -58,7 +58,10 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
+from provisa.agents import ask_your_data
 from provisa.agents.contract import (
+    LANGUAGES,
+    STRICT,
     WIDGETS,
     AgentContract,
     AgentSetting,
@@ -78,6 +81,7 @@ from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     acting_role_of_request,
     allowed_domains_request,
+    has_capability_request,
     require_capability_request,
     require_person,
     require_right_in_domains_request,
@@ -148,6 +152,27 @@ def _answer(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
     return {**{to_camel(k): v for k, v in agent.items()}, "uri": uri}
 
 
+def _offer_answer(request: Request, offer: Mapping[str, Any]) -> dict[str, Any]:
+    """An agent as it is offered, and whether it is the one Provisa ships, whose name and purpose
+    a page says in the reader's language."""
+    return {**_answer(request, offer), "shipped": offer["name"] == ask_your_data.NAME}
+
+
+def _fixed(request: Request) -> dict[str, Any]:
+    """The setting values the caller's role leaves no choice of: a role that may not bypass the
+    relationship guard follows the model's definitions strictly (REQ-603), and no query is written
+    beside the one that answers for a role that is shown none (REQ-2469)."""
+    from provisa.api.app import state
+    from provisa.nl.runner import nl_may_bypass
+
+    fixed: dict[str, Any] = {}
+    if not nl_may_bypass(acting_role_of_request(request), state):
+        fixed[STRICT] = True
+    if not has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
+        fixed[LANGUAGES] = []
+    return fixed
+
+
 def _reach(request: Request) -> Reach:
     """What the caller may use, by the rules every other surface asks (REQ-870, REQ-1591)."""
     from provisa.api.app import state
@@ -184,11 +209,10 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
     entitled to it: what its MCP address asks. Refused by name; one that does not exist is refused
     alike."""
     from provisa.api.app import state
-    from provisa.core.repositories import agent as agent_repo
     from provisa.entitlements.runtime import reaches_agent
 
     async with _db().acquire() as conn:
-        held = await agent_repo.get(conn, name)
+        held = await ask_your_data.held(conn, name, state.roles)
     if held is None or not reaches_agent(state, role_id, held):
         raise _not_found(name)
     return held
@@ -220,7 +244,7 @@ async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
         agent=held,
         domains=tuple(offer["domains"]),
         commands=commands,
-        settings=values_in_force(settings_of(held), offer["domains"], kept),
+        settings=values_in_force(settings_of(held), offer["domains"], kept, _fixed(request)),
     )
 
 
@@ -242,13 +266,15 @@ async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
 
 @router.get("/agents")
 async def list_agents(request: Request) -> dict:
-    from provisa.core.repositories import agent as agent_repo
+    from provisa.api.app import state
 
     _require_user(request)
     reach = _reach(request)
     async with _db().acquire() as conn:
-        held = await agent_repo.list_all(conn)
-    return {"agents": [_answer(request, o) for a in held if (o := offered(a, reach)) is not None]}
+        held = await ask_your_data.all_held(conn, state.roles)
+    return {
+        "agents": [_offer_answer(request, o) for a in held if (o := offered(a, reach)) is not None]
+    }
 
 
 @router.get("/agents/{name}")
@@ -257,7 +283,7 @@ async def get_agent(request: Request, name: str) -> dict:
     held = await agent_to_use(acting_role_of_request(request), name)
     offer = offered(held, _reach(request))
     assert offer is not None  # agent_to_use refused whoever is not entitled to it
-    return _answer(request, offer)
+    return _offer_answer(request, offer)
 
 
 @router.get("/agent-definitions")
@@ -276,14 +302,17 @@ async def list_definitions(request: Request) -> dict:
 
 @router.get("/agent-definitions/{name}")
 async def get_definition(request: Request, name: str) -> dict:
-    from provisa.core.repositories import agent as agent_repo
+    """An agent's definition, for whoever may define agents in its domain. The shipped agent is of
+    no organization's domain: whoever may define an agent anywhere reads it, to copy it."""
+    from provisa.api.app import state
 
     require_capability_request(request, AGENT_RW)
     async with _db().acquire() as conn:
-        held = await agent_repo.get(conn, name)
+        held = await ask_your_data.held(conn, name, state.roles)
     if held is None:
         raise _not_found(name)
-    require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
+    if name != ask_your_data.NAME:
+        require_right_in_domains_request(request, AGENT_RW, {held["domain_id"]})
     return _answer(request, held)
 
 
@@ -314,6 +343,8 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
             require_right_in_domains_request(request, AGENT_RW, stored | {agent.domain_id})
             try:
                 await agent_repo.upsert(conn, agent)
+            except agent_repo.AgentNameTaken as exc:
+                raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc
             except agent_repo.AgentReferenceUnknown as exc:
                 raise ApiError(
                     422,
@@ -335,10 +366,10 @@ async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
     held = agent.model_dump()
     domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
-    parts = _Offered(contract_of(held), settings_of(held), layout, held["views"], domains)
+    parts = _Offered(contract_of(held), settings_of(held), layout, held["views"], domains, {})
     return {
         "page": parts.page({}),
-        "contract": describe(parts.contract, parts.settings, domains, {}),
+        "contract": describe(parts.contract, parts.settings, domains, {}, {}),
     }
 
 
@@ -424,23 +455,41 @@ class _Offered:
     layout: list[LayoutBlock]
     views: list[View]
     domains: list[str]
+    #: The setting values their role leaves no choice of (:func:`_fixed`).
+    fixed: Mapping[str, Any]
 
     def page(self, kept: Mapping[str, Any]) -> dict[str, Any]:
         return describe_page(
-            self.contract, self.settings, self.layout, self.views, self.domains, kept
+            self.contract, self.settings, self.layout, self.views, self.domains, kept, self.fixed
         )
+
+
+def _of_queries(block: LayoutBlock) -> bool:
+    """Whether ``block`` is about the queries behind an answer: them, or the languages they are
+    written in."""
+    return block.widget == "queries" or block.parameters.get("setting") == LANGUAGES
 
 
 async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Offered:
     """The agent ``name`` as the caller is offered it; refused as :func:`get_agent` refuses."""
-    from provisa.core.repositories import agent as agent_repo
+    from provisa.api.app import state
 
-    held = await agent_repo.get(conn, name)
+    held = await ask_your_data.held(conn, name, state.roles)
     offer = None if held is None else offered(held, _reach(request))
     if held is None or offer is None:
         raise _not_found(name)
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
-    return _Offered(contract_of(held), settings_of(held), layout, held["views"], offer["domains"])
+    # REQ-2469: a generated query is shown to a holder of query_development alone.
+    if not has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
+        layout = [b for b in layout if not _of_queries(b)]
+    return _Offered(
+        contract_of(held),
+        settings_of(held),
+        layout,
+        held["views"],
+        offer["domains"],
+        _fixed(request),
+    )
 
 
 async def _offered_and_kept(request: Request, name: str) -> tuple[_Offered, dict[str, Any]]:
@@ -455,7 +504,7 @@ async def _offered_and_kept(request: Request, name: str) -> tuple[_Offered, dict
 @router.get("/agents/{name}/contract")
 async def get_contract(request: Request, name: str) -> dict:
     parts, kept = await _offered_and_kept(request, name)
-    return describe(parts.contract, parts.settings, parts.domains, kept)
+    return describe(parts.contract, parts.settings, parts.domains, kept, parts.fixed)
 
 
 @router.get("/agents/{name}/page")
@@ -482,8 +531,14 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
                         setting=setting,
                         reason=reason,
                     )
-            await agent_repo.keep_values(conn, name, person, body.values)
-    return parts.page(body.values)
+            # A value their role now leaves no choice of is not theirs to say, and what they chose
+            # of it before is kept for a role that does.
+            before = await agent_repo.kept_values(conn, name, person)
+            values = {k: v for k, v in before.items() if k in parts.fixed} | {
+                k: v for k, v in body.values.items() if k not in parts.fixed
+            }
+            await agent_repo.keep_values(conn, name, person, values)
+    return parts.page(values)
 
 
 @router.get("/agent-widgets")

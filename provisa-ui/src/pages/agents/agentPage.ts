@@ -11,12 +11,22 @@
 // REQ-2465: what the page of an agent works out for itself: the view last used, the domain values
 // its question box adds to a question, what an update changed, and the steps behind it.
 
-import type { AgentAskValue, AgentPageLayout, AgentValue, AgentView } from "../../api/agents";
+import type { TFunction } from "i18next";
+import type {
+  AgentAskValue,
+  AgentOffer,
+  AgentPageLayout,
+  AgentValue,
+  AgentView,
+} from "../../api/agents";
 import type { ChatMsg, ChatPlan, ResultsVersion } from "../../hooks/useMcpChat";
 import { commandId, detailHref } from "../../components/list/useDetailParam";
 import { getStored, setStored } from "../../lib/browserStorage";
+import { readBulk, removeBulk, writeBulk } from "../../lib/bulkStorage";
 
-const viewKey = (agent: string) => `agents.view.${agent}`;
+/** Where the view last used is kept, and the conversation: the tour shows an answer of its own and
+ *  puts both back. */
+export const viewKey = (agent: string) => `agents.view.${agent}`;
 
 /** The view the page opens in: the one last used where the agent still offers it, else its first. */
 export function openingView(agent: string, { views }: AgentPageLayout): AgentView {
@@ -26,6 +36,19 @@ export function openingView(agent: string, { views }: AgentPageLayout): AgentVie
 
 export function rememberView(agent: string, view: AgentView): void {
   setStored(viewKey(agent), view);
+}
+
+export const conversationKey = (agent: string) => `agents.conversation.${agent}`;
+
+/** The conversation with `agent` as this browser last held it: a person who opens a query and comes
+ *  back finds their answer. */
+export async function keptConversation(agent: string): Promise<ChatMsg[]> {
+  return (await readBulk<ChatMsg[]>(conversationKey(agent))) ?? [];
+}
+
+export function keepConversation(agent: string, messages: ChatMsg[]): void {
+  const key = conversationKey(agent);
+  void (messages.length === 0 ? removeBulk(key) : writeBulk(key, messages));
 }
 
 /** The results of `next` that are not as they were in `before`; none where nothing was before. */
@@ -111,3 +134,14 @@ export const editAgent = (name: string) => ({
 
 /** The way to the form of an agent that is not made yet. */
 export const NEW_AGENT = { to: "/commands", state: { newAgent: true } };
+
+/** The way to the form of an agent that starts as a copy of `name`. */
+export const copyAgent = (name: string) => ({ to: "/commands", state: { copyAgent: name } });
+
+/** An agent's title and purpose: the shipped one's in the reader's language, any other's as its
+ *  owners wrote them. */
+export function titled(t: TFunction, offer: AgentOffer): { title: string; purpose: string | null } {
+  return offer.shipped
+    ? { title: t("nlPage.title"), purpose: t("nlPage.subtitle") }
+    : { title: readable(offer.name), purpose: offer.purpose };
+}

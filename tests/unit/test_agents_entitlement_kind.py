@@ -112,11 +112,13 @@ async def _hold(org_, ids: list[str], *, user="alice", role="viewer", kind="agen
 
 
 async def _offered(user="alice", role="viewer", claims: dict | None = None) -> list[str]:
-    """The agents listed to them, each also read by its name and every other refused by it."""
+    """The organization's agents listed to them, each also read by its name and every other refused
+    by it. (The one Provisa ships is test_agents_ask_your_data.py's.)"""
     identity = _identity(user, role, claims)
     request = _request(identity)
     with runtime.entitlements_scope(identity):
-        listed = [a["name"] for a in (await agents_admin.list_agents(request))["agents"]]
+        offers = (await agents_admin.list_agents(request))["agents"]
+        listed = [a["name"] for a in offers if not a["shipped"]]
         for name in AGENTS:
             if name in listed:
                 assert (await agents_admin.get_agent(request, name))["name"] == name

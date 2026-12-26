@@ -1111,7 +1111,7 @@ def build_mcp_server(state: Any):
         """Generate ready-to-run sql, graphql, cypher, grpc, jsonapi and openapi queries from a
         natural-language question, as for aggregation, a business-term filter or several tables.
         domains: only these domain ids; omitted, every one the role reaches."""
-        # The pipeline the NL Explore page runs, as the system command
+        # The pipeline Ask your data runs, as the system command
         # provisa.generate_explore_queries.
         return search_commands.explore_from_rows(
             await tool_commands.call(

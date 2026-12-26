@@ -9,8 +9,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2253: natural-language query works only within the navbar's selected domains. The NL page
-// and the SQL page's NL-to-SQL send useViewDomains() with the question.
+// REQ-2253: natural-language query works only within the navbar's selected domains. The SQL
+// page's NL-to-SQL sends useViewDomains() with the question; Ask your data asks within the domains
+// its own setting keeps (AskYourData.test.tsx).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
@@ -82,8 +83,6 @@ vi.mock("../../hooks/useCapability", () => ({
 }));
 
 const runSql = vi.fn().mockResolvedValue({ columns: ["id"], rows: [{ id: 1 }] });
-const submitNlQuery = vi.fn().mockReturnValue(new Promise(() => {}));
-const fetchNlExamples = vi.fn().mockResolvedValue([]);
 const nlToSql = vi.fn().mockResolvedValue({ sql: "select 1", attempts: 1 });
 // Spread the real module: vmThreads + fileParallelism:false share one module registry, so a
 // replace-everything factory here leaks into other files and drops exports they need.
@@ -91,9 +90,6 @@ vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   runSql: (...a: unknown[]) => runSql(...a),
   nlToSql: (...a: unknown[]) => nlToSql(...a),
-  fetchNlMode: async () => ({ non_strict: false }),
-  fetchNlExamples: (...a: unknown[]) => fetchNlExamples(...a),
-  submitNlQuery: (...a: unknown[]) => submitNlQuery(...a),
   runSqlEach: async () => ({
     answers: [
       {
@@ -123,7 +119,6 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
 }));
 
 import { SqlPage } from "../SqlPage";
-import { NlPage } from "../NlPage";
 
 beforeEach(() => {
   localStorage.clear();
@@ -132,20 +127,6 @@ beforeEach(() => {
 });
 
 describe("NL entry points send the selected domains", () => {
-  it("the NL page asks for its examples within the selection, once", async () => {
-    render(<NlPage />);
-    await waitFor(() => expect(fetchNlExamples).toHaveBeenCalledWith("admin", SELECTED, "en"));
-    expect(fetchNlExamples).toHaveBeenCalledTimes(1);
-  });
-
-  it("the NL page asks within the selection", async () => {
-    render(<NlPage />);
-    await userEvent.type(screen.getByTestId("nl-question-input"), "how many pets");
-    await userEvent.click(screen.getByTestId("nl-submit-button"));
-    await waitFor(() => expect(submitNlQuery).toHaveBeenCalled());
-    expect(submitNlQuery.mock.calls[0][3]).toBe(SELECTED);
-  });
-
   it("the SQL page's NL-to-SQL asks within the selection", async () => {
     render(
       <MemoryRouter>

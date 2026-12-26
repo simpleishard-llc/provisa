@@ -51,6 +51,11 @@ from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
 
 UPDATE_RESULTS = "update_results"
 
+#: The event that gives the browser what an answer's step says beside its rows: how it was reached,
+#: its time and route, and its queries in each language. The browser keeps it by the call it is of
+#: (``made_by.call``) and shows it with the results taken from that step; none of it is the model's.
+MADE = "made"
+
 #: The tools an agent has that the engine does not, and whether each only reads.
 ONLY_READS = {SKILL_TOOL: True, UPDATE_RESULTS: False}
 
@@ -85,6 +90,7 @@ def _field(block: Any, name: str) -> Any:
 class _Step:
     """A step of the conversation the model may name: the call, and what it returned."""
 
+    call: str
     name: str
     arguments: Mapping[str, Any]
     content: str
@@ -114,7 +120,7 @@ def _steps(convo: list[Any], asks: Callable[[Mapping[str, Any]], bool]) -> dict[
                     call = calls[_field(block, "tool_use_id")]
                     found[int(numbered[1])] = answering, call, content[numbered.end() :]
     return {
-        n: _Step(_field(c, "name"), _field(c, "input"), content, at == answering)
+        n: _Step(_field(c, "id"), _field(c, "name"), _field(c, "input"), content, at == answering)
         for n, (at, c, content) in found.items()
     }
 
@@ -183,9 +189,11 @@ def _rows_of(name: str, number: Any, steps: Mapping[int, _Step]) -> _Taken:
         rows,
         returned.get("columns") or (list(rows[0]) if rows else []),
         {
+            "call": step.call,
             "tool": step.name,
-            # What was run, for the person to read and open: a statement, or a command's name.
-            "statement": given.get("sql"),
+            # What was run, for the person to read and open: a statement, the one written or, of
+            # the query generator, the one it wrote; or a command's name.
+            "statement": given.get("sql") or returned.get("query"),
             "command": given.get("name") if step.name == "call_command" else None,
             "total_rows": returned["total_rows"],
             "truncated": returned["truncated"],
@@ -359,9 +367,12 @@ class AgentTurn:
             last += 1
             result["content"] = f"Step {last}\n{result['content']}"
 
-    def updated(self, arguments: Mapping[str, Any], convo: list[Any], nudge: str) -> dict[str, Any]:
+    def updated(
+        self, arguments: Mapping[str, Any], convo: list[Any], nudge: str, *, with_queries: bool
+    ) -> dict[str, Any]:
         """The version of the results a call of :data:`UPDATE_RESULTS` makes; ValueError says why
-        it makes none, and then nothing changes."""
+        it makes none, and then nothing changes. ``with_queries``: whether the person is shown the
+        statement each result came from (REQ-2469)."""
         said = {k: arguments.get(k) for k in ("shows", "changed")}
         for key, words in said.items():
             if not isinstance(words, str) or not words.strip():
@@ -385,7 +396,8 @@ class AgentTurn:
         for name, result in declared.items():
             held: dict[str, Any] = {"type": result.type, "value": filled[name]}
             if name in taken:
-                held |= {"made_by": taken[name].made_by}
+                hidden = {} if with_queries else {"statement": None}
+                held |= {"made_by": taken[name].made_by | hidden}
                 if result.type == "rows":
                     held |= {"value": taken[name].rows, "columns": taken[name].columns}
             results[name] = held
@@ -402,7 +414,8 @@ def _in_short(result: Mapping[str, Any]) -> dict[str, Any]:
     """A result as the model is told of it with the next message."""
     if result["type"] == "text":
         return {"text": result["value"]}
-    made_by = {k: v for k, v in result["made_by"].items() if v is not None and k != "truncated"}
+    said = result["made_by"].items()
+    made_by = {k: v for k, v in said if v is not None and k not in ("truncated", "call")}
     if result["type"] == "estimates":
         return {"made_by": made_by, "estimates": result["value"]}
     return {

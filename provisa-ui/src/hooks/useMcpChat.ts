@@ -13,6 +13,8 @@ import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { useViewDomainsRead } from "../lib/viewDomains";
 import { selectedEnv } from "../lib/authFetch";
 import { getStored } from "../lib/browserStorage";
+import type { NlHowAnswered } from "../api/admin";
+import type { Target } from "../pages/nl/answer";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -68,9 +70,24 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
   return artifact as ChatArtifact;
 }
 
+/** What an answer's step says beside its rows (the server's `made` event): the query in each
+ *  language, each with its own answer or why there is none, how the answer was reached, how long it
+ *  took and its route. It is for the person alone, never the model. */
+export interface MadeDetail {
+  queries: Partial<
+    Record<Target, { query: string | null; error: string | null; result: unknown | null }>
+  >;
+  how: NlHowAnswered | null;
+  elapsed_ms: number | null;
+  route: string | null;
+}
+
 /** A result of an agent as it stands (REQ-2465), and what made it. */
 export type AgentResultValue = {
   made_by?: {
+    /** The call whose rows it is of, by which its detail is found. */
+    call: string;
+    detail?: MadeDetail;
     tool: string;
     statement: string | null;
     command: string | null;
@@ -102,6 +119,23 @@ export interface ResultsVersion {
   results: Record<string, AgentResultValue>;
   /** What the server is told the results show, with the next message. */
   now: unknown;
+}
+
+/** `version` with what the steps its results came from say beside their rows. */
+function withDetail(
+  version: ResultsVersion,
+  details: ReadonlyMap<string, MadeDetail>,
+): ResultsVersion {
+  const results = Object.fromEntries(
+    Object.entries(version.results).map(([name, result]) => {
+      const detail = result.made_by && details.get(result.made_by.call);
+      return [
+        name,
+        detail ? { ...result, made_by: { ...result.made_by!, detail } } : result,
+      ] as const;
+    }),
+  );
+  return { ...version, results };
 }
 
 /** The agent a chat is with. Its server keeps nothing between requests, so each says what the
@@ -269,17 +303,21 @@ export function useMcpChat(
   onServerToolResult?: (name: string, isError: boolean) => void,
   /** REQ-2465: the agent the chat is with; none, it is Polly's. */
   agent?: ChatAgent,
+  /** The conversation it goes on from. */
+  begun: ChatMsg[] = [],
 ) {
   // REQ-2253: the chat works only within the navbar's selected domains; null sends none. They are
   // taken as a turn is sent: where the domain mode could not be read, that failure is the turn's.
   const readViewDomains = useViewDomainsRead();
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [messages, setMessages] = useState<ChatMsg[]>(begun);
   const [tools, setTools] = useState<ToolEvent[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
   // REQ-2114: the files attached in this conversation, sent with every turn.
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const attachSeq = useRef(0);
+  // What each answering step said beside its rows, by its call, until a result is taken from it.
+  const detailsRef = useRef(new Map<string, MadeDetail>());
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
@@ -345,8 +383,12 @@ export function useMcpChat(
         else if (ev.type === "artifact") {
           turn.artifact(artifactFromEvent(ev));
         } else if (ev.type === "results") {
-          turn.version(ev.version);
-          agent?.onResults(ev.version);
+          const version = withDetail(ev.version, detailsRef.current);
+          turn.version(version);
+          agent?.onResults(version);
+        } else if (ev.type === "made") {
+          const { type: _type, call, ...detail } = ev;
+          detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
           setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);

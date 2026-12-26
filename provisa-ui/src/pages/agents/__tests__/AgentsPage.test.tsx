@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2465: the Agents page lists the agents a person may use, the general chat first; the way to
+// REQ-2465: the Agents page lists the agents a person may use, Ask your data first; the way to
 // an agent's form is shown only to whoever may define it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +28,7 @@ vi.mock("../../../context/AuthContext", async (original) => ({
 
 import { AgentsPage } from "../../AgentsPage";
 
-const offer = (name: string, chatPage: boolean) => ({
+const offer = (name: string, chatPage: boolean, shipped = false) => ({
   name,
   domainId: "sales",
   purpose: `What ${name} is for`,
@@ -38,12 +38,17 @@ const offer = (name: string, chatPage: boolean) => ({
   suggestedQuestions: [],
   chatPage,
   uri: "",
+  shipped,
 });
 let offered: ReturnType<typeof offer>[];
 let asked: string[];
 
 beforeEach(() => {
-  offered = [offer("sales_desk", true), offer("night_run", false)];
+  offered = [
+    offer("ask_your_data", true, true),
+    offer("sales_desk", true),
+    offer("night_run", false),
+  ];
   asked = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     asked.push(String(url));
@@ -58,16 +63,24 @@ afterEach(() => vi.restoreAllMocks());
 const open = () => render(<AgentsPage />, { initialEntries: ["/agents"] });
 
 describe("the Agents page", () => {
-  it("lists the general chat first, then each agent with its purpose, chat and address", async () => {
+  it("lists Ask your data first, then each agent with its purpose, chat and address", async () => {
     auth.capabilities = ["chat"];
     open();
     const list = await screen.findByTestId("agents-list");
     expect([...list.children].map((c) => c.getAttribute("data-testid"))).toEqual([
-      "agent-general",
+      "agent-ask_your_data",
       "agent-sales_desk",
       "agent-night_run",
     ]);
-    expect(screen.getByTestId("agent-general-open")).toHaveAttribute("href", "/explore");
+    // Named in the reader's language, and under Provisa's own domain, which says nothing here.
+    const shipped = screen.getByTestId("agent-ask_your_data");
+    expect(shipped).toHaveTextContent("Ask your data");
+    expect(shipped).toHaveTextContent("Questions are answered from the tables");
+    expect(screen.getByTestId("agent-ask_your_data-open")).toHaveAttribute(
+      "href",
+      "/agents/ask_your_data",
+    );
+    expect(screen.queryByTestId("agent-ask_your_data-copy")).toBeNull();
     const card = screen.getByTestId("agent-sales_desk");
     expect(card).toHaveTextContent("What sales_desk is for");
     expect(card).toHaveTextContent("https://acme/mcp/agents/sales_desk");
@@ -87,7 +100,7 @@ describe("the Agents page", () => {
     open();
     expect(await screen.findByTestId("agent-sales_desk")).toHaveTextContent("https://acme/mcp");
     expect(screen.queryByTestId("agent-sales_desk-open")).toBeNull();
-    expect(screen.queryByTestId("agent-general")).toBeNull();
+    expect(screen.queryByTestId("agent-ask_your_data-open")).toBeNull();
   });
 
   it("shows Edit and the new agent's button only to whoever may define agents", async () => {
@@ -107,6 +120,10 @@ describe("the Agents page", () => {
     // One it may use and not define.
     expect(screen.queryByTestId("agent-night_run-edit")).toBeNull();
     expect(screen.getByTestId("agents-new")).toBeInTheDocument();
+    // The one Provisa ships is copied, never edited.
+    expect(screen.queryByTestId("agent-ask_your_data-edit")).toBeNull();
+    expect(screen.getByTestId("agent-ask_your_data-copy")).toHaveAttribute("href", "/commands");
+    expect(screen.queryByTestId("agent-sales_desk-copy")).toBeNull();
   });
 
   it("filters, and says so when nothing is left", async () => {
@@ -117,6 +134,9 @@ describe("the Agents page", () => {
     fireEvent.change(filter, { target: { value: "night" } });
     expect(screen.queryByTestId("agent-sales_desk")).toBeNull();
     expect(screen.getByTestId("agent-night_run")).toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: "ask your" } });
+    expect(screen.getByTestId("agent-ask_your_data")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-night_run")).toBeNull();
     fireEvent.change(filter, { target: { value: "zzz" } });
     fireEvent.click(screen.getByTestId("agents-none-action"));
     expect(screen.getByTestId("agent-sales_desk")).toBeInTheDocument();

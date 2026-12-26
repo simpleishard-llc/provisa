@@ -31,7 +31,6 @@ export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
     "pages/QueryPage.tsx",
     "pages/GraphPage.tsx",
     "pages/SqlPage.tsx",
-    "pages/NlPage.tsx",
     "pages/GrpcPage.tsx",
     "pages/JsonApiPage.tsx",
     "pages/ODataPage.tsx",

@@ -58,7 +58,7 @@ from provisa.nl.loop import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection
 
     from provisa.executor.redirect import Delivery
     from provisa.api.app import AppState
@@ -69,6 +69,25 @@ JobStore = InMemoryJobStore | RedisJobStore
 log = logging.getLogger(__name__)
 
 _TARGETS: list[NlTarget] = ["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
+
+#: The languages rewritten from the GraphQL, or from the SQL where that gives no plan (REQ-1408).
+_DERIVED: frozenset[NlTarget] = frozenset({"grpc", "jsonapi", "openapi"})
+
+
+def _branches_for(
+    languages: "Collection[str] | None",
+) -> tuple[list[NlTarget], frozenset[NlTarget]]:
+    """The branches a job runs for ``languages``, in the order of ``_TARGETS``, and those of them
+    it answers: SQL and the languages named."""
+    if languages is None:
+        return list(_TARGETS), frozenset(_TARGETS)
+    unknown = sorted(set(languages) - set(_TARGETS))
+    if unknown:
+        raise ValueError(f"no query language is called {unknown[0]!r}: {', '.join(_TARGETS)}")
+    answered: frozenset[NlTarget] = frozenset(t for t in _TARGETS if t == "sql" or t in languages)
+    needed = answered | ({"graphql"} if answered & _DERIVED else set())
+    return [t for t in _TARGETS if t in needed], answered
+
 
 #: Non-strict NL's SQL opts out of the relationship guard (REQ-603): the statement's half of the one
 #: bypass rule, which takes effect only for a role whose flag allows it (relationship_guard_bypassed).
@@ -1023,8 +1042,13 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     *,
     deliver: "Delivery | None",
     scope: "frozenset[str] | None" = None,
+    languages: "Collection[str] | None" = None,
 ) -> None:
-    """Background coroutine: runs all six generation branches, writes results.
+    """Background coroutine: runs the generation branches, writes results.
+
+    ``languages`` (REQ-2465): the languages the queries are wanted in; ``None`` is all six. SQL is
+    always written, since the answer's rows are its own, and what a wanted language is derived from
+    is made without being answered (:func:`_branches_for`).
 
     ``scope`` (REQ-2253): the domain filter's selection within the role's authority
     (``provisa.nl.scope.selected_scope``). Every branch's model input -- the table list, the
@@ -1047,6 +1071,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     before it is answered, a generator's retries are refined against that run, and a panel with no
     valid query answers ``Not available: <reason>``.
     """
+    branches, answered = _branches_for(languages)
     await job_store.set_state(job_id, "running")
     # REQ-603: a role that may not bypass the relationship guard uses strict NL only.
     strict = effective_strict(strict, role, app_state)
@@ -1334,7 +1359,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     context=question_context,
                 )
                 return target, valid_query, error
-            if target in ("grpc", "jsonapi", "openapi"):
+            if target in _DERIVED:
                 # REQ-1359: wait for the SQL branch's compiled semantic SQL so these three
                 # protocol surfaces target the identical table/GROUP BY it resolved to,
                 # instead of independently guessing from the raw table-selection set.
@@ -1346,11 +1371,11 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 # SQL-derived plan cannot express it: a query whose GraphQL carries a nodes
                 # sub-selection compiles to SQL with a subquery in its outer FROM, so no table
                 # resolves and every surface degrades to a plain row fetch of another table.
-                _, graphql_query, graphql_error = await asyncio.wrap_future(graphql_fut)
+                _, graphql_query, graphql_error = await asyncio.wrap_future(branch_futs["graphql"])
                 if graphql_query is not None and graphql_error is None and ctx is not None:
                     plan = _aggregation_plan_from_graphql(ctx, graphql_query)
                 if plan is None:
-                    _, sql_query, sql_error = await asyncio.wrap_future(sql_fut)
+                    _, sql_query, sql_error = await asyncio.wrap_future(branch_futs["sql"])
                     if sql_query is not None and sql_error is None and ctx is not None:
                         plan = _resolve_aggregation_plan(ctx, app_state, sql_query)
                 gen_fn = {
@@ -1398,15 +1423,18 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     ) -> "concurrent.futures.Future[tuple[NlTarget, str | None, str | None]]":
         return run_on_own_thread(lambda: _run_branch(target), name=f"nl-branch-{target}")
 
-    sql_fut = _branch("sql")
-    graphql_fut = _branch("graphql")
-    branch_futs = [sql_fut, graphql_fut] + [
-        _branch(t) for t in _TARGETS if t not in ("sql", "graphql")
-    ]
-    branch_tasks = [asyncio.wrap_future(f) for f in branch_futs]
+    # SQL and GraphQL first: the derived languages wait for them by name.
+    branch_futs: dict[
+        NlTarget, concurrent.futures.Future[tuple[NlTarget, str | None, str | None]]
+    ] = {}
+    for t in sorted(branches, key=lambda t: t not in ("sql", "graphql")):
+        branch_futs[t] = _branch(t)
+    branch_tasks = [asyncio.wrap_future(f) for f in branch_futs.values()]
 
     for coro in asyncio.as_completed(branch_tasks):
         target, valid_query, error = await coro
+        if target not in answered:
+            continue
         if valid_query is None:
             # A panel with no valid query shows none: only the reason, in the user's terms.
             branch = BranchResult(error=not_available(error or "no query was produced"))

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
+from provisa.agents import ask_your_data
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.models import Agent
 from provisa.core.repositories.consequences import Change, admit_delete, assess
@@ -42,6 +43,13 @@ from provisa.core.schema_org import (
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+
+
+class AgentNameTaken(ValueError):
+    """An agent under the name of the one Provisa ships, which is no row of the model."""
+
+    def __init__(self, agent: str) -> None:
+        super().__init__(f"the name {agent!r} is taken by the agent Provisa ships")
 
 
 class AgentReferenceUnknown(ValueError):
@@ -96,7 +104,10 @@ async def _refuse_unknown(conn: "Connection", agent: Agent) -> None:
 
 async def upsert(conn: "Connection", agent: Agent) -> None:
     """Create the agent, or replace its definition. :class:`AgentReferenceUnknown` when it names a
-    domain, a role or a command that does not exist."""
+    domain, a role or a command that does not exist, :class:`AgentNameTaken` when its name is the
+    shipped agent's."""
+    if agent.name == ask_your_data.NAME:
+        raise AgentNameTaken(agent.name)
     await _refuse_unknown(conn, agent)
     assessment = await assess(conn, Change(ObjectRef("agent", agent.name)))  # REQ-1969
     if not assessment.passes(None):

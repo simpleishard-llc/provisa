@@ -11,44 +11,36 @@
 
 import { test, expect } from "./coverage";
 import type { Page } from "@playwright/test";
+import { answerWith } from "./askYourData";
 
 // NL "Open in gRPC" / "Open in OpenAPI" (REQ-1929): the explorer runs the row read NL wrote, its
 // relationship paths included, and the answer carries the related rows nested. The read is the
 // shelter's "show pets and employees assigned to them, including their names".
 
-/** Asks the NL page a question and has it answer `target` with `query`, then presses that
+/** Asks Ask your data a question and has it answer `target` with `query`, then presses that
  * tab's "Open in" button. Only the model's answer is stubbed (CI runs no model): the question
- * is submitted, the answer streamed and the hand-off made by the NL page itself. */
+ * is submitted, the answer streamed and the hand-off made by the page itself. */
 async function openFromNl(page: Page, target: "grpc" | "openapi", query: string): Promise<void> {
-  const jobId = `handoff-${target}`;
-  await page.route(
-    (url) => url.pathname === "/query/nl",
-    (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({ json: { job_id: jobId } })
-        : route.fallback(),
-  );
-  await page.route(
-    (url) => url.pathname === `/query/nl/${jobId}/stream`,
-    (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body:
-          `event: branch\ndata: ${JSON.stringify({ target, query, result: null, error: null })}\n\n` +
-          `event: done\ndata: ${JSON.stringify({ state: "done" })}\n\n`,
-      }),
-  );
-  await page.goto("/nl");
+  await answerWith(page, {
+    columns: ["name"],
+    rows: [{ name: "Rex" }],
+    queries: { [target]: { query, error: null, result: null } },
+    how: null,
+  });
+  await page.goto("/agents/ask_your_data");
   await page
-    .getByTestId("nl-question-input")
+    .getByTestId("agent-question")
     .fill("show pets and employees assigned to them, including their names");
-  await page.getByTestId("nl-submit-button").click();
+  await page.getByTestId("agent-ask").click();
   // Each language is a tab (REQ-2427); this one is ready though another may be the one open.
-  await expect(page.getByTestId(`nl-tab-state-${target}`)).toHaveAttribute("data-state", "ready");
-  await page.getByTestId(`nl-tab-${target}`).click();
+  await expect(page.getByTestId(`agent-query-state-${target}`)).toHaveAttribute(
+    "data-state",
+    "ready",
+  );
+  await page.getByTestId(`agent-query-tab-${target}`).click();
   // The query is on screen in the open tab, not only in the page: its line is within the card.
-  await expect(page.getByTestId(`nl-branch-panel-${target}`)).toBeInViewport();
-  await page.getByTestId(`nl-open-button-${target}`).click();
+  await expect(page.getByTestId(`agent-query-${target}`)).toBeInViewport();
+  await page.getByTestId(`agent-open-${target}`).click();
 }
 
 /** Every value reached by following `path` through objects, and through each element of a list. */

@@ -44,7 +44,8 @@ vi.mock("../api/mcpChat", () => ({
 }));
 
 import { ChatPanel } from "../components/ChatPanel";
-import { NlPage } from "../pages/NlPage";
+import { Route, Routes } from "react-router-dom";
+import { AgentPage } from "../pages/AgentPage";
 import { RequestsPage } from "../pages/RequestsPage";
 
 describe("the steps on surfaces of their own", () => {
@@ -56,8 +57,39 @@ describe("the steps on surfaces of their own", () => {
     expect(await walkTourStep("stepPolly")).toBe(screen.getByTestId("chat-panel"));
   });
   it("finds step13's anchor", async () => {
-    render(<NlPage />, { initialEntries: [stepRoute("step13")] });
+    const answers: Record<string, unknown> = {
+      "/admin/agents/ask_your_data": {
+        name: "ask_your_data",
+        domains: ["pets"],
+        openingMessage: null,
+        suggestedQuestions: [],
+        chatPage: true,
+        shipped: true,
+      },
+      "/admin/agents/ask_your_data/page": {
+        settings: [],
+        page: "own",
+        views: ["results", "chat"],
+        layout: [{ widget: "question_box", width: "whole", parameters: { placeholder: "" } }],
+      },
+      "/admin/agents/ask_your_data/contract": { ask: [], results: [] },
+      "/admin/mcp-server": { enabled: false, url: null },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = new URL(url, "http://x").pathname;
+        return new Response(JSON.stringify(answers[path]));
+      }),
+    );
+    render(
+      <Routes>
+        <Route path="/agents/:name" element={<AgentPage />} />
+      </Routes>,
+      { initialEntries: [stepRoute("step13")] },
+    );
     expect(await walkTourStep("step13")).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
   it("finds stepRequests's anchor", async () => {
     vi.stubGlobal(

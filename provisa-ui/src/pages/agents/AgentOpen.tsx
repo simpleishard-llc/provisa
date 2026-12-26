@@ -13,7 +13,7 @@
 // conversation is the session every chat has (useChatSession), run as the agent. Only an update the
 // agent makes changes the results; anything else, a turn that failed among it, leaves them.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   Anchor,
@@ -33,6 +33,7 @@ import ReactMarkdown from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import {
+  ownValues,
   saveAgentSettings,
   type AgentOpened,
   type AgentPageLayout,
@@ -49,14 +50,21 @@ import { RoutePageHelp } from "../../components/RoutePageHelp";
 import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
-import { AgentBlocks, resultBlocks, useSuggestions, type AgentBlocksOf } from "./AgentBlocks";
+import {
+  AgentBlocks,
+  askedWithin,
+  resultBlocks,
+  useSuggestions,
+  type AgentBlocksOf,
+} from "./AgentBlocks";
 import {
   changedResults,
+  keepConversation,
   lastExchange,
   madeFor,
   openingView,
-  readable,
   rememberView,
+  titled,
   versionsOf,
 } from "./agentPage";
 
@@ -64,12 +72,15 @@ const NONE: ReadonlySet<string> = new Set();
 
 export function AgentOpen({
   opened,
+  begun,
   onPage,
   model,
   mcpAddress,
   editTo,
 }: {
   opened: AgentOpened;
+  /** The conversation as this browser last held it. */
+  begun: ChatMsg[];
   onPage: (page: AgentPageLayout) => void;
   /** Whether the organization has an AI model for a chat, and why not. */
   model: McpChatStatus;
@@ -80,8 +91,11 @@ export function AgentOpen({
 }) {
   const { t } = useTranslation();
   const { offer, page, ask } = opened;
+  const { title, purpose } = titled(t, offer);
   const [view, setView] = useState<AgentView>(() => openingView(offer.name, page));
-  const [version, setVersion] = useState<ResultsVersion | null>(null);
+  const [version, setVersion] = useState<ResultsVersion | null>(
+    () => versionsOf(begun).at(-1) ?? null,
+  );
   const [changed, setChanged] = useState(NONE);
   const [domains, setDomains] = useState<string[] | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
@@ -105,8 +119,12 @@ export function AgentOpen({
       setChanged((unseen) => new Set([...unseen, ...differs]));
     },
   };
-  const session = useChatSession(agent);
+  const session = useChatSession(agent, begun);
   const { messages, busy, error } = session;
+  // Kept once each answer ends: a person who leaves the page finds it as it was.
+  useEffect(() => {
+    if (!busy) keepConversation(offer.name, messages);
+  }, [busy, messages, offer.name]);
 
   const open = (next: AgentView) => {
     // Leaving the results is having seen them.
@@ -124,11 +142,9 @@ export function AgentOpen({
     session.say(question);
   };
   const setSetting = async (name: string, value: AgentValue) => {
-    const own = page.settings.filter((s) => s.setter === "person");
-    const values = Object.fromEntries(own.map((s) => [s.name, s.name === name ? value : s.value]));
     setRefused(null);
     try {
-      onPage(await saveAgentSettings(offer.name, values));
+      onPage(await saveAgentSettings(offer.name, ownValues(page, name, value)));
     } catch (e) {
       setRefused(e instanceof Error ? e.message : String(e));
       onPage({ ...page });
@@ -136,8 +152,8 @@ export function AgentOpen({
   };
 
   const has = (widget: string) => page.layout.some((b) => b.widget === widget);
-  const byAgent: ChatAuthor = { kind: "bot", name: offer.name };
-  const placeholder = t("agents.followUp", { name: readable(offer.name) });
+  const byAgent: ChatAuthor = { kind: "bot", name: title };
+  const placeholder = t("agents.followUp", { name: title });
   const conversation = (place: "page" | "follow_up"): ReactNode => {
     // Until something is said there is nothing to follow, unless it is the one way to ask.
     if (place === "follow_up" && messages.length === 0 && has("question_box")) return null;
@@ -154,21 +170,23 @@ export function AgentOpen({
       </div>
     );
   };
+  const made = useMemo(
+    () => (version === null ? null : madeFor(messages, version)),
+    [messages, version],
+  );
+  const onSeen = useCallback(
+    (result: string) =>
+      setChanged((unseen) => new Set([...unseen].filter((name) => name !== result))),
+    [setChanged],
+  );
   const blocksOf: AgentBlocksOf = {
     offer,
     page,
     ask,
     version,
-    made: useMemo(
-      () => (version === null ? null : madeFor(messages, version)),
-      [messages, version],
-    ),
+    made,
     changed,
-    onSeen: useCallback(
-      (result: string) =>
-        setChanged((unseen) => new Set([...unseen].filter((name) => name !== result))),
-      [],
-    ),
+    onSeen,
     held: busy || !model.configured,
     onAsk: askHere,
     onSetting: (name, value) => void setSetting(name, value),
@@ -223,6 +241,7 @@ export function AgentOpen({
   const { questions } = useSuggestions(
     offer,
     (suggested?.parameters.source ?? "written") as "written" | "model",
+    askedWithin({ offer, page, domains }),
   );
   const opening = offer.openingMessage !== null && (
     <div className="agent-text" data-testid="agent-opening">
@@ -247,15 +266,8 @@ export function AgentOpen({
             <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
               {t("agents.all")}
             </Anchor>
-            <Text
-              component="h1"
-              size="lg"
-              fw={600}
-              m={0}
-              truncate
-              title={offer.purpose ?? undefined}
-            >
-              {readable(offer.name)}
+            <Text component="h1" size="lg" fw={600} m={0} truncate title={purpose ?? undefined}>
+              {title}
             </Text>
             <RoutePageHelp placement="own" />
           </Group>

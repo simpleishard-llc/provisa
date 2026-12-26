@@ -15,7 +15,6 @@
       "roles": "Définissez les rôles : leurs droits, leurs domaines et les colonnes qui leur sont restreintes.",
       "rls": "Rédigez des règles de sécurité au niveau des lignes qui limitent les lignes d'une table qu'un rôle peut lire.",
       "schema": "Parcourez le modèle que voit votre rôle, en SDL GraphQL ou sous forme de diagramme de tables et de relations.",
-      "nl": "Posez une question en langage courant et obtenez d’abord la réponse, sous forme de graphique ou de tableau, avec la requête correspondante dans chaque langage.",
       "graphql": "Rédigez et exécutez des requêtes GraphQL sur le modèle tel que votre rôle le voit.",
       "cypher": "Interrogez le modèle comme un graphe de propriétés en Cypher et explorez le résultat sous forme de nœuds et d'arêtes.",
       "sparql": "Interrogez le modèle en RDF avec SPARQL et explorez le résultat sous forme de graphe.",

@@ -32,6 +32,8 @@ export interface AgentOffer {
   suggestedQuestions: string[];
   chatPage: boolean;
   uri: string;
+  /** The agent Provisa ships, whose name and purpose are said in the reader's language. */
+  shipped: boolean;
 }
 
 interface TypedValue {
@@ -64,7 +66,11 @@ export interface AgentBlock {
 
 /** What an agent's page is drawn from. */
 export interface AgentPageLayout {
-  settings: (AgentSetting & { value: AgentValue })[];
+  settings: (AgentSetting & {
+    value: AgentValue;
+    /** The person's role leaves no choice of it, whoever sets it. */
+    fixed: boolean;
+  })[];
   /** Laid out by its owners, or the plain page drawn from its contract. */
   page: "own" | "plain";
   /** The views it offers, the one it opens in first. */
@@ -169,6 +175,27 @@ export function furtherValues(page: AgentPageLayout, contract: AgentContract): A
   return contract.ask.filter((v) => !drawn.has(v.name));
 }
 
+/** What a save of the person's own values sends, `name` set to `value`: a setting at its default is
+ *  left out, so that it follows the agent when that changes, and so is a choice of no domain, which
+ *  is a choice of all of them, as it is in the navbar. */
+export function ownValues(
+  { settings }: AgentPageLayout,
+  name: string,
+  value: AgentValue,
+): Record<string, AgentValue> {
+  const values = settings
+    .filter((s) => s.setter === "person" && !s.fixed)
+    .map((s) => ({ ...s, value: s.name === name ? value : s.value }));
+  const same = (a: AgentValue, b: AgentValue) =>
+    JSON.stringify(Array.isArray(a) ? [...a].sort() : a) ===
+    JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
+  const none = (s: { type: AgentValueType; value: AgentValue }) =>
+    s.type === "domains" && Array.isArray(s.value) && s.value.length === 0;
+  return Object.fromEntries(
+    values.filter((s) => !same(s.value, s.default) && !none(s)).map((s) => [s.name, s.value]),
+  );
+}
+
 /** Keep the caller's own setting values, all of them; answered with the page they give. */
 export function saveAgentSettings(
   name: string,
@@ -190,6 +217,11 @@ function definitionBody(agent: AgentDefinition): Omit<AgentDefinition, "name" | 
   delete body.name;
   delete body.uri;
   return body as Omit<AgentDefinition, "name" | "uri">;
+}
+
+/** One agent's definition: the shipped one's too, which an organization copies. */
+export function fetchAgentDefinition(name: string): Promise<AgentDefinition> {
+  return call("Agent", `agent-definitions/${at(name)}`);
 }
 
 export function saveAgentDefinition(agent: AgentDefinition): Promise<AgentDefinition> {

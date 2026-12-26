@@ -36,7 +36,6 @@ EXPLORE_PAGES: frozenset[str] = frozenset(
         "/graph",
         "/sparql",
         "/sql",
-        "/nl",
         "/grpc",
         "/jsonapi",
         "/odata",
@@ -129,13 +128,7 @@ PAGES: dict[str, PollyPage] = {
     "/graph": PollyPage("Cypher graph", "state.query, state.view", "editor"),
     "/sparql": PollyPage("SPARQL graph", "state.query", "editor"),
     "/sql": PollyPage("SQL editor", "state.sql", "editor, result grids"),
-    "/nl": PollyPage(
-        "Ask your data (Natural Language): type the question into nl-question-input and press "
-        "nl-submit-button with actions, or press an nl-example, which sends itself. The answer "
-        "comes first (nl-answer), as a chart or a table; under it one tab per language "
-        "(nl-tab-sql, -graphql, -cypher, -grpc, -jsonapi, -openapi) says whether its query is "
-        "generating, ready or not available, and the open one has nl-open-button-<language>"
-    ),
+    "/nl": PollyPage("the old address of Ask your data: it opens /agents/ask_your_data"),
     "/grpc": PollyPage(
         "gRPC explorer",
         "state.grpcMethod, state.grpcBody",
@@ -188,11 +181,15 @@ PAGES: dict[str, PollyPage] = {
     "/metrics": PollyPage("governed metrics", tags=True),
     "/agents": PollyPage(
         "the agents the person may use, each with its purpose, its domain, its chat and its "
-        "address for MCP clients; the first is the general chat, /explore. An agent is defined on "
-        "/commands"
+        "address for MCP clients; the first is Ask your data, /agents/ask_your_data. An agent is "
+        "defined on /commands"
     ),
     "/agents/:name": PollyPage(
-        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat"
+        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat. "
+        "/agents/ask_your_data is Ask your data: type a question into agent-question and press "
+        "agent-ask with actions; the answer comes with its rows and how it was answered, and to a "
+        "holder of query_development its query in each language (agent-query-tab-sql, -graphql, "
+        "-cypher, -grpc, -jsonapi, -openapi), the open one with agent-open-<language>"
     ),
     "/data-products": PollyPage(
         "data products",

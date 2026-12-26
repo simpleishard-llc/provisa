@@ -167,7 +167,6 @@ export function NavBar() {
     location.pathname === "/graph" ||
     location.pathname === "/sparql" ||
     location.pathname === "/sql" ||
-    location.pathname === "/nl" ||
     location.pathname === "/grpc" ||
     location.pathname === "/jsonapi" ||
     location.pathname === "/odata" ||

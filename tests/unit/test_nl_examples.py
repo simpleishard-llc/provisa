@@ -316,7 +316,7 @@ async def test_a_model_that_reasons_first_has_room_to_answer_within_its_own_limi
 async def test_without_the_right_to_ask_the_model_is_not_reached(page):
     page.state.roles["analyst"]["capabilities"] = ["usage"]
     resp = await page.ask()
-    assert resp.status_code == 403 and "query_development" in resp.text
+    assert resp.status_code == 403 and "chat" in resp.text
     assert page.model.sent == []
 
 

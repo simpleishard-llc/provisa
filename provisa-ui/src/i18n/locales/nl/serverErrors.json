@@ -1183,7 +1183,8 @@
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "name_taken": "De naam {{name}} is al van een agent die Provisa meelevert. Kies een andere naam."
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

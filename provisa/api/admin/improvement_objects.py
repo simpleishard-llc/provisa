@@ -233,11 +233,11 @@ class Catalog:
 
     async def agent(self, name: str) -> dict[str, Any] | None:
         """An agent granted to the viewer."""
+        from provisa.agents import ask_your_data
         from provisa.agents.offer import granted
-        from provisa.core.repositories import agent as agent_repo
         from provisa.security.meta_role import reader_chain
 
-        found = await agent_repo.get(self._conn, name)
+        found = await ask_your_data.held(self._conn, name, self._state.roles)
         if found is None or not granted(found, reader_chain(self._state, self._viewer.role)):
             return None
         uri = model_uri.agent_uri(self._org, found["domain_id"], found["name"])

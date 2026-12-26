@@ -1183,7 +1183,8 @@
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
       "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
-      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है"
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है",
+      "name_taken": "{{name}} नाम Provisa के साथ आने वाले एक एजेंट का है। कोई दूसरा नाम चुनें।"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

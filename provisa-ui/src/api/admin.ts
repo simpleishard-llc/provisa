@@ -3227,35 +3227,6 @@ export async function recomputeSchemaClusters(): Promise<{
   return res.json();
 }
 
-export async function submitNlQuery(
-  q: string,
-  role: string,
-  strict: boolean,
-  domains: ReadonlySet<string> | null,
-): Promise<{ job_id: string }> {
-  const res = await fetch(`${API_BASE}/query/nl`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-    body: JSON.stringify({ q, strict, ...selectedDomainsBody(domains) }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL submit", res.status)));
-  }
-  return res.json();
-}
-
-/** Whether `role` may run non-strict NL: only a role that may bypass the relationship guard, by the
- * server's one bypass rule (REQ-603). The NL page holds its Strict switch on for any other. */
-export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }> {
-  const res = await fetch(`${API_BASE}/query/nl/mode`, { headers: { "X-Provisa-Role": role } });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL mode", res.status)));
-  }
-  return res.json();
-}
-
 /** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
  * `domains` (null: every domain), in `language`. None when no language model is set up. */
 export async function fetchNlExamples(
@@ -3301,6 +3272,8 @@ export interface NlHowAnswered {
     /** REQ-2473: the ontology terms, and the library passages they cite, sent with the question. */
     terms: number;
     passages: number;
+    /** The rows of the answer, which the agent's model reads to write it (REQ-2465). */
+    rows: number;
   };
   row_security: {
     /** The role asked as; several when the reader asked as all of theirs. */
@@ -3309,84 +3282,6 @@ export interface NlHowAnswered {
     /** The tables limited; the rule's text only for a role that administers rules. */
     tables: { table: string; rule: string | null }[];
   };
-}
-
-export interface NlBranchEvent {
-  target: "sql" | "graphql" | "cypher" | "grpc" | "jsonapi" | "openapi";
-  query: string | null;
-  result: unknown | null;
-  error: string | null;
-  /** REQ-2427: how long the query ran, and the route it was answered by: "direct", "engine" or
-   *  "cache", comma-separated when it took several. Null when it did not run. */
-  elapsed_ms: number | null;
-  route: string | null;
-  how: NlHowAnswered | null;
-}
-
-export function streamNlResult(
-  jobId: string,
-  onBranch: (event: NlBranchEvent) => void,
-  onDone: (state: string) => void,
-  onError: (msg: string) => void,
-): () => void {
-  // REQ-1349: read the SSE stream with fetch, not EventSource. EventSource cannot carry headers
-  // and is not routed through the window.fetch interceptor (REQ-1267/REQ-1317) that attaches the
-  // bearer token and X-Org-Provisa, so on an authenticated deployment every NL stream answered 401
-  // and the results never arrived.
-  const controller = new AbortController();
-
-  const dispatch = (event: string, data: string) => {
-    if (event === "branch") {
-      onBranch(JSON.parse(data) as NlBranchEvent);
-    } else if (event === "done") {
-      const payload = JSON.parse(data) as { state: string };
-      onDone(payload.state);
-    } else if (event === "timeout") {
-      onError("NL query timed out");
-    }
-  };
-
-  void (async () => {
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/query/nl/${jobId}/stream`, { signal: controller.signal });
-    } catch (err) {
-      if (!controller.signal.aborted) onError(String(err));
-      return;
-    }
-    if (!res.ok || !res.body) {
-      onError(`NL stream failed: ${res.status}`);
-      return;
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        // SSE frames are separated by a blank line; a partial trailing frame stays in the buffer.
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-        for (const frame of frames) {
-          let event = "message";
-          const dataLines: string[] = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) event = line.slice(6).trim();
-            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (dataLines.length > 0) dispatch(event, dataLines.join("\n"));
-        }
-      }
-    } catch (err) {
-      // A read or parse failure ends the stream — surface it rather than leaving the caller
-      // waiting on a "done" that will never arrive.
-      if (!controller.signal.aborted) onError(String(err));
-    }
-  })();
-
-  return () => controller.abort();
 }
 
 // --- Apache Ossie semantic interchange (REQ-1316) ---

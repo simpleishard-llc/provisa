@@ -1183,7 +1183,8 @@
       "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
       "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
       "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}",
-      "no_chat_page": "O agente {{name}} não tem página de chat"
+      "no_chat_page": "O agente {{name}} não tem página de chat",
+      "name_taken": "O nome {{name}} já pertence a um agente fornecido com o Provisa. Escolha outro nome."
     },
     "improvement_request": {
       "sign_in_required": "Entre para pedir uma correção.",

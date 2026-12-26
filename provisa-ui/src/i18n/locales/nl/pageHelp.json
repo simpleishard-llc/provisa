@@ -15,7 +15,6 @@
       "roles": "Definieer rollen: hun rechten, hun domeinen en de kolommen die tot hen beperkt zijn.",
       "rls": "Schrijf regels voor beveiliging op rijniveau die beperken welke rijen van een tabel een rol kan lezen.",
       "schema": "Blader door het model dat de rol ziet, als GraphQL-SDL of als diagram van tabellen en relaties.",
-      "nl": "Stel een vraag in gewone taal en krijg eerst het antwoord, als grafiek of tabel, met de bijbehorende query in elke taal.",
       "graphql": "Schrijf en voer GraphQL-query's uit op het model zoals de rol het ziet.",
       "cypher": "Bevraag het model als property graph in Cypher en verken het resultaat als knopen en verbindingen.",
       "sparql": "Bevraag het model als RDF in SPARQL en verken het resultaat als graaf.",

@@ -15,7 +15,6 @@
       "roles": "Definisci i ruoli: i loro diritti, i loro domini e le colonne limitate a loro.",
       "rls": "Scrivi regole di sicurezza a livello di riga che limitano quali righe di una tabella un ruolo può leggere.",
       "schema": "Esplora il modello visto dal ruolo in uso, come SDL GraphQL o come diagramma di tabelle e relazioni.",
-      "nl": "Fai una domanda in linguaggio naturale e ricevi prima la risposta, come grafico o tabella, con la relativa query in ogni linguaggio.",
       "graphql": "Scrivi ed esegui query GraphQL sul modello così come lo vede il ruolo in uso.",
       "cypher": "Interroga il modello come grafo di proprietà in Cypher ed esplora il risultato come nodi e archi.",
       "sparql": "Interroga il modello come RDF in SPARQL ed esplora il risultato come grafo.",

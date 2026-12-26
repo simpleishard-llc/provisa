@@ -37,7 +37,6 @@ import {
   showsRoute,
   tourItinerary,
   stepsTheOrgCanShow,
-  PET_STORE_DEMO_SQL,
   LINEAGE_DEMO_SQL,
   type RunScope,
   type TopicId,
@@ -70,9 +69,8 @@ import {
   TOUR_OFFERED_KEY,
   TOUR_TOPICS_DONE_KEY,
 } from "./tourKeys";
-import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
-import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
-import { kept } from "../lib/resultWithQuery";
+import { getStored, removeStored, setStored } from "../lib/browserStorage";
+import { NL_DEMO_BRANCHES, restoreOwnAnswer, showDemoAnswer } from "./askDemo";
 import { runUiActions } from "../mcp/uiActions";
 import { ANCHOR_WAIT_MS, ElementNotFound, waitForElement, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
@@ -125,97 +123,6 @@ function stopped(element: HTMLElement): Promise<void> {
   });
 }
 
-// localStorage keys owned by NlPage — mirrored here so the tour can seed a
-// canned result (NL needs an external LLM key, which a demo visitor lacks).
-const NL_QUESTION_KEY = "nl-question";
-const NL_BRANCHES_KEY = "nl-branches";
-// Backup of the visitor's own NL state while the tour's canned data is shown;
-// restored verbatim on finish so the tour never clobbers real work.
-const NL_BACKUP_KEY = "provisa_tour_nl_backup";
-const NL_BRANCHES_BACKUP_KEY = "nl-branches-backup";
-
-/**
- * Canned "how many pets per species" result — the six compiled query forms the
- * NL page renders. Matches the demo dataset so the answer and tabs look live without an
- * LLM call. `null` result = query-only branch (no inline table).
- */
-const NL_DEMO_QUESTION = "how many pets per species";
-const NL_DEMO_BRANCHES = {
-  sql: {
-    query: PET_STORE_DEMO_SQL,
-    result: {
-      columns: ["species", "pet_count"],
-      rows: [
-        { species: "rabbit", pet_count: 1 },
-        { species: "cat", pet_count: 2 },
-        { species: "dog", pet_count: 1 },
-        { species: "lion", pet_count: 3 },
-      ],
-    },
-    error: null,
-    loading: false,
-  },
-  graphql: {
-    query:
-      "query PetsCountPerSpecies {\n" +
-      "  ps__petsGroupBy(by: [species]) {\n" +
-      "    groupKey\n" +
-      "    aggregate {\n" +
-      "      count\n" +
-      "    }\n" +
-      "  }\n" +
-      "}",
-    result: {
-      data: {
-        ps__petsGroupBy: [
-          { groupKey: { species: "rabbit" }, aggregate: { count: 1 } },
-          { groupKey: { species: "cat" }, aggregate: { count: 2 } },
-          { groupKey: { species: "dog" }, aggregate: { count: 1 } },
-          { groupKey: { species: "lion" }, aggregate: { count: 3 } },
-        ],
-      },
-    },
-    error: null,
-    loading: false,
-  },
-  cypher: {
-    query:
-      "MATCH (p:Pets)\n" +
-      "WITH p.species AS species, count(p) AS petCount\n" +
-      "RETURN species, petCount\n" +
-      "ORDER BY petCount DESC",
-    result: {
-      columns: ["species", "petCount"],
-      rows: [
-        { species: "lion", petCount: 3 },
-        { species: "cat", petCount: 2 },
-        { species: "dog", petCount: 1 },
-        { species: "rabbit", petCount: 1 },
-      ],
-    },
-    error: null,
-    loading: false,
-  },
-  grpc: {
-    query: "QueryPsPetsGroupBy(by=[species], funcs=[count])",
-    result: null,
-    error: null,
-    loading: false,
-  },
-  jsonapi: {
-    query: "/data/jsonapi/pet-store/pets?groupBy=species&aggregate=count",
-    result: null,
-    error: null,
-    loading: false,
-  },
-  openapi: {
-    query: "GET /data/rest/pet-store/pets?groupBy=species&aggregate=count",
-    result: null,
-    error: null,
-    loading: false,
-  },
-};
-
 /**
  * Prep actions run before a step navigates. Each seeds transient demo state and
  * is undone by {@link cleanupPrep} when the tour ends.
@@ -250,21 +157,12 @@ const PREP_ACTIONS: Record<string, () => void> = {
     }
   },
   seedNl() {
-    // Snapshot the visitor's NL state once (guard against re-entry via Back).
-    if (getStored(NL_BACKUP_KEY) === null) {
-      setStored(NL_BACKUP_KEY, JSON.stringify({ question: getStored(NL_QUESTION_KEY) }));
-      // Queued ahead of the seed below, so it reads what the visitor had.
-      void readBulk(NL_BRANCHES_KEY).then((branches) =>
-        branches === null ? undefined : writeBulk(NL_BRANCHES_BACKUP_KEY, branches),
-      );
-    }
-    setStored(NL_QUESTION_KEY, NL_DEMO_QUESTION);
-    void writeBulk(NL_BRANCHES_KEY, kept(NL_DEMO_QUESTION, NL_DEMO_BRANCHES));
+    showDemoAnswer();
   },
 };
 
 // Maps a tour step's `openBranch` to the explorer route's location-state key and the
-// canned query to inject — mirrors NlPage's EXPLORER_ROUTES / openInExplorer so the
+// canned query to inject — as an answer's own Open button does (pages/agents/languages.ts), so the
 // tour lands on the explorer with the demo query pre-filled and auto-run.
 const BRANCH_NAV: Record<
   NonNullable<TourStep["openBranch"]>,
@@ -285,15 +183,7 @@ function cleanupPrep(): void {
   } catch {
     /* ignore */
   }
-  const backup = getStoredJson<{ question: string | null }>(NL_BACKUP_KEY);
-  if (backup === null) return;
-  if (backup.question === null) removeStored(NL_QUESTION_KEY);
-  else setStored(NL_QUESTION_KEY, backup.question);
-  void readBulk(NL_BRANCHES_BACKUP_KEY).then((branches) => {
-    void (branches === null ? removeBulk(NL_BRANCHES_KEY) : writeBulk(NL_BRANCHES_KEY, branches));
-    void removeBulk(NL_BRANCHES_BACKUP_KEY);
-  });
-  removeStored(NL_BACKUP_KEY);
+  restoreOwnAnswer();
 }
 
 // Step index the tour was on when dismissed early (X / Esc / backdrop). Lets the next launch pick
@@ -802,7 +692,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
           currentPathRef.current = route;
           if (step.openBranch) {
             // Land on the explorer with the branch's demo query pre-filled + auto-run,
-            // exactly as NlPage's "Open in X" button does.
+            // exactly as an answer's "Open in X" button does.
             const { stateKey, query } = BRANCH_NAV[step.openBranch];
             navigate(route, { state: explorerHandoff(route, { [stateKey]: query }, null) });
           } else {

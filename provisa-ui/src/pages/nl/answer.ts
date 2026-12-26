@@ -8,49 +8,16 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2427: what the Ask your data page makes of a question's branches: the answer it shows first,
-// whether that answer is a chart, and each language's state on its tab.
+// REQ-2427: what a page makes of an answer: the rows, document or delivery its result is, whether
+// it opens as a chart, and what that chart draws.
 
-import type { NlHowAnswered } from "../../api/admin";
 import { toPascal } from "../../naming";
 
 export const TARGETS = ["sql", "graphql", "cypher", "grpc", "jsonapi", "openapi"] as const;
 export type Target = (typeof TARGETS)[number];
 
-export type BranchState = {
-  query: string | null;
-  result: unknown | null;
-  error: string | null;
-  loading: boolean;
-  /** How long the query ran, the route it was answered by and how it was reached; absent on an answer kept from before
-   *  they were recorded, null where the query did not run. */
-  elapsed_ms?: number | null;
-  route?: string | null;
-  how?: NlHowAnswered | null;
-};
-
-export const EMPTY_BRANCH: BranchState = { query: null, result: null, error: null, loading: false };
-
 /** The server's word for a language the question has no form in. */
 export const NOT_APPLICABLE = "NOT_APPLICABLE";
-
-export function everyBranch(state: BranchState): Record<Target, BranchState> {
-  return {
-    sql: state,
-    graphql: state,
-    cypher: state,
-    grpc: state,
-    jsonapi: state,
-    openapi: state,
-  };
-}
-
-export type TabState = "working" | "ready" | "unavailable";
-
-export function tabState(branch: BranchState): TabState {
-  if (branch.loading) return "working";
-  return branch.query ? "ready" : "unavailable";
-}
 
 export interface Rows {
   columns: string[];
@@ -74,28 +41,6 @@ export function rowsOf(result: unknown): Rows | null {
 export function redirectOf(result: unknown): RedirectHandle | null {
   const r = result as { redirect?: RedirectHandle } | null;
   return typeof r === "object" && r !== null && r.redirect ? r.redirect : null;
-}
-
-export type Answer =
-  | { state: "working" }
-  | { state: "answered"; branch: BranchState; rows: Rows | null; redirect: RedirectHandle | null }
-  | { state: "none"; reason: string | null };
-
-/** The languages whose result is a table of rows, in the order the answer is taken from them. */
-const ANSWERING: readonly Target[] = ["sql", "cypher"];
-
-/** The answer: SQL's result, or Cypher's once SQL has none. While the one to be asked first is
- *  still working there is no answer yet, so an answer shown is never replaced by another. */
-export function answerOf(branches: Record<Target, BranchState>): Answer {
-  for (const target of ANSWERING) {
-    const branch = branches[target];
-    if (branch.loading) return { state: "working" };
-    const rows = rowsOf(branch.result);
-    const redirect = redirectOf(branch.result);
-    if (rows || redirect) return { state: "answered", branch, rows, redirect };
-  }
-  const reasons = ANSWERING.map((target) => branches[target].error);
-  return { state: "none", reason: reasons.find((r) => r !== null && r !== NOT_APPLICABLE) ?? null };
 }
 
 export interface ChartShape {
