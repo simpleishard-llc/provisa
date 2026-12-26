@@ -390,6 +390,126 @@ async def test_a_question_with_no_answer_says_why_and_makes_no_result(model, job
     assert "no table holds it" in told
 
 
+# -- every result a generator's branch carries -----------------------------------------------------
+
+#: A result delivered to the results store (REQ-1194, the size threshold of REQ-1224) is its
+#: handle, as provisa.nl.executor.execute answers it: one written to the object store
+#: (redirect.run_materialize) and one kept in the org's folder on this node (local_results.keep).
+DELIVERED = {
+    "object-store": {
+        "redirect": {
+            "sink": "object-store",
+            "redirect_url": "https://results.example/r/7f3a/result.parquet?X-Amz-Signature=s",
+            "row_count": 250000,
+            "expires_in": 3600,
+            "content_type": "application/vnd.apache.parquet",
+        }
+    },
+    "local": {
+        "redirect": {
+            "sink": "local",
+            "redirect_url": "https://provisa.example/data/redirect-file/7f3a.csv",
+            "row_count": 120001,
+            "expires_in": 600,
+            "content_type": "text/csv",
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("sink", sorted(DELIVERED))
+@pytest.mark.parametrize("by", ["sql", "cypher"])
+async def test_a_delivered_answer_says_where_its_rows_went_and_how_many(jobs, by, sink):
+    """An answering language's result delivered elsewhere is no rows: the agent and the page are
+    given its handle, and the agent's model read none of its rows."""
+    delivered = DELIVERED[sink]
+    if by == "cypher":
+        jobs.made["sql"] = BranchResult(error="Not available: no table holds it")
+    jobs.made[by] = BranchResult(query="the query", result=delivered, how=HOW)
+    found = await search_commands.answer_with_rows(chat_mod_state(), "analyst", "Total by region?")
+    assert found["answer"] == {"language": by, "query": "the query", **delivered}
+    assert found["detail"]["queries"][by]["result"] == delivered
+    assert found["detail"]["how"]["model_input"]["rows"] == 0
+
+
+@pytest.mark.parametrize(
+    ("by", "result", "page"),
+    [
+        (
+            "sql",
+            {"columns": ["region", "total"], "rows": ROWS},
+            {
+                "columns": ["region", "total"],
+                "rows": ROWS,
+                "row_count": 2,
+                "total_rows": 2,
+                "truncated": False,
+            },
+        ),
+        (
+            "cypher",
+            {"columns": ["region"], "rows": ROWS},
+            {
+                "columns": ["region"],
+                "rows": ROWS,
+                "row_count": 2,
+                "total_rows": 2,
+                "truncated": False,
+            },
+        ),
+    ],
+)
+async def test_an_answer_of_rows_is_their_page_and_the_count_the_model_read(jobs, by, result, page):
+    if by == "cypher":
+        jobs.made["sql"] = BranchResult(error="Not available: no table holds it")
+    jobs.made[by] = BranchResult(query="the query", result=result, how=HOW)
+    found = await search_commands.answer_with_rows(chat_mod_state(), "analyst", "Total by region?")
+    assert found["answer"] == {"language": by, "query": "the query", **page}
+    assert found["detail"]["how"]["model_input"]["rows"] == 2
+
+
+@pytest.mark.parametrize(
+    ("target", "result"),
+    [
+        # GraphQL's document (nl.executor._execute_graphql).
+        ("graphql", {"data": {"orders": ROWS}}),
+        # gRPC's group-by and aggregate documents, and its masked read's rows.
+        ("grpc", {"group_by": [{"region": "north", "count": 1}]}),
+        ("grpc", {"aggregate": {"count": 2}, "nodes": ROWS}),
+        ("grpc", {"columns": ["region", "total"], "rows": ROWS}),
+        # The REST and JSON:API routes' bodies, as each answers.
+        ("openapi", ROWS),
+        ("jsonapi", {"data": [{"type": "orders", "id": "1", "attributes": ROWS[0]}]}),
+        # Any language's result delivered to the results store.
+        ("graphql", DELIVERED["object-store"]),
+        ("grpc", DELIVERED["local"]),
+        ("openapi", DELIVERED["local"]),
+        ("jsonapi", DELIVERED["object-store"]),
+    ],
+)
+async def test_a_language_that_does_not_answer_is_shown_as_its_result_is(jobs, target, result):
+    jobs.made[target] = BranchResult(query="the query", result=result)
+    found = await search_commands.answer_with_rows(chat_mod_state(), "analyst", "Total by region?")
+    shown = found["detail"]["queries"][target]["result"]
+    if isinstance(result, dict) and {"columns", "rows"} <= result.keys():
+        assert (shown["rows"], shown["row_count"]) == (ROWS, 2)
+    else:
+        assert shown == result
+    assert found["answer"]["language"] == "sql"
+
+
+async def test_the_agent_is_told_where_a_delivered_answer_went(model, jobs):  # noqa: F811
+    delivered = DELIVERED["object-store"]
+    jobs.made["sql"] = dataclasses.replace(jobs.made["sql"], result=delivered)
+    model.script([ASKED], "The answer was delivered as a file of 250000 rows.")
+    events = await _say(AgentTurn(_served()))
+    told = json.dumps(model.calls()[1].messages[-1], default=str)
+    assert delivered["redirect"]["redirect_url"] in told and "250000" in told
+    [made] = [e for e in events if e["type"] == chat_page.MADE]
+    assert made["queries"]["sql"]["result"] == delivered
+    assert made["how"]["model_input"]["rows"] == 0
+
+
 async def test_no_generated_query_reaches_a_person_who_may_not_open_explore(
     model,  # noqa: F811
     jobs,
