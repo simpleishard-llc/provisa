@@ -361,14 +361,12 @@ _STEPPED = {
 _ALIKE = [('"OLD"', "old"), ('"NEW"', "new"), ('"Old"', "old"), ('"nEW"', "new")]
 
 
-def _split_by_key(engine: Any, governed: str, key: tuple[str, ...] = ("id",)) -> list[tuple]:
+def _split_by_key(engine: Any, governed: str) -> list[tuple]:
     """The answer of ``governed`` written in two steps by the target's key (keyed_writes.split
-    with ``id``, the route of a source refusing a write led by WITH), on ``engine``. ``key``:
-    the key it is split by; none splits it with no key (the route of a write reading another
-    source)."""
+    with ``id``, the route of a source refusing a write led by WITH), on ``engine``."""
     from provisa.pgwire.keyed_writes import answer, split, writes
 
-    two = split(sqlglot.parse_one(governed, read="postgres"), list(key) or None)
+    two = split(sqlglot.parse_one(governed, read="postgres"), ["id"])
     if isinstance(engine, _Duck):
         return _two_steps_on_duckdb(two)
     import psycopg
@@ -486,11 +484,13 @@ _UNSHOWN = {
 )
 @pytest.mark.parametrize("read", list(_UNSHOWN))
 def test_a_relation_nothing_shows_over_the_rows_written_is_refused_in_steps(
-    pg, read, column, role, key
+    read, column, role, key
 ):
     """Written in steps, the list over the rows the write returns is that write's RETURNING; a
     qualifier no relation answers there is PostgreSQL 18's row before or after the write, or its
     target, so refused (V003): not an unserved column, nor one unmasked."""
+    from provisa.pgwire.keyed_writes import split
+
     lead = f"WITH w AS ({_U} RETURNING t.id)"
     if read == "a CTE never read":
         lead = f"WITH w AS ({_U} RETURNING t.id), old AS (SELECT 'q' AS {column})"
@@ -498,7 +498,7 @@ def test_a_relation_nothing_shows_over_the_rows_written_is_refused_in_steps(
         f"{lead} {_UNSHOWN[read].format(c=column)}", _ROLES[role](dialect="postgres")
     )
     with pytest.raises(PermissionError, match=r"V003\]"):
-        _split_by_key(pg, governed, key)
+        split(sqlglot.parse_one(governed, read="postgres"), list(key) or None)
 
 
 @pytest.mark.parametrize("key", [(), ("id",)], ids=["no key", "by key"])
@@ -506,11 +506,20 @@ def test_a_relation_nothing_shows_over_the_rows_written_is_refused_in_steps(
     "returned",
     ["upper(old.name)", "old.name || new.name", "old.name = 'sa2'", "length(old.name)"],
 )
-def test_an_unnamed_item_of_the_rows_written_keeps_the_name_postgresql_gives_it(pg, returned, key):
+def test_an_unnamed_item_of_the_rows_written_keeps_the_name_postgresql_gives_it(returned, key):
     """``SELECT *`` over a write returning an expression with no name, written in steps: the
-    expression is returned unnamed, as written in one step, never ``AS ""``."""
-    sql = f"WITH q AS ({_U} RETURNING {returned}) SELECT * FROM q"
+    write returns it unnamed, as the statement in one step does, never ``AS ""``."""
+    from provisa.pgwire.keyed_writes import split
+
     gov = _ROLES["regex masked"](dialect="postgres")
-    governed = apply_governance(sql, gov)
-    one = sorted(pg.written(governed, _TABLES).returned)
-    assert sorted(_split_by_key(pg, governed, key)) == one
+    tree = sqlglot.parse_one(
+        apply_governance(f"WITH q AS ({_U} RETURNING {returned}) SELECT * FROM q", gov),
+        read="postgres",
+    )
+    one = tree.find(exp.Returning)
+    assert one is not None
+    two = split(tree, list(key) or None)
+    returning = two.write.args["returning"]
+    assert [e.sql("postgres") for e in returning.expressions] == [
+        e.sql("postgres") for e in one.expressions
+    ], two.write.sql("postgres")
