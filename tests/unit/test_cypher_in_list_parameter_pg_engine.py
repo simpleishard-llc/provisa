@@ -14,8 +14,8 @@ Bolt, with Neo4j's null rules (REQ-2168). PostgreSQL reads no ``x IN $1``: the t
 PostgreSQL source directly and to the PostgreSQL engine.
 
 One launch on the PostgreSQL engine (control plane, sources and engine on one embedded server with
-the product's FDW set): the trips on one PostgreSQL source and their rides on another, so a match of
-both is the engine's."""
+the product's FDW set): the trips on one PostgreSQL source and their rides on another, in a database
+of their own, so a match of both is the engine's."""
 
 # Requirements: REQ-2168, REQ-913
 
@@ -27,7 +27,7 @@ import psycopg
 import pytest
 
 from tests import source_login
-from tests.integration.worker_boot_harness import WorkerBoot
+from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_cypher_in_list_parameter import (
     _HELD,
     _LISTS,
@@ -44,6 +44,9 @@ _RIDES_TABLE = """
 CREATE TABLE public.rides (id integer PRIMARY KEY, zone text);
 INSERT INTO public.rides VALUES (1, 'a'), (2, 'b'), (3, 'c')
 """
+_DATABASE = "provisa_cypher_lists_pg_engine"
+#: The rides' own database: a read of two sources of one database is that database's.
+_RIDES_DATABASE = "provisa_cypher_lists_pg_engine_rides"
 #: A list the client gives as null: ``x IN null`` is null, and so is ``NOT x IN null``.
 _NULL_LISTS: list[tuple[str, list[Any] | None]] = [("id", None), ("zone", None), ("day", None)]
 
@@ -73,10 +76,25 @@ def postgres(embedded_postgres_fdw):
 
 
 @pytest.fixture(scope="module")
-def server(postgres):
-    database = "provisa_cypher_lists_pg_engine"
+def rides_database(postgres):
+    with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{_RIDES_DATABASE}"'.encode())
+    try:
+        with psycopg.connect(postgres.dsn(_RIDES_DATABASE), autocommit=True) as conn:
+            conn.execute(_RIDES_TABLE.encode())
+            for statement in source_login.database_statements(_RIDES_DATABASE, "public"):
+                conn.execute(statement.encode())
+        yield _RIDES_DATABASE
+    finally:
+        with psycopg.connect(postgres.dsn(), autocommit=True) as conn:
+            conn.execute(f'DROP DATABASE IF EXISTS "{_RIDES_DATABASE}" WITH (FORCE)'.encode())
+
+
+@pytest.fixture(scope="module")
+def server(postgres, rides_database):
+    sales = _config("127.0.0.1", postgres.port, _DATABASE)["sources"][0]
     rides = {
-        "source_id": "sales-pg",
+        "source_id": "rides-pg",
         "domain_id": "sales",
         "schema": "public",
         "table": "rides",
@@ -92,16 +110,21 @@ def server(postgres):
     }
     with _launched(
         postgres,
-        database,
+        _DATABASE,
         env={
             "PROVISA_ENGINE": "pg",
-            "PROVISA_ENGINE_URL": postgres.dsn(database),
-            "PROVISA_MATERIALIZE_URL": postgres.dsn(database),
+            "PROVISA_ENGINE_URL": postgres.dsn(_DATABASE),
+            "PROVISA_MATERIALIZE_URL": postgres.dsn(_DATABASE),
         },
-        setup=";".join([_TRIPS_TABLE, _CODES, _RIDES_TABLE]),
+        setup=";".join([_TRIPS_TABLE, _CODES]),
         columns=({"name": "code", "data_type": "uuid"},),
         tables=(rides,),
         federation_engine="pg",
+        sources=[
+            sales,
+            {**sales, "id": "fares-pg", "gql_naming_convention": "hasura-default"},
+            {**sales, "id": "rides-pg", "database": rides_database},
+        ],
         relationships=[
             {
                 "id": "trip-ride",
