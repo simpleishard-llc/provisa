@@ -1006,9 +1006,9 @@ function App() {
                                 {/* REQ-2469: Polly's panel, for who holds the chat right. */}
                                 <CapabilityGate capability="chat">
                                   <ChatPanel />
-                                  {/* REQ-2436: inline Polly, offered on a configured model. */}
-                                  <InlinePollyStatus />
                                 </CapabilityGate>
+                                {/* REQ-2436: inline Polly, offered to a holder of chat on a configured model. */}
+                                <InlinePollyStatus />
                               </div>
                               <TraceDetailsHost />
                               {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
