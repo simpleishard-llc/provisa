@@ -23,6 +23,7 @@
     "pageIndicator": "पृष्ठ {{page}} / {{total}}",
     "filterPlaceholder": "पंक्तियाँ फ़िल्टर करें…",
     "groupByCol": "{{label}} के अनुसार समूहित करें",
+    "sortByCol": "{{label}} के अनुसार क्रमबद्ध करें",
     "ungroupLevel": "स्तर {{level}} का समूहन हटाएँ",
     "resizeColumn": "कॉलम का आकार बदलें",
     "nullValue": "null",

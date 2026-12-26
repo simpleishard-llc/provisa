@@ -23,6 +23,7 @@
     "pageIndicator": "第 {{page}} / {{total}} 页",
     "filterPlaceholder": "筛选行…",
     "groupByCol": "按 {{label}} 分组",
+    "sortByCol": "按 {{label}} 排序",
     "ungroupLevel": "取消第 {{level}} 级分组",
     "resizeColumn": "调整列宽",
     "nullValue": "null",
