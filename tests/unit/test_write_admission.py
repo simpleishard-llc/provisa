@@ -24,6 +24,7 @@ import sqlglot
 from sqlglot import expressions as exp
 
 from provisa.compiler.stage2 import GovernanceContext
+from tests.rules import rules_of
 from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import (
     WriteFormNotServed,
@@ -396,16 +397,12 @@ def test_a_merge_that_deletes_under_a_narrowed_delete_grant_deletes_only_its_row
 
 @pytest.mark.parametrize(("sql", "left"), _NARROWED_MERGES)
 def test_a_merge_that_deletes_under_a_d_rule_deletes_only_its_rows(pg, sql, left):
-    from tests.rules import rules_of
-
     gov = _gov()
     gov.write_rules = {"delete": rules_of({1: "region = 'east'"})}
     assert _merged(pg, _admitted_merge(sql, gov)) == left
 
 
 def test_a_merge_deletes_under_its_own_condition_and_the_d_rule_together(pg):
-    from tests.rules import rules_of
-
     gov = _gov()
     gov.write_rules = {"delete": rules_of({1: "region = 'east'"})}
     sql = (
@@ -425,8 +422,6 @@ def test_a_merge_whose_delete_deletes_every_row_is_not_narrowed(pg):
 
 @pytest.mark.parametrize(("sql", "_left"), _NARROWED_MERGES)
 def test_a_d_rule_reading_another_table_is_refused_by_name_for_a_merge(sql, _left):
-    from tests.rules import rules_of
-
     gov = _gov()
     gov.write_rules = {
         "delete": rules_of({1: "id IN (SELECT id FROM sales.closed)"}),
@@ -503,14 +498,9 @@ _ROW = "(id, region) VALUES (1, 'east')"
             "DELETE",
         ),
         ("INSERT INTO sales.orders REPLACE WHERE id = 1 SELECT 1, 'x'", "REPLACE WHERE", "DELETE"),
-        (f"INSERT OR REPLACE INTO sales.orders {_ROW}", "OR REPLACE", "DO UPDATE"),
-        (f"INSERT OR replace INTO sales.orders {_ROW}", "OR REPLACE", "DO UPDATE"),
         (f"INSERT INTO sales.orders {_ROW} ON CONFLICT REPLACE", "CONFLICT REPLACE", "DO UPDATE"),
-        (
-            f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY UPDATE region = 'x'",
-            "ON DUPLICATE KEY UPDATE",
-            "DO UPDATE",
-        ),
+        (f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY IGNORE", "other action", "DO NOTHING"),
+        (f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY", "any other action", "DO NOTHING"),
         ("INSERT INTO sales.orders REPLACE USING (id) SELECT 1, 'x'", "REPLACE USING", "DELETE"),
         (
             f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) UPDATE SET region = 'x'",
@@ -584,6 +574,12 @@ def test_a_form_served_to_no_role_is_refused_saying_what_to_use(sql, form, inste
             f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) DO UPDATE SET region = 'x'",
             ("insert", "update"),
         ),
+        (
+            f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY UPDATE region = 'x'",
+            ("insert", "update"),
+        ),
+        (f"INSERT OR REPLACE INTO sales.orders {_ROW}", ("insert", "update", "delete")),
+        (f"INSERT OR replace INTO sales.orders {_ROW}", ("insert", "update", "delete")),
         ("INSERT INTO sales.orders DEFAULT VALUES", ("insert",)),
         ("INSERT INTO sales.orders BY NAME SELECT 1 AS id", ("insert",)),
         ("INSERT INTO sales.orders SETTINGS async_insert = 1 SELECT 1, 'x'", ("insert",)),
@@ -616,12 +612,110 @@ def test_a_column_a_partition_clause_names_is_written_like_one_listed():
     assert apply_governance("INSERT INTO sales.orders PARTITION (p0) (id) SELECT 1", only_id)
 
 
+def test_a_meta_roles_check_holds_a_column_a_partition_clause_names():
+    """The member granting ``region`` allows 'east' alone, wherever the INSERT names the column."""
+    gov = _gov()
+    east, every = rules_of({0: "region = 'east'"})[0], rules_of({0: "TRUE"})[0]
+    gov.write_grants[1]["insert"] |= {
+        "check": every,
+        "holders": [
+            {"columns": ["id"], "rows": every, "check": every},
+            {"columns": ["region"], "rows": every, "check": east},
+        ],
+    }
+    sql = "INSERT INTO sales.orders PARTITION (region) (id) VALUES (1, 'west')"
+    with pytest.raises(WriteNotAdmitted, match="cannot be decided"):
+        apply_governance(sql, gov)
+    assert apply_governance("INSERT INTO sales.orders PARTITION (p0) (id) VALUES (1)", gov)
+
+
+# --- the inserts that change a row the table holds (REQ-2074) -------------------------------------
+
+_DUPLICATE = f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY UPDATE region = 'x'"
+_REPLACE = f"INSERT OR REPLACE INTO sales.orders {_ROW}"
+_CONFLICT = f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) DO UPDATE SET region = 'x'"
+
+
+@pytest.mark.parametrize(
+    ("sql", "held", "missing"),
+    [
+        (_CONFLICT, ("insert",), "the update grant"),
+        (_DUPLICATE, ("insert",), "the update grant"),
+        (_DUPLICATE, ("insert", "delete"), "the update grant"),
+        (_REPLACE, ("insert",), "the update and delete grants"),
+        (_REPLACE, ("insert", "update"), "the delete grant"),
+        (_REPLACE, ("insert", "delete"), "the update grant"),
+        (f"{_REPLACE} ON CONFLICT DO NOTHING", ("insert",), "the update and delete grants"),
+    ],
+)
+def test_an_insert_that_changes_a_held_row_is_refused_naming_the_grants_missing(sql, held, missing):
+    gov = _gov()
+    gov.write_grants[1] = {o: g for o, g in gov.write_grants[1].items() if o in held}
+    with pytest.raises(WriteNotAdmitted, match=f"the statement needs {missing} beside"):
+        apply_governance(sql, gov)
+
+
+@pytest.mark.parametrize("sql", [_DUPLICATE, _REPLACE])
+def test_an_insert_that_changes_a_held_row_needs_the_insert_grant_and_the_columns_it_changes(sql):
+    gov = _gov()
+    del gov.write_grants[1]["insert"]
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to insert this table"):
+        apply_governance(sql, gov)
+    gov = _gov()
+    gov.write_grants[1]["update"]["columns"] = ["id"]
+    with pytest.raises(ColumnNotWritable, match="column 'region'"):
+        apply_governance(sql, gov)
+
+
+@pytest.mark.parametrize(
+    ("sql", "operation"), [(_DUPLICATE, "update"), (_REPLACE, "update"), (_REPLACE, "delete")]
+)
+def test_an_insert_that_changes_a_held_row_is_refused_where_a_grant_or_a_rule_limits_rows(
+    sql, operation
+):
+    limits = f"{operation} grant limits or presets"
+    gov = _gov()
+    gov.write_grants[1][operation]["rows"] = rules_of({1: "region = 'east'"})[1]
+    with pytest.raises(WriteNotAdmitted, match=limits):
+        apply_governance(sql, gov)
+    gov = _gov()
+    gov.write_rules = {operation: rules_of({1: "region = 'east'"})}
+    with pytest.raises(WriteNotAdmitted, match=limits):
+        apply_governance(sql, gov)
+    gov = _gov(rls=_EAST)
+    for grant in gov.write_grants[1].values():
+        grant["rows"] = grant["check"] = "TRUE"
+    with pytest.raises(WriteNotAdmitted, match="limits or presets"):
+        apply_governance(sql, gov)
+
+
+@pytest.mark.parametrize("sql", [_DUPLICATE, _REPLACE])
+def test_an_insert_that_changes_a_held_row_is_refused_where_the_update_grant_presets(sql):
+    gov = _gov()
+    gov.all_columns[1].append(("by", "varchar"))
+    gov.write_grants[1]["update"]["presets"] = [{"column": "by", "source": "value", "value": "me"}]
+    with pytest.raises(WriteNotAdmitted, match="update grant limits or presets"):
+        apply_governance(sql, gov)
+
+
+def test_a_replace_writes_what_the_insert_grant_presets_over_the_held_row():
+    gov = _gov()
+    gov.all_columns[1].append(("by", "varchar"))
+    gov.write_grants[1]["insert"]["presets"] = [{"column": "by", "source": "value", "value": "me"}]
+    with pytest.raises(ColumnNotWritable, match="column 'by'"):
+        apply_governance(_REPLACE, gov)
+    gov.write_grants[1]["update"]["columns"].append("by")
+    assert "'me'" in apply_governance(_REPLACE, gov)
+
+
 _WHENS = (
     "WHEN MATCHED AND s.id = 1 THEN UPDATE SET region = 'x' WHEN MATCHED THEN DELETE "
     "WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED THEN INSERT (id) VALUES (1)"
 )
 _WRITTEN = {
     "insert": f"INSERT INTO sales.orders AS o {_ROW} ON CONFLICT DO NOTHING RETURNING id",
+    "duplicate": f"INSERT INTO sales.orders {_ROW} ON DUPLICATE KEY UPDATE region = 'x'",
+    "replace": f"INSERT OR REPLACE INTO sales.orders AS o {_ROW} RETURNING id",
     "update": "UPDATE sales.orders AS o SET region = 'x' FROM s WHERE s.id = o.id",
     "delete": "DELETE FROM sales.orders AS o USING s WHERE s.id = o.id",
     "merge": f"MERGE INTO sales.orders AS o USING s ON o.id = s.id {_WHENS}",

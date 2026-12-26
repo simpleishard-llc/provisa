@@ -34,7 +34,9 @@ import sqlglot
 from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.executor.drivers.mysql import MySQLDriver
 from provisa.executor.pool import SourcePool
+from provisa.executor.result import QueryResult
 from tests.unit import test_mutation_answers_by_role as shop
 from tests.unit.test_sql_endpoint_governance import sql_client  # noqa: F401  # a fixture
 
@@ -456,9 +458,6 @@ _FORMS = {
     "INSERT OVERWRITE public.people (id, name, region) VALUES (9, 'z', 'z')": (
         "'people' does not take INSERT OVERWRITE"
     ),
-    "INSERT OR REPLACE INTO public.people (id, name, region) VALUES (1, 'z', 'z')": (
-        "'people' does not take INSERT OR REPLACE"
-    ),
     "TRUNCATE public.people CASCADE": "'people' does not take TRUNCATE ... CASCADE",
     "INSERT INTO public.people REPLACE USING (id) SELECT 1, 'z', 'z'": (
         "'people' does not take INSERT ... REPLACE USING"
@@ -542,6 +541,110 @@ async def test_a_role_holding_only_an_insert_grant_adds_rows_and_changes_none(fr
         status, body = await fronts.http("whole", sql)
         assert status == 403, (sql, body)
     assert await _held(fronts) == [1, 2, 3, 4, 5, 6]
+
+
+#: An INSERT that changes a row the table holds, with the grants it needs beside the insert grant.
+_REPLACE = "INSERT OR REPLACE INTO public.people (id, name, region) VALUES (1, '{0}', '{0}')"
+_DUPLICATE = (
+    "INSERT INTO public.people (id, name, region) VALUES (1, '{0}', '{0}') "
+    "ON DUPLICATE KEY UPDATE region = '{0}'"
+)
+
+
+async def _rows(fronts) -> list[tuple]:
+    read = "SELECT id, name, region FROM public.people ORDER BY id"
+    _status, body = await fronts.http("whole", read)
+    return [tuple(row.values()) for row in body["data"]["sql"]]
+
+
+async def test_every_surface_replaces_a_row_for_a_role_holding_every_grant(fronts):
+    held = await _rows(fronts)
+    status, body = await fronts.http("whole", _REPLACE.format("http"))
+    assert status == 200, body
+    assert await _rows(fronts) == [(1, "http", "http"), *held[1:]]
+    for prepare in (False, True):
+        said = await fronts.pgwire("whole", [_REPLACE.format(f"pg{prepare}")], prepare=prepare)
+        assert not isinstance(said[0], Exception), said
+        assert (await _rows(fronts))[0] == (1, f"pg{prepare}", f"pg{prepare}")
+    for how in ("update", "prepared update"):
+        said = await fronts.flight(how, "whole", [_REPLACE.format(how)])
+        assert not isinstance(said[0], Exception), said
+        assert await _rows(fronts) == [(1, how, how), *held[1:]]
+
+
+class _MySQL(MySQLDriver):
+    """A MySQL source that takes each statement as sent and runs none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list[str] = []
+
+    async def execute(self, statement: Any) -> QueryResult:
+        self.sent.append(statement.text)
+        return QueryResult(rows=[], column_names=[], rowcount=1)
+
+    async def execute_reporting_generated(self, statement: Any) -> QueryResult:
+        return await self.execute(statement)
+
+    async def close(self) -> None:
+        pass
+
+
+async def _on_mysql(fronts) -> _MySQL:
+    """The served table on a MySQL source: the one whose own form ON DUPLICATE KEY UPDATE is."""
+    driver, state = _MySQL(), fronts.state
+    await state.source_pools.remove("shop")
+    await state.source_pools.add_driver("shop", driver, "mysql", made_at=0)
+    state.source_types, state.source_dialects = {"shop": "mysql"}, {"shop": "mysql"}
+    return driver
+
+
+async def test_every_surface_sends_on_duplicate_key_update_for_a_role_holding_its_grants(fronts):
+    driver = await _on_mysql(fronts)
+    _holding(fronts, "insert", "update")
+    sql = _DUPLICATE.format("z")
+    status, body = await fronts.http("whole", sql)
+    assert status == 200, body
+    said = [
+        *await fronts.pgwire("whole", [sql]),
+        *await fronts.pgwire("whole", [sql], prepare=True),
+        *await fronts.flight("update", "whole", [sql]),
+        *await fronts.flight("prepared update", "whole", [sql]),
+    ]
+    assert not [answer for answer in said if isinstance(answer, Exception)], said
+    assert (
+        driver.sent
+        == [
+            "INSERT INTO `public`.`people` (`id`, `name`, `region`) VALUES (1, 'z', 'z') "
+            "ON DUPLICATE KEY UPDATE region = 'z'"
+        ]
+        * 5
+    )
+
+
+@pytest.mark.parametrize(
+    ("form", "missing"),
+    [(_REPLACE, "the update and delete grants"), (_DUPLICATE, "the update grant")],
+    ids=["replace", "duplicate"],
+)
+async def test_every_surface_refuses_a_role_holding_only_an_insert_grant_a_change_of_a_held_row(
+    fronts, form, missing
+):
+    _holding(fronts, "insert")
+    held, sql = await _rows(fronts), form.format("z")
+    fronts.routed.clear()
+    status, body = await fronts.http("whole", sql)
+    assert status == 403 and f"needs {missing}" in body["detail"], body
+    said = [
+        *await fronts.pgwire("whole", [sql]),
+        *await fronts.pgwire("whole", [sql], prepare=True),
+        *await fronts.flight("update", "whole", [sql]),
+        *await fronts.flight("prepared update", "whole", [sql]),
+    ]
+    for answer in said:
+        assert isinstance(answer, Exception) and f"needs {missing}" in str(answer), answer
+    assert fronts.routed == []
+    assert await _rows(fronts) == held
 
 
 async def test_a_delete_naming_several_tables_by_alias_is_refused(fronts):

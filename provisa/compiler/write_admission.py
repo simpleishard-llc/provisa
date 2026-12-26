@@ -19,7 +19,8 @@ table for the operation (REQ-2074), in this order:
 2. **The grant.** The role holds a grant for the operation on the table: an INSERT an insert
    grant, an UPDATE an update grant, a DELETE a delete grant, a TRUNCATE a delete grant over
    every row, a MERGE both an insert and an update grant over every row, an INSERT ... ON
-   CONFLICT DO UPDATE an update grant over every row too.
+   CONFLICT DO UPDATE or ON DUPLICATE KEY UPDATE an update grant over every row too, an INSERT
+   OR REPLACE an update and a delete grant over every row too.
 3. **The columns.** Every column an INSERT lists (all of the table's when it lists none) or an
    UPDATE sets is one the grant names; whether the role can read it is not consulted. A column
    the grant presets is the grant's to set: the statement may not supply it, and the grant's
@@ -31,9 +32,9 @@ table for the operation (REQ-2074), in this order:
    the operation, and a role with no rule for a right is not narrowed. A MERGE that deletes
    (a WHEN ... THEN DELETE) needs the delete grant too, and those three join each such WHEN's
    condition over the target row, as they join a DELETE's WHERE; one that reads another table
-   cannot stand there and is refused. A TRUNCATE, a MERGE's insert and update and an
-   ``ON CONFLICT DO UPDATE`` cannot carry a predicate, so a role whose reads are narrowed is
-   refused them.
+   cannot stand there and is refused. A TRUNCATE, a MERGE's insert and update, an
+   ``INSERT OR REPLACE`` and the update of an INSERT in conflict cannot carry a predicate, so a
+   role whose reads are narrowed is refused them.
 5. **The rows it leaves behind.** An INSERT's rows, and the new values of an UPDATE that sets a
    column the grant's check reads, are checked against the check before anything is sent to a
    source: the supplied values are put in the check's place for those columns and the resulting
@@ -42,10 +43,10 @@ table for the operation (REQ-2074), in this order:
    differently (a case-insensitive collation, an implicit cast) the write is admitted or refused
    by this answer.
 
-A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``INSERT OR
-REPLACE``, ``TRUNCATE ... CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is
-refused before any of these, naming the form to use instead. So is a write holding any part that is
-not known here (``_KNOWN_PARTS``).
+A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``TRUNCATE ...
+CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is refused before any of
+these, naming the form to use instead. So is a write holding any part that is not known here
+(``_KNOWN_PARTS``).
 
 A grant that states no rows or check takes the role's read row filter on the table: a role
 writes the rows it reads unless its grant says otherwise. ``TRUE`` is every row.
@@ -157,9 +158,7 @@ _FORMS_NOT_SERVED = {
     "overwrite": ("INSERT OVERWRITE", _USE_DELETE),
     "replace_where": ("INSERT ... REPLACE WHERE", _USE_DELETE),
     "replace_using": ("INSERT ... REPLACE USING", _USE_DELETE),
-    "or_replace": ("INSERT OR REPLACE", _USE_CONFLICT),
     "conflict_replace": ("INSERT ... ON CONFLICT REPLACE", _USE_CONFLICT),
-    "duplicate_key": ("INSERT ... ON DUPLICATE KEY UPDATE", _USE_CONFLICT),
     "conflict_action": (
         "INSERT ... ON CONFLICT with any other action",
         "it says neither DO NOTHING nor DO UPDATE. Use INSERT ... ON CONFLICT DO NOTHING, or "
@@ -220,7 +219,7 @@ _KNOWN_PARTS: dict[type[exp.Expression], frozenset[str]] = {
     exp.Merge: frozenset("with_ this using on using_cond whens returning".split()),
     exp.TruncateTable: frozenset("expressions exists only identity option partition".split()),
     exp.OnConflict: frozenset(
-        "action expressions conflict_keys constraint index_predicate where".split()
+        "duplicate action expressions conflict_keys constraint index_predicate where".split()
     ),
     exp.When: frozenset("matched source condition then".split()),
     exp.Returning: frozenset({"expressions"}),
@@ -249,12 +248,21 @@ def _said_word(node: exp.Expression, part: str) -> str:
 
 
 def _conflict_not_served(conflict: exp.Expression) -> str | None:
-    if conflict.args.get("duplicate"):
-        return "duplicate_key"
     action = _said_word(conflict, "action")
     if action == "REPLACE":
         return "conflict_replace"
+    if conflict.args.get("duplicate"):
+        return None if action == "UPDATE" else "conflict_action"
     return None if action in ("DO NOTHING", "DO UPDATE") else "conflict_action"
+
+
+def _conflict_update(tree: exp.Insert) -> str | None:
+    """The form by which an INSERT updates the row it is in conflict with, or None."""
+    conflict = tree.args.get("conflict")
+    if conflict is None or _said_word(conflict, "action") not in ("UPDATE", "DO UPDATE"):
+        return None
+    duplicate = conflict.args.get("duplicate")
+    return "INSERT ... ON DUPLICATE KEY UPDATE" if duplicate else "INSERT ... ON CONFLICT DO UPDATE"
 
 
 def _insert_not_served(tree: exp.Insert) -> str | None:
@@ -265,9 +273,7 @@ def _insert_not_served(tree: exp.Insert) -> str | None:
     if tree.args.get("using"):
         return "replace_using"
     alternative = _said_word(tree, "alternative")
-    if alternative == "REPLACE":
-        return "or_replace"
-    if alternative not in ("", "IGNORE", "ABORT", "FAIL", "ROLLBACK"):
+    if alternative not in ("", "REPLACE", "IGNORE", "ABORT", "FAIL", "ROLLBACK"):
         return "unknown_insert"
     if tree.args.get("by_name") and not isinstance(tree.args.get("expression"), exp.Query):
         return "unknown_insert"  # rows given as VALUES have no names to go by
@@ -1135,6 +1141,45 @@ def _fold_target_alias(tree: exp.Expression, table: exp.Table) -> None:
             qualifier.set("this", folded)
 
 
+def _admit_held_rows(
+    gov: "GovernanceContext",
+    table_id: int,
+    name: str,
+    said: str,
+    operations: tuple[str, ...],
+    columns: list[str],
+) -> None:
+    """Admit what an INSERT in the form ``said`` does to the rows the table holds: ``operations``
+    (REQ-2074), writing ``columns``. Which rows it meets is the source's to find, so each
+    operation's grant is over every row, and no rule of the role narrows them (REQ-039,
+    REQ-2188)."""
+    held = gov.write_grants.get(table_id, {})
+    missing = [operation for operation in operations if held.get(operation) is None]
+    if missing:
+        raise WriteNotAdmitted(
+            f"{said} on {name!r}: role {gov.role_id!r} is not permitted to "
+            f"{' or '.join(missing)} this table, and the statement needs the "
+            f"{' and '.join(missing)} grant{'s' if len(missing) > 1 else ''} beside the insert grant"
+        )
+    for operation in operations:
+        grant = held[operation]
+        if operation == "update":
+            _require_columns(gov, grant, name, columns)
+            grant = for_columns(grant, columns)
+        if (
+            grant.get("presets")
+            or _rule(gov, table_id, operation) is not None
+            or not _every_row(gov.rls_rules.get(table_id))
+            or not _every_row(_predicate(gov, table_id, grant.get("rows")))
+            or not _every_row(_predicate(gov, table_id, grant.get("check")))
+        ):
+            raise WriteNotAdmitted(
+                f"{said} on {name!r}: role {gov.role_id!r}'s {operation} grant limits or presets "
+                f"the rows it may {operation}, which the statement cannot apply to the rows the "
+                f"table holds. Use INSERT and {operation.upper()}."
+            )
+
+
 def written_table_id(tree: exp.Expression, gov: "GovernanceContext") -> int:
     """The registered table a write targets — what the steps after a successful write act on
     (its cached reads dropped, its views marked stale, its change event and sinks)."""
@@ -1228,31 +1273,17 @@ def admit_write(
         columns = (
             listed if listed is not None else [c for c, _ in gov.all_columns.get(table_id, [])]
         )
-        _require_columns(gov, grant, name, _with_partition_columns(gov, table_id, table, columns))
-        conflict = tree.args.get("conflict")
-        if (
-            conflict is not None
-            and conflict.args.get("action") is not None
-            and conflict.args["action"].name.upper() == "DO UPDATE"
-        ):
-            update = _grant(gov, table_id, name, "update")
-            set_columns = _set_columns(conflict.expressions)
-            _require_columns(gov, update, name, set_columns)
-            update = for_columns(update, set_columns)
-            if (
-                update.get("presets")
-                or _rule(gov, table_id, "update") is not None  # REQ-2188
-                or not _every_row(gov.rls_rules.get(table_id))  # REQ-039: rows it cannot read
-                or not (
-                    _every_row(_predicate(gov, table_id, update.get("rows")))
-                    and _every_row(_predicate(gov, table_id, update.get("check")))
-                )
-            ):
-                raise WriteNotAdmitted(
-                    f"INSERT ... ON CONFLICT DO UPDATE on {name!r}: role {gov.role_id!r}'s "
-                    "update grant limits or presets the rows it may update, which the conflict "
-                    "update cannot apply. Use INSERT and UPDATE."
-                )
+        columns = _with_partition_columns(gov, table_id, table, columns)
+        _require_columns(gov, grant, name, columns)
+        updates = _conflict_update(tree)
+        if updates is not None:
+            set_columns = _set_columns(tree.args["conflict"].expressions)
+            _admit_held_rows(gov, table_id, name, updates, ("update",), set_columns)
+        if _said_word(tree, "alternative") == "REPLACE":
+            # What the grant presets is written over the replaced row too.
+            replaced = [*columns, *(p["column"] for p in grant.get("presets") or [])]
+            operations = ("update", "delete")
+            _admit_held_rows(gov, table_id, name, "INSERT OR REPLACE", operations, replaced)
         presets = _preset_values(gov, table_id, name, grant, session_vars)
         listed = _apply_insert_presets(tree, listed, presets, name)
         grant = for_columns(grant, columns)
