@@ -2109,7 +2109,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # A list of several types a WITH carries: each item its JSON.
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
-                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
+                # A map an UNWIND gives, answered as its JSON: each value as the value it is, where
+                # one engine holds the map's values as their JSON (DuckDB) and another as values
+                # (PostgreSQL's jsonb, transpile.postgres_maps).
+                as_json = exp.Cast(this=held.copy(), to=exp.DataType.build("JSON"))
+                projection.replace(exp.alias_(as_json, name, quoted=True))
+                self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
             elif _is_json_list(projection) or self._lists_union_values(projection):
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
