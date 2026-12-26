@@ -12,11 +12,12 @@
 // settings inside it, and an (i) icon whose explanation appears on hover or keyboard focus.
 
 import { useState } from "react";
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { renderInForm, screen, fireEvent, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { SourceLoadManagementPanel } from "../SourceLoadManagementPanel";
 import type { SourceFormState } from "../SourceFormFields";
+import { forgetSourceKinds } from "../sourceKind";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -367,6 +368,92 @@ describe("SourceLoadManagementPanel", () => {
     );
     await vi.waitFor(() => expect(screen.queryByTestId("source-replicate-select")).toBeNull());
     expect(screen.getByTestId("cache-ttl-input")).toBeInTheDocument();
+    asked.mockRestore();
+  });
+});
+
+// REQ-2492: a pushed type is written by its own process and keeps no copy, so it is offered no
+// replica or freshness setting; its own cadence, where it has one, stands in their place.
+describe("for a kind the server says is PUSH", () => {
+  // Each test answers the kinds afresh: what an earlier test's server said is not remembered.
+  beforeEach(() => forgetSourceKinds());
+  function kinds(answers: Record<string, { reach: string; push_cadence: string | null }>) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const kind = decodeURIComponent(String(url).split("/admin/source-kinds/")[1]);
+      return new Response(
+        JSON.stringify({
+          cache_ttl_required: false,
+          sentinel_path: true,
+          tables_land: true,
+          live_only: false,
+          ...(answers[kind] ?? { reach: "live", push_cadence: null }),
+        }),
+      );
+    });
+  }
+
+  it("offers no replica, change signal, sentinel or freshness gate, and says why", async () => {
+    const asked = kinds({ kafka: { reach: "push", push_cadence: null } });
+    renderInForm(
+      <SourceLoadManagementPanel
+        form={{ ...FORM, type: "kafka", changeSignal: "kafka" }}
+        setForm={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId("source-reach-label")).toHaveTextContent(
+      "Push (written by its own process)",
+    );
+    expect(await screen.findByTestId("source-push-help")).toHaveTextContent(
+      "Written by its own process, which keeps no copy: it has no replica or freshness setting.",
+    );
+    expect(screen.queryByTestId("source-replicate-select")).toBeNull();
+    expect(screen.queryByTestId("change-signal-select")).toBeNull();
+    expect(screen.queryByTestId("sentinel-path-input")).toBeNull();
+    expect(screen.queryByTestId("freshness-gate-checkbox")).toBeNull();
+    expect(screen.queryByTestId("cache-ttl-input")).toBeNull();
+    // Not freshness settings: they stay.
+    expect(screen.getByTestId("max-live-concurrency-input")).toBeInTheDocument();
+    expect(screen.getByTestId("cache-enabled-checkbox")).toBeInTheDocument();
+    asked.mockRestore();
+  });
+
+  it("shows the Cache TTL as the push cadence of a kind whose loader runs on it", async () => {
+    const asked = kinds({ rss: { reach: "push", push_cadence: "cache_ttl" } });
+    const seen: SourceFormState[] = [];
+    function Rss() {
+      const [form, setForm] = useState<SourceFormState>({ ...FORM, type: "rss", cacheTtl: "300" });
+      return (
+        <SourceLoadManagementPanel
+          form={form}
+          setForm={(f) => {
+            seen.push(f);
+            setForm(f);
+          }}
+        />
+      );
+    }
+    renderInForm(<Rss />);
+    const cadence = await screen.findByTestId("push-cadence-input");
+    expect(cadence).toHaveValue("300");
+    expect(screen.getByText("Push cadence (seconds)")).toBeInTheDocument();
+    expect(screen.queryByTestId("cache-ttl-input")).toBeNull();
+    expect(screen.queryByTestId("source-replicate-select")).toBeNull();
+    fireEvent.change(cadence, { target: { value: "600" } });
+    expect(seen.at(-1)?.cacheTtl).toBe("600");
+    asked.mockRestore();
+  });
+
+  it("leaves a LIVE or PULL kind its replica and freshness settings", async () => {
+    const asked = kinds({ mysql: { reach: "pull", push_cadence: null } });
+    renderInForm(<SourceLoadManagementPanel form={{ ...FORM, type: "mysql" }} setForm={vi.fn()} />);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(await screen.findByTestId("source-replicate-select")).toBeInTheDocument();
+    expect(screen.getByTestId("cache-ttl-input")).toBeInTheDocument();
+    expect(screen.getByTestId("change-signal-select")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-push-help")).toBeNull();
+    expect(await screen.findByTestId("source-reach-label")).toHaveTextContent(
+      "Pull (a copy Provisa refreshes)",
+    );
     asked.mockRestore();
   });
 });

@@ -65,6 +65,7 @@ describe("the Sources page's engine reach", () => {
           label: "DuckDB",
           live_source_types: ["postgresql"],
           reachable_source_types: ["postgresql"],
+          source_type_reach: { postgresql: "live" },
         },
       ],
     });

@@ -10370,12 +10370,11 @@
   "es/sourceTypePicker.json::sourceTypePicker.categories.Subscriptions": "Subscriptions",
   "es/sourceTypePicker.json::sourceTypePicker.categorySubtitles.Code": "Business logic in Python or Node",
   "es/sourceTypePicker.json::sourceTypePicker.noMatch": "No source type matches.",
-  "es/sourceTypePicker.json::sourceTypePicker.reachLive": "Live (read in place)",
+  "es/sourceTypePicker.json::sourceTypePicker.reachLive": "Live (read in place, always current)",
   "es/sourceTypePicker.json::sourceTypePicker.reachLiveDev": "Live in dev mode; built sources are copied",
   "es/sourceTypePicker.json::sourceTypePicker.reachLiveDevIdentity": "Live in dev mode; built sources need the engine identity directory",
   "es/sourceTypePicker.json::sourceTypePicker.reachLiveOn": "Live on {{engines}} only",
   "es/sourceTypePicker.json::sourceTypePicker.reachNone": "Not reachable from this engine",
-  "es/sourceTypePicker.json::sourceTypePicker.reachReplica": "Replica (a refreshed copy)",
   "es/sourceTypePicker.json::sourceTypePicker.recent": "Recently used",
   "es/sourceTypePicker.json::sourceTypePicker.searchPlaceholder": "Search source types (name, e.g. postgres, mssql, kafka)",
   "es/sourceTypePicker.json::sourceTypePicker.title": "Choose a source type",
@@ -13329,5 +13328,11 @@
   "es/metricsPage.json::sqlJoinCanvas.alsoKind.using": "USING join",
   "es/metricsPage.json::sqlJoinCanvas.alsoKind.union": "UNION branch",
   "es/metricsPage.json::sqlJoinCanvas.alsoKind.statement": "Statement",
-  "es/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements"
+  "es/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements",
+  "es/sourceTypePicker.json::sourceTypePicker.reachPush": "Push (written by its own process)",
+  "es/sourceTypePicker.json::sourceTypePicker.reachPull": "Pull (a copy Provisa refreshes)",
+  "es/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushHelp": "Written by its own process, which keeps no copy: it has no replica or freshness setting.",
+  "es/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceSeconds": "Push cadence (seconds)",
+  "es/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceHint": "How often its loader writes what is new since its last run.",
+  "es/sourceFormFieldsExtended.json::sourceFormFieldsExtended.pushCadenceRequired": "Set the push cadence: its loader runs on it."
 }

@@ -30,8 +30,18 @@ import {
   ttlSignalMissingCacheTtl,
 } from "./loadManagement";
 import { useSourceKind } from "./sourceKind";
+import type { SourceTypeReach } from "../../api/admin";
 import { FormChecks, FormField, FormLayout } from "../../components/form/FormLayout";
 import { OffPeakWindowFields } from "../../components/admin/OffPeakWindowFields";
+
+/** REQ-2492: the text of each reach, the picker's own. */
+const REACH_TEXT: Record<SourceTypeReach, string> = {
+  live: "sourceTypePicker.reachLive",
+  live_dev: "sourceTypePicker.reachLiveDev",
+  live_dev_identity: "sourceTypePicker.reachLiveDevIdentity",
+  push: "sourceTypePicker.reachPush",
+  pull: "sourceTypePicker.reachPull",
+};
 
 export function SourceLoadManagementPanel({
   form,
@@ -45,6 +55,10 @@ export function SourceLoadManagementPanel({
   const isFixed = (key: keyof SourceFormState) => fixed?.has(key) === true;
   const kind = useSourceKind(form.type);
   const kindLands = kind?.cache_ttl_required === true;
+  // REQ-2492: a pushed kind is written by its own process and keeps no copy: no replica or
+  // freshness setting is offered, and its cadence, where the server names one, takes their place.
+  const pushed = kind?.reach === "push";
+  const cadenceIsCacheTtl = pushed && kind?.push_cadence === "cache_ttl";
   // Offered unless the server says a source of this kind can have no sentinel (REQ-1148).
   const sentinelApplies = kind?.sentinel_path !== false;
   const staleSentinel = !sentinelApplies && form.sentinelPath !== "";
@@ -71,13 +85,24 @@ export function SourceLoadManagementPanel({
         <Text size="xs" c="dimmed" data-testid="source-load-management-help">
           {t("sourceFormFieldsExtended.loadManagementHelp")}
         </Text>
+        {/* REQ-2492: the type's reach, as the type picker labels it. */}
+        {kind?.reach && (
+          <Text size="xs" fw={600} data-testid="source-reach-label">
+            {t(REACH_TEXT[kind.reach])}
+          </Text>
+        )}
+        {pushed && (
+          <Text size="xs" c="dimmed" data-testid="source-push-help">
+            {t("sourceFormFieldsExtended.pushHelp")}
+          </Text>
+        )}
         {fixed && fixed.size > 0 && (
           <Text size="xs" c="dimmed" data-testid="source-load-management-fixed">
             {t("connectorSetup.fixedHint")}
           </Text>
         )}
         <FormLayout>
-          {kind?.live_only !== true && (
+          {kind?.live_only !== true && !pushed && (
             <FormField size="medium">
               <ReplicateSelect
                 value={form.replicate}
@@ -95,52 +120,79 @@ export function SourceLoadManagementPanel({
               />
             </FormField>
           )}
+          {/* REQ-2492: the Cache TTL a pushed kind's loader runs on is its push cadence. */}
+          {cadenceIsCacheTtl && (
+            <FormField hint={t("sourceFormFieldsExtended.pushCadenceHint")} size="medium">
+              <NumberInput
+                min={1}
+                allowDecimal={false}
+                label={t("sourceFormFieldsExtended.pushCadenceSeconds")}
+                value={form.cacheTtl === "" ? "" : Number(form.cacheTtl)}
+                onChange={(v) => setForm({ ...form, cacheTtl: v === "" ? "" : String(v) })}
+                readOnly={isFixed("cacheTtl")}
+                error={
+                  ttlSignalMissingCacheTtl(
+                    form.changeSignal,
+                    sourceFormCacheTtl(form.cacheTtl),
+                    sourceFormLanded(form, kindLands),
+                  )
+                    ? t("sourceFormFieldsExtended.pushCadenceRequired")
+                    : undefined
+                }
+                data-testid="push-cadence-input"
+              />
+            </FormField>
+          )}
           {/* Medium, not short: its error is a sentence. */}
-          <FormField hint={cacheTtlHint(form.cacheTtl, t)} size="medium">
-            <NumberInput
-              min={NEVER_EXPIRES}
-              label={t("sourceFormFieldsExtended.cacheTtlSeconds")}
-              value={form.cacheTtl === "" ? "" : Number(form.cacheTtl)}
-              onChange={(v) => setForm({ ...form, cacheTtl: v === "" ? "" : String(v) })}
-              placeholder={t("sourceFormFieldsExtended.cacheTtlPlaceholder")}
-              required={kindLands}
-              readOnly={isFixed("cacheTtl")}
-              error={
-                ttlSignalMissingCacheTtl(
-                  form.changeSignal,
-                  sourceFormCacheTtl(form.cacheTtl),
-                  sourceFormLanded(form, kindLands),
-                )
-                  ? t("sourceFormFieldsExtended.cacheTtlRequiredForSignal", {
-                      signal: form.changeSignal,
-                    })
-                  : undefined
-              }
-              data-testid="cache-ttl-input"
-            />
-          </FormField>
-          <FormField
-            docs="configuration/#freshness-and-load-who-decides"
-            help={t("sourceFormFieldsExtended.changeSignalTooltip")}
-            size="medium"
-          >
-            <Select
-              label={t("sourceFormFieldsExtended.changeSignal")}
-              value={form.changeSignal}
-              onChange={(v) => setForm({ ...form, changeSignal: v ?? "" })}
-              data={sourceChangeSignals(form.type).map((cs) => ({
-                value: cs,
-                // A source that asks its provider whether it changed says the choice in words.
-                label: SOURCE_PROBE_SOURCE_TYPES.has(form.type)
-                  ? t(`sourceFormFieldsExtended.sourceProbeSignal.${cs}`)
-                  : (CHANGE_SIGNAL_LABELS[cs] ?? cs),
-              }))}
-              allowDeselect={false}
-              disabled={isFixed("changeSignal")}
-              data-testid="change-signal-select"
-            />
-          </FormField>
-          {sentinelApplies && (
+          {!pushed && (
+            <FormField hint={cacheTtlHint(form.cacheTtl, t)} size="medium">
+              <NumberInput
+                min={NEVER_EXPIRES}
+                label={t("sourceFormFieldsExtended.cacheTtlSeconds")}
+                value={form.cacheTtl === "" ? "" : Number(form.cacheTtl)}
+                onChange={(v) => setForm({ ...form, cacheTtl: v === "" ? "" : String(v) })}
+                placeholder={t("sourceFormFieldsExtended.cacheTtlPlaceholder")}
+                required={kindLands}
+                readOnly={isFixed("cacheTtl")}
+                error={
+                  ttlSignalMissingCacheTtl(
+                    form.changeSignal,
+                    sourceFormCacheTtl(form.cacheTtl),
+                    sourceFormLanded(form, kindLands),
+                  )
+                    ? t("sourceFormFieldsExtended.cacheTtlRequiredForSignal", {
+                        signal: form.changeSignal,
+                      })
+                    : undefined
+                }
+                data-testid="cache-ttl-input"
+              />
+            </FormField>
+          )}
+          {!pushed && (
+            <FormField
+              docs="configuration/#freshness-and-load-who-decides"
+              help={t("sourceFormFieldsExtended.changeSignalTooltip")}
+              size="medium"
+            >
+              <Select
+                label={t("sourceFormFieldsExtended.changeSignal")}
+                value={form.changeSignal}
+                onChange={(v) => setForm({ ...form, changeSignal: v ?? "" })}
+                data={sourceChangeSignals(form.type).map((cs) => ({
+                  value: cs,
+                  // A source that asks its provider whether it changed says the choice in words.
+                  label: SOURCE_PROBE_SOURCE_TYPES.has(form.type)
+                    ? t(`sourceFormFieldsExtended.sourceProbeSignal.${cs}`)
+                    : (CHANGE_SIGNAL_LABELS[cs] ?? cs),
+                }))}
+                allowDeselect={false}
+                disabled={isFixed("changeSignal")}
+                data-testid="change-signal-select"
+              />
+            </FormField>
+          )}
+          {sentinelApplies && !pushed && (
             <FormField
               docs="configuration/#freshness-and-load-who-decides"
               help={t("sourceFormFieldsExtended.sentinelPathTooltip")}
@@ -186,7 +238,7 @@ export function SourceLoadManagementPanel({
           </FormField>
           {/* REQ-1141: when a source read only on schedule is refreshed. Both are optional: with
               no window the refresh follows the Cache TTL or the change probe. */}
-          {form.loadProtected && (
+          {form.loadProtected && !pushed && (
             <OffPeakWindowFields
               window={form.offPeakWindow}
               tz={form.offPeakTz}
@@ -211,19 +263,21 @@ export function SourceLoadManagementPanel({
                 data-testid="cache-enabled-checkbox"
               />
             </FormField>
-            <FormField
-              docs="configuration/#freshness-and-load-who-decides"
-              help={t("sourceFormFieldsExtended.freshnessGateTooltip")}
-              size="short"
-            >
-              <Checkbox
-                label={t("sourceFormFieldsExtended.freshnessGate")}
-                checked={form.freshnessGate}
-                onChange={(e) => setForm({ ...form, freshnessGate: e.currentTarget.checked })}
-                disabled={isFixed("freshnessGate")}
-                data-testid="freshness-gate-checkbox"
-              />
-            </FormField>
+            {!pushed && (
+              <FormField
+                docs="configuration/#freshness-and-load-who-decides"
+                help={t("sourceFormFieldsExtended.freshnessGateTooltip")}
+                size="short"
+              >
+                <Checkbox
+                  label={t("sourceFormFieldsExtended.freshnessGate")}
+                  checked={form.freshnessGate}
+                  onChange={(e) => setForm({ ...form, freshnessGate: e.currentTarget.checked })}
+                  disabled={isFixed("freshnessGate")}
+                  data-testid="freshness-gate-checkbox"
+                />
+              </FormField>
+            )}
           </FormChecks>
         </FormLayout>
       </CollapsibleSection>

@@ -6,10 +6,11 @@
     "recent": "Zuletzt verwendet",
     "noMatch": "Kein Quelltyp passt.",
     "browse": "Durchsuchen…",
-    "reachLive": "Live (direkt gelesen)",
+    "reachLive": "Live (direkt gelesen, immer aktuell)",
     "reachLiveDev": "Live im Entwicklungsmodus; erstellte Quellen werden kopiert",
     "reachLiveDevIdentity": "Live im Entwicklungsmodus; erstellte Quellen benötigen das Identitätsverzeichnis der Engine",
-    "reachReplica": "Replikat (aktualisierte Kopie)",
+    "reachPush": "Push (vom eigenen Prozess geschrieben)",
+    "reachPull": "Pull (eine Kopie, die Provisa aktualisiert)",
     "reachLiveOn": "Live nur auf {{engines}}",
     "reachNone": "Von dieser Engine nicht erreichbar",
     "categories": {

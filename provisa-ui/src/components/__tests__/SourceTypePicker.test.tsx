@@ -353,4 +353,56 @@ describe("SourceTypePicker", () => {
     );
     expect(screen.getByTestId("source-type-picker-legend-liveDevIdentity")).toBeInTheDocument();
   });
+
+  // REQ-2492: each type shows its reach as LIVE, PUSH or PULL, each with its legend entry.
+  it("shows a pushed type as PUSH and a copied type as PULL, each in the legend", async () => {
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        groups={[
+          {
+            group: "Streaming",
+            items: [
+              {
+                value: "kafka",
+                label: "Kafka · PUSH",
+                name: "Kafka",
+                reach: { tag: "push", liveEngines: [] },
+              },
+            ],
+          },
+          {
+            group: "RDBMS",
+            items: [
+              {
+                value: "oracle",
+                label: "Oracle · PULL",
+                name: "Oracle",
+                reach: { tag: "pull", liveEngines: ["Trino"] },
+              },
+            ],
+          },
+        ]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const kafka = await screen.findByTestId("source-type-option-kafka");
+    expect(kafka).not.toBeDisabled();
+    expect(kafka.textContent).not.toContain("PUSH");
+    expect(screen.getByTestId("source-reach-push")).toHaveAttribute(
+      "aria-label",
+      "Push (written by its own process)",
+    );
+    expect(screen.getByTestId("source-reach-pull")).toHaveAttribute(
+      "aria-label",
+      "Pull (a copy Provisa refreshes)",
+    );
+    const legend = screen.getByTestId("source-type-picker-legend");
+    expect(legend).toHaveTextContent("Live (read in place, always current)");
+    expect(legend).toHaveTextContent("Push (written by its own process)");
+    expect(legend).toHaveTextContent("Pull (a copy Provisa refreshes)");
+    expect(legend).not.toHaveTextContent("Replica");
+  });
 });

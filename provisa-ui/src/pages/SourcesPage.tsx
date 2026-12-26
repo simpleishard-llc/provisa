@@ -524,7 +524,7 @@ export function SourcesPage() {
   const loading = sourcesLoading || (settingsLoading && settings === null);
 
   // Type dropdown annotated + gated by the current engine's reach (REQ-947): each option shows
-  // LIVE / REPLICA, and a type the engine cannot reach is disabled with the engine(s) that can.
+  // LIVE / PUSH / PULL (REQ-2492), and a type the engine cannot reach is disabled with the engine(s) that can.
   const typeSelectData = (): PickerGroup[] => [
     ...(connectors.length > 0
       ? [
@@ -551,7 +551,8 @@ export function SourcesPage() {
             label: `${pickerTypeLabel(s)}${reachSuffix(info)}`,
             // REQ-1938: the picker shows the plain name with a reach icon instead of the suffix.
             name: pickerTypeLabel(s),
-            reach: info,
+            // Unlabelled until the engine's reach is read (REQ-2492).
+            reach: info.tag === null ? undefined : { tag: info.tag, liveEngines: info.liveEngines },
             disabled: !info.selectable,
           };
         }),

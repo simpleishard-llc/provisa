@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { SourceReach } from "../../api/admin";
-import { BRAND_CARRIER, SOURCE_TYPES, TYPE_ALIAS } from "./constants";
+import type { SourceReach, SourceTypeReach } from "../../api/admin";
+import { BACKEND_TYPE, BRAND_CARRIER, SOURCE_TYPES, TYPE_ALIAS } from "./constants";
 
 export function getCategory(type: string) {
   return SOURCE_TYPES.find((s) => s.value === type)?.category ?? "RDBMS";
@@ -63,53 +63,46 @@ const REVERSE_TYPE_ALIAS: Record<string, string> = Object.fromEntries(
 );
 export const uiType = (backendValue: string) => REVERSE_TYPE_ALIAS[backendValue] ?? backendValue;
 
-export type ReachTag = "live" | "liveDev" | "liveDevIdentity" | "replica" | "unreachable";
+export type ReachTag = "live" | "liveDev" | "liveDevIdentity" | "push" | "pull" | "unreachable";
 export interface ReachInfo {
-  tag: ReachTag;
-  /** LIVE (attach), LIVE IN DEV MODE (a code type whose built sources land) and REPLICA (landed)
-   *  are selectable on the current engine; unreachable is not. */
+  /** The type's reach label on the current engine; null before the reach is read. */
+  tag: ReachTag | null;
+  /** Every reach but unreachable is selectable on the current engine. */
   selectable: boolean;
   /** Engine labels that read this type LIVE — the hint for a type unreachable on the current engine. */
   liveEngines: string[];
 }
 
-// Classify a source type against the CURRENTLY-configured engine, so the dropdown can annotate and
-// gate it — LIVE (engine attaches it in place), LIVE IN DEV MODE (a code type whose dev-mode
-// sources the engine attaches through their sidecar while its built sources land, REQ-2267),
-// REPLICA (Provisa lands a refreshed copy the engine reads), or unreachable here but LIVE on another
-// engine (REQ-947). Educates on the engine choice.
+const TAG_OF: Record<SourceTypeReach, ReachTag> = {
+  live: "live",
+  live_dev: "liveDev",
+  live_dev_identity: "liveDevIdentity",
+  push: "push",
+  pull: "pull",
+};
+
+// REQ-2492: label a picker entry by the reach the server computes for its type on the engine
+// serving the org (source_type_reach): LIVE (read in place, always current; LIVE in dev mode for a
+// code type whose built sources land, REQ-2267), PUSH (written by its own process), PULL (a copy
+// Provisa refreshes), or unreachable here, with the engines that read it LIVE (REQ-947). An entry
+// is read as the type it registers (BACKEND_TYPE): a brand as its carrier, Kaggle as files.
 export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachInfo {
-  if (!reach) return { tag: "live", selectable: true, liveEngines: [] };
-  const t = backendType(uiValue);
-  // kaggle (REQ-1780) is a client-side staging/download step, not a federated source type — it
-  // has no connector and never appears in any engine's live/reachable_source_types, so this
-  // engine-reach classification (REQ-947) always marked it unreachable and disabled the dropdown
-  // option outright, on every engine including DuckDB (confirmed live). It creates ordinary
-  // csv/parquet Sources once staged, which get their own correct reach classification then.
-  if (t === "kaggle") return { tag: "live", selectable: true, liveEngines: [] };
-  const current = reach.engines.find((e) => e.key === reach.engine);
+  if (!reach) return { tag: null, selectable: true, liveEngines: [] };
+  const t = BACKEND_TYPE[uiValue];
   const liveEngines = reach.engines
-    .filter((e) => (e.live_source_types ?? []).includes(t))
+    .filter((e) => e.source_type_reach[t] === "live")
     .map((e) => e.label);
-  if (current) {
-    if ((current.live_source_types ?? []).includes(t))
-      return { tag: "live", selectable: true, liveEngines };
-    if ((current.dev_live_source_types ?? []).includes(t)) {
-      // A built source is refused by name until the engine's server shares the identity directory.
-      if ((current.identity_gated_source_types ?? []).includes(t))
-        return { tag: "liveDevIdentity", selectable: true, liveEngines };
-      return { tag: "liveDev", selectable: true, liveEngines };
-    }
-    if ((current.reachable_source_types ?? []).includes(t))
-      return { tag: "replica", selectable: true, liveEngines };
-  }
+  const here = reach.engines.find((e) => e.key === reach.engine)?.source_type_reach[t];
+  if (here) return { tag: TAG_OF[here], selectable: true, liveEngines };
   return { tag: "unreachable", selectable: false, liveEngines };
 }
 
 export function reachSuffix(info: ReachInfo): string {
+  if (info.tag === null) return "";
   if (info.tag === "live") return " · LIVE";
   if (info.tag === "liveDev" || info.tag === "liveDevIdentity") return " · LIVE in dev mode";
-  if (info.tag === "replica") return " · REPLICA";
+  if (info.tag === "push") return " · PUSH";
+  if (info.tag === "pull") return " · PULL";
   return info.liveEngines.length ? ` · LIVE w/ ${info.liveEngines.join(", ")}` : " · unreachable";
 }
 

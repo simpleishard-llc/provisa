@@ -59,6 +59,12 @@ export const SOURCE_TYPES: SourceTypeOffer[] = generated.types.map((t) => ({
   ...(t.managed ? { managed: t.managed } : {}),
 }));
 
+/** REQ-2492: the type each picker entry is registered as (the descriptor's backend_type): a
+ * brand's carrier type, Kaggle's staged files a files source. Its reach is that type's. */
+export const BACKEND_TYPE: Record<string, string> = Object.fromEntries(
+  generated.types.map((t) => [t.name, t.backend_type]),
+);
+
 export const API_AUTH_TYPES = [
   { value: "none", label: "No Auth" },
   { value: "bearer", label: "Bearer Token" },

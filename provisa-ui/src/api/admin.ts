@@ -1583,10 +1583,16 @@ export interface EngineRegistryEntry {
   /** The part of `dev_live_source_types` whose built sources the engine refuses by name for want
    *  of the identity directory shared with its server (a Postgres engine). */
   identity_gated_source_types?: string[];
+  /** REQ-2492: every type this engine reaches, by its reach label, as the server computes it. */
+  source_type_reach?: Record<string, SourceTypeReach>;
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
 }
+
+/** REQ-2492: a type's reach on an engine: read in place (live; in dev mode alone for a code
+ *  type), written by its own process (push), or a copy Provisa refreshes (pull). */
+export type SourceTypeReach = "live" | "live_dev" | "live_dev_identity" | "push" | "pull";
 
 export interface FederationEngineState {
   /** The engine the service is actually running (resolved at boot), not the persisted selection. */
@@ -1609,7 +1615,7 @@ export interface FederationEngineState {
  *  none of the engine settings, which are the platform's. */
 export interface SourceReach {
   engine: string;
-  engines: Pick<
+  engines: (Pick<
     EngineRegistryEntry,
     | "key"
     | "label"
@@ -1618,7 +1624,8 @@ export interface SourceReach {
     | "identity_gated_source_types"
     | "reachable_source_types"
     | "unavailable"
-  >[];
+  > &
+    Required<Pick<EngineRegistryEntry, "source_type_reach">>)[];
 }
 
 export async function fetchSourceReach(): Promise<SourceReach> {

@@ -19,14 +19,21 @@
 //   built, and the engine's attach rule), so the Register Table form asks per source
 //   (/admin/source-kinds/{kind}/sources/{id}, REQ-2267);
 // - live_only: its tables are read live, never replicated, so no replication setting is offered.
+// - reach, push_cadence (REQ-2492): a PUSH kind is offered no replica or freshness setting; its
+//   cadence, where it has one, is shown in their place.
 
 import { useEffect, useState } from "react";
+import type { SourceTypeReach } from "../../api/admin";
 
 export interface SourceKind {
   cache_ttl_required: boolean;
   sentinel_path: boolean;
   tables_land: boolean;
   live_only: boolean;
+  /** REQ-2492: the kind's reach on the bound engine, absent where the engine does not reach it. */
+  reach?: SourceTypeReach;
+  /** REQ-2492: the setting that is a pushed kind's cadence ("cache_ttl"), or null. */
+  push_cadence: "cache_ttl" | null;
 }
 
 const asked = new Map<string, Promise<SourceKind>>();

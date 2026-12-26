@@ -6,10 +6,11 @@
     "recent": "Recent gebruikt",
     "noMatch": "Geen brontype komt overeen.",
     "browse": "Bladeren…",
-    "reachLive": "Live (ter plaatse gelezen)",
+    "reachLive": "Live (ter plaatse gelezen, altijd actueel)",
     "reachLiveDev": "Live in ontwikkelmodus; gebouwde bronnen worden gekopieerd",
     "reachLiveDevIdentity": "Live in ontwikkelmodus; gebouwde bronnen hebben de identiteitsmap van de engine nodig",
-    "reachReplica": "Replica (een ververste kopie)",
+    "reachPush": "Push (geschreven door zijn eigen proces)",
+    "reachPull": "Pull (een kopie die Provisa ververst)",
     "reachLiveOn": "Alleen live op {{engines}}",
     "reachNone": "Niet bereikbaar vanaf deze engine",
     "categories": {
