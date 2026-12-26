@@ -66,7 +66,10 @@ _STEP = re.compile(r"\AStep (\d+)\n")
 _ROWS_SAID = 5
 _DECIMAL = re.compile(r"-?\d+\.\d+")
 
-_ROWS_OF = "the number of the step whose rows it is, as its result says (Step 3: 3)"
+_ROWS_OF = (
+    "The number of the step whose rows it is, and nothing else: the integer 3 for the result that "
+    "begins Step 3"
+)
 _TAKES: dict[str, dict[str, str]] = {
     "rows": {"type": "integer", "description": f"{_ROWS_OF}."},
     "estimates": {
@@ -166,7 +169,11 @@ class _Taken:
 def _rows_of(name: str, number: Any, steps: Mapping[int, _Step]) -> _Taken:
     """The rows of step ``number`` for the result ``name``; ValueError says why it has none."""
     if isinstance(number, bool) or not isinstance(number, int):
-        raise ValueError(f"the result {name!r} takes the number of a step")
+        there = ", ".join(f"{n} ({s.name})" for n, s in steps.items() if s.current)
+        raise ValueError(
+            f"the result {name!r} takes the number of a step, a bare integer, and was given "
+            f"{_quoted(number)[:80]}; the steps of this message are {there or 'none yet'}"
+        )
     step = steps.get(number)
     if step is None:
         raise ValueError(

@@ -355,7 +355,8 @@ async def test_a_question_that_changes_nothing_makes_no_version(model, data):
     ("over", "why"),
     [
         ({"drivers": 7}, "no step has returned under that number"),
-        ({"sales": "north 1.2m"}, "takes the number of a step"),
+        ({"sales": "north 1.2m"}, "a bare integer, and was given"),
+        ({"sales": "Step 1"}, "the steps of this message are 1 (run_sql), 2 (run_sql)"),
         ({"summary": "The north leads with 1.2 million."}, "without naming the result"),
         ({"profit": 1}, "no result 'profit'"),
     ],

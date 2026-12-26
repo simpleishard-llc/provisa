@@ -218,6 +218,8 @@ export interface ChatMsg {
   acting?: ActingAs;
   /** The results this reply made (REQ-2465), the last where it made them twice. */
   version?: ResultsVersion;
+  /** The tools this reply called, in order: the steps a chat shows with it. */
+  tools?: ToolEvent[];
 }
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
@@ -262,6 +264,7 @@ interface AssistantTurn {
   plan: (plan: ChatPlan) => void;
   rounds: (rounds: RawTurn[]) => void;
   version: (version: ResultsVersion) => void;
+  tool: (tool: ToolEvent) => void;
 }
 
 export interface ToolEvent {
@@ -321,8 +324,15 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (id: string, isError: boolean) =>
+  const markToolResolved = (id: string, isError: boolean) => {
     setTools((prev) => withToolEnded(prev, id, isError));
+    setMessages((prev) => {
+      const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
+      // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
+      if (of) of.tools = withToolEnded(of.tools!, id, isError);
+      return [...prev];
+    });
+  };
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -390,9 +400,11 @@ export function useMcpChat(
           const { type: _type, call, ...detail } = ev;
           detailsRef.current.set(call, detail);
         } else if (ev.type === "plan") showPlan(ev.steps);
-        else if (ev.type === "tool_use")
-          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
-        else if (ev.type === "tool_result") {
+        else if (ev.type === "tool_use") {
+          const tool: ToolEvent = { id: ev.id, name: ev.name, input: ev.input, running: true };
+          setTools((p) => [...p, tool]);
+          turn.tool(tool);
+        } else if (ev.type === "tool_result") {
           markToolResolved(ev.id, ev.is_error);
           onServerToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
@@ -453,6 +465,12 @@ export function useMcpChat(
       version: (version: ResultsVersion) =>
         update((msg) => {
           msg.version = version;
+        }),
+      tool: (tool: ToolEvent) =>
+        update((msg) => {
+          // As an artifact is, added once.
+          if (!msg.tools?.some((held) => held.id === tool.id))
+            msg.tools = [...(msg.tools ?? []), tool];
         }),
     };
   };

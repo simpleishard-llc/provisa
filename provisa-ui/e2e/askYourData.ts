@@ -22,10 +22,17 @@ export interface Answer {
 }
 
 export async function answerWith(page: Page, answer: Answer): Promise<void> {
-  const events = [
+  // Every turn's calls have ids of their own, as a model's do.
+  let turn = 0;
+  const step = (id: string, name: string) => [
+    { type: "tool_use", id, name, input: {} },
+    { type: "tool_result", id, name, is_error: false },
+  ];
+  const events = (call: string) => [
+    ...step(call, "generate_explore_queries"),
     {
       type: "made",
-      call: "c1",
+      call,
       queries: answer.queries,
       how: answer.how,
       elapsed_ms: 343,
@@ -43,7 +50,7 @@ export async function answerWith(page: Page, answer: Answer): Promise<void> {
             columns: answer.columns,
             value: answer.rows,
             made_by: {
-              call: "c1",
+              call,
               tool: "generate_explore_queries",
               statement: "",
               command: null,
@@ -56,6 +63,7 @@ export async function answerWith(page: Page, answer: Answer): Promise<void> {
         now: null,
       },
     },
+    ...step(`${call}-shown`, "update_results"),
     { type: "text", text: "Answered." },
     { type: "done" },
   ];
@@ -65,7 +73,9 @@ export async function answerWith(page: Page, answer: Answer): Promise<void> {
   await page.route("**/admin/mcp/chat", (route) =>
     route.fulfill({
       contentType: "text/event-stream",
-      body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""),
+      body: events(`c${++turn}`)
+        .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+        .join(""),
     }),
   );
 }

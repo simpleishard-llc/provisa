@@ -176,6 +176,7 @@ export function AgentOpen({
           placeholder={placeholder}
           suggestions={[]}
           under={place === "page" ? under : undefined}
+          stepsInline={place === "page"}
         />
       </div>
     );
@@ -438,6 +439,7 @@ export function AgentOpen({
             suggestions={questions}
             opening={opening}
             under={under}
+            stepsInline
           />
         </div>
       )}

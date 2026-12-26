@@ -124,7 +124,16 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-view").getByText(/^Chat/).click();
     const update = page.getByTestId("agent-update");
     await expect(update).toHaveCount(1);
+    await expect(page.getByTestId("chat-steps")).toHaveText([/generate_explore_queries/]);
     await expect(update.getByTestId("agent-query-sql")).toContainText("SUM(orders.amount)");
+    // A second question goes on from the first, each with its own steps and answer.
+    await page.getByTestId("agent-chat").getByRole("textbox").fill("only the desks");
+    await page.getByTestId("agent-chat").getByRole("textbox").press("Enter");
+    await expect(update).toHaveCount(2);
+    await expect(page.getByTestId("chat-steps")).toHaveText([
+      /generate_explore_queries.*update_results/,
+      /generate_explore_queries.*update_results/,
+    ]);
     await shot("ask-chat");
   });
 }

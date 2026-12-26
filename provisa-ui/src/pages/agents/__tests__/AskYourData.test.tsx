@@ -513,11 +513,20 @@ describe("the answer", () => {
   });
 
   it("builds a second question on the first, and the chat holds both", async () => {
-    await askedAnd("pets", PETS);
+    const step = (id: string, name: string, is_error = false) => [
+      { type: "tool_use", id, name, input: {} },
+      { type: "tool_result", id, name, is_error },
+    ];
+    const first = await askFor("pets");
+    await first.answer(...step("c1", "generate_explore_queries"), ...answer(PETS));
     const next = await askFor("only the dogs");
     expect(next.body.messages.map((m) => m.content)).toEqual(["pets", "only the dogs"]);
     expect(next.body.showing).toEqual({ shows: "All rows" });
-    await next.answer(...answer({ ...PETS, rows: PETS.rows.slice(0, 1) }));
+    await next.answer(
+      ...step("c2", "generate_explore_queries", true),
+      ...step("c3", "run_sql"),
+      ...answer({ ...PETS, rows: PETS.rows.slice(0, 1) }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId("agent-answer-title")).toHaveTextContent("Only the dogs"),
     );
@@ -532,6 +541,14 @@ describe("the answer", () => {
       expect(within(update).getByTestId("agent-result-answer")).toBeInTheDocument();
       expect(within(update).getByTestId("agent-queries")).toHaveTextContent("sql query");
     }
+    // And the steps it took, with it, not one list over them all.
+    const steps = within(chat).getAllByTestId("chat-steps");
+    expect(steps.map((s) => s.textContent)).toEqual([
+      "generate_explore_queries",
+      "generate_explore_queriesrun_sql",
+    ]);
+    expect(within(steps[1]).getAllByTestId("chat-panel-tool-error-icon")).toHaveLength(1);
+    expect(screen.queryByTestId("chat-panel-tool-log")).toBeNull();
   });
 
   it("shows a list as a table, and its price by name once Chart is chosen", async () => {

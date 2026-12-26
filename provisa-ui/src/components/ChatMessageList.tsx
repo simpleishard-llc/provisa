@@ -30,6 +30,7 @@ import { CHAT_AVATAR_SIZE, ChatAvatar } from "./ChatAvatar";
 import type { ChatAuthor } from "./chatAuthor";
 import { MarkdownLink } from "./DocsLink";
 import { ChatPlan } from "./ChatPlan";
+import { ChatTools } from "./ChatTools";
 import { ChatWorkingMark } from "./ChatWorkingMark";
 import { CopySymbolButton } from "./CopyButton";
 import { HOVER_BAR_HOST, HoverBar } from "./HoverBar";
@@ -50,9 +51,11 @@ type Props = {
   answeredBy: ChatAuthor;
   /** What a message shows under its text. */
   under?: (message: ChatMsg) => ReactNode;
+  /** Whether each reply shows the tools it called, above what it says. */
+  steps?: boolean;
 };
 
-export function ChatMessageList({ messages, busy, me, answeredBy, under }: Props) {
+export function ChatMessageList({ messages, busy, me, answeredBy, under, steps = false }: Props) {
   const shown = messages
     .map((m, i) => ({ m, i, live: busy && i === messages.length - 1 }))
     .filter(
@@ -61,6 +64,7 @@ export function ChatMessageList({ messages, busy, me, answeredBy, under }: Props
         (m.artifacts?.length ?? 0) > 0 ||
         m.plan !== undefined ||
         m.version !== undefined ||
+        (steps && (m.tools?.length ?? 0) > 0) ||
         live,
     );
   return shown.map(({ m, i, live }, k) => (
@@ -90,6 +94,11 @@ export function ChatMessageList({ messages, busy, me, answeredBy, under }: Props
           <div aria-live="polite" data-testid="chat-plan-region">
             {m.plan && <ChatPlan plan={m.plan} />}
           </div>
+        )}
+        {steps && m.tools && (
+          <Box mb={6} data-testid="chat-steps">
+            <ChatTools tools={m.tools} live={live} />
+          </Box>
         )}
         {m.text ? (
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>

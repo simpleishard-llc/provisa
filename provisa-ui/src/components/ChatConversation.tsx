@@ -21,7 +21,6 @@ import {
   Button,
   FileButton,
   Group,
-  Loader,
   Paper,
   Pill,
   ScrollArea,
@@ -29,7 +28,7 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
-import { Check, Mic, MicOff, Paperclip, Pencil, Play, Square, Trash2, X } from "lucide-react";
+import { Mic, MicOff, Paperclip, Pencil, Play, Square, Trash2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import type { ChatSession } from "../hooks/useChatSession";
 import {
@@ -44,7 +43,8 @@ import { ChatMessageList } from "./ChatMessageList";
 import { personName, type ChatAuthor } from "./chatAuthor";
 import { WRAP } from "./chatWrap";
 import { EmojiPicker } from "./EmojiPicker";
-import { Tip, TipSurface } from "./Tip";
+import { ChatTools } from "./ChatTools";
+import { Tip } from "./Tip";
 
 export function ChatConversation({
   session,
@@ -54,6 +54,7 @@ export function ChatConversation({
   suggestions,
   opening,
   under,
+  stepsInline = false,
   onLeave,
 }: {
   session: ChatSession;
@@ -68,6 +69,8 @@ export function ChatConversation({
   opening?: ReactNode;
   /** What a message shows under its text. */
   under?: (message: ChatMsg) => ReactNode;
+  /** Whether each reply shows the tools it called, in place of the last one's above them all. */
+  stepsInline?: boolean;
   /** Told before the chat sends the person to another page. */
   onLeave?: () => void;
 }) {
@@ -195,48 +198,14 @@ export function ChatConversation({
 
   return (
     <>
-      {tools.length > 0 && (
+      {tools.length > 0 && !stepsInline && (
         <ScrollArea.Autosize
           mah={96}
           mb="xs"
           viewportRef={toolsScrollRef}
           data-testid="chat-panel-tool-log"
         >
-          <Group gap={6} wrap="wrap">
-            {tools.map((tl, i) => (
-              <TipSurface
-                key={i}
-                content={
-                  <Text
-                    component="pre"
-                    size="xs"
-                    style={{ margin: 0, whiteSpace: "pre-wrap", maxWidth: 280 }}
-                  >
-                    {tl.input !== undefined ? JSON.stringify(tl.input, null, 2) : "(no params)"}
-                  </Text>
-                }
-              >
-                <Badge
-                  size="sm"
-                  variant={tl.running ? "outline" : "light"}
-                  color={tl.error ? "red" : tl.running ? "grape" : "teal"}
-                  data-testid="chat-panel-tool-badge"
-                  data-running={tl.running ? "true" : "false"}
-                  leftSection={
-                    tl.running ? (
-                      <Loader size={10} color="grape" data-testid="chat-panel-tool-spinner" />
-                    ) : tl.error ? (
-                      <X size={10} data-testid="chat-panel-tool-error-icon" />
-                    ) : (
-                      <Check size={10} data-testid="chat-panel-tool-done-icon" />
-                    )
-                  }
-                >
-                  {tl.name}
-                </Badge>
-              </TipSurface>
-            ))}
-          </Group>
+          <ChatTools tools={tools} live />
         </ScrollArea.Autosize>
       )}
 
@@ -292,6 +261,7 @@ export function ChatConversation({
           me={me}
           answeredBy={answeredBy}
           under={under}
+          steps={stepsInline}
         />
       </ScrollArea>
 

@@ -2758,6 +2758,10 @@ async def _dispatch_tool(
         answer, detail = search_commands.answer_from_rows(
             await tool_commands.call(state, role, name, {**asked, "with_rows": True})
         )
+        person = await asyncio.to_thread(person_of, state, role, request)
+        if not person.explores():
+            # REQ-2469: what the model is not told it cannot repeat.
+            answer = {k: v for k, v in answer.items() if k != "query"}
         return {**answer, "artifact": {"type": chat_page.MADE, **detail}}
     if name == "search_catalog":
         return search_commands.catalog_from_rows(
