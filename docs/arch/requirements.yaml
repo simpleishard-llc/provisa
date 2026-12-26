@@ -103048,3 +103048,29 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-950
   - REQ-951
   - REQ-947
+
+- id: REQ-2489
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: connector-catalog-streams-logs-and-public-data
+  priority: SHOULD
+  type: behavioral
+  value: 'MongoDB and Redis sources are read live, in place, on every engine instead of through a refreshed copy where the engine has no connector for them.'
+  description: 'Maintainer 2026-12-26: do for MongoDB and Redis what REQ-2486 and REQ-2487 do for Trino and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source (REQ-2227, REQ-2267), reached over pgwire as code sources are. (2) An engine''s own native in-place connector wins (REQ-2486 amendment 2026-12-26): MongoDB stays on DuckDB''s mongo extension and on Trino''s connector, and Redis on Trino''s connector; the code source is the reach for MongoDB on the PostgreSQL engine and for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine can push is read whole and filtered after. (4) Tables and columns, defined tables (REQ-2234), credentials and TLS are as today; the source types, forms and settings are unchanged for the person registering them.'
+  scenario: 'Given a Redis source and a PostgreSQL source on the DuckDB engine
+
+    When a role joins a Redis table with a PostgreSQL table
+
+    Then the Redis rows are read live, with no copy made
+
+    Given a MongoDB source on the DuckDB engine
+
+    Then it is still read by DuckDB''s mongo extension'
+  related_reqs:
+  - REQ-2486
+  - REQ-2487
+  - REQ-2227
+  - REQ-2267
+  - REQ-2234

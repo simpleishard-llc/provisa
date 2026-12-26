@@ -29769,3 +29769,13 @@ Maintainer 2026-12-26. (Lead, the detail:) YUGABYTEDB AND GREENPLUM ARE READ LIV
 **Code:** —
 
 **Tests:** —
+
+### REQ-2489 · Source Connectors {#REQ-2489}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: do for MongoDB and Redis what [REQ-2486](#REQ-2486) and [REQ-2487](#REQ-2487) do for Trino and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source ([REQ-2227](#REQ-2227), [REQ-2267](#REQ-2267)), reached over pgwire as code sources are. (2) An engine's own native in-place connector wins ([REQ-2486](#REQ-2486) amendment 2026-12-26): MongoDB stays on DuckDB's mongo extension and on Trino's connector, and Redis on Trino's connector; the code source is the reach for MongoDB on the PostgreSQL engine and for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine can push is read whole and filtered after. (4) Tables and columns, defined tables ([REQ-2234](#REQ-2234)), credentials and TLS are as today; the source types, forms and settings are unchanged for the person registering them.
+
+**Code:** —
+
+**Tests:** —
