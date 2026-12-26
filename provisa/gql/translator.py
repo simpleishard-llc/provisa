@@ -1390,14 +1390,26 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """``steps`` with each node a WITH carries that a pattern cannot go on from read again
         under a name of its own, tied to the carried one by its identity (``MATCH (m) WHERE
         m = n``): an end of a walk, which reads its ends' tables itself; one of several labels'
-        rows at a relationship of a type, which a table's key joins; and one the pattern gives a
-        label it is not known to have."""
+        rows at a relationship of a type, which a table's key joins; one the pattern gives a
+        label it is not known to have; and one table's row at a relationship to any node, joined
+        on that table's key, never on a value built of it (REQ-603)."""
         return [self._step_anew(step) for step in steps]
 
     def _step_anew(self, step: MatchStep) -> MatchStep:
         tied: dict[str, str] = {}
 
-        def anew(node: NodePattern, typed: bool, walk: bool) -> NodePattern:
+        def to_any(path: PathPattern, i: int, optional: bool) -> bool:
+            """Whether the pattern's node ``i`` is an end of a relationship that names neither
+            its type nor its other end's label."""
+            beside = [
+                (r, i + n) for n, r in ((-1, path.rels[i - 1 : i]), (1, path.rels[i : i + 1]))
+            ]
+            return not optional and any(
+                rel and not rel[0].types and self._named_type(path.nodes[other]) is None
+                for rel, other in beside
+            )
+
+        def anew(node: NodePattern, typed: bool, walk: bool, any_end: bool) -> NodePattern:
             held = node.variable
             if held is None or held not in self._cte_sources:
                 return node
@@ -1406,9 +1418,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if self._lm.session_walk is not None and not walk:
                 return node  # a session's one relationships relation goes on from any node
             if nm is not None:
-                if not walk and (not labels or self._resolve_node_type(labels)[0] == nm.type_name):
+                known = not labels or self._resolve_node_type(labels)[0] == nm.type_name
+                if known and not (walk or any_end):
                     return node
                 labels = labels or [next(k for k, m in self._lm.nodes.items() if m is nm)]
+                if any_end and not walk and held not in tied:
+                    row = NodePattern(variable=f"__at_{held}", labels=labels, properties={})
+                    matches.append(MatchClause(PathPattern(nodes=[row], rels=[]), variable=None))
             elif held in self._union_columns:
                 if not (labels or typed or walk):
                     return node
@@ -1417,7 +1433,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             tied[held] = f"__at_{held}"
             return replace(node, variable=tied[held], labels=labels)
 
-        matches = []
+        matches: list[MatchClause] = []
         for clause in step.matches:
             pattern = clause.pattern
             path = pattern.pattern if isinstance(pattern, PathFunction) else pattern
@@ -1426,7 +1442,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 continue
             walk = path is not pattern or any(r.variable_length or r.path for r in path.rels)
             typed = any(r.types for r in path.rels)
-            path = replace(path, nodes=[anew(n, typed, walk) for n in path.nodes])
+            nodes = [
+                anew(n, typed, walk, to_any(path, i, clause.optional))
+                for i, n in enumerate(path.nodes)
+            ]
+            path = replace(path, nodes=nodes)
             put = replace(pattern, pattern=path) if isinstance(pattern, PathFunction) else path
             matches.append(replace(clause, pattern=put))
         if not tied:

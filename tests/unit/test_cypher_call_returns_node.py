@@ -170,6 +170,18 @@ STATEMENTS = {
         f"{_LABELLED} CALL {{ WITH n MATCH (n)-[:IN_DOMAIN]->(d) RETURN d }} RETURN n, d",
         _hops(IN_DOMAIN, 1, 2),
     ),
+    "open node of a walk": (
+        f"{_OPEN} MATCH (n)-[:KIND_OF|PART_OF*1..3]->(c) RETURN n, c",
+        Counter([("Terms|2", "Terms|1"), ("Terms|3", "Terms|2"), ("Terms|3", "Terms|1")]),
+    ),
+    "matched on from its far end": (
+        "CALL { MATCH (d:Domains) RETURN d } MATCH (n)-[r]->(d) RETURN n, r, d",
+        _whole(IN_DOMAIN),
+    ),
+    "matched on by two hops": (
+        f"{_LABELLED} MATCH (n)-[]->(d)-[:HAS_COLUMN]->(c) RETURN n, c",
+        Counter((r[1], h[2]) for r in IN_DOMAIN for h in HAS_COLUMN if h[1] == r[2]),
+    ),
     # A UNION in it.
     "union": (f"{_UNION} RETURN n, n.title", Counter(TITLES.items())),
     "union, however each part reads it": (f"{_MIXED} RETURN n", _nodes(NODES | DOMAINS | COLUMNS)),

@@ -232,6 +232,28 @@ async def _call_block(
     return rows, graph_vars, texts, put.columns
 
 
+def _independent_blocks(ast: Any) -> list:
+    """The CALL { } blocks of a statement that is nothing but independent blocks, each read as
+    the statement it is on its own; empty for any other. Its RETURN, where it has one, names what
+    several blocks return, as they return it: one that reads, orders, limits or matches on it is
+    one statement over them (REQ-2168)."""
+    from provisa.gql.expr_ast import Variable
+
+    blocks = ast.call_subqueries
+    if ast.pipeline or any(b.imported_vars for b in blocks):
+        return []
+    returned = ast.return_clause
+    if returned is None:
+        return blocks
+    as_they_are = (
+        len(blocks) > 1
+        and not (returned.distinct or ast.order_by or ast.skip or ast.limit)
+        and all(isinstance(i.expression, Variable) and not i.alias for i in returned.items)
+        and [i.expression.name for i in returned.items] == [n for b in blocks for n in b.returned]
+    )
+    return blocks if as_they_are else []
+
+
 async def _execute_multi_call(
     non_corr_calls: list,
     label_map: CypherLabelMap,
@@ -1053,13 +1075,12 @@ async def planned_read(  # REQ-345, REQ-2222
         except CypherParamError as exc:
             return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
-        # Multi-CALL pattern: independent (non-correlated) CALL blocks and nothing else. One with a
-        # RETURN is one statement, which reads what its blocks return (REQ-2168).
-        _non_corr_calls = [cs for cs in ast.call_subqueries if not cs.imported_vars]
-        if _non_corr_calls and not ast.match_clauses and ast.return_clause is None:
+        # Multi-CALL pattern: independent (non-correlated) CALL blocks and nothing else.
+        blocks = _independent_blocks(ast)
+        if blocks:
             if explain is not None:
                 return _not_explainable("independent CALL blocks run one statement each"), False
-            return _non_corr_calls, False
+            return blocks, False
 
         # Stages 1-2: Translate + graph rewrites
         # REQ-2426: the relationships the translation leaves out for the reader, which the kept

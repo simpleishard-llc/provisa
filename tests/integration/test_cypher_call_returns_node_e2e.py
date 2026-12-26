@@ -63,6 +63,14 @@ STATEMENTS = {
         ["Dr A", "Dr A", "Dr B"],
     ),
     "a relationship": (f"CALL {{ MATCH {_SEEN} RETURN r }} RETURN r AS n", [1, 2, 3]),
+    "a node matched on, open": (
+        "CALL { MATCH (p:PetStore:Pets) RETURN p } MATCH (p)-[r]->() RETURN r AS n",
+        [1, 2, 3],
+    ),
+    "each row's relationship, open": (
+        "MATCH (p:PetStore:Pets) CALL { WITH p MATCH (p)-[r]->(v) RETURN r } RETURN r AS n",
+        [1, 2, 3],
+    ),
     "a path": (f"CALL {{ MATCH p = {_SEEN} RETURN p }} RETURN p AS n", ["path"] * 3),
     "two sources": (
         "CALL { MATCH (n:Entities:PetValues) RETURN n UNION MATCH (n:PetStore:Pets) RETURN n "
@@ -99,7 +107,8 @@ def server() -> Iterator[WorkerBoot]:
 
 
 def _held(properties: dict) -> object:
-    return properties["name"] if "name" in properties else properties["reason"]
+    """A pet's or vet's name, or an entity value's reason: none where it is null (as in Neo4j)."""
+    return properties.get("name", properties.get("reason"))
 
 
 @pytest.mark.parametrize("name", STATEMENTS)

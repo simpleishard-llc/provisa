@@ -438,7 +438,10 @@ class _EveryRelMixin:  # mixin for _Translator
                     of_union = var in self._union_types
                     keys = [
                         exp.EQ(
-                            this=exp.column(f"{col}__key{i}"),
+                            # Of the union, beside a WITH's rows, whose columns are not named.
+                            this=exp.column(
+                                f"{col}__key{i}", table=alias if self._cte_sources else None
+                            ),
                             expression=exp.column(f"__key{i}", table=held_alias)
                             if of_union
                             else exp.column(k, table=held_alias, quoted=True),
