@@ -29749,3 +29749,13 @@ Maintainer 2026-12-26: a Trino source cannot be live on the DuckDB or PostgreSQL
 **Code:** —
 
 **Tests:** —
+
+### REQ-2487 · Source Connectors {#REQ-2487}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: do for Elasticsearch what [REQ-2486](#REQ-2486) does for Trino. (Lead, the detail:) ELASTICSEARCH IS READ LIVE THROUGH A BUILT-IN RUST CODE SOURCE. (1) The Elasticsearch source type is served by a built-in Rust code source ([REQ-2227](#REQ-2227), [REQ-2267](#REQ-2267)), reached by each engine as code sources are, over pgwire, so it is Live (read in place) on every engine. (2) The filters, columns and limits the engine pushes to the code source reach Elasticsearch in the query it is sent, written in its own query language; nothing the engine can push is read whole and filtered after. (3) Tables and columns come from the index mappings with nested fields flattened, index patterns merged and a field typed differently in two indices refused by name, as today ([REQ-250](#REQ-250), [REQ-251](#REQ-251), [REQ-252](#REQ-252), [REQ-2234](#REQ-2234)); paging follows Elasticsearch''s own; the source''s credentials and TLS settings are used. (4) The source type, its form, its defined tables and its settings are unchanged for the person registering it.
+
+**Code:** —
+
+**Tests:** —
