@@ -19,9 +19,10 @@ import { accessibleName, hidden, isPicker, PICKER_OPTIONS_NAMED } from "./uiActi
  * their own session. Each query editor publishes its text from its own state (never scraped from
  * the DOM), keyed by the route that shows it: the Python tab stays mounted while hidden, so only
  * the editor of the route on screen is reported. Each mounted result grid publishes its columns
- * and row count, never its rows. A page with no query editor publishes its main inputs instead:
- * the method and body of a gRPC call, the URL and field selection of a JSON:API read, the
- * operation, parameters and body of an OpenAPI call.
+ * and row count, never its rows: each column's type, whether the rows are partial or a sample, and
+ * the sort and grouping in force (REQ-2430). A page with no query editor publishes its main
+ * inputs instead: the method and body of a gRPC call, the URL and field selection of a JSON:API
+ * read, the operation, parameters and body of an OpenAPI call.
  */
 export type EditorLanguage = "sql" | "graphql" | "cypher" | "sparql" | "python";
 
@@ -32,11 +33,25 @@ export interface ScreenEditor {
   tab: string | null;
 }
 
+/** REQ-2430: the rows held are the run's sample (the SQL page's Sample control): its mode and the
+ * row count it took. */
+export interface ScreenSample {
+  mode: "first" | "last" | "random";
+  rows: number;
+}
+
 export interface ScreenGrid {
   columns: string[];
+  /** REQ-2430: each column's type, in the order of `columns`, as its filter reads it. */
+  types: string[];
   rows: number;
   /** The rows held are part of a longer answer (cut at a row limit). */
   partial: boolean;
+  /** REQ-2430: the rows held are a sample of the result; null when they are not. */
+  sample: ScreenSample | null;
+  /** REQ-2430: the sort in force, first key first, and the columns grouped by, outermost first. */
+  sort: { column: string; dir: "asc" | "desc" }[];
+  groupBy: string[];
 }
 
 /** How a tag got onto an object: put there (assigned), from the glossary term a column means
@@ -149,14 +164,15 @@ export function useScreenInputs(route: string, inputs: ScreenInputs): void {
 
 /** Publish a result grid on screen, while the calling component is mounted. */
 export function useScreenGrid(grid: ScreenGrid): void {
-  const { columns, rows, partial } = grid;
+  // By value: the grid builds this object on every render, and only a change is a new publish.
+  const text = JSON.stringify(grid);
   useEffect(() => {
     const id = Symbol("grid");
-    grids.set(id, { columns, rows, partial });
+    grids.set(id, JSON.parse(text) as ScreenGrid);
     return () => {
       grids.delete(id);
     };
-  }, [columns, rows, partial]);
+  }, [text]);
 }
 
 /** Publish an object's tags while the calling tag control is mounted; null publishes nothing (an
@@ -179,7 +195,10 @@ const FIELD_SELECTOR = `input, textarea, select, ${CODE_FIELD_SELECTOR}`;
 // Polly's own chat and the query editors are not form fields: the query editors are reported from
 // their own state above.
 const CHAT = "[data-testid='chat-panel']";
-const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor`;
+// REQ-2430: a list labelled with a result's own values (a column filter's checklist) is never read:
+// read_screen reports a grid's columns, never its rows.
+export const ROW_VALUES_ATTR = "data-row-values";
+const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor, [${ROW_VALUES_ATTR}]`;
 
 const BUTTON_PICKER_SELECTOR = "button[aria-haspopup='listbox'], button[role='combobox']";
 

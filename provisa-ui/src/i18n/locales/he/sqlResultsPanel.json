@@ -24,6 +24,7 @@
     "pageIndicator": "עמוד {{page}} / {{total}}",
     "filterPlaceholder": "סינון שורות…",
     "groupByCol": "קיבוץ לפי {{label}}",
+    "sortByCol": "מיון לפי {{label}}",
     "ungroupLevel": "ביטול קיבוץ רמה {{level}}",
     "resizeColumn": "שינוי רוחב עמודה",
     "nullValue": "null",

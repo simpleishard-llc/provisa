@@ -10653,6 +10653,7 @@
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.filteredFrom": " (filtered from {{count}})",
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.firstPage": "First page",
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.groupByCol": "Group by {{label}}",
+  "zh-HK/sqlResultsPanel.json::sqlResultsPanel.sortByCol": "Sort by {{label}}",
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.historyEmpty": "No queries run yet. History persists across sessions.",
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.lastPage": "Last page",
   "zh-HK/sqlResultsPanel.json::sqlResultsPanel.nextPage": "Next page",
