@@ -52,10 +52,12 @@ def test_a_line_is_opened_with_no_thread_started_on_the_caller(monkeypatch):
     try:
         line = lines.line(driver, "src")
         assert lines.line(driver, "src") is line  # one line per open driver
-        on_caller = [name for name, ident in started if ident == caller]
+        names = {f"http-graphql-src-{n}" for n in range(_Driver.pool_max)}
+        # The background pool may start a worker for the detached work as it is submitted: that
+        # is the sanctioned hand-off (connection_loop._submit), not the line's own threads.
+        on_caller = [name for name, ident in started if ident == caller and name in names]
         assert on_caller == [], on_caller
         deadline = time.monotonic() + 10
-        names = {f"http-graphql-src-{n}" for n in range(_Driver.pool_max)}
         while time.monotonic() < deadline:
             alive = {t.name for t in threading.enumerate() if t.name in names}
             if alive == names:
