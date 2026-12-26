@@ -10,11 +10,13 @@
 
 // REQ-2291: while exactly one platform administrator exists, the admin overview shows the standing
 // warning /health carries, naming the invite-into-root-then-assign fix. Two or more: no warning.
+// REQ-2428 (1): these are the Admin Dashboard's Needs attention items, each with the action that
+// resolves it; the section is absent when nothing needs attention.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
-import { DeploymentWarnings } from "../components/admin/DeploymentWarnings";
+import { NeedsAttention } from "../components/admin/dashboard/NeedsAttention";
 import type { DeploymentWarning } from "../api/admin";
 
 const t = i18n.getFixedT("en");
@@ -35,10 +37,10 @@ beforeEach(() => {
   fetchDeploymentWarnings.mockReset();
 });
 
-describe("DeploymentWarnings", () => {
+describe("NeedsAttention", () => {
   it("warns while exactly one platform administrator exists, naming the fix", async () => {
     fetchDeploymentWarnings.mockResolvedValue([SINGLE]);
-    render(<DeploymentWarnings />);
+    render(<NeedsAttention />);
     const warning = await screen.findByTestId("single-platform-admin-warning");
     expect(warning).toHaveTextContent(t("systemHealth.singleAdminTitle"));
     expect(warning).toHaveTextContent(
@@ -46,9 +48,26 @@ describe("DeploymentWarnings", () => {
     );
   });
 
+  it("lists the warning under Needs attention with Add an admin, leading to the orgs list", async () => {
+    fetchDeploymentWarnings.mockResolvedValue([SINGLE]);
+    render(<NeedsAttention />);
+    const section = await screen.findByTestId("needs-attention");
+    expect(section).toHaveTextContent(t("adminDashboard.needsAttention"));
+    const action = screen.getByTestId("single-platform-admin-warning-action");
+    expect(action).toHaveTextContent(t("adminDashboard.addAnAdmin"));
+    expect(action).toHaveAttribute("href", "/admin/orgs");
+  });
+
+  it("draws no Needs attention section when nothing needs attention", async () => {
+    fetchDeploymentWarnings.mockResolvedValue([]);
+    render(<NeedsAttention />);
+    await waitFor(() => expect(fetchDeploymentWarnings).toHaveBeenCalled());
+    expect(screen.queryByTestId("needs-attention")).toBeNull();
+  });
+
   it("shows nothing when the deployment carries no warning", async () => {
     fetchDeploymentWarnings.mockResolvedValue([]);
-    render(<DeploymentWarnings />);
+    render(<NeedsAttention />);
     await waitFor(() => expect(fetchDeploymentWarnings).toHaveBeenCalled());
     expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
   });
@@ -56,7 +75,7 @@ describe("DeploymentWarnings", () => {
   it("is not shown to, nor read for, an administrator who cannot act on it", () => {
     auth.capabilities = ["user_management"];
     fetchDeploymentWarnings.mockResolvedValue([SINGLE]);
-    render(<DeploymentWarnings />);
+    render(<NeedsAttention />);
     expect(fetchDeploymentWarnings).not.toHaveBeenCalled();
     expect(screen.queryByTestId("single-platform-admin-warning")).toBeNull();
   });
@@ -67,7 +86,7 @@ describe("DeploymentWarnings", () => {
       { code: "audit_records_missing", message: "" },
       { code: "audit_kept_records", message: "" },
     ]);
-    render(<DeploymentWarnings />);
+    render(<NeedsAttention />);
     expect(await screen.findByTestId("audit-store-down-warning")).toHaveTextContent(
       t("systemHealth.auditStoreDownBody"),
     );

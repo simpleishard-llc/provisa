@@ -3737,3 +3737,44 @@ export async function checkMasks(masks: MaskEntry[], roles?: string[]): Promise<
   }
   return res.json();
 }
+
+// --- Admin Dashboard Use cards (REQ-2428 (4)) ---
+
+/** The dashboard's period switch: every card that reports change or use reads this period. */
+export const DASHBOARD_PERIODS = ["24h", "7d", "30d"] as const;
+export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number];
+
+/** How the org was used over the period and the period before it (provisa/audit/usage_summary.py).
+ *  A rate or percentile is null over a period with no queries: none, never 0. */
+export interface DashboardUsage {
+  period: DashboardPeriod;
+  window_start: string;
+  window_end: string;
+  queries: { count: number; prior_count: number; per_hour: { hour: string; count: number }[] };
+  cache: {
+    hit_rate: number | null;
+    prior_hit_rate: number | null;
+    most_missed: { query_hash: string; misses: number; audit_id: number } | null;
+  };
+  latency: {
+    p95_ms: number | null;
+    prior_p95_ms: number | null;
+    slowest_source: { source: string; p95_ms: number } | null;
+  };
+}
+
+/** The usage, or "audit_log_off" while the query audit log records no statements (REQ-596): the
+ *  measures then have no data, which an empty answer would hide. */
+export async function fetchDashboardUsage(
+  period: DashboardPeriod,
+): Promise<DashboardUsage | "audit_log_off"> {
+  const resp = await fetch(
+    `${API_BASE_RAW}/admin/dashboard/usage?period=${encodeURIComponent(period)}`,
+  );
+  if (resp.status === 409) {
+    const body: { code?: string } = await resp.json();
+    if (body.code === "query.audit_log_off") return "audit_log_off";
+  }
+  if (!resp.ok) throw httpError("Dashboard usage fetch", resp.status);
+  return resp.json();
+}
