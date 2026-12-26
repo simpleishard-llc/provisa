@@ -156,6 +156,7 @@ def test_each_environments_connection_to_a_source_has_its_own_attach():
         _raw_attach_lock=threading.Lock(),
         _catalog_gate=_CatalogGate(),
         _phys_catalogs=set(),
+        _attached_as={},
         _served_code={},
         _released=set(),
         _raw_attach_ddl={},
