@@ -9,6 +9,21 @@
       "profile": "Profileer de tabel orders",
       "fakes": "Geef de tabel customers nepnamen voor testgegevens"
     },
+    "screenSuggestion": {
+      "filterSort": "Deze resultaten filteren of sorteren",
+      "explainQuery": "Deze query uitleggen"
+    },
+    "listSuggestion": {
+      "sources": "Welke bronnen hebben aandacht nodig?",
+      "tables": "Welke tabellen hebben geen beschrijving?",
+      "relationships": "Welke tabellen hebben geen relaties?",
+      "views": "Wat toont elke view?",
+      "glossary": "Welke termen hebben geen definitie?",
+      "metrics": "Wat meet elke metric?",
+      "dataProducts": "Welke dataproducten hebben bevindingen?",
+      "roles": "Wat mag elke rol zien?",
+      "commands": "Wat doet elke opdracht?"
+    },
     "toggleTooltip": "Polly, uw gegevensassistent",
     "notSetUpTitle": "Polly is nog niet ingesteld",
     "needsVendor": "Polly heeft een geconfigureerde LLM-leverancier en referentie nodig voordat het kan chatten.",

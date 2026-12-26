@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Box, Button, CloseButton, Group, Text, Title } from "@mantine/core";
 import { Eraser, MessageCircle } from "lucide-react";
@@ -29,14 +29,10 @@ import { ChatConversation } from "./ChatConversation";
 import { ChatChoice, ChatDialogs } from "./ChatRequests";
 import { FormFooter } from "./form/FormLayout";
 import { Tip } from "./Tip";
+import { starterKeys } from "./pollyStarters";
+import { useScreenGlance } from "../mcp/screenState";
 
 const DEFAULT_WIDTH = 360;
-
-// REQ-1806: a brief, enumerated demo prompt list shown only before the first message — picked to
-// showcase distinct real capabilities (catalog search, subscription sources, page awareness, the
-// Data Profiler REQ-1934, fakes REQ-1494), plus one that's just for personality. Keys under
-// chatPanel.suggestion in the i18n catalogs; the question sent is the text shown.
-const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fakes"] as const;
 
 /**
  * REQ-1795: the chat assistant panel: Polly's chat session (useChatSession) drawn by the
@@ -50,7 +46,10 @@ const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fak
 
 export function ChatPanel() {
   const { t } = useTranslation();
-  const suggestedQuestions = SUGGESTION_KEYS.map((k) => t(`chatPanel.suggestion.${k}`));
+  // REQ-1806 / REQ-2435: a brief, numbered list shown only before the first message, chosen from
+  // what is on screen (pollyStarters.ts); the question sent is the text shown.
+  const { pathname } = useLocation();
+  const suggestedQuestions = starterKeys(pathname, useScreenGlance(pathname)).map((k) => t(k));
   const navigate = useNavigate();
   const {
     open,

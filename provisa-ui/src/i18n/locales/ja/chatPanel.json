@@ -9,6 +9,21 @@
       "profile": "orders テーブルをプロファイリングして",
       "fakes": "テストデータ用に customers テーブルにフェイクの名前を設定して"
     },
+    "screenSuggestion": {
+      "filterSort": "この結果を絞り込む、または並べ替える",
+      "explainQuery": "このクエリを説明して"
+    },
+    "listSuggestion": {
+      "sources": "対応が必要なソースはどれ?",
+      "tables": "説明のないテーブルはどれ?",
+      "relationships": "リレーションシップのないテーブルはどれ?",
+      "views": "各ビューは何を表示する?",
+      "glossary": "定義のない用語集の用語はどれ?",
+      "metrics": "各メトリクスは何を測定する?",
+      "dataProducts": "検出事項のあるデータプロダクトはどれ?",
+      "roles": "各ロールは何を見られる?",
+      "commands": "各コマンドは何をする?"
+    },
     "toggleTooltip": "Polly — データアシスタント",
     "notSetUpTitle": "Polly はまだ設定されていません",
     "needsVendor": "Polly がチャットするには、LLM ベンダーと認証情報の設定が必要です。",

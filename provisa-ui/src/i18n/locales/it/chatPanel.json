@@ -9,6 +9,21 @@
       "profile": "Profila la tabella orders",
       "fakes": "Dai alla tabella customers nomi fittizi per i dati di test"
     },
+    "screenSuggestion": {
+      "filterSort": "Filtra o ordina questi risultati",
+      "explainQuery": "Spiega questa query"
+    },
+    "listSuggestion": {
+      "sources": "Quali origini richiedono attenzione?",
+      "tables": "Quali tabelle non hanno una descrizione?",
+      "relationships": "Quali tabelle non hanno relazioni?",
+      "views": "Cosa mostra ogni vista?",
+      "glossary": "Quali termini del glossario non hanno una definizione?",
+      "metrics": "Cosa misura ogni metrica?",
+      "dataProducts": "Quali prodotti dati hanno rilievi?",
+      "roles": "Cosa può vedere ogni ruolo?",
+      "commands": "Cosa fa ogni comando?"
+    },
     "toggleTooltip": "Polly, il tuo assistente per i dati",
     "notSetUpTitle": "Polly non è ancora configurato",
     "needsVendor": "Polly ha bisogno di un fornitore LLM e di una credenziale configurati prima di poter chattare.",

@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { currentDataAddress } from "../lib/dataAddress";
 import { CODE_FIELD_SELECTOR, readCodeField, type CodeFieldState } from "./codeFields";
 import { pickerOf, selectedLabels } from "./pickers";
@@ -96,6 +96,24 @@ const inputReaders = new Map<symbol, { route: string; read: () => ScreenInputs }
 function readersOf(route: string) {
   return [...inputReaders.values()].filter((reader) => reader.route === route);
 }
+/** REQ-2435: told whenever an editor or a result grid is published or withdrawn, so what is read
+ * from them at a glance (useScreenGlance) follows the screen. */
+const watchers = new Set<() => void>();
+/** Bumped on each publish or withdrawal: the snapshot useSyncExternalStore compares. */
+let published = 0;
+
+function changed(): void {
+  published += 1;
+  for (const tell of watchers) tell();
+}
+
+function watch(tell: () => void): () => void {
+  watchers.add(tell);
+  return () => {
+    watchers.delete(tell);
+  };
+}
+
 /** Waiting for a page's editor or inputs to publish, by route. */
 const awaited = new Map<string, Set<() => void>>();
 
@@ -136,8 +154,10 @@ export function useScreenEditor(route: string, editor: ScreenEditor): void {
   useEffect(() => {
     editors.set(route, { language, text, tab });
     wakeWaiters(route);
+    changed();
     return () => {
       editors.delete(route);
+      changed();
     };
   }, [route, language, text, tab]);
 }
@@ -169,8 +189,10 @@ export function useScreenGrid(grid: ScreenGrid): void {
   useEffect(() => {
     const id = Symbol("grid");
     grids.set(id, JSON.parse(text) as ScreenGrid);
+    changed();
     return () => {
       grids.delete(id);
+      changed();
     };
   }, [text]);
 }
@@ -277,6 +299,19 @@ function screenControls(): { fields: ScreenField[]; pickers: ScreenPicker[] } {
   return { fields, pickers };
 }
 
+/** The editor and result grids of the screen at `route`, read without waiting: what read_screen
+ * reports of them, the one read both use. */
+export function screenGlance(route: string): Pick<Screen, "editor" | "results"> {
+  return { editor: editors.get(route) ?? null, results: [...grids.values()] };
+}
+
+/** REQ-2435: screenGlance(route), read again whenever an editor or a grid publishes or withdraws. */
+export function useScreenGlance(route: string): Pick<Screen, "editor" | "results"> {
+  // Subscribed only to render again on a change; the read itself is cheap.
+  useSyncExternalStore(watch, () => published);
+  return screenGlance(route);
+}
+
 export interface Screen {
   route: string;
   /** The data node a coordinator-served UI sends its data calls to (REQ-1916), as the NavBar's
@@ -330,13 +365,14 @@ export async function readScreen(waitMs: number): Promise<Screen | string> {
   } catch (err) {
     return `the data node could not be read: ${err instanceof Error ? err.message : String(err)}`;
   }
+  const { editor, results } = screenGlance(pathname);
   return {
     route: `${window.location.pathname}${window.location.search}`,
     dataNode,
-    editor: editors.get(pathname) ?? null,
+    editor,
     inputs: readers.length > 0 ? Object.assign({}, ...readers.map(({ read }) => read())) : null,
     ...screenControls(),
-    results: [...grids.values()],
+    results,
     tags: screenTags(),
   };
 }

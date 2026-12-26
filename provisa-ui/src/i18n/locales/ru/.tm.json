@@ -13305,5 +13305,16 @@
   "ru/serverErrors.json::serverErrors.discovery.defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
   "ru/serverErrors.json::serverErrors.discovery.defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
   "ru/serverErrors.json::serverErrors.discovery.defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
-  "ru/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered."
+  "ru/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered.",
+  "ru/chatPanel.json::chatPanel.screenSuggestion.filterSort": "Filter or sort these results",
+  "ru/chatPanel.json::chatPanel.screenSuggestion.explainQuery": "Explain this query",
+  "ru/chatPanel.json::chatPanel.listSuggestion.sources": "Which sources need attention?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.tables": "Which tables have no description?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.relationships": "Which tables have no relationships?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.views": "What does each view show?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.glossary": "Which glossary terms have no definition?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.metrics": "What does each metric measure?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.dataProducts": "Which data products have findings?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.roles": "What can each role see?",
+  "ru/chatPanel.json::chatPanel.listSuggestion.commands": "What does each command do?"
 }

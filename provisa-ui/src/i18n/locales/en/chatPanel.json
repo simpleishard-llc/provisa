@@ -9,6 +9,21 @@
       "profile": "Profile the orders table",
       "fakes": "Give the customers table fake names for test data"
     },
+    "screenSuggestion": {
+      "filterSort": "Filter or sort these results",
+      "explainQuery": "Explain this query"
+    },
+    "listSuggestion": {
+      "sources": "Which sources need attention?",
+      "tables": "Which tables have no description?",
+      "relationships": "Which tables have no relationships?",
+      "views": "What does each view show?",
+      "glossary": "Which glossary terms have no definition?",
+      "metrics": "What does each metric measure?",
+      "dataProducts": "Which data products have findings?",
+      "roles": "What can each role see?",
+      "commands": "What does each command do?"
+    },
     "toggleTooltip": "Polly, your data assistant",
     "notSetUpTitle": "Polly isn't set up yet",
     "needsVendor": "Polly needs an LLM vendor and credential configured before it can chat.",

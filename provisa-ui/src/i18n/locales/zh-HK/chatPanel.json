@@ -9,6 +9,21 @@
       "profile": "對 orders 表進行剖析",
       "fakes": "為測試數據給 customers 表設定虛構姓名"
     },
+    "screenSuggestion": {
+      "filterSort": "篩選或排序這些結果",
+      "explainQuery": "解釋這個查詢"
+    },
+    "listSuggestion": {
+      "sources": "哪些數據來源需要關注？",
+      "tables": "哪些表格沒有描述？",
+      "relationships": "哪些表格沒有關係？",
+      "views": "每個檢視顯示甚麼？",
+      "glossary": "哪些詞彙表詞語沒有定義？",
+      "metrics": "每個指標量度甚麼？",
+      "dataProducts": "哪些數據產品有發現事項？",
+      "roles": "每個角色可以看到甚麼？",
+      "commands": "每個命令做甚麼？"
+    },
     "toggleTooltip": "Polly，你的數據助手",
     "notSetUpTitle": "Polly 尚未設定",
     "needsVendor": "Polly 需要先設定 LLM 供應商和憑證才能對話。",

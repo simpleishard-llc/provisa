@@ -9,6 +9,21 @@
       "profile": "צור פרופיל לטבלה orders",
       "fakes": "תן לטבלה customers שמות מדומים לנתוני בדיקה"
     },
+    "screenSuggestion": {
+      "filterSort": "סנן או מיין את התוצאות האלה",
+      "explainQuery": "הסבר את השאילתה הזו"
+    },
+    "listSuggestion": {
+      "sources": "אילו מקורות דורשים תשומת לב?",
+      "tables": "לאילו טבלאות אין תיאור?",
+      "relationships": "לאילו טבלאות אין קשרים?",
+      "views": "מה מציג כל view?",
+      "glossary": "לאילו מונחים אין הגדרה?",
+      "metrics": "מה מודד כל מדד?",
+      "dataProducts": "לאילו מוצרי נתונים יש ממצאים?",
+      "roles": "מה כל תפקיד יכול לראות?",
+      "commands": "מה עושה כל פקודה?"
+    },
     "toggleTooltip": "Polly, עוזר הנתונים שלכם",
     "notSetUpTitle": "Polly עדיין לא הוגדר",
     "needsVendor": "כדי ש-Polly יוכל לשוחח, יש להגדיר ספק LLM ואישורי גישה.",
