@@ -163,7 +163,7 @@ def test_each_environments_connection_to_a_source_has_its_own_attach():
         _unreachable={},
         _attach_source={},
         _ext_loaded=set(),
-        _engine=SimpleNamespace(connector_for=lambda _type: SimpleNamespace(extension=None)),
+        _engine=SimpleNamespace(connector_for_source=lambda _src: SimpleNamespace(extension=None)),
         _catalog_of=DuckDBFederationRuntime._catalog_of,
         _file_holders={},
     )

@@ -126,7 +126,7 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
     runtime._ext_loaded = set()
-    runtime._engine = type("_Engine", (), {"connector_for": lambda _self, _t: object()})()
+    runtime._engine = type("_Engine", (), {"connector_for_source": lambda _self, _s: object()})()
     source = _pg(4)
     runtime._attach_raw(source, DuckDBPostgresConnector().details(source))
     attach = next(i for i, sql in enumerate(executed) if sql.startswith("ATTACH "))
@@ -164,7 +164,7 @@ def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
     runtime._ext_loaded = set()
-    runtime._engine = type("_Engine", (), {"connector_for": lambda _self, _t: object()})()
+    runtime._engine = type("_Engine", (), {"connector_for_source": lambda _self, _s: object()})()
     source = _pg(4)
     runtime._attach_raw(source, DuckDBPostgresConnector().details(source))
     source.database = "orders_dev"
