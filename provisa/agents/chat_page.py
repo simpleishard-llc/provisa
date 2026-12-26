@@ -46,6 +46,7 @@ from provisa.agents.contract import (
     answer_made,
     contract_of,
     views_offered,
+    ways_to_name,
 )
 from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
 
@@ -75,8 +76,7 @@ _TAKES: dict[str, dict[str, str]] = {
     },
     "text": {
         "type": "string",
-        "description": "The text. A figure in it names the result it comes from, never a number "
-        "written out: {{result.estimate}}, {{result[column=value].column}} or {{result.0.column}}.",
+        "description": "The text.",
     },
 }
 
@@ -248,6 +248,16 @@ class AgentTurn:
 
     def _update_tool(self) -> dict[str, Any]:
         returned = self.contract.returned()
+        ways = ways_to_name(self.contract)
+        figures = (
+            "A figure in it names the result it comes from, never a number written out: "
+            f"{' or '.join(ways)}, a row counted from 0 and column and value its own."
+        )
+
+        def _taken(r: AgentResult) -> str:
+            named = figures if r.type == "text" and ways else None
+            return " ".join(filter(None, (r.description, _TAKES[r.type]["description"], named)))
+
         return {
             "name": UPDATE_RESULTS,
             "description": (
@@ -273,13 +283,7 @@ class AgentTurn:
                     "results": {
                         "type": "object",
                         "properties": {
-                            r.name: _TAKES[r.type]
-                            | {
-                                "description": " ".join(
-                                    filter(None, (r.description, _TAKES[r.type]["description"]))
-                                )
-                            }
-                            for r in returned
+                            r.name: _TAKES[r.type] | {"description": _taken(r)} for r in returned
                         },
                         "required": [r.name for r in returned],
                         "additionalProperties": False,

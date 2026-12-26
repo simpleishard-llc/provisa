@@ -55,8 +55,9 @@ builds on an earlier one is first written out as a whole question of its own: wh
 every condition of the earlier ones that still holds.
 2. It writes the query, runs it and returns the rows, and those rows are the answer. Never write or \
 change a query yourself in its place, and never run its query again.
-3. Call update_results: answer is that step, and summary says in one to three plain sentences what \
-the rows say.
+3. Then call update_results at once: answer is that step, and summary says in one to three plain \
+sentences what the rows say. It writes no number itself but names it, by its row counted from 0 and \
+its column as the result spells it: {{answer.0.total}} is the column total of the first row.
 4. Say no more in the chat than a sentence.
 
 When it returns an error there is no answer: say so plainly with its reason, and how the question \

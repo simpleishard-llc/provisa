@@ -408,8 +408,20 @@ def test_a_form_that_is_none_and_a_value_that_is_no_figure_are_refused(reference
 def test_a_refused_text_is_told_how_to_write_a_figure():
     with pytest.raises(parts.AnswerRefused) as refused:
         _made("It sold 40.")
-    for told in ("{{result.estimate}}", "{{result.estimate|millions}}", *parts.FORMS):
+    for told in ("{{sales.0.column}}", "{{sales[column=value].column|millions}}", *parts.FORMS):
         assert told in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("reference", "told"),
+    [
+        ("sales.0.count", "its columns are region, total"),
+        ("result.0.total", "those are sales, outlook"),
+    ],
+)
+def test_a_reference_to_nothing_is_told_what_there_is(reference, told):
+    with pytest.raises(parts.AnswerRefused, match=told):
+        _made(f"It sold {{{{{reference}}}}}.")
 
 
 @pytest.mark.parametrize(

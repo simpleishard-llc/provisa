@@ -60,6 +60,8 @@ _HEADERS = {"X-Provisa-Role": "org_admin"}
 @dataclass
 class _Spent:
     calls: int = 0
+    #: Why a tool refused the model, as the model was told in its latest call.
+    refusals: list[str] = field(default_factory=list)
     input: int = 0
     output: int = 0
 
@@ -88,7 +90,7 @@ class _Counter:
                         body += part
                         self.wfile.write(part)
                         self.wfile.flush()
-                counter.count(body)
+                counter.count(asked, body)
 
             def log_message(self, format: str, *args: Any) -> None:
                 """Nothing: the comparison prints its own lines."""
@@ -97,7 +99,8 @@ class _Counter:
         self.base_url = f"http://127.0.0.1:{self._server.server_port}/api/v1"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
-    def count(self, body: bytes) -> None:
+    def count(self, asked: bytes, body: bytes) -> None:
+        told = [m["content"] for m in json.loads(asked)["messages"] if m["role"] == "tool"]
         text = body.decode()
         if text.lstrip().startswith("{"):
             said = [json.loads(text)]
@@ -107,6 +110,7 @@ class _Counter:
         usage = [event["usage"] for event in said if event.get("usage")]
         with self._lock:
             self._spent.calls += 1
+            self._spent.refusals = [t for t in map(str, told) if "Error" in t[:40]]
             if usage:  # a stream's last word on it is the whole call's
                 self._spent.input += usage[-1]["prompt_tokens"]
                 self._spent.output += usage[-1]["completion_tokens"]
@@ -281,6 +285,7 @@ def test_the_agent_answers_the_demos_questions_as_the_generator_alone_does(serve
                 f"{answer.spent.input}+{answer.spent.output} tokens, {answer.spent.calls} calls: "
                 f"{question.text} (known: {known[:3]})"
                 + (f" error: {answer.error}" if answer.error else "")
+                + "".join(f"\n      refused: {r[:400]}" for r in answer.spent.refusals)
                 + ("" if answer.right else f" rows: {told[:300]}")
             )
     with capsys.disabled():

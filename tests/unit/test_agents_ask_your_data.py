@@ -376,7 +376,7 @@ async def test_an_answer_is_the_rows_the_generator_read(model, jobs):  # noqa: F
         "error": "Not available: no rpc answers it",
     }
     # The model is told the rows and the one query they are of.
-    told = json.dumps(model.calls()[1].messages, default=str)
+    told = json.dumps(model.calls()[1].messages[-1], default=str)
     assert "north" in told and "elapsed_ms" not in told and "MATCH" not in told
 
 

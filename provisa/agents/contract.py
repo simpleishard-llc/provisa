@@ -523,7 +523,8 @@ def _rows_named(rows: list[dict[str, Any]], path: str) -> tuple[Any, str]:
     else:
         found, column = [], ""
     if not found or column not in found[0]:
-        raise LookupError("which is no row and column of it; rows are counted from 0")
+        columns = f", and its columns are {', '.join(rows[0])}" if rows else ""
+        raise LookupError(f"which is no row and column of it; rows are counted from 0{columns}")
     words = re.findall(r"%|[A-Z]?[a-z]+|[A-Z]+", column)
     return found[0][column], words[-1] if words else ""
 
@@ -554,19 +555,21 @@ def _estimates_named(estimates: list[dict[str, Any]], path: str) -> tuple[Any, s
 @dataclass(frozen=True)
 class ResultKind:
     """What a type of result is: the widget a plain page draws it with; ``made``, its value checked
-    (ValueError says what it takes); and ``named``, the value a text names by a path in it, with its
-    unit (LookupError when there is none), or None for a type no text names a value of."""
+    (ValueError says what it takes); ``named``, the value a text names by a path in it, with its
+    unit (LookupError when there is none), or None for a type no text names a value of; and
+    ``paths``, how such a path is written."""
 
     widget: str
     made: Callable[[Any], Any]
     named: Callable[[Any, str], tuple[Any, str]] | None = None
+    paths: tuple[str, ...] = ()
 
 
 #: Every type of result, in one place. A further one is an entry here and in :data:`ResultType`,
 #: and the widget that draws it.
 RESULT_KINDS: dict[ResultType, ResultKind] = {
-    "rows": ResultKind("table", _rows_made, _rows_named),
-    "estimates": ResultKind("estimates", _estimates_made, _estimates_named),
+    "rows": ResultKind("table", _rows_made, _rows_named, ("[column=value].column", ".0.column")),
+    "estimates": ResultKind("estimates", _estimates_made, _estimates_named, (".estimate",)),
     "text": ResultKind("text", _text_made),
 }
 
@@ -706,7 +709,7 @@ def answer_made(contract: AgentContract, given: Mapping[str, Any]) -> dict[str, 
         units = {e["unit"] for n, t in declared.items() if t == "estimates" for e in made[n]}
         for name, type_ in declared.items():
             if type_ == "text":
-                _refuse_unnamed_figures(name, made[name], units)
+                _refuse_unnamed_figures(name, made[name], units, ways_to_name(contract))
         answer_filled(contract, made)  # every reference is to a value that is there
     return made
 
@@ -729,8 +732,21 @@ def _has_prose(contract: AgentContract) -> bool:
     return any(RESULT_KINDS[r.type].named is not None for r in contract.returned())
 
 
-def _refuse_unnamed_figures(name: str, text: str, units: Iterable[str]) -> None:
-    """``units`` are those of the answer's estimates: a number before one of them is an amount."""
+def ways_to_name(contract: AgentContract) -> list[str]:
+    """How a text of ``contract`` writes a value of each of its results, by the result's own name:
+    ``{{answer.0.column}}``. Empty for one whose results are all text."""
+    return [
+        f"{{{{{r.name}{path}}}}}"
+        for r in contract.returned()
+        for path in RESULT_KINDS[r.type].paths
+    ]
+
+
+def _refuse_unnamed_figures(
+    name: str, text: str, units: Iterable[str], ways: Sequence[str]
+) -> None:
+    """``units`` are those of the answer's estimates: a number before one of them is an amount.
+    ``ways`` is what the refusal says to write (:func:`ways_to_name`)."""
     # A reference leaves a mark, so that what follows it does not read as the start of a line.
     written = _REFERENCE.sub("\0", text)
     if "{{" in written:
@@ -751,10 +767,9 @@ def _refuse_unnamed_figures(name: str, text: str, units: Iterable[str]) -> None:
     if unnamed:
         raise AnswerRefused(
             f"the text {name!r} writes {', '.join(unnamed)} without naming the result it comes "
-            "from; write each of these as {{result.estimate}}, {{result[column=value].column}} "
-            "or, for the row at a place whatever it is, {{result.0.column}}. It is rounded for "
-            "reading; to choose how, add a form, as in {{result.estimate|millions}}: "
-            f"{', '.join(FORMS)}. Years, dates and the numbers of a list are written as they are"
+            f"from; write each of these as {' or '.join(ways)}, a row counted from 0 and column and "
+            "value its own. It is rounded for reading; to choose how, add a form, as in "
+            f"{ways[0].removesuffix('}}')}|millions}}}}: {', '.join(FORMS)}. Years, dates and the numbers of a list are written as they are"
         )
 
 
@@ -772,7 +787,10 @@ def _named_value(
     named = RESULT_KINDS[types[result]].named if result in types else None
     try:
         if named is None:
-            raise LookupError("which is no result a text can name a value of")
+            nameable = [n for n, t in types.items() if RESULT_KINDS[t].named is not None]
+            raise LookupError(
+                f"which is no result a text can name a value of; those are {', '.join(nameable)}"
+            )
         return _written(*named(answer[result], path), asked.strip() if has_form else None)
     except LookupError as exc:
         raise AnswerRefused(f"the text {text!r} names {reference!r}, {exc.args[0]}") from exc
