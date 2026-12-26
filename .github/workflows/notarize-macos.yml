@@ -87,6 +87,7 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write   # attaches the notarized DMG to the draft release
+      actions: read     # the unnotarized DMG, an artifact of run_id or of the calling run
     timeout-minutes: 180
     strategy:
       fail-fast: false
