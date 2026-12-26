@@ -29863,3 +29863,15 @@ Lead under the maintainer's standing order, 2026-12-26, on merge-target-columns-
 **Code:** —
 
 **Tests:** —
+
+## 6. Execution, Routing, Caching & Performance
+
+### REQ-2498 · Federation {#REQ-2498}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26. PG FACADE FOR LIVE SOURCES. DuckDB and PostgreSQL engines read PostgreSQL-protocol databases live (DuckDB's postgres extension, postgres_fdw); a source they have no extension for is landed as a replica today. Provisa already accepts PostgreSQL SQL over pgwire and transpiles it to a source's own dialect, so it serves each such source to the engine as an internal PostgreSQL-protocol endpoint: the engine attaches it as a PostgreSQL database, sends the scans and pushed filters it would send PostgreSQL (including what DuckDB's scanner uses, COPY of a query in binary and its catalog reads), and Provisa transpiles each to the source's dialect and runs it through the source's driver. The endpoint is reachable only by the engine, on an internal address, under the engine's own identity; the role's rules stay in the statement Provisa planned, as for every attached source. A source then chooses live or replica as an attached PostgreSQL source does. Anything the facade cannot transpile is refused by name, never guessed.
+
+**Code:** —
+
+**Tests:** —

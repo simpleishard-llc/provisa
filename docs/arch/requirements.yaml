@@ -102174,3 +102174,25 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   related_reqs:
   - REQ-2272
   - REQ-1981
+
+- id: REQ-2498
+  status: proposed
+  target: "2027-Q1"
+  group: 6. Execution, Routing, Caching & Performance
+  category: Federation
+  feature: performance-and-scale-concurrency
+  priority: SHOULD
+  type: behavioral
+  value: 'A SQL source the engine has no extension for (Oracle, SQL Server and the like) is read live by DuckDB and PostgreSQL engines, not only through a replica.'
+  description: 'Maintainer 2026-12-26. PG FACADE FOR LIVE SOURCES. DuckDB and PostgreSQL engines read PostgreSQL-protocol databases live (DuckDB''s postgres extension, postgres_fdw); a source they have no extension for is landed as a replica today. Provisa already accepts PostgreSQL SQL over pgwire and transpiles it to a source''s own dialect, so it serves each such source to the engine as an internal PostgreSQL-protocol endpoint: the engine attaches it as a PostgreSQL database, sends the scans and pushed filters it would send PostgreSQL (including what DuckDB''s scanner uses, COPY of a query in binary and its catalog reads), and Provisa transpiles each to the source''s dialect and runs it through the source''s driver. The endpoint is reachable only by the engine, on an internal address, under the engine''s own identity; the role''s rules stay in the statement Provisa planned, as for every attached source. A source then chooses live or replica as an attached PostgreSQL source does. Anything the facade cannot transpile is refused by name, never guessed.'
+  scenario: 'Given an Oracle source and the DuckDB engine with no Oracle extension
+
+    When a role reads the Oracle table joined with a Parquet table and marked live
+
+    Then DuckDB reads the Oracle rows through Provisa''s internal PostgreSQL endpoint, with the filter run on Oracle
+
+    And the answer equals the replica''s, row rules and masks included'
+  related_reqs:
+  - REQ-2415
+  - REQ-1912
+  - REQ-1998
