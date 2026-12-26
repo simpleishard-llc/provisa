@@ -87,6 +87,17 @@ describe("SourceTypePicker", () => {
     expect(screen.getByTestId("source-logo-sqlserver").textContent).toBe("SS");
   });
 
+  it("scrolls the list alone, with the search box, the chips and the legend pinned above it", async () => {
+    open();
+    const list = await screen.findByTestId("source-type-picker-body");
+    // The dialog's own content does not scroll as a whole.
+    expect(list.closest("[data-modal-scroll]")).toHaveClass("modal-layout__scroll--fill");
+    expect(list).toHaveStyle({ overflowY: "auto", minHeight: "0" });
+    expect(list).toContainElement(screen.getByTestId("source-type-option-kafka"));
+    for (const pinned of ["search", "cat-all", "cat-Streaming", "legend"])
+      expect(list).not.toContainElement(screen.getByTestId(`source-type-picker-${pinned}`));
+  });
+
   it("filters by name and by alias", async () => {
     open();
     fireEvent.change(await screen.findByTestId("source-type-picker-search"), {
