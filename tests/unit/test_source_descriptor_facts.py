@@ -129,6 +129,13 @@ BOOLEAN_FACTS = {
     "takes_arguments": frozenset({"graphql_remote", "jira", "openapi"}),
 }
 VALUED_FACTS = {
+    "write_row_bounds": {
+        "cockroachdb": {"limit", "order"},
+        "mariadb": {"limit", "order"},
+        "mysql": {"limit", "order"},
+        "singlestore": {"limit"},
+        "tidb": {"limit", "order"},
+    },
     "dialect": {
         "athena": "athena",
         "bigquery": "bigquery",
