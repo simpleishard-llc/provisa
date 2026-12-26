@@ -68,6 +68,27 @@
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",
     "dimensionsHeading": "Dimensões",
-    "noDimensions": "Nenhuma coluna de dimensão relacionada encontrada"
+    "noDimensions": "Nenhuma coluna de dimensão relacionada encontrada",
+    "count": "Tabelas: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Arraste tabelas da barra lateral para esta tela",
+    "sqlError": "O SQL tem um erro na linha {{line}}, coluna {{col}}: {{message}}. A tela mostra a consulta como foi lida pela última vez.",
+    "sqlErrorNoPosition": "O SQL tem um erro: {{message}}. A tela mostra a consulta como foi lida pela última vez.",
+    "readFailed": "A tela não conseguiu ler o SQL: {{reason}}",
+    "editRefused": "Não alterado: {{reason}}",
+    "readOnly": "A tela mostra esta consulta somente leitura; edite-a no SQL.",
+    "metricNeedsEmpty": "Uma métrica inicia a sua própria consulta: limpe o SQL primeiro.",
+    "notApproved": "Não é um relacionamento aprovado",
+    "removeJoin": "Remover este join",
+    "alsoInSql": "Também no SQL (somente leitura)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Subconsulta ou outra origem",
+      "select": "Expressão",
+      "on": "Condição de join",
+      "using": "Join USING",
+      "union": "Ramo UNION",
+      "statement": "Instrução",
+      "statements": "Mais instruções"
+    }
   }
 }
