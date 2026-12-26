@@ -29,13 +29,14 @@ from pyexasol.exceptions import ExaRequestError
 
 from provisa.core.pg_error import END, MARK
 from provisa.federation.clickhouse_runtime import ChdbRefused
+from provisa.federation.duckdb_pg_functions import register
 from provisa.pgwire.catalog_route import CatalogRequest, address
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.security.source_errors import source_errors, told
-from provisa.transpiler.bind_style import BoundStatement
+from provisa.transpiler.bind_style import QMARK, BoundStatement
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.metadata_server_forms import marked_state
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered_statement, transpile
 
 
 def _role(sql: str, dialect: str = "postgres") -> BoundStatement:
@@ -446,3 +447,42 @@ def test_a_roles_own_provisa_raise_beside_a_forms_keeps_the_forms_words_unsaid()
     said = told(_postgres("42P01", _MISSING, **_RAISED_BY_PLPGSQL), _role(written))
     assert "probe_sequence" not in str(said)
     assert getattr(said, "sqlstate") == "42P01"
+
+
+def test_a_rows_raise_whose_value_is_blank_says_the_same_as_any_other_row():
+    """The message is read with its ends trimmed: a row's raise whose words end in a blank value
+    writes the constant's trimmed words, so the row's leading text is compared trimmed too."""
+    sql = (
+        "SELECT CASE WHEN random() < 0 THEN "
+        f"error('{MARK} 42704: thing: ' || '' || '{END}') END AS a,"
+        f" error('{MARK} 42704: thing: ' || v || '{END}') AS b FROM t"
+    )
+    blank, other = _duckdb_told(sql, ""), _duckdb_told(sql, "other")
+    assert blank == other
+    assert blank[1] == "42704"
+
+
+# -- a raise the lowered tree does not hold -------------------------------------------------------
+# Review 2, B: DuckDB's regexp_count writes its 22023 raise when the statement is written, and
+# regexp_substr and regexp_instr raise theirs in a Python UDF, so the lowered tree holds none of it;
+# a constant in the same words must not be told for it.
+
+
+@pytest.mark.parametrize("start", [0, -1])
+@pytest.mark.parametrize("function", ["regexp_count", "regexp_substr", "regexp_instr"])
+def test_a_raise_the_tree_does_not_hold_beside_a_constant_in_its_words_is_told_by_its_condition(
+    function, start
+):
+    sql = (
+        "SELECT (SELECT regexp_replace('a', 'a', 'b', 0, 1) FROM t AS g WHERE random() < 0 "
+        f"LIMIT 1) AS a, {function}(t.s, 'a', t.n) AS b FROM t"
+    )
+    statement = lowered_statement(sql, "duckdb", generated=False).bound(QMARK, ())
+    with duckdb.connect() as connection:
+        register(connection)
+        connection.execute(f"CREATE TABLE t AS SELECT 'abc' AS s, {start} AS n")
+        with pytest.raises(duckdb.Error) as raised:
+            connection.execute(statement.text).fetchall()
+    said = told(raised.value, statement)
+    assert "start" not in str(said)
+    assert getattr(said, "sqlstate") == "22023"
