@@ -23,8 +23,9 @@ A mention is a link-table row in the table's columns (``build.LINK_COLUMNS``):
 * ``raw_value`` -- the text the mention is in: a row rule on the text's table admits the mention
   only where it admits that text, and a mask on the text's column masks it;
 * ``norm_value`` -- the words that matched, lowercased; ``score`` -- the mention's score;
-* ``role``, ``match`` and ``rung`` -- :data:`MENTION`, so no resolution reads it as an observation and no
-  generated relationship joins it (REQ-2281 relates a table through its groundings' roles alone);
+* ``role``, ``match`` and ``rung`` -- :data:`MENTION`, so no resolution reads it as an observation; the
+  generated relationships that join it are MENTIONS and its reverse (REQ-2281 rule 13, amended
+  2026-12-26: ``served.mention_relationships``), by its ``source_ref`` and its text;
   ``key_space``, ``row_key`` and ``rung_key_space`` are NULL: a mention is of a text, not of a
   resolved source row, so no resolution rung (REQ-2281 amended 2026-12-04) resolved it.
 

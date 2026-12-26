@@ -11,6 +11,12 @@
 """REQ-2281 rule 13: which texts are an entity's documents, and the MENTIONS types their mentions
 are served under.
 
+ANY ROW MENTIONS (rule 13, amended 2026-12-26). A row whose text was scanned mentions what the
+text names, whether or not the row is an entity's: its table is related by MENTIONS to the hub of
+each entity its texts name, and that hub back to it, through the domain's link table, which holds
+each mention by its text (:func:`text_mentions`, ``served.mention_relationships``). What follows
+is what a document adds: the same mention as an edge between two entities.
+
 DOCUMENTS. A document is an entity like any other, grounded on the table that holds it. A scanned
 text column (:mod:`provisa.entities.text.scope`) is the text of a document where each of its rows
 resolves to one: its own table holds a grounding that does (``edge_derivation.ROW_ROLES``), or it
@@ -46,6 +52,30 @@ if TYPE_CHECKING:
 #: The columns a section names its document by, and a document is keyed by (``domain_tables``).
 SECTION_DOCUMENT = "document_id"
 DOCUMENT_KEY = ("id",)
+
+
+@once
+async def text_mentions(conn: "Connection") -> list[dict]:
+    """Each scanned text column and an entity the last scans found named in it: what
+    ``served.mention_relationships`` relates."""
+    from provisa.entities.text.scope import load_targets
+
+    targets = await load_targets(conn)
+    if not targets:
+        return []
+    mentioned = await _mentioned(conn)
+    return [
+        {
+            "table_id": t.table_id,
+            "table_name": t.table_name,
+            "domain_id": t.domain_id,
+            "column_name": t.column_name,
+            "source_ref": t.source_ref,
+            "entity": entity,
+        }
+        for t in targets
+        for entity in sorted(mentioned.get((t.table_id, t.column_name), ()))
+    ]
 
 
 def documents_of(targets: Iterable[ScanTarget], sources: Iterable[Mapping[str, Any]]) -> list[dict]:
