@@ -1,0 +1,559 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c47e2b19-8a3d-4f61-9e05-7b2d4a6c1f38
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2429: the Canvas and the SQL never disagree. The server reads the statement into what the
+Canvas draws, and a Canvas edit changes only the FROM/JOIN clauses and the select list, every
+other character of the statement as written."""
+
+# Requirements: REQ-2429
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
+
+pytestmark = pytest.mark.unit
+
+SCENARIO = (
+    "SELECT i.status, p.price FROM pet_store.inquiries i "
+    "JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000"
+)
+
+
+def _meta(table_id: int, name: str) -> TableMeta:
+    return TableMeta(
+        table_id=table_id,
+        field_name=name,
+        type_name="".join(p.capitalize() for p in name.split("_")),
+        source_id="pg",
+        catalog_name="pg",
+        schema_name="public",
+        table_name=name,
+        domain_id="pet_store",
+    )
+
+
+def _ctx() -> CompilationContext:
+    pets, inquiries, owners, visits, order = (
+        _meta(1, "pets"),
+        _meta(2, "inquiries"),
+        _meta(3, "owners"),
+        _meta(4, "visits"),
+        _meta(5, "order"),
+    )
+    ctx = CompilationContext()
+    ctx.tables = {
+        "pets": pets,
+        "inquiries": inquiries,
+        "owners": owners,
+        "visits": visits,
+        "order": order,
+    }
+    ctx.joins = {
+        ("Inquiries", "pet"): JoinMeta(
+            source_column="pet_id",
+            target_column="id",
+            source_column_type="integer",
+            target_column_type="integer",
+            target=pets,
+            cardinality="many-to-one",
+        ),
+        # A composite key: a visit is of a pet in a clinic, joined on both.
+        ("Visits", "pet"): JoinMeta(
+            source_column="pet_id,clinic_id",
+            target_column="id,clinic_id",
+            source_column_type="integer",
+            target_column_type="integer",
+            target=pets,
+            cardinality="many-to-one",
+        ),
+        # A table whose name is a keyword.
+        ("Order", "pet"): JoinMeta(
+            source_column="pet_id",
+            target_column="id",
+            source_column_type="integer",
+            target_column_type="integer",
+            target=pets,
+            cardinality="many-to-one",
+        ),
+    }
+    # A column published under another name, and one whose registered name has capitals.
+    ctx.physical_to_sql = {(3, "name"): "owner_name", (1, "BirthDate"): "BirthDate"}
+    ctx.column_types = {
+        (1, "id"): "integer",
+        (1, "price"): "numeric",
+        (1, "breed_name"): "text",
+        (1, "clinic_id"): "integer",
+        (2, "id"): "integer",
+        (2, "pet_id"): "integer",
+        (2, "status"): "text",
+        (3, "id"): "integer",
+        (3, "name"): "text",
+        (4, "pet_id"): "integer",
+        (4, "clinic_id"): "integer",
+        (1, "birthdate"): "date",
+        (5, "id"): "integer",
+        (5, "pet_id"): "integer",
+    }
+    return ctx
+
+
+def _canvas(sql: str) -> dict:
+    from provisa.api.data.sql_canvas import canvas_of
+
+    return canvas_of(sql, _ctx())
+
+
+def _edit(sql: str, **edit) -> str:
+    from provisa.api.data.sql_canvas import edit_statement
+
+    return edit_statement(sql, _ctx(), edit)
+
+
+def _only_inserted(before: str, after: str, inserted: str) -> None:
+    """``after`` is ``before`` with ``inserted`` written at one point and nothing else changed."""
+    assert after.count(inserted) == before.count(inserted) + 1, after
+    at = next(
+        i
+        for i in range(len(before) + 1)
+        if after[:i] + after[i + len(inserted) :] == before
+        and after[i : i + len(inserted)] == inserted
+    )
+    assert after == before[:at] + inserted + before[at:], after
+
+
+# --------------------------------------------------------------------------- the scenario
+
+
+def test_the_scenario_draws_the_tables_the_approved_join_the_ticked_columns_and_lists_where():
+    canvas = _canvas(SCENARIO)
+    assert canvas["error"] is None
+    assert canvas["tables"] == [{"alias": "i", "tableId": 2}, {"alias": "p", "tableId": 1}]
+    assert canvas["joins"] == [
+        {
+            "fromAlias": "p",
+            "fromColumn": "id",
+            "toAlias": "i",
+            "toColumn": "pet_id",
+            "approved": True,
+        }
+    ]
+    assert canvas["columns"] == [
+        {"alias": "i", "column": "status"},
+        {"alias": "p", "column": "price"},
+    ]
+    assert {"kind": "where", "sql": "WHERE p.price > 1000"} in canvas["also"]
+    assert canvas["editable"] is True
+
+
+def test_ticking_breed_name_adds_it_to_the_select_list_and_leaves_where_unchanged():
+    after = _edit(SCENARIO, op="toggleColumn", alias="p", column="breed_name")
+    assert after == (
+        "SELECT i.status, p.price, p.breed_name FROM pet_store.inquiries i "
+        "JOIN pet_store.pets p ON p.id = i.pet_id WHERE p.price > 1000"
+    )
+    assert _canvas(after)["columns"][-1] == {"alias": "p", "column": "breed_name"}
+
+
+# --------------------------------------------------------------------------- reading
+
+
+def test_a_join_no_relationship_approves_is_drawn_marked_not_approved():
+    canvas = _canvas(
+        "SELECT i.status FROM pet_store.inquiries i JOIN pet_store.pets p ON p.price = i.pet_id"
+    )
+    assert canvas["joins"][0]["approved"] is False
+
+
+def test_a_composite_key_is_approved_only_joined_on_all_of_it():
+    whole = _canvas(
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p "
+        "ON p.id = v.pet_id AND p.clinic_id = v.clinic_id"
+    )
+    assert [j["approved"] for j in whole["joins"]] == [True, True]
+    half = _canvas(
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p ON p.id = v.pet_id"
+    )
+    assert [j["approved"] for j in half["joins"]] == [False]
+
+
+def test_a_self_join_draws_each_alias_as_its_own_table():
+    canvas = _canvas(
+        "SELECT a.price, b.price FROM pet_store.pets a JOIN pet_store.pets b ON a.id = b.id"
+    )
+    assert canvas["tables"] == [{"alias": "a", "tableId": 1}, {"alias": "b", "tableId": 1}]
+    assert canvas["columns"] == [
+        {"alias": "a", "column": "price"},
+        {"alias": "b", "column": "price"},
+    ]
+
+
+def test_what_the_canvas_cannot_draw_is_listed_as_also_in_the_sql():
+    sql = (
+        "WITH recent AS (SELECT * FROM pet_store.inquiries) "
+        "SELECT p.price, upper(p.breed_name) AS b, row_number() OVER (ORDER BY p.price) AS n "
+        "FROM pet_store.pets p JOIN recent r ON r.pet_id = p.id "
+        "WHERE p.price > 1 GROUP BY p.price HAVING count(*) > 1 ORDER BY p.price LIMIT 5"
+    )
+    kinds = [a["kind"] for a in _canvas(sql)["also"]]
+    for kind in ("cte", "relation", "select", "where", "group", "having", "order", "limit"):
+        assert kind in kinds, kind
+    assert kinds.count("select") == 2
+
+
+def test_a_union_is_drawn_read_only_with_its_other_branch_listed():
+    canvas = _canvas(
+        "SELECT p.price FROM pet_store.pets p UNION SELECT i.id FROM pet_store.inquiries i"
+    )
+    assert canvas["editable"] is False
+    assert canvas["tables"] == [{"alias": "p", "tableId": 1}]
+    assert [a["kind"] for a in canvas["also"]] == ["union"]
+
+
+def test_a_metric_query_is_drawn_as_its_metric_with_its_dimensions():
+    canvas = _canvas(
+        "SELECT customers.region, value\nFROM metrics.revenue\nGROUP BY customers.region"
+    )
+    assert canvas["metric"] == {"name": "revenue", "dimensions": ["customers.region"]}
+    assert canvas["tables"] == []
+
+
+def test_a_statement_that_does_not_parse_answers_the_parser_position():
+    canvas = _canvas("SELECT p.price\nFROM pet_store.pets p WHERE")
+    assert canvas["error"] is not None
+    assert canvas["error"]["line"] == 2
+    assert isinstance(canvas["error"]["col"], int)
+    assert canvas["tables"] == []
+    unterminated = _canvas("SELECT 'abc FROM pet_store.pets")
+    assert unterminated["error"]["message"]
+
+
+def test_an_edit_of_a_statement_that_does_not_parse_is_refused():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit("SELECT FROM WHERE", op="toggleColumn", alias="p", column="price")
+
+
+# --------------------------------------------------------------------------- editing
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        # comments outside the changed clauses, odd formatting
+        "-- top comment\nSELECT   i.status   /* a */\n  FROM pet_store.inquiries i   -- tail\n"
+        "WHERE i.status <> 'x'  ORDER BY 1",
+        # a CTE and a window function
+        "WITH w AS (SELECT 1 AS one FROM pet_store.pets)\nSELECT i.status, "
+        "row_number() OVER (PARTITION BY i.status ORDER BY i.id) AS rn\n"
+        "FROM pet_store.inquiries i\nWHERE EXISTS (SELECT 1 FROM w)",
+        # IS DISTINCT FROM in the select list
+        "SELECT i.status IS DISTINCT FROM 'open' AS changed FROM pet_store.inquiries i",
+        # non-ASCII text before the edit point
+        "SELECT 'héllo — wörld' AS greeting, i.status FROM pet_store.inquiries i WHERE i.status = 'ñ'",
+    ],
+)
+def test_ticking_a_column_inserts_it_and_changes_nothing_else(before):
+    after = _edit(before, op="toggleColumn", alias="i", column="pet_id")
+    _only_inserted(before, after, ", i.pet_id")
+    assert after.replace(", i.pet_id", "", 1) == before
+
+
+def test_unticking_a_column_removes_only_it_and_the_last_untick_leaves_star():
+    two = "SELECT i.status, i.id\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+    one = _edit(two, op="toggleColumn", alias="i", column="status")
+    assert one == "SELECT i.id\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+    none = _edit(one, op="toggleColumn", alias="i", column="id")
+    assert none == "SELECT *\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+    back = _edit(none, op="toggleColumn", alias="i", column="status")
+    assert back == "SELECT i.status\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+
+
+def test_adding_a_table_joins_it_on_its_approved_relationship_after_the_last_join():
+    before = "SELECT i.status FROM pet_store.inquiries i -- trailing\nWHERE i.id > 1"
+    after = _edit(before, op="addTable", tableId=1)
+    _only_inserted(before, after, "\nJOIN pet_store.pets ON i.pet_id = pets.id")
+    assert _canvas(after)["joins"][0]["approved"] is True
+
+
+def test_adding_a_table_no_relationship_reaches_writes_a_cross_join():
+    before = "SELECT i.status FROM pet_store.inquiries i"
+    after = _edit(before, op="addTable", tableId=3)
+    assert after == before + "\nCROSS JOIN pet_store.owners"
+
+
+def test_adding_a_table_to_an_empty_statement_writes_a_select():
+    assert _edit("", op="addTable", tableId=2) == "SELECT *\nFROM pet_store.inquiries"
+
+
+def test_adding_a_table_already_read_gives_it_a_fresh_alias():
+    after = _edit("SELECT pets.price FROM pet_store.pets", op="addTable", tableId=1)
+    assert "pet_store.pets AS pets_2" in after
+
+
+def test_removing_a_join_line_leaves_a_cross_join_and_drawing_it_joins_again():
+    crossed = _edit(
+        SCENARIO, op="removeJoin", fromAlias="p", fromColumn="id", toAlias="i", toColumn="pet_id"
+    )
+    assert "CROSS JOIN pet_store.pets AS p" in crossed
+    assert crossed.endswith("WHERE p.price > 1000")
+    joined = _edit(
+        crossed, op="addJoin", fromAlias="p", fromColumn="id", toAlias="i", toColumn="pet_id"
+    )
+    assert _canvas(joined)["joins"] == _canvas(SCENARIO)["joins"]
+    assert joined.endswith("WHERE p.price > 1000")
+
+
+def test_drawing_a_second_join_line_ands_it_to_the_condition():
+    before = "SELECT v.pet_id FROM pet_store.visits v LEFT JOIN pet_store.pets p ON p.id = v.pet_id WHERE 1 = 1"
+    after = _edit(
+        before,
+        op="addJoin",
+        fromAlias="p",
+        fromColumn="clinic_id",
+        toAlias="v",
+        toColumn="clinic_id",
+    )
+    _only_inserted(before, after, " AND p.clinic_id = v.clinic_id")
+    assert [j["approved"] for j in _canvas(after)["joins"]] == [True, True]
+
+
+def test_removing_a_joined_table_drops_its_join_and_its_columns_and_keeps_where():
+    after = _edit(SCENARIO, op="removeTable", alias="p")
+    assert after == "SELECT i.status FROM pet_store.inquiries i WHERE p.price > 1000"
+
+
+def test_removing_the_from_table_promotes_the_next():
+    after = _edit(SCENARIO, op="removeTable", alias="i")
+    assert after == "SELECT p.price FROM pet_store.pets AS p WHERE p.price > 1000"
+
+
+def test_a_union_is_not_edited_on_the_canvas():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit(
+            "SELECT p.price FROM pet_store.pets p UNION SELECT i.id FROM pet_store.inquiries i",
+            op="toggleColumn",
+            alias="p",
+            column="id",
+        )
+
+
+def test_a_batch_edits_its_first_statement_only():
+    before = "SELECT i.status FROM pet_store.inquiries i;\nSELECT 2;"
+    after = _edit(before, op="toggleColumn", alias="i", column="id")
+    assert after == "SELECT i.status, i.id FROM pet_store.inquiries i;\nSELECT 2;"
+    assert [a["kind"] for a in _canvas(before)["also"]] == ["statements"]
+
+
+# --------------------------------------------------------------------------- names and shapes
+
+
+def test_a_column_published_under_another_name_is_drawn_and_written_by_the_right_name():
+    sql = "SELECT o.owner_name FROM pet_store.owners o"
+    assert _canvas(sql)["columns"] == [{"alias": "o", "column": "name"}]
+    unticked = _edit(sql, op="toggleColumn", alias="o", column="name")
+    assert unticked == "SELECT * FROM pet_store.owners o"
+    assert _edit(unticked, op="toggleColumn", alias="o", column="name") == sql
+
+
+def test_a_column_named_with_capitals_is_written_quoted_and_read_back():
+    after = _edit(
+        "SELECT p.price FROM pet_store.pets p", op="toggleColumn", alias="p", column="BirthDate"
+    )
+    assert after == 'SELECT p.price, p."BirthDate" FROM pet_store.pets p'
+    assert _canvas(after)["columns"][-1] == {"alias": "p", "column": "BirthDate"}
+
+
+def test_a_table_named_by_a_keyword_is_written_quoted():
+    after = _edit("SELECT p.price FROM pet_store.pets p", op="addTable", tableId=5)
+    assert (
+        after
+        == 'SELECT p.price FROM pet_store.pets p\nJOIN pet_store."order" ON p.id = "order".pet_id'
+    )
+    assert _canvas(after)["joins"][0]["approved"] is True
+
+
+def test_a_bare_join_to_a_subquery_is_located_and_listed():
+    sql = (
+        "SELECT i.status FROM pet_store.inquiries i "
+        "JOIN (SELECT id FROM pet_store.pets) s ON s.id = i.pet_id WHERE i.id > 1"
+    )
+    assert [a["kind"] for a in _canvas(sql)["also"]][:1] == ["relation"]
+    after = _edit(sql, op="toggleColumn", alias="i", column="id")
+    _only_inserted(sql, after, ", i.id")
+
+
+def test_a_join_drawn_onto_an_or_condition_keeps_the_condition_whole():
+    before = (
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p "
+        "ON p.id = v.pet_id OR p.id = 0 WHERE 1 = 1"
+    )
+    after = _edit(
+        before,
+        op="addJoin",
+        fromAlias="p",
+        fromColumn="clinic_id",
+        toAlias="v",
+        toColumn="clinic_id",
+    )
+    assert after == (
+        "SELECT v.pet_id FROM pet_store.visits v JOIN pet_store.pets p "
+        "ON (p.id = v.pet_id OR p.id = 0) AND p.clinic_id = v.clinic_id WHERE 1 = 1"
+    )
+
+
+def test_a_parse_error_names_the_token_as_written_not_the_parser_s_object():
+    message = _canvas("SELECT a FROM")["error"]["message"]
+    assert "<Token" not in message
+    assert "end of the statement" in message
+
+
+# --------------------------------------------------------------------------- metrics (REQ-1322)
+
+
+def test_choosing_a_dimension_edits_the_select_list_and_group_by_and_keeps_the_rest():
+    before = "SELECT value FROM metrics.revenue WHERE region <> 'x' -- kept\nORDER BY 1 LIMIT 5"
+    one = _edit(before, op="toggleDimension", dimension="customers.region")
+    assert one == (
+        "SELECT customers.region, value FROM metrics.revenue WHERE region <> 'x'"
+        "\nGROUP BY customers.region -- kept\nORDER BY 1 LIMIT 5"
+    )
+    assert _canvas(one)["metric"] == {"name": "revenue", "dimensions": ["customers.region"]}
+    assert [a["kind"] for a in _canvas(one)["also"]] == ["where", "order", "limit"]
+    two = _edit(one, op="toggleDimension", dimension="ship_date.dim_date.year")
+    assert two == (
+        "SELECT customers.region, ship_date.dim_date.year, value FROM metrics.revenue "
+        "WHERE region <> 'x'\nGROUP BY customers.region, ship_date.dim_date.year -- kept"
+        "\nORDER BY 1 LIMIT 5"
+    )
+    back = _edit(
+        _edit(two, op="toggleDimension", dimension="ship_date.dim_date.year"),
+        op="toggleDimension",
+        dimension="customers.region",
+    )
+    assert back == before
+
+
+def test_a_metric_query_without_a_bare_value_takes_a_dimension_last():
+    before = "SELECT value AS revenue FROM metrics.revenue"
+    assert _canvas(before)["metric"]["dimensions"] == []
+    assert [a["kind"] for a in _canvas(before)["also"]] == ["select"]
+    after = _edit(before, op="toggleDimension", dimension="customers.region")
+    assert after == (
+        "SELECT value AS revenue, customers.region FROM metrics.revenue\nGROUP BY customers.region"
+    )
+
+
+def test_a_metric_query_lists_what_its_card_does_not_draw():
+    sql = (
+        "WITH x AS (SELECT 1) SELECT customers.region AS r, value, upper(customers.name) "
+        "FROM metrics.revenue GROUP BY 1, 3"
+    )
+    drawn = _canvas(sql)
+    assert drawn["metric"]["dimensions"] == []
+    assert [a["kind"] for a in drawn["also"]] == ["cte", "select", "select", "group"]
+
+
+def test_a_metric_grouped_by_more_than_its_dimensions_is_not_edited_on_its_card():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    sql = "SELECT customers.region, value FROM metrics.revenue GROUP BY 1"
+    assert "group" in [a["kind"] for a in _canvas(sql)["also"]]
+    with pytest.raises(CanvasEditRefused):
+        _edit(sql, op="toggleDimension", dimension="customers.region")
+
+
+def test_a_quoted_dimension_is_named_as_its_card_names_it():
+    sql = 'SELECT customers."Region", value FROM metrics.revenue GROUP BY customers."Region"'
+    assert _canvas(sql)["metric"]["dimensions"] == ["customers.Region"]
+    assert (
+        _edit(sql, op="toggleDimension", dimension="customers.Region")
+        == "SELECT value FROM metrics.revenue"
+    )
+
+
+def test_a_table_is_not_dropped_onto_a_metric_query():
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit("SELECT value FROM metrics.revenue", op="addTable", tableId=1)
+
+
+def test_a_table_joined_on_a_renamed_key_is_written_by_the_published_name():
+    from provisa.api.data.sql_canvas import canvas_of, edit_statement
+
+    ctx = _ctx()
+    ctx.physical_to_sql = {**ctx.physical_to_sql, (4, "pet_id"): "animal_id"}
+    after = edit_statement(
+        "SELECT p.price FROM pet_store.pets p", ctx, {"op": "addTable", "tableId": 4}
+    )
+    assert after == (
+        "SELECT p.price FROM pet_store.pets p\n"
+        "JOIN pet_store.visits ON p.id = visits.animal_id AND p.clinic_id = visits.clinic_id"
+    )
+    assert [j["approved"] for j in canvas_of(after, ctx)["joins"]] == [True, True]
+
+
+def test_removing_the_metric_removes_its_statement_alone():
+    assert (
+        _edit("SELECT value FROM metrics.revenue;\nSELECT 2;", op="removeStatement") == "SELECT 2;"
+    )
+
+
+# --------------------------------------------------------------------------- endpoints
+
+
+async def test_the_endpoints_read_and_edit_for_the_acting_role(monkeypatch):
+    from provisa.api.app import state
+    from provisa.api.data.endpoint_canvas import (
+        CanvasEditRequest,
+        CanvasRequest,
+        sql_canvas_edit_endpoint,
+        sql_canvas_endpoint,
+    )
+
+    monkeypatch.setattr(state, "contexts", {"analyst": _ctx()}, raising=False)
+    request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
+    drawn = await sql_canvas_endpoint(request, CanvasRequest(sql=SCENARIO), None)
+    assert drawn["tables"][1] == {"alias": "p", "tableId": 1}
+    edited = await sql_canvas_edit_endpoint(
+        request,
+        CanvasEditRequest(
+            sql=SCENARIO, edit={"op": "toggleColumn", "alias": "p", "column": "breed_name"}
+        ),
+        None,
+    )
+    assert "p.breed_name FROM" in edited["sql"]
+    assert edited["canvas"]["columns"][-1] == {"alias": "p", "column": "breed_name"}
+
+
+async def test_an_edit_the_statement_cannot_take_is_refused_with_its_reason(monkeypatch):
+    from provisa.api.app import state
+    from provisa.api.data.endpoint_canvas import CanvasEditRequest, sql_canvas_edit_endpoint
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr(state, "contexts", {"analyst": _ctx()}, raising=False)
+    request = SimpleNamespace(state=SimpleNamespace(role="analyst"))
+    with pytest.raises(ApiError) as refused:
+        await sql_canvas_edit_endpoint(
+            request,
+            CanvasEditRequest(
+                sql="SELECT i.status FROM pet_store.inquiries i",
+                edit={"op": "removeTable", "alias": "i"},
+            ),
+            None,
+        )
+    assert refused.value.status_code == 400
