@@ -123,7 +123,7 @@ mod here {
     use crate::{
         json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
         FieldStats, FileRead, Front, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
-        Started, Statement, Statements, StatsPiece, Surface, Thrown, Tracer, Unwritten, Why, Writing,
+        Started, Statement, Statements, StatsPiece, Surface, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -1416,6 +1416,35 @@ mod here {
     type FailureParts<'py> =
         (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>, Option<Py<PyAny>>);
 
+    /// What each driver of Python's tells of a statement of its source's that failed.
+    struct Tells;
+
+    impl Teller for Tells {
+        fn told(&self, failure: Untold) -> Option<String> {
+            Python::with_gil(|py| {
+                let error = match failure {
+                    Untold::Pg(failure) => {
+                        let (sqlstate, message, fields) = match failure {
+                            Failure::Server(e) => (Some(e.sqlstate), e.message.into(), e.fields),
+                            lost => (None, lost.to_string(), Vec::new()),
+                        };
+                        let fields: Vec<_> =
+                            fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
+                        let driver = py.import("provisa.executor.drivers.postgresql")?;
+                        driver.call_method1("failed_statement", (sqlstate.as_deref(), message, fields))?
+                    }
+                    Untold::File(failure) => {
+                        let driver = py.import("provisa.executor.drivers.sqlite_file")?;
+                        driver.call_method1("failed_file_statement", (failure.said,))?
+                    }
+                };
+                error.str()?.extract()
+            })
+            .map_err(|e: PyErr| Python::with_gil(|py| e.write_unraisable(py, None)))
+            .ok()
+        }
+    }
+
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>, Arc<Cancels>);
@@ -1424,7 +1453,7 @@ mod here {
     impl PyAdapter {
         #[new]
         fn new(secret: &str) -> Self {
-            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default(), Arc::default())
+            Self(Arc::new(Adapter::new(secret, Arc::new(Tells))), Arc::default(), Arc::default(), Arc::default())
         }
 
         #[pyo3(signature = (front))]
