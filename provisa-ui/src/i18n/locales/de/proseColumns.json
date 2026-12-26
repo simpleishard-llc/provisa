@@ -29,7 +29,7 @@
       "notRead": "Diese Quelle kann nicht gezählt werden, bevor die Tabelle registriert ist.",
       "texts": "Einzubettende Texte: {{texts}}",
       "textsEstimated": "Einzubettende Texte: etwa {{texts}}, nach der eigenen Schätzung der Quelle für ihre Zeilen, da das Zählen aller Zeilen langsam wäre",
-      "textsMoreThan": "Einzubettende Texte: mehr als {{texts}}. Die Tabelle hat mehr als {{bound}} Zeilen, und ihre Quelle führt keine Schätzung dafür",
+      "textsMoreThan": "Einzubettende Texte: mindestens {{texts}}. Die Tabelle hat mehr als {{bound}} Zeilen, und ihre Quelle führt keine Schätzung dafür",
       "time": "Erster Lauf: etwa {{duration}} bei {{rate}}, {{basis}}",
       "timeAtLeast": "Erster Lauf: mindestens {{duration}} bei {{rate}}, {{basis}}",
       "rateMeasured": "die von früheren Läufen von {{model}} gemessene Rate",

@@ -491,6 +491,33 @@ class TestRate:
         assert status.rate(now - timedelta(seconds=10)) is None
         assert await text_embedding.progress(store, only=[]) == []
 
+    # REQ-2282 (ESTIMATE): the rate the registration form estimates a first run at.
+    async def test_the_models_rate_is_assumed_before_any_refresh_and_measured_after(
+        self, org, monkeypatch
+    ):
+        before = await text_runtime.embedding_rate(org.state, "m")
+        assert (before.per_second, before.measured) == (
+            text_runtime.ASSUMED_TEXTS_PER_SECOND,
+            False,
+        )
+        # Each refresh's clock moves ten seconds a reading; three texts make a measure here.
+        ticks = iter(range(0, 10_000, 10))
+        at = datetime(2026, 12, 12, 12, 0, 0)
+        monkeypatch.setattr(
+            text_runtime,
+            "_now",
+            lambda: (at + timedelta(seconds=next(ticks))).strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        monkeypatch.setattr(text_runtime, "MEASURED_FROM", 1)
+        await org.refresh()
+        done = await text_embedding.progress(org.store)
+        assert {p.made for p in done} == {2, 1} and all(p.finished_at for p in done)
+        ran = sum((p.finished_at - p.started_at).total_seconds() for p in done)
+        after = await text_runtime.embedding_rate(org.state, "m")
+        assert after.measured and after.per_second == pytest.approx(3 / ran)
+        # Another model has measured nothing.
+        assert not (await text_runtime.embedding_rate(org.state, "other")).measured
+
 
 class TestAdmin:
     @pytest.fixture

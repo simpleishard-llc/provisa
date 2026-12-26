@@ -149,7 +149,7 @@ describe("what embedding a table's ticked columns takes", () => {
     show(tickets(true, false));
     await waitFor(() =>
       expect(line("texts")).toHaveTextContent(
-        "Texts to embed: more than 1,200,000. The table holds more than 100,000 rows",
+        "Texts to embed: at least 1,200,000. The table holds more than 100,000 rows",
       ),
     );
     expect(line("time")).toHaveTextContent("First run: at least");
@@ -193,5 +193,38 @@ describe("what embedding a table's ticked columns takes", () => {
         "The texts that would be embedded could not be counted. The reason: connection refused",
       ),
     );
+  });
+
+  it("counts the tables one after another, each once, and none let go before its turn", async () => {
+    const answers: Array<(e: EmbeddingEstimate) => void> = [];
+    readEstimate.mockImplementation(
+      () => new Promise<EmbeddingEstimate>((resolve) => answers.push(resolve)),
+    );
+    const named = (table: string, body: boolean): TextTable => ({
+      ...tickets(body, false),
+      table,
+    });
+    const where = { sourceId: "pg", schemaName: "public" };
+    const listed = (a: boolean, b: boolean, c: boolean) => (
+      <ProseColumnsField
+        tables={[named("a", a), named("b", b), named("c", c)]}
+        onChange={vi.fn()}
+        where={where}
+      />
+    );
+    const { rerender } = render(listed(true, true, true));
+    // One count at a time: the second waits for the first.
+    await waitFor(() => expect(readEstimate).toHaveBeenCalledTimes(1));
+    // b is let go before its turn; a re-tick of a asks nothing new.
+    rerender(listed(false, false, true));
+    rerender(listed(true, false, true));
+    answers[0](estimate({}));
+    await waitFor(() => expect(readEstimate).toHaveBeenCalledTimes(2));
+    answers[1](estimate({}));
+    await waitFor(() =>
+      expect(screen.getByTestId("register-embed-estimate-c-texts")).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("register-embed-estimate-a-texts")).toBeInTheDocument();
+    expect(readEstimate.mock.calls.map((call) => call[2])).toEqual(["a", "c"]);
   });
 });

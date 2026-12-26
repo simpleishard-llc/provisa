@@ -14,7 +14,8 @@ import { useTranslation } from "react-i18next";
 import type { TextColumnProposal } from "../../api/admin";
 import { FormChecks, FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { MultiSelect } from "../../components/MultiSelect";
-import { EmbeddingEstimateLine, type EstimateWhere } from "./EmbeddingEstimateLine";
+import { EmbeddingEstimateLine } from "./EmbeddingEstimateLine";
+import { useEstimateReads, type EstimateWhere } from "./useEstimateReads";
 import {
   isProse,
   isTimestamp,
@@ -68,6 +69,7 @@ export function ProseColumnsField({
 }: ProseColumnsFieldProps) {
   const { t } = useTranslation();
   const shown = tables.filter(showsText);
+  const read = useEstimateReads(where);
   const picked = shown.flatMap((table) =>
     pickedColumns(table).map((c) => ({
       table: table.table,
@@ -81,11 +83,11 @@ export function ProseColumnsField({
   // REQ-2282 (ESTIMATE): under each table's columns, once its sample is in and a column is ticked.
   const estimateOf = (x: TextTable) => {
     const columns = embedded(x);
-    if (where === undefined || x.proposal === null || columns.ticked.length === 0) return null;
+    if (read === undefined || x.proposal === null || columns.ticked.length === 0) return null;
     return (
       <EmbeddingEstimateLine
         key={`estimate-${x.table}`}
-        where={where}
+        read={read}
         table={x.table}
         named={!single}
         {...columns}

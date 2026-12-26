@@ -14,16 +14,10 @@ import { useTranslation } from "react-i18next";
 import type { EmbeddingEstimate } from "../../api/admin";
 import { FormField } from "../../components/form/FormLayout";
 import { useEmbeddingWords } from "../../components/embedding/useEmbeddingWords";
-import { useReadEmbeddingEstimate } from "../../hooks/useReadEmbeddingEstimate";
-
-/** Where the table being registered is read from. */
-export interface EstimateWhere {
-  sourceId: string;
-  schemaName: string;
-}
+import type { EstimateRead } from "./useEstimateReads";
 
 interface EmbeddingEstimateLineProps {
-  where: EstimateWhere;
+  read: EstimateRead;
   table: string;
   /** Every column the person may tick: each is counted once, so a tick changes the sums at once. */
   candidates: string[];
@@ -42,7 +36,7 @@ type Read =
  * take: how many texts, about how long the first run takes, the cost when the model's price is set,
  * and the embedding service the text goes to. */
 export function EmbeddingEstimateLine({
-  where,
+  read: readOf,
   table,
   candidates,
   ticked,
@@ -50,24 +44,24 @@ export function EmbeddingEstimateLine({
 }: EmbeddingEstimateLineProps) {
   const { t, i18n } = useTranslation();
   const words = useEmbeddingWords();
-  const readEstimate = useReadEmbeddingEstimate();
-  const { sourceId, schemaName } = where;
   const asked = candidates.join("\n");
   // What was read, with the table and columns it was read for: a read of others is still reading.
-  const key = [sourceId, schemaName, table, asked].join("\n");
+  const key = [table, asked].join("\n");
   const [answer, setAnswer] = useState<{ key: string; read: Read } | null>(null);
   useEffect(() => {
     let live = true;
     const settle = (read: Read) => live && setAnswer({ key, read });
-    readEstimate(sourceId, schemaName, table, asked.split("\n")).then(
+    const { answer: asking, release } = readOf(table, asked.split("\n"));
+    asking.then(
       (estimate) => settle({ state: "read", estimate }),
       (e: unknown) =>
         settle({ state: "failed", error: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;
+      release();
     };
-  }, [readEstimate, sourceId, schemaName, table, asked, key]);
+  }, [readOf, table, asked, key]);
   const read: Read = answer?.key === key ? answer.read : { state: "reading" };
 
   const lines = ((): { text: string; testId: string; dimmed?: boolean }[] => {

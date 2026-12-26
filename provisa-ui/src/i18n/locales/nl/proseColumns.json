@@ -29,7 +29,7 @@
       "notRead": "Deze bron kan niet worden geteld voordat de tabel is geregistreerd.",
       "texts": "In te bedden teksten: {{texts}}",
       "textsEstimated": "In te bedden teksten: ongeveer {{texts}}, volgens de eigen schatting van de bron van haar rijen, omdat ze allemaal tellen traag zou zijn",
-      "textsMoreThan": "In te bedden teksten: meer dan {{texts}}. De tabel heeft meer dan {{bound}} rijen en de bron houdt er geen schatting van bij",
+      "textsMoreThan": "In te bedden teksten: minstens {{texts}}. De tabel heeft meer dan {{bound}} rijen en de bron houdt er geen schatting van bij",
       "time": "Eerste run: ongeveer {{duration}} bij {{rate}}, {{basis}}",
       "timeAtLeast": "Eerste run: minstens {{duration}} bij {{rate}}, {{basis}}",
       "rateMeasured": "de snelheid die eerdere runs van {{model}} hebben gemeten",

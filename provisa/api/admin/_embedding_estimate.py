@@ -73,6 +73,7 @@ async def embedding_estimate(
     from provisa.core.secrets_store import bound_to_request_org
     from provisa.discovery.text_sample import COUNT_BOUND, count_texts, row_statistic
     from provisa.federation.registry_view import registered_sources
+    from provisa.sources.applications import prose_is_sampled
     from provisa.vector.text_runtime import embedding_rate
 
     model = await enabled_embedding_model(state)
@@ -87,8 +88,14 @@ async def embedding_estimate(
         "service": model.provider,
         "service_host": None if model.base_url is None else urlsplit(model.base_url).hostname,
     }
+    source_type = state.source_types.get(source_id)
+    # An application is read through its service a page at a time, so counting its rows would
+    # itself be slow, and it keeps no estimate of them registration can read. A view's rows are its
+    # definition's.
+    if source_type is None or not prose_is_sampled(source_type) or not columns:
+        return EmbeddingEstimateType(status=NOT_READ, **about)
     source = next((s for s in await registered_sources(state) if s.id == source_id), None)
-    if source is None or not columns:  # a view, or a source Provisa seeds itself
+    if source is None:  # a source Provisa seeds itself
         return EmbeddingEstimateType(status=NOT_READ, **about)
     async with bound_to_request_org():  # REQ-1695: its password resolves in the org's vault
         counted = await count_texts(state, source, schema_name, table_name, list(columns))

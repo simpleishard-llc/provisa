@@ -181,13 +181,13 @@ async def _read_rows(
     schema_name: str,
     table_name: str,
     read: Callable[[exp.Table], exp.Select],
+    pools: "SourceHandles",
     why: str,
 ) -> list[tuple] | None:
-    """The rows ``read`` takes of the table through the first of the source's driver, an attach
-    of it and a federating engine's catalog that reads it (``source`` already pinned); None when
-    none does."""
+    """The rows ``read`` takes of the table through the first of the source's driver (of
+    ``pools``), an attach of it and a federating engine's catalog that reads it (``source``
+    already pinned), the last read as the system for ``why``; None when none does."""
     engine = state.federation_engine
-    pools = state.source_pools.now(why)
     if _driven(pools, source.id):
         from provisa.events.source_loader import direct_statement
 
@@ -225,7 +225,13 @@ async def read_sample(
     # REQ-2006: a sandbox org's source is read at the address its check resolved.
     source = pinned_source(source)
     rows = await _read_rows(
-        state, source, schema_name, table_name, statement(columns), "registration text sample"
+        state,
+        source,
+        schema_name,
+        table_name,
+        statement(columns),
+        state.source_pools.now("registration samples a text column"),
+        "registration text sample",
     )
     if rows is not None:
         return _by_column(columns, rows)
@@ -285,7 +291,13 @@ async def count_texts(
     no reader counts it (a source read only off its own reader's cursor)."""
     source = pinned_source(source)
     rows = await _read_rows(
-        state, source, schema_name, table_name, counting(columns), "registration counts texts"
+        state,
+        source,
+        schema_name,
+        table_name,
+        counting(columns),
+        state.source_pools.now("registration counts texts"),
+        "registration counts texts",
     )
     if rows is None:
         return None

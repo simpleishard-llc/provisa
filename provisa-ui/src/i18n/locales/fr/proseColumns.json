@@ -29,7 +29,7 @@
       "notRead": "Cette source ne peut pas être comptée avant l'enregistrement de la table.",
       "texts": "Textes à vectoriser : {{texts}}",
       "textsEstimated": "Textes à vectoriser : environ {{texts}}, d'après la propre estimation de ses lignes par la source, car les compter toutes serait lent",
-      "textsMoreThan": "Textes à vectoriser : plus de {{texts}}. La table contient plus de {{bound}} lignes et sa source n'en tient aucune estimation",
+      "textsMoreThan": "Textes à vectoriser : au moins {{texts}}. La table contient plus de {{bound}} lignes et sa source n'en tient aucune estimation",
       "time": "Première exécution : environ {{duration}} à {{rate}}, {{basis}}",
       "timeAtLeast": "Première exécution : au moins {{duration}} à {{rate}}, {{basis}}",
       "rateMeasured": "le débit mesuré par les exécutions précédentes de {{model}}",

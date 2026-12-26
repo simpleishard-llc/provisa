@@ -29,7 +29,7 @@
       "notRead": "在資料表註冊之前無法統計此資料來源。",
       "texts": "待嵌入文字：{{texts}}",
       "textsEstimated": "待嵌入文字：約 {{texts}}，依據資料來源自身對其行數的估計，因為逐行統計會很慢",
-      "textsMoreThan": "待嵌入文字：超過 {{texts}}。該資料表超過 {{bound}} 行，且其資料來源沒有保存行數估計",
+      "textsMoreThan": "待嵌入文字：至少 {{texts}}。該資料表超過 {{bound}} 行，且其資料來源沒有保存行數估計",
       "time": "首次執行：約 {{duration}}，速度 {{rate}}，{{basis}}",
       "timeAtLeast": "首次執行：至少 {{duration}}，速度 {{rate}}，{{basis}}",
       "rateMeasured": "{{model}} 以往執行測得的速度",

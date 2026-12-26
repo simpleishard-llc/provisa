@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import contextlib
 import math
-from datetime import datetime, timedelta
+import types
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 import provisa.api.app as appmod
 from provisa.api.admin import _embedding_estimate as estimate
@@ -96,6 +98,7 @@ def _serve(monkeypatch, pools: Any, source: Any, model: Any) -> None:
     async def measured(_state, model_id):
         return text_runtime.EmbeddingRate(model_id, 250.0, measured=True)
 
+    monkeypatch.setattr(appmod.state, "source_types", {"src": source.type.value}, raising=False)
     monkeypatch.setattr(appmod.state, "source_pools", pools, raising=False)
     monkeypatch.setattr(appmod.state, "federation_engine", _runtime(appmod.state), raising=False)
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", sources)
@@ -184,6 +187,23 @@ async def test_a_source_only_its_own_reader_lands_is_not_counted(monkeypatch):
     assert (got.service, got.service_host) == ("openai", "embed.internal")
 
 
+async def test_an_application_is_not_counted_through_its_service(monkeypatch):
+    """An application is read a page at a time through its service: counting 100,001 of its rows
+    would itself be slow, and it keeps no estimate registration can read."""
+    from provisa.executor.pool import SourcePool
+    from provisa.sources.applications import APPLICATION_TYPES
+
+    assert "salesforce" in APPLICATION_TYPES
+    _serve(monkeypatch, SourcePool(), _source("salesforce"), _model())
+
+    async def never(*_a, **_k):
+        raise AssertionError("an application's rows are not read to count them")
+
+    monkeypatch.setattr(text_sample, "count_texts", never)
+    got = await estimate.embedding_estimate("src", "default", "Case", ["Description"])
+    assert (got.status, got.columns, got.service) == (estimate.NOT_READ, [], "openai")
+
+
 async def test_an_org_with_no_embedding_model_embeds_nothing(duck, monkeypatch):
     async def none(_state):
         return None
@@ -223,28 +243,171 @@ def _ran(model: str, made: int, seconds: float | None, column: str = "notes") ->
     )
 
 
-async def _rate(monkeypatch, recorded: list[Progress]) -> Any:
-    async def progress(_state, *, only=None):
-        return recorded
+async def _rate(monkeypatch, recorded: list[tuple[Progress, str]]) -> Any:
+    from provisa.vector import text_runs
 
-    monkeypatch.setattr(text_runtime, "embedding_progress", progress)
+    async def status(_state, *, table_id=None):
+        return [types.SimpleNamespace(progress=p, state=state) for p, state in recorded]
+
+    monkeypatch.setattr(text_runs, "status", status)
     return await text_runtime.embedding_rate(object(), "m")
 
 
 async def test_the_rate_is_the_one_the_models_refreshes_measured(monkeypatch):
+    from provisa.vector.text_runs import FAILED, FINISHED, PAUSED
+
     got = await _rate(
         monkeypatch,
         [
-            _ran("m", 1000, 10, "notes"),
-            _ran("m", 3000, 10, "body"),
-            _ran("other", 100_000, 1, "subject"),  # another model's is not this one's
-            _ran("m", 3, 30, "title"),  # three texts measure the reads, not the service
+            (_ran("m", 1000, 10, "notes"), FINISHED),
+            (_ran("m", 3000, 10, "body"), FINISHED),
+            (_ran("other", 100_000, 1, "subject"), FINISHED),  # another model's is not this one's
+            (_ran("m", 3, 30, "title"), FINISHED),  # three texts measure the reads, not the service
+            # A refresh that stopped short records no end: it measured nothing.
+            (_ran("m", 5000, None, "comment"), PAUSED),
+            (_ran("m", 5000, None, "remark"), FAILED),
         ],
     )
     assert (got.per_second, got.measured) == (200.0, True)
 
 
+async def test_a_refresh_under_way_is_measured_to_now(monkeypatch):
+    from provisa.vector.text_runs import RUNNING
+
+    ran = _ran("m", 1000, None)
+    got = await _rate(monkeypatch, [(ran, RUNNING)])
+    elapsed = (datetime.now(UTC).replace(tzinfo=None) - T0).total_seconds()
+    assert got.measured and got.per_second == pytest.approx(1000 / elapsed, rel=0.01)
+
+
 async def test_before_any_refresh_the_rate_is_a_stated_assumption(monkeypatch):
-    got = await _rate(monkeypatch, [_ran("other", 5000, 5), _ran("m", 10, 1)])
+    from provisa.vector.text_runs import FINISHED
+
+    got = await _rate(
+        monkeypatch, [(_ran("other", 5000, 5), FINISHED), (_ran("m", 10, 1), FINISHED)]
+    )
     assert got.per_second == text_runtime.ASSUMED_TEXTS_PER_SECOND
     assert got.measured is False
+
+
+# -- the statements, as each kind of server is sent them ---------------------------------------
+
+#: Each kind's statistic, rendered for its driver: its bind style and dialect.
+_STATISTICS = {
+    "postgresql": ("numeric", "postgres", "pg_class"),
+    "mysql": ("pyformat", "mysql", "table_rows"),
+    "sqlserver": ("qmark", "tsql", "sys.partitions"),
+    "oracle": ("named", "oracle", "num_rows"),
+    "snowflake": ("pyformat", "snowflake", "row_count"),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_STATISTICS))
+async def test_each_kind_is_asked_its_own_estimate_of_a_tables_rows(kind):
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler import bind_style
+
+    style, dialect, names = _STATISTICS[kind]
+    sent: list[Any] = []
+
+    async def execute(_source_id, bound):
+        sent.append(bound)
+        return QueryResult(rows=[(1500,)], column_names=["n"])
+
+    pools = types.SimpleNamespace(
+        has=lambda _source_id: True,
+        execute=execute,
+        bind_style=lambda _source_id: getattr(bind_style, style.upper()),
+        dialect_for=lambda _source_id: dialect,
+    )
+    state = types.SimpleNamespace(source_pools=types.SimpleNamespace(now=lambda _why: pools))
+    got = await text_sample.row_statistic(state, _source(kind), "sales", "tickets")
+    (bound,) = sent
+    assert got == 1500 and names in bound.text and bound.values == ("sales", "tickets")
+
+
+@pytest.mark.parametrize("unrecorded", [None, -1.0])
+async def test_a_table_with_no_estimate_recorded_has_none(unrecorded):
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler import bind_style
+
+    async def execute(_source_id, _bound):
+        return QueryResult(rows=[(unrecorded,)], column_names=["n"])
+
+    pools = types.SimpleNamespace(
+        has=lambda _source_id: True,
+        execute=execute,
+        bind_style=lambda _source_id: bind_style.NUMERIC,
+        dialect_for=lambda _source_id: "postgres",
+    )
+    state = types.SimpleNamespace(source_pools=types.SimpleNamespace(now=lambda _why: pools))
+    assert await text_sample.row_statistic(state, _source("postgresql"), "s", "t") is None
+
+
+@pytest.mark.parametrize(
+    ("dialect", "bounded"),
+    [
+        ("postgres", "LIMIT 100001"),
+        ("mysql", "LIMIT 100001"),
+        ("tsql", "TOP 100001"),
+        ("oracle", "FETCH FIRST 100001 ROWS ONLY"),
+        ("snowflake", "LIMIT 100001"),
+    ],
+)
+def test_the_count_is_bounded_in_each_dialect(dialect, bounded):
+    read = text_sample.counting(["notes"])(exp.table_("tickets", db="sales", quoted=True))
+    sql = read.sql(dialect)
+    assert bounded in sql
+    assert ("LEN(" if dialect == "tsql" else "LENGTH(") in sql.upper()
+
+
+def _ui_document(name: str) -> str:
+    """The operation ``name`` as the UI sends it, from its own document."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).resolve().parents[2] / "provisa-ui" / "src" / "hooks" / "admin.graphql"
+    ).read_text()
+    start = text.index(f"query {name}(")
+    depth, i = 0, text.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+        if depth == 0:
+            return text[start:i]
+
+
+async def test_the_forms_own_query_is_answered_by_the_admin_api(duck, monkeypatch):
+    from provisa.api.admin.schema import admin_schema
+
+    monkeypatch.setattr(appmod.state, "source_allowed_domains", {}, raising=False)
+    answered = await admin_schema.execute(
+        _ui_document("EmbeddingEstimate"),
+        variable_values={
+            "sourceId": "src",
+            "schemaName": "main",
+            "tableName": "tickets",
+            "columns": ["notes"],
+        },
+        context_value={},
+    )
+    assert answered.errors is None, answered.errors
+    assert answered.data == {
+        "embeddingEstimate": {
+            "status": "counted",
+            "columns": [
+                {
+                    "name": "notes",
+                    "texts": NOTES_HELD,
+                    "tokens": math.ceil(NOTES_HELD * len(NOTE) / 4),
+                }
+            ],
+            "bound": None,
+            "perSecond": 250.0,
+            "rateMeasured": True,
+            "pricePerMillionTokens": 0.02,
+            "model": "text-embedding-3-small",
+            "service": "openai",
+            "serviceHost": None,
+        }
+    }

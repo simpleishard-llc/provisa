@@ -29,7 +29,7 @@
       "notRead": "Esta fonte não pode ser contada antes de a tabela ser registrada.",
       "texts": "Textos a incorporar: {{texts}}",
       "textsEstimated": "Textos a incorporar: cerca de {{texts}}, pela estimativa da própria fonte para suas linhas, já que contar todas seria lento",
-      "textsMoreThan": "Textos a incorporar: mais de {{texts}}. A tabela tem mais de {{bound}} linhas e sua fonte não mantém uma estimativa delas",
+      "textsMoreThan": "Textos a incorporar: pelo menos {{texts}}. A tabela tem mais de {{bound}} linhas e sua fonte não mantém uma estimativa delas",
       "time": "Primeira execução: cerca de {{duration}} a {{rate}}, {{basis}}",
       "timeAtLeast": "Primeira execução: pelo menos {{duration}} a {{rate}}, {{basis}}",
       "rateMeasured": "a taxa medida por execuções anteriores de {{model}}",

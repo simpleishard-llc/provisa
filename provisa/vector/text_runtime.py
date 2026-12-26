@@ -537,12 +537,16 @@ class EmbeddingRate:  # REQ-2282
 async def embedding_rate(state: Any, model_id: str) -> EmbeddingRate:  # REQ-2282
     """The rate the refreshes of the bound org's columns by ``model_id`` embedded at, taken
     together: each refresh's texts made over the time it ran, to now for one under way. Refreshes
-    by another model, and those that made fewer than :data:`MEASURED_FROM`, are left out; with
-    none left the rate is :data:`ASSUMED_TEXTS_PER_SECOND`, said to be assumed."""
+    by another model, those that made fewer than :data:`MEASURED_FROM`, and those that stopped
+    short (paused or failed: no end is recorded) are left out; with none left the rate is
+    :data:`ASSUMED_TEXTS_PER_SECOND`, said to be assumed."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     made, seconds = 0, 0.0
-    for p in await embedding_progress(state):
-        if p.model != model_id or p.made < MEASURED_FROM:
+    for status in await text_runs.status(state):
+        p = status.progress
+        if p is None or p.model != model_id or p.made < MEASURED_FROM:
+            continue
+        if p.finished_at is None and status.state != text_runs.RUNNING:
             continue
         ran = ((p.finished_at or now) - p.started_at).total_seconds()
         if ran > 0:

@@ -13314,7 +13314,7 @@
   "it/proseColumns.json::proseColumns.estimate.notRead": "This source cannot be counted before the table is registered.",
   "it/proseColumns.json::proseColumns.estimate.texts": "Texts to embed: {{texts}}",
   "it/proseColumns.json::proseColumns.estimate.textsEstimated": "Texts to embed: about {{texts}}, from the source's own estimate of its rows, since counting them all would be slow",
-  "it/proseColumns.json::proseColumns.estimate.textsMoreThan": "Texts to embed: more than {{texts}}. The table holds more than {{bound}} rows and its source keeps no estimate of them",
+  "it/proseColumns.json::proseColumns.estimate.textsMoreThan": "Texts to embed: at least {{texts}}. The table holds more than {{bound}} rows and its source keeps no estimate of them",
   "it/proseColumns.json::proseColumns.estimate.time": "First run: about {{duration}} at {{rate}}, {{basis}}",
   "it/proseColumns.json::proseColumns.estimate.timeAtLeast": "First run: at least {{duration}} at {{rate}}, {{basis}}",
   "it/proseColumns.json::proseColumns.estimate.rateMeasured": "the rate earlier runs of {{model}} measured",

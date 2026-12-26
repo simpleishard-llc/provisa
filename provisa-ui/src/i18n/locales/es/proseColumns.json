@@ -29,7 +29,7 @@
       "notRead": "Esta fuente no se puede contar antes de registrar la tabla.",
       "texts": "Textos para incrustar: {{texts}}",
       "textsEstimated": "Textos para incrustar: unos {{texts}}, según la estimación propia de la fuente sobre sus filas, ya que contarlas todas sería lento",
-      "textsMoreThan": "Textos para incrustar: más de {{texts}}. La tabla tiene más de {{bound}} filas y su fuente no guarda una estimación de ellas",
+      "textsMoreThan": "Textos para incrustar: al menos {{texts}}. La tabla tiene más de {{bound}} filas y su fuente no guarda una estimación de ellas",
       "time": "Primera ejecución: unos {{duration}} a {{rate}}, {{basis}}",
       "timeAtLeast": "Primera ejecución: al menos {{duration}} a {{rate}}, {{basis}}",
       "rateMeasured": "la velocidad medida por ejecuciones anteriores de {{model}}",

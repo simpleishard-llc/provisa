@@ -25,6 +25,9 @@ is answered ``failed`` with the server's own reason.
 Lands on the TEST instance only: the harness's databases, and one server over one of them."""
 
 # Requirements: REQ-2282, REQ-2170
+#
+# REQ-2282 (ESTIMATE): the count of a table's texts is one bounded statement through the same
+# driver, and past its bound the source's own estimate of the table's rows is read.
 
 from __future__ import annotations
 
@@ -47,7 +50,8 @@ import pytest
 import sqlalchemy as sa
 
 from provisa.core.models import Source
-from provisa.discovery.text_sample import read_sample
+from provisa.discovery import text_sample
+from provisa.discovery.text_sample import count_texts, read_sample, row_statistic
 from provisa.entities.prose import (
     NOT_LANGUAGE,
     PROSE,
@@ -233,14 +237,33 @@ async def _assert_bounded(db: _Database) -> None:
         SampledColumn(db.spelled("sku"), "varchar"),
         SampledColumn(db.spelled("updated_at"), "timestamp"),
     ]
+    tickets, notes = db.spelled("tickets"), db.spelled("notes")
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(SourceHandles, "execute", counted)
-            got = await read_sample(state, source, db.schema, db.spelled("tickets"), columns)
+            got = await read_sample(state, source, db.schema, tickets, columns)
+            assert got is not None and len(sent) == 1, sent
+            counted_all = await count_texts(state, source, db.schema, tickets, [notes])
+            assert len(sent) == 2, sent
+            # Past the bound the count stops there, and the source's estimate is read.
+            patch.setattr(text_sample, "COUNT_BOUND", _SEEDED - 1)
+            bounded = await count_texts(state, source, db.schema, tickets, [notes])
+            estimated = await row_statistic(state, source, db.schema, tickets)
     finally:
         await pools.close_all()
-    assert got is not None and len(sent) == 1, sent
     _assert_sample({name.lower(): values for name, values in got.items()})
+    assert counted_all is not None and not counted_all.bounded
+    characters = sum(len(row[1]) for row in _ROWS)
+    assert (counted_all.rows, counted_all.texts, counted_all.characters) == (
+        _SEEDED,
+        {notes: _SEEDED},
+        {notes: characters},
+    )
+    assert bounded is not None and bounded.bounded and bounded.rows == _SEEDED
+    # Each server's estimate is its own: kept by its statistics, which a fresh table may not have.
+    assert estimated is None or estimated >= 0, estimated
+    if db.kind in ("mysql", "sqlserver"):
+        assert estimated is not None, db.kind
 
 
 def _assert_sample(got: dict[str, list[object]]) -> None:

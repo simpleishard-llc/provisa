@@ -29,7 +29,7 @@
       "notRead": "在表注册之前无法统计此数据源。",
       "texts": "待嵌入文本：{{texts}}",
       "textsEstimated": "待嵌入文本：约 {{texts}}，依据数据源自身对其行数的估计，因为逐行统计会很慢",
-      "textsMoreThan": "待嵌入文本：超过 {{texts}}。该表超过 {{bound}} 行，且其数据源没有保存行数估计",
+      "textsMoreThan": "待嵌入文本：至少 {{texts}}。该表超过 {{bound}} 行，且其数据源没有保存行数估计",
       "time": "首次运行：约 {{duration}}，速度 {{rate}}，{{basis}}",
       "timeAtLeast": "首次运行：至少 {{duration}}，速度 {{rate}}，{{basis}}",
       "rateMeasured": "{{model}} 以往运行测得的速度",
