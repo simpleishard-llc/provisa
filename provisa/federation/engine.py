@@ -750,6 +750,7 @@ def duckdb_engine_connectors() -> list[Connector]:
         DuckDBParquetConnector,
         DuckDBPostgresConnector,
         DuckDBSalesforceConnector,
+        PG_FORK_TYPES,
         DuckDBServicenowConnector,
         DuckDBJiraConnector,
         DuckDBSharepointConnector,
@@ -762,6 +763,8 @@ def duckdb_engine_connectors() -> list[Connector]:
 
     return [
         DuckDBPostgresConnector(),
+        # REQ-2488: the PostgreSQL-wire forks the scanner reads as it reads PostgreSQL.
+        *(DuckDBPostgresConnector(t) for t in sorted(PG_FORK_TYPES)),
         # REQ-2100: a built code host, attached as the Postgres server it speaks as.
         *(DuckDBCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
         DuckDBSqliteConnector(),
@@ -951,6 +954,7 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
         PgJiraConnector,
         PgSharepointConnector,
         PgSplunkConnector,
+        PG_FORK_TYPES,
         PostgresFdwConnector,
         SqliteFdwConnector,
         TdsFdwConnector,
@@ -963,6 +967,8 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
         name,
         [
             PostgresFdwConnector(),  # postgresql
+            # REQ-2488: the PostgreSQL-wire forks postgres_fdw reads as it reads PostgreSQL.
+            *(PostgresFdwConnector(t) for t in sorted(PG_FORK_TYPES)),
             # REQ-2100: a built code host, through postgres_fdw (probe: a directory shared for its
             # identity).
             *(PgCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
