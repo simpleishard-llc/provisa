@@ -291,7 +291,8 @@ _READ_MEETS_HIDDEN_ROW = "SELECT id FROM public.people WHERE CAST(note AS int) =
 @pytest.mark.parametrize("sql", _MEETS_HIDDEN_ROW)
 async def test_an_error_met_on_a_filtered_row_tells_nothing_of_it(shop, sql, kept):
     _, text, _ = await _same_for_both(shop, _executed, sql, "ruled", kept)
-    assert "INT32" in text or "integer" in text
+    assert "a value could not be converted" in text or "integer" in text
+    assert "converted to" not in text
 
 
 @pytest.mark.parametrize("shop", ["postgresql"], indirect=True)

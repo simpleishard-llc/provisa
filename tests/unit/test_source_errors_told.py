@@ -149,7 +149,7 @@ _SAID = [
         duckdb.ConversionException(
             "Conversion Error: Could not convert string 'hidden' to INT32\n\nLINE 1: SELECT 'hidden'"
         ),
-        "INT32",
+        "a value could not be converted",
     ),
     (duckdb.InvalidInputException("Invalid Input Error: hidden"), "Invalid Input Error: "),
 ]
@@ -1619,7 +1619,7 @@ def test_a_macros_error_in_a_later_batch_keeps_its_code_and_not_the_value():
         (
             "Conversion Error: Could not convert string 'hidden' to INT32",
             duckdb.ConversionException,
-            "INT32",
+            "Conversion Error: a value could not be converted",
         ),
         ("could not read 'hidden'", OSError, "the source refused the statement"),
         (
@@ -1663,7 +1663,7 @@ def test_an_engine_streams_error_in_a_later_batch_holds_no_value(runs):
     finally:
         runtime.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "Conversion Error: a value could not be converted"
 
 
 def test_an_embedded_clickhouses_error_holds_no_value():
@@ -1716,7 +1716,7 @@ def test_a_statement_evaluated_over_rows_held_here_is_refused_with_no_value():
     with pytest.raises(LocalEvaluationFailed) as raised:
         evaluate_over_arrow("SELECT CAST(v AS INT) AS n FROM held", "held", rows)
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "Conversion Error: a value could not be converted"
 
 
 @pytest.mark.parametrize(
@@ -1767,7 +1767,7 @@ async def test_a_neo4j_sources_error_is_told_by_its_code(monkeypatch, error, sai
             "Conversion Error: Could not convert string 'hidden' to INT32",
             "",
             duckdb.ConversionException,
-            "INT32",
+            "Conversion Error: a value could not be converted",
         ),
         ("the feed is closed", "at people", None, "export 'people': the feed is closed"),
     ],
