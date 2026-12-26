@@ -3326,9 +3326,11 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
-    from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.served_statements import ExpressionNotStatement, StatementNotServed
     from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
+    from provisa.core.pg_error import PostgresError
+    from provisa.federation.duckdb_backend import syntax_error
 
     try:
         _front = front or await prepare_front_end(
@@ -3337,6 +3339,13 @@ async def _govern_anew(
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
+    except ExpressionNotStatement:
+        # An expression where a statement stands: a syntax error when PostgreSQL's grammar does
+        # not read the text, answered in its words and SQLSTATE (42601); else not served.
+        said = syntax_error(raw_sql)
+        if said is None:
+            raise
+        raise ValueError(f"SQL parse error: {said}") from PostgresError("42601", said)
     except (StatementNotServed, WritePartNotCarried):
         # Nor is a statement that is neither a query nor a data write, or a write holding a part
         # that is not carried to its source.

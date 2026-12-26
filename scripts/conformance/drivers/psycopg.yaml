@@ -127,8 +127,6 @@ reasons:
       for the last statement, ple'
   failed-did-not-raise-unicodeencodeerror:
     defect: 'Failed: DID NOT RAISE UnicodeEncodeError'
-  failed-did-not-raise-databaseerror:
-    defect: 'Failed: DID NOT RAISE DatabaseError'
   psycopg-errors-undefinedcolumn-binder-error-no-f:
     defect: 'psycopg.errors.UndefinedColumn: Binder Error: No function matches the given name and argument
       types ''…''. You might need '
@@ -902,9 +900,6 @@ expected:
   tests.test_cursor_common::test_executemany[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-RawCursor]: failed-on-setup-with
-  tests.test_cursor_common::test_executemany_badquery[asyncio-ClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-Cursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-RawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common::test_executemany_name[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-RawCursor]: failed-on-setup-with
@@ -984,9 +979,6 @@ expected:
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncRawCursor]: failed-on-setup-with
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncRawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncRawCursor]: failed-on-setup-with

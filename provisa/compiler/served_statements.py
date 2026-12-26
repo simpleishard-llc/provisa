@@ -87,6 +87,18 @@ class StatementNotServed(NotAvailableHere):
         super().__init__(NOT_SERVED)
 
 
+#: What the parser reads in a statement's place when it reads no statement: an expression
+#: (``wat``, ``1``, ``wat foo``, ``(1)``, ``*``).
+_AN_EXPRESSION = (exp.Condition, exp.Alias, exp.Star, exp.Tuple)
+
+
+class ExpressionNotStatement(StatementNotServed):
+    """An expression standing where a statement stands. The surface asks PostgreSQL's grammar of
+    the text: one it does not read is a syntax error, answered as PostgreSQL answers it (42601,
+    ``syntax error at or near "wat"``); one it reads (DuckDB's ``CHECKPOINT``, ``INSTALL json``,
+    which the parser reads as a name) is not served."""
+
+
 def refuse_unserved(tree: Any) -> None:
     """Raise :class:`StatementNotServed` unless ``tree`` is a query or a data write, and holds no
     other statement. ``SELECT ... INTO`` is refused: it makes a table. So is an UPDATE or DELETE
@@ -99,6 +111,8 @@ def refuse_unserved(tree: Any) -> None:
         (root,) = said
     else:
         root = tree
+    if isinstance(root, _AN_EXPRESSION):
+        raise ExpressionNotStatement
     if not isinstance(root, _SERVED):
         raise StatementNotServed
     for node in root.walk():
