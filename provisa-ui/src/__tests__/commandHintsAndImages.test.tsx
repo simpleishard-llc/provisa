@@ -67,7 +67,7 @@ describe("the hints of a command", () => {
     const user = userEvent.setup();
     for (const choice of ["No", "Yes", "Not declared"]) {
       await user.click(screen.getByTestId("command-hint-idempotent"));
-      await user.click(await screen.findByRole("option", { name: choice }));
+      await user.click(await screen.findByRole("option", { name: choice, hidden: true }));
     }
     expect(seen.mock.calls.flat()).toEqual([false, true, null]);
   });
@@ -113,7 +113,9 @@ describe("an image result", () => {
     await user.type(screen.getByTestId("agent-image-command"), "plot");
     expect(held).toEqual({ command: "plot" });
     await user.click(screen.getByTestId("agent-image-from"));
-    await user.click(await screen.findByRole("option", { name: "A chart of a result" }));
+    await user.click(
+      await screen.findByRole("option", { name: "A chart of a result", hidden: true }),
+    );
     await user.type(screen.getByTestId("agent-image-category"), "region");
     await user.type(screen.getByTestId("agent-image-measure"), "margin");
     expect(held).toEqual({ chart: { result: "margins", category: "region", measure: "margin" } });
