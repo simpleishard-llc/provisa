@@ -76,6 +76,9 @@ class Queue:
     def take_dropped(self) -> list[tuple[Any, str, bool, int, datetime, datetime]]:
         """What an adapter's requests dropped at a full queue since the last call, each as (the
         plan's record, the user, whether served, how many, the first's time, the last's)."""
+    @property
+    def dropped(self) -> int:
+        """How many records an adapter's requests dropped that take_dropped has not taken yet."""
     def settle(self, n: int) -> None:
         """``n`` drained records are dealt with."""
     @property

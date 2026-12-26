@@ -209,6 +209,11 @@ impl<C: Send + Sync> Queue<C> for Bounded<C> {
         taken.into_values().collect()
     }
 
+    fn dropped(&self) -> u64 {
+        let tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        tally.values().map(|entry| entry.count).sum()
+    }
+
     fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>> {
         let most = most.min(self.limits.batch);
         let mut state = self.lock();
@@ -336,6 +341,7 @@ mod tests {
         queue.accept_or_drop(&other, at(6, 200), Haste::Wake).unwrap();
         assert!(from.elapsed() < LONG);
         assert_eq!(queue.progress().accepted, 1);
+        assert_eq!(queue.dropped(), 5);
         let mut dropped = queue.take_dropped();
         dropped.sort_by_key(|entry| entry.last);
         let seconds = |at: SystemTime| at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
@@ -345,6 +351,7 @@ mod tests {
             .collect();
         assert_eq!(said, [(1, true, 3, 3, 5), (2, true, 1, 6, 6), (1, false, 1, 9, 9)]);
         assert!(queue.take_dropped().is_empty());
+        assert_eq!(queue.dropped(), 0);
         queue.close();
         assert_eq!(
             queue.accept_or_drop(&one, at(1, 200), Haste::Wake),

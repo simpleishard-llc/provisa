@@ -149,6 +149,10 @@ pub trait Queue<C: Send + Sync>: Send + Sync {
     /// The writer's: what `accept_or_drop` dropped since the last call.
     fn take_dropped(&self) -> Vec<Dropped<C>>;
 
+    /// How many records `accept_or_drop` dropped that `take_dropped` has not taken yet: what the
+    /// log lacks is said at once, not at the writer's next pass (REQ-2410).
+    fn dropped(&self) -> u64;
+
     /// The writer's: up to `most` records in order, and no more than `Limits::batch`, waiting `idle`
     /// for the first and then `Limits::batch_wait` for the rest. Empty when none came. A closed
     /// queue is not waited on. Called with the GIL released.
