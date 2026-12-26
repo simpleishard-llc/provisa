@@ -64,7 +64,10 @@ it("keeps an approval in the person's words, edits it and withdraws it", async (
   const panel = await open();
   expect(within(panel).getByText(/You have approved nothing/)).toBeTruthy();
   const text = screen.getByTestId("agent-approval-text");
-  expect(screen.getByTestId("agent-approval-save")).toHaveProperty("disabled", true);
+  // Nothing said yet: Approve keeps nothing and says the words are needed.
+  fireEvent.click(screen.getByTestId("agent-approval-save"));
+  expect(await within(panel).findByText("Required")).toBeTruthy();
+  expect(sent).toEqual([]);
   fireEvent.change(text, { target: { value: WORDS } });
   fireEvent.click(screen.getByTestId("agent-approval-save"));
   expect(await screen.findByText(/Acts for you as buyer/)).toBeTruthy();

@@ -1187,7 +1187,8 @@
       "no_chat_page": "代理 {{name}} 沒有聊天頁面",
       "approval_empty": "請用您自己的話說明它無需詢問即可做甚麼",
       "no_question": "這裡沒有等待您處理的此類問題",
-      "question_names_no_change": "此問題不要求任何更改"
+      "question_names_no_change": "此問題不要求任何更改",
+      "question_withheld": "此問題的內容不會向你的角色顯示，因此無法在此執行"
     },
     "improvement_request": {
       "sign_in_required": "請登入以請求修正。",

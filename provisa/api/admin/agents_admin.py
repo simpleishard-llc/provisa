@@ -543,7 +543,7 @@ async def _approval(request: Request, name: str) -> dict:
                 "arguments": withheld_or(k, k["arguments"]),
                 "statement": withheld_or(k, k["statement"]),
                 "outcome": k["outcome"],
-                "error": withheld_or(k, client_value(k["error"])),
+                "error": client_value(withheld_or(k, k["error"])),
                 "earlier": withheld_or(k, k["earlier"]),
                 # Kept, but not shown to the role the caller acts as now.
                 "withheld": not shown[k["id"]],
@@ -616,12 +616,22 @@ async def answer_question(
                 raise ApiError(404, "agents.no_question", "No such question of yours waits here")
             if body.run and taken["command"] is None and taken["statement"] is None:
                 raise ApiError(422, "agents.question_names_no_change", "It asks for no change")
+            # A question shown withheld is not done unseen (review 4): the rollback leaves it
+            # waiting, and it may still be dismissed.
+            role = acting_role_of_request(request)
+            if body.run and not standing_approval.still_read_as(state, role, taken["read_as"]):
+                raise ApiError(
+                    403,
+                    "agents.question_withheld",
+                    "What this question is about is not shown to your role, so it cannot be done "
+                    "from here",
+                )
     if body.run:
         with mcp_address.serving(served):
             try:
                 await standing_approval.answer(
                     state,
-                    acting_role_of_request(request),
+                    role,
                     taken,
                     scope=served.scope(),
                     request=request,

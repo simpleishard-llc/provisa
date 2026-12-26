@@ -1187,7 +1187,8 @@
       "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
       "approval_empty": "Say in your own words what it may do without asking",
       "no_question": "No such question of yours waits here",
-      "question_names_no_change": "This question asks for no change"
+      "question_names_no_change": "This question asks for no change",
+      "question_withheld": "What this question is about is not shown to your role, so it cannot be done from here"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

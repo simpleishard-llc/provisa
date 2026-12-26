@@ -272,6 +272,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   },
 
   // ── Forms ─────────────────────────────────────────────────────────────────────────────────────
+  "pages/agents/AgentApproval.tsx::agents.approvalTitle": {
+    kind: "form",
+    what: "what an agent may do by itself for the person, with what it did and asks of them",
+  },
   "components/CheckoutModal.tsx::billingTab.checkoutTitle": {
     kind: "form",
     what: "the payment of a plan change",

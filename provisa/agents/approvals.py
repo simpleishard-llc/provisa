@@ -77,8 +77,8 @@ class Action:
     #: column's type: the write runs held to the keys its read returned
     #: (``standing_approval.pinned``). Derived with ``reads``; never kept.
     key: tuple[tuple[str, str], ...] = ()
-    #: How the role reads the statement's table (``standing_approval.reads_as``): its earlier
-    #: values and what is kept with it are shown only to a read that is the same. Derived with
+    #: How the role reads the statement's table (``standing_approval.reads_as``): the earlier
+    #: values the agent is told go back to it only for a read that is the same. Derived with
     #: ``reads``.
     read_as: str | None = None
 
@@ -377,15 +377,11 @@ async def keep(
     return kept
 
 
-async def read_before(
-    conn: "Connection", action_id: str, earlier: dict[str, Any], read_as: str
-) -> None:
-    """Keep the rows the action ``action_id`` touches as they were, before it runs, and how the
-    role that read them reads their table (``standing_approval.reads_as``)."""
+async def read_before(conn: "Connection", action_id: str, earlier: dict[str, Any]) -> None:
+    """Keep the rows the action ``action_id`` touches as they were, before it runs. They are
+    shown as the rest of the action is, by how its role read what it may quote (:func:`keep`)."""
     await conn.execute_core(
-        update(agent_own_actions)
-        .where(agent_own_actions.c.id == action_id)
-        .values(earlier=earlier, read_as=read_as)
+        update(agent_own_actions).where(agent_own_actions.c.id == action_id).values(earlier=earlier)
     )
 
 

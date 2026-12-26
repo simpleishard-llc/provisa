@@ -509,7 +509,8 @@ export function ProposalsTable({
                   variant="transparent"
                   aria-label={t("columnFilter.removeFilter", { column: f.col })}
                   data-testid={`discover-filter-chip-remove-${f.key}`}
-                  data-changes="true"
+                  // Only the score filter is kept for the person; another is this list's own.
+                  data-changes={f.key === "score" ? "true" : "false"}
                   onClick={() => setFilter(f.key, null)}
                 >
                   <X size={11} />

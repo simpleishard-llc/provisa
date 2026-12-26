@@ -1187,7 +1187,8 @@
       "no_chat_page": "El agente {{name}} no tiene página de chat",
       "approval_empty": "Diga con sus propias palabras lo que puede hacer sin preguntar",
       "no_question": "Aquí no hay ninguna pregunta suya pendiente como esa",
-      "question_names_no_change": "Esta pregunta no pide ningún cambio"
+      "question_names_no_change": "Esta pregunta no pide ningún cambio",
+      "question_withheld": "Lo que plantea esta pregunta no se muestra a su rol, así que no puede hacerse desde aquí"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

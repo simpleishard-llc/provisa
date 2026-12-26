@@ -1187,7 +1187,8 @@
       "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
       "approval_empty": "אמרו במילים שלכם מה הוא רשאי לעשות בלי לשאול",
       "no_question": "אין כאן שאלה כזו שממתינה לכם",
-      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי"
+      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי",
+      "question_withheld": "מה שהשאלה הזו עוסקת בו אינו מוצג לתפקיד שלך, ולכן אי אפשר לבצע אותה מכאן"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

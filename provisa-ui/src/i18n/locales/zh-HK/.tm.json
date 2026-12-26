@@ -8543,6 +8543,7 @@
   "zh-HK/serverErrors.json::serverErrors.agents.no_question": "No such question of yours waits here",
   "zh-HK/serverErrors.json::serverErrors.agents.not_found": "No agent named {{name}}",
   "zh-HK/serverErrors.json::serverErrors.agents.question_names_no_change": "This question asks for no change",
+  "zh-HK/serverErrors.json::serverErrors.agents.question_withheld": "What this question is about is not shown to your role, so it cannot be done from here",
   "zh-HK/serverErrors.json::serverErrors.agents.setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
   "zh-HK/serverErrors.json::serverErrors.agents.unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
   "zh-HK/serverErrors.json::serverErrors.ai.endpoint_address_from_server": "The AI endpoint {{vendor}} takes its address from the server's environment, which an organization on this server does not use. Give it an address of its own under Admin, AI Models.",

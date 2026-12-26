@@ -1187,7 +1187,8 @@
       "no_chat_page": "De agent {{name}} heeft geen chatpagina",
       "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
       "no_question": "Hier wacht geen vraag van dien aard op u",
-      "question_names_no_change": "Deze vraag vraagt om geen wijziging"
+      "question_names_no_change": "Deze vraag vraagt om geen wijziging",
+      "question_withheld": "Waar deze vraag over gaat wordt niet aan uw rol getoond, dus kan hij hier niet worden uitgevoerd"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

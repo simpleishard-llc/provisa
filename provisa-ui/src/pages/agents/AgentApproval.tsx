@@ -39,6 +39,7 @@ import {
 } from "../../api/agents";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { RelativeTime } from "../../components/RelativeTime";
 import { readable } from "./agentPage";
 
@@ -100,6 +101,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
   const agent = readable(name);
   const text = held?.approval?.text ?? "";
   const shown = draft ?? text;
+  const required = useRequiredFields({ text: shown.trim() });
   const waiting = held?.actions.filter((a) => a.outcome === "waiting") ?? [];
   const done = held?.actions.filter((a) => a.outcome !== "waiting") ?? [];
 
@@ -216,6 +218,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
                 autosize
                 minRows={3}
                 maxRows={12}
+                {...required.field("text")}
                 data-testid="agent-approval-text"
               />
             </FormField>
@@ -234,13 +237,14 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
             onCancel={close}
             action={
               <Button
-                disabled={sending || !shown.trim() || shown.trim() === text}
-                onClick={() =>
+                disabled={sending}
+                onClick={() => {
+                  if (!required.validate()) return;
                   void send(
                     () => giveAgentApproval(name, shown),
                     () => setDraft(null),
-                  )
-                }
+                  );
+                }}
                 data-testid="agent-approval-save"
                 data-changes="true"
               >

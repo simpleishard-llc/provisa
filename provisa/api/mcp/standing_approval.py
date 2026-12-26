@@ -241,7 +241,8 @@ def _read_how(gov: Any, tid: int) -> str:
     import hashlib
 
     rule = gov.rls_rules.get(tid)
-    columns = [name for name, _type in gov.all_columns[tid]]
+    # A table governance knows no columns of has none, as governance itself reads it (stage2).
+    columns = [name for name, _type in gov.all_columns.get(tid, ())]
     members = gov.member_reads.get(tid)
     how = {
         "role": gov.role_id,
@@ -264,11 +265,13 @@ def _read_how(gov: Any, tid: int) -> str:
 def _reads_as_of(gov: Any, tids: set[int] | None) -> str:
     """The role ``gov`` is built for, and how it reads each table of ``tids`` (every table it
     reads when None), by each name the table is registered under."""
-    tables = {
-        name: _read_how(gov, tid)
-        for name, tid in gov.table_map.items()
-        if tids is None or tid in tids
-    }
+    hows: dict[int, str] = {}
+    tables: dict[str, str] = {}
+    for name, tid in gov.table_map.items():
+        if tids is None or tid in tids:
+            if tid not in hows:
+                hows[tid] = _read_how(gov, tid)
+            tables[name] = hows[tid]
     return json.dumps({"role": gov.role_id, "tables": tables}, sort_keys=True)
 
 
@@ -307,7 +310,7 @@ def read_the_same(state: Any, role: str) -> Callable[[str | None], bool]:
     def how(name: str) -> str | None:
         if name not in hows:
             tid = gov.table_map.get(name)
-            hows[name] = None if tid is None or tid not in gov.all_columns else _read_how(gov, tid)
+            hows[name] = None if tid is None else _read_how(gov, tid)
         return hows[name]
 
     def same(read_as: str | None) -> bool:
@@ -547,8 +550,7 @@ async def _made(
                 sql = pinned(sql, action.key, rows)
                 keys = len(rows)
                 async with state.model_db.acquire() as conn:
-                    assert action.read_as is not None  # derived with reads
-                    await approvals.read_before(conn, kept, earlier, action.read_as)
+                    await approvals.read_before(conn, kept, earlier)
             if allowed is not None:
                 await allowed()
             answer = await _run(state, role, action, request, sql, keys)
@@ -606,7 +608,8 @@ async def act(
             covered,
             action,
             trigger_id=standing.trigger_id,
-            read_as=action.read_as or reads_as_every(state, role),
+            # What it says, its statement and its error may quote any table the run read.
+            read_as=reads_as_every(state, role),
         )
     with within(scope):
         return await _made(
@@ -665,9 +668,7 @@ async def ask(state: Any, role: str, agent: "AgentTurn", given: Mapping[str, Any
             question,
             action,
             trigger_id=standing.trigger_id,
-            read_as=reads_as_every(state, role)
-            if action is None or action.read_as is None
-            else action.read_as,
+            read_as=reads_as_every(state, role),
         )
     return {"waiting": "The question is kept for the person. Go on with the rest."}
 

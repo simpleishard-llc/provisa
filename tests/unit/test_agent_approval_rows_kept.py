@@ -971,3 +971,71 @@ async def test_the_agents_tool_answer_withholds_earlier_values_its_role_no_longe
     told = json.dumps(model.calls()[-1].messages, default=str)
     assert "earlierWithheld" in told
     assert '\\"earlier\\"' not in told and '"earlier"' not in told
+
+
+async def _a_question_waits(desk, model) -> dict:  # noqa: F811
+    await desk.approve(COVERS)
+    ask = (
+        approvals.ASK,
+        {"question": "Close order 7?", "sql": "UPDATE sales.orders SET status = 'x' WHERE id = 7"},
+    )
+    model.script([ask], "Asked.")
+    await desk.fire()
+    [question] = [a for a in await desk.kept() if a["outcome"] == "waiting"]
+    assert question["withheld"] is False
+    return question
+
+
+async def test_a_question_about_one_table_is_withheld_once_another_it_read_is_filtered(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+):
+    """Its words may quote any table the run read, not only the one it would change."""
+    question = await _a_question_waits(desk, model)
+    desk.governance.rls_rules[2] = sqlglot.parse_one("region = 'east'")
+    [now] = [a for a in await desk.kept() if a["id"] == question["id"]]
+    assert _shown(now) == {**WITHHELD, "withheld": True}
+
+
+@pytest.mark.parametrize("change", ["role", "mask"])
+async def test_a_withheld_question_is_not_done_and_still_waits(desk, model, change):  # noqa: F811
+    """Review 4: Do it was hidden, but the route still ran the change, and the answering role's
+    read then showed what had been withheld."""
+    question = await _a_question_waits(desk, model)
+    ran = len(desk.ran)
+    if change == "role":
+        desk.governance.role_id = "auditor"
+    else:
+        rule = MaskingRule(mask_type=MaskType.constant, value="***")
+        desk.governance.masking_rules[(2, "status")] = (rule, "text")
+    answered = await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": True}
+    )
+    assert answered.status_code == 403, answered.text
+    assert answered.json()["code"] == "agents.question_withheld"
+    assert len(desk.ran) == ran
+    [now] = [a for a in await desk.kept() if a["id"] == question["id"]]
+    assert (now["outcome"], now["withheld"]) == ("waiting", True)
+    dismissed = await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": False}
+    )
+    assert dismissed.status_code == 200, dismissed.text
+
+
+def test_a_table_governance_knows_no_columns_of_is_read_the_same_both_ways():
+    """A table of the role's map with no columns known (stage2 reads it as none) neither stops
+    what is kept from being recorded nor from being shown again."""
+    from types import SimpleNamespace
+
+    from provisa.compiler.stage2 import GovernanceContext
+
+    gov = GovernanceContext()
+    gov.role_id = "viewer"
+    gov.table_map = {"sales.orders": 1, "orders": 1, "sales.empty": 9}
+    gov.all_columns = {1: [("id", "integer")]}
+    state = SimpleNamespace()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(standing_approval, "_governance", lambda _state, _role: gov)
+        kept = standing_approval.reads_as_every(state, "viewer")
+        assert set(json.loads(kept)["tables"]) == {"sales.orders", "orders", "sales.empty"}
+        assert standing_approval.still_read_as(state, "viewer", kept)

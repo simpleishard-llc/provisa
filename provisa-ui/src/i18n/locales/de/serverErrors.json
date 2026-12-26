@@ -1187,7 +1187,8 @@
       "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
       "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
       "no_question": "Hier wartet keine solche Frage an Sie",
-      "question_names_no_change": "Diese Frage verlangt keine Änderung"
+      "question_names_no_change": "Diese Frage verlangt keine Änderung",
+      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

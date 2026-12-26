@@ -1187,7 +1187,8 @@
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
       "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
       "no_question": "そのような回答待ちの質問はここにありません",
-      "question_names_no_change": "この質問は変更を求めていません"
+      "question_names_no_change": "この質問は変更を求めていません",
+      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",
