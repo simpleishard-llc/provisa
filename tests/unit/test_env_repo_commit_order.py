@@ -101,8 +101,8 @@ def plane(tmp_path, monkeypatch, request) -> Plane:
     async def _get_env(admin_db, org_id, env):
         return dict(state.row)
 
-    async def _announce(*args, **kwargs):
-        return None
+    async def _announce(admin_db, org_id, env, sha, drifted):
+        state.hold("announced", admin_db)
 
     monkeypatch.setattr(env_repo, "project", _project)
     monkeypatch.setattr("provisa.core.env_project.model_stamp", _stamp)
@@ -129,21 +129,24 @@ def _writer(who: str, message: str, errors: list[BaseException]) -> threading.Th
     return thread
 
 
-def _overlap(plane: Plane) -> None:
+def _overlap(plane: Plane) -> bool:
     """The baseline starts and is held; the model moves and the drift check's write-through runs
-    while it is held; then the baseline goes on."""
+    while it is held; then the baseline goes on. Whether the drift check ended while the baseline
+    was held."""
     errors: list[BaseException] = []
     baseline = _writer(BASELINE, "provisioned", errors)
     assert plane.held.wait(10), "the baseline never reached the point it is held at"
     plane.change_model()
     drift = _writer(DRIFT, "the types the sources give their columns", errors)
     drift.join(WAIT_S)  # finishes here when nothing orders it behind the baseline
+    ended_while_held = not drift.is_alive()
     plane.go.set()
     baseline.join(10)
     drift.join(10)
     assert not baseline.is_alive() and not drift.is_alive()
     if errors:
         raise errors[0]
+    return ended_while_held
 
 
 def _assert_stands_at_its_model(plane: Plane) -> None:
@@ -163,5 +166,13 @@ def test_a_baseline_that_read_the_older_model_does_not_commit_it_over_the_newer(
 @pytest.mark.parametrize("plane", ["committed"], indirect=True)
 def test_a_baseline_that_committed_first_does_not_record_its_position_last(plane):
     _overlap(plane)
+
+    _assert_stands_at_its_model(plane)
+
+
+@pytest.mark.parametrize("plane", ["announced"], indirect=True)
+def test_a_baseline_announcing_its_commit_holds_no_other_write_through(plane):
+    """The announcement pushes to the org's remote: a slow remote does not hold the next save."""
+    assert _overlap(plane)
 
     _assert_stands_at_its_model(plane)

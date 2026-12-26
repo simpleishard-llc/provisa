@@ -489,12 +489,44 @@ async def write_through(
     Narrowing it would let one of those reach the caller and undo an edit that succeeded.
 
     One environment's write-throughs run one at a time, from the model's first read to the
-    position recorded (:func:`_write_lock`).
+    position recorded (:func:`_write_lock`); each is announced after, outside the lock, as the
+    announcement pushes to the org's remote.
     """
-    async with _write_lock(org_id, env):
-        return await _write_through(
-            conn, admin_db, org_id, env, schema, message, actor, onto, merged_from, like
-        )
+    from provisa.core.env_ci import announce
+
+    lock = _write_lock(org_id, env)
+    try:
+        await lock.acquire()
+    except Exception:  # noqa: BLE001 — REQ-1524: a request's deadline met while waiting for it
+        sha, landed = await _not_landed(admin_db, org_id, env)
+    else:
+        try:
+            sha, landed = await _write_through(
+                conn, admin_db, org_id, env, schema, message, actor, onto, merged_from, like
+            )
+        finally:
+            lock.release()
+    if not landed:
+        await announce(admin_db, org_id, env, None, True)
+    elif sha is not None:
+        # REQ-1527: an unchanged model is not an event. ``sha is None`` here means the tree matched
+        # what the branch already held, so there is nothing for a pipeline to run against and
+        # nothing to mirror -- announcing it would make the status stream noise.
+        await announce(admin_db, org_id, env, sha, False)
+    return sha
+
+
+async def _not_landed(admin_db: "Database", org_id: str, env: str) -> tuple[None, bool]:
+    """The projection did not land: logged, and the environment marked drifted."""
+    import logging
+
+    from provisa.core.env_store import set_drifted
+
+    logging.getLogger(__name__).exception(
+        "projection of %s/%s did not land; marking the environment drifted", org_id, env
+    )
+    await set_drifted(admin_db, org_id, env, True)
+    return None, False
 
 
 #: See :func:`_write_lock`.
@@ -525,8 +557,9 @@ async def _write_through(
     onto: str | None,
     merged_from: str | None,
     like: tuple[str, str] | None,
-) -> str | None:
-    from provisa.core.env_ci import announce
+) -> tuple[str | None, bool]:
+    """:func:`write_through` under its lock, but for the announcement: the sha, and whether the
+    projection landed."""
     from provisa.core.env_store import set_drifted, set_position
 
     from provisa.core.env_project import model_stamp
@@ -558,14 +591,7 @@ async def _write_through(
             if held_at is not None:
                 _record_projection(repo, env, rendered, held_at)
     except Exception:  # noqa: BLE001 — REQ-1524: the projection never fails the change it observes
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "projection of %s/%s did not land; marking the environment drifted", org_id, env
-        )
-        await set_drifted(admin_db, org_id, env, True)
-        await announce(admin_db, org_id, env, None, True)
-        return None
+        return await _not_landed(admin_db, org_id, env)
     recording = time.monotonic()
     await set_drifted(admin_db, org_id, env, False)
     if sha is not None:
@@ -575,10 +601,6 @@ async def _write_through(
         await set_position(
             admin_db, org_id, env, deployed_sha=sha, deployed_stamp=exact_stamp, redo_sha=None
         )
-        # REQ-1527: an unchanged model is not an event. ``sha is None`` here means the tree matched
-        # what the branch already held, so there is nothing for a pipeline to run against and
-        # nothing to mirror -- announcing it would make the status stream noise.
-        await announce(admin_db, org_id, env, sha, False)
     elif exact_stamp is not None:
         # Unchanged: the model at this stamp is the tree the branch already holds. If that tip is
         # where the environment stands, the stamp now names it too.
@@ -589,7 +611,7 @@ async def _write_through(
         if row is not None and at is not None and row["deployed_sha"] == at:
             await set_deployed_stamp(admin_db, org_id, env, exact_stamp)
     step_clock.took(f"{stepped}: its position recorded", time.monotonic() - recording)
-    return sha
+    return sha, True
 
 
 async def rebuild(
