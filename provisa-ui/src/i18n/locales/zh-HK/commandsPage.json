@@ -73,6 +73,7 @@
     "editGrantAria": "編輯授予 {{name}} 的角色",
     "grantDefault": "預設角色：{{roles}}",
     "useDefaultGrant": "使用預設角色",
-    "grantResetMessage": "「{{name}}」已授予其預設角色"
+    "grantResetMessage": "「{{name}}」已授予其預設角色",
+    "typeAgent": "代理"
   }
 }

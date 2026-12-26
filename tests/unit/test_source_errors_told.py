@@ -15,17 +15,24 @@
 from __future__ import annotations
 
 import dataclasses
+import http.server
 import io
 import logging
+import sqlite3
+import threading
 import traceback
 import types
+from types import SimpleNamespace
 
 import duckdb
 import httpx
 import psycopg
+import psycopg_pool
 import pyarrow as pa
 import pytest
+import sqlalchemy.exc
 import sqlglot
+from adbc_driver_manager import AdbcStatusCode
 
 from provisa._encoders import json as encoders
 from provisa.core import pg_error
@@ -47,6 +54,7 @@ from provisa.security.source_errors import (
     postgres_code,
     postgres_said,
     source_errors,
+    spark_said,
     told,
 )
 from provisa.transpiler.bind_style import DOLLAR, FORMAT, NAMED, BoundStatement
@@ -78,7 +86,7 @@ _SAID = [
     (_Integrity(3819, "Check constraint 'ck_age' is violated."), "ck_age"),
     (
         _Data("Conversion failed when converting the varchar value 'hidden' to data type int."),
-        "int",
+        "INT",
     ),
     (
         _Integrity(
@@ -102,13 +110,13 @@ _SAID = [
         "ORA-00001: ",
     ),
     (_database("ProgrammingError")("Numeric value 'hidden' is not recognized"), None),
-    (_database("BadRequest")("400 Bad int64 value: hidden"), "int64"),
+    (_database("BadRequest")("400 Bad int64 value: hidden"), "INT64"),
     (
         _database("DatabaseError")(
             "Code: 6. DB::Exception: Cannot parse string 'hidden' as Int32: syntax error at begin"
             " of string. (CANNOT_PARSE_TEXT)"
         ),
-        "Int32",
+        "INT32",
     ),
     (
         _database("ServerOperationError")(
@@ -165,8 +173,6 @@ def test_each_databases_error_is_told_without_the_value(raised, names):
     "raised",
     [
         duckdb.CatalogException("Catalog Error: Table with name x does not exist!"),
-        _Operational(2006, "MySQL server has gone away"),
-        psycopg.OperationalError("connection failed: Connection refused"),
         FederationError(
             "USER_ERROR",
             "TYPE_MISMATCH",
@@ -552,12 +558,7 @@ _Transport = _of("elastic_transport", "TransportError")
             "invalid input for query argument $1: 'hidden' ('str' object cannot be interpreted)"
         ),
         _of("psycopg2", "InterfaceError")("failed to parse range: 'hidden'"),
-        _of("pyarrow._flight", "FlightUnavailableError")("the server said hidden"),
         _of("pyarrow._flight", "FlightCancelledError")("Query exceeded its limit: hidden"),
-        _of("pyarrow._flight", "FlightTimedOutError")("the server said hidden"),
-        _of("botocore.exceptions", "ConnectionError")(
-            'Could not connect to the endpoint URL: "https://h/hidden"'
-        ),
     ],
     ids=lambda raised: type(raised).__name__,
 )
@@ -567,28 +568,317 @@ def test_an_error_a_statement_can_raise_is_not_the_connections(raised):
     assert str(result).endswith("the source refused the statement")
 
 
+_LOST = "the connection to the source failed"
+_FLIGHT = _of("pyarrow._flight", "FlightError")
+
+
+def _with_code(raised: Exception, **codes: object) -> Exception:
+    vars(raised).update(codes)
+    return raised
+
+
 @pytest.mark.parametrize(
-    "raised",
+    ("raised", "said"),
     [
-        duckdb.ConnectionException("Connection Error: Connection already closed!"),
-        duckdb.InterruptException("INTERRUPT Error: Interrupted!"),
-        psycopg.InterfaceError("the connection is closed"),
-        psycopg.InterfaceError("the cursor is closed"),
-        _of("asyncpg.exceptions", "InterfaceError")("connection is closed"),
-        _of("asyncpg.exceptions", "InterfaceError")("pool is closing"),
-        _of("oracledb.exceptions", "InterfaceError")("DPY-1001: not connected to database"),
-        _of("pyodbc", "InterfaceError")("28000", "[28000] Login failed for user 'provisa'."),
-        _of("pyodbc", "InterfaceError")("IM002", "[IM002] Data source name not found"),
-        _of("elastic_transport", "ConnectionTimeout", _Transport)("Connection timed out"),
-        httpx.ConnectError("Connection refused"),
-        httpx.ReadTimeout("timed out"),
-        _of("neo4j.exceptions", "ServiceUnavailable")("Couldn't connect to localhost:7687"),
-        _of("fastapi.exceptions", "HTTPException")("Provisa's own refusal"),
+        (
+            duckdb.ConnectionException("Connection Error: Connection already closed!"),
+            "Connection Error: the connection is closed",
+        ),
+        (
+            duckdb.InterruptException("INTERRUPT Error: Interrupted!"),
+            "INTERRUPT Error: the statement was interrupted",
+        ),
+        (psycopg.InterfaceError("the connection is closed"), "the connection is closed"),
+        (psycopg.InterfaceError("the cursor is closed"), "the cursor is closed"),
+        (
+            psycopg.OperationalError("connection failed: hidden: Connection refused"),
+            f"{_LOST}: connection refused",
+        ),
+        (
+            psycopg.OperationalError('FATAL:  password authentication failed for user "hidden"'),
+            f"{_LOST}: authentication failed",
+        ),
+        (psycopg.OperationalError("hidden"), _LOST),
+        (
+            psycopg.OperationalError(
+                "terminating connection due to administrator command\nserver closed the connection"
+                " unexpectedly\n\tThis probably means the server terminated abnormally\n\tbefore or"
+                " while processing the request."
+            ),
+            "terminating connection due to administrator command",
+        ),
+        (
+            _of("asyncpg.exceptions", "InterfaceError")("connection is closed"),
+            "the connection is closed",
+        ),
+        (_of("asyncpg.exceptions", "InterfaceError")("pool is closing"), "the pool is closed"),
+        (_Operational(2006, "MySQL server has gone away"), "MySQL server has gone away"),
+        (
+            _of("oracledb.exceptions", "InterfaceError")("DPY-1001: not connected to database"),
+            f"DPY-1001: {_LOST}",
+        ),
+        (
+            _of("oracledb.exceptions", "DatabaseError")("ORA-12541: TNS:no listener at hidden"),
+            "ORA-12541: no listener",
+        ),
+        (
+            _of("pyodbc", "InterfaceError")("28000", "[28000] Login failed for user 'hidden'."),
+            "the source refused the login (SQLSTATE 28000)",
+        ),
+        (
+            _of("pyodbc", "InterfaceError")("IM002", "[IM002] Data source name not found"),
+            "the data source or its driver was not found (SQLSTATE IM002)",
+        ),
+        (
+            _of("pyodbc", "OperationalError")("08001", "[08001] TCP Provider: hidden"),
+            f"{_LOST} (SQLSTATE 08001)",
+        ),
+        (
+            _of("elastic_transport", "ConnectionTimeout", _Transport)("Connection timed out"),
+            "the source timed out",
+        ),
+        (httpx.ConnectError("[Errno 61] Connection refused"), f"{_LOST}: connection refused"),
+        (httpx.ReadTimeout("timed out"), "the source timed out"),
+        (
+            psycopg_pool.PoolTimeout("couldn't get a connection after 10.00 sec hidden"),
+            "couldn't get a connection to the source in time",
+        ),
+        (
+            _of("neo4j.exceptions", "ServiceUnavailable")("Couldn't connect to hidden:7687"),
+            "the source is unavailable",
+        ),
+        (
+            _of("botocore.exceptions", "ConnectionError")(
+                'Could not connect to the endpoint URL: "https://h/hidden"'
+            ),
+            _LOST,
+        ),
+        (
+            _of("pyarrow._flight", "FlightUnavailableError", _FLIGHT)("the server said hidden"),
+            "the source is unavailable",
+        ),
+        (
+            _of("pyarrow._flight", "FlightTimedOutError", _FLIGHT)("the server said hidden"),
+            "the source timed out",
+        ),
+        (
+            _with_code(
+                _of("adbc_driver_manager", "OperationalError")(
+                    "TIMEOUT: [FlightSQL] hidden (DeadlineExceeded; ExecuteQuery)"
+                ),
+                status_code=AdbcStatusCode.TIMEOUT,
+            ),
+            "the source timed out",
+        ),
+        (
+            FederationError("INTERNAL_ERROR", "NO_NODES_AVAILABLE", "No nodes hidden", "q"),
+            "no nodes available",
+        ),
+        (
+            _with_code(
+                duckdb.HTTPException(
+                    "HTTP Error: HTTP GET error on 'https://h/hidden (HTTP 121)' (HTTP 403)"
+                ),
+                status_code=403,
+            ),
+            "HTTP Error: the file's server answered with HTTP status 403",
+        ),
     ],
-    ids=lambda raised: type(raised).__name__,
+    ids=lambda value: type(value).__name__,
 )
-def test_an_error_of_the_connection_is_told_as_it_is(raised):
+def test_an_error_of_the_connection_is_told_in_words_of_provisas(raised, said):
+    result = told(raised, _role("SELECT a FROM t"))
+    assert str(result) == said
+    assert "hidden" not in f"{result!r} {result.args} {vars(result)}"
+    assert isinstance(result, type(raised)) and type(result).__name__ == type(raised).__name__
+
+
+def test_provisas_own_refusal_is_told_as_it_is():
+    raised = _of("fastapi.exceptions", "HTTPException")("Provisa's own refusal")
     assert told(raised) is raised
+
+
+@pytest.mark.parametrize("status", [403, 404, 503])
+def test_the_status_a_files_server_answers_with_is_told(status):
+    """Of DuckDB's own error, from a server on this machine."""
+
+    class _Answers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_HEAD = do_GET
+
+        def log_message(self, format: str, *args: object) -> None: ...
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Answers) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with duckdb.connect() as connection:
+                connection.execute("LOAD httpfs")
+                connection.execute("SET http_retries = 0")
+                sql = f"SELECT * FROM read_text('http://127.0.0.1:{server.server_port}/hidden')"
+                with pytest.raises(duckdb.HTTPException) as raised, source_errors(_role(sql)):
+                    connection.execute(sql).fetchall()
+        finally:
+            server.shutdown()
+    said = f"HTTP Error: the file's server answered with HTTP status {status}"
+    assert str(raised.value) == said
+    assert "hidden" not in f"{raised.value.args} {vars(raised.value)}"
+
+
+#: What a client library says of a connection, or a database of its state, in full.
+_OF_A_CONNECTION = (
+    "connection is closed",
+    "the connection was lost",
+    "cursor is closed",
+    "pool is closing",
+    "deadlock detected",
+    "database is locked",
+    "server closed the connection unexpectedly",
+    "terminating connection due to administrator command",
+    "cannot perform operation: another operation is in progress",
+    "permission denied",
+    "Values were not provided for the following parameters",
+)
+
+
+@pytest.mark.parametrize("words", _OF_A_CONNECTION)
+@pytest.mark.parametrize(
+    "written",
+    [
+        lambda words: words + " " * 9,
+        lambda words: "\t" * 9 + words,
+        lambda words: words.replace(" ", " " * 9),
+        lambda words: words.upper(),
+        lambda words: words,
+    ],
+    ids=["after", "before", "between", "case", "as_is"],
+)
+def test_a_statements_own_words_are_not_the_connections(words, written):
+    """An error a statement raises in words of its own is told by its condition alone."""
+    text = written(words)
+    for raised, said in (
+        (
+            duckdb.InvalidInputException(f"Invalid Input Error: {text}"),
+            "Invalid Input Error: the source refused the statement",
+        ),
+        (FederationError("USER_ERROR", "GENERIC_USER_ERROR", text, "q"), "generic user error"),
+        (
+            _of("google.api_core.exceptions", "BadRequest")(text),
+            "the source refused the statement",
+        ),
+    ):
+        assert str(told(raised, _role("SELECT a FROM t"))) == said
+
+
+@pytest.mark.parametrize("words", _OF_A_CONNECTION)
+def test_an_error_duckdb_raises_for_a_statement_says_the_same_of_every_row(words):
+    sql = f"SELECT error('{words}' || repeat(' ', ascii(x))) FROM t"
+    said = set()
+    for held in ("a", "z"):
+        with duckdb.connect() as connection:
+            connection.execute("CREATE TABLE t AS SELECT ? AS x", [held])
+            with pytest.raises(duckdb.Error) as raised, source_errors(_role(sql)):
+                connection.execute(sql).fetchall()
+        said.add("".join(traceback.format_exception_only(raised.value)))
+    assert len(said) == 1
+
+
+@pytest.mark.parametrize("words", _OF_A_CONNECTION[:9])
+def test_the_connections_words_are_told_in_one_spelling(words):
+    """Of a driver whose statements raise none of their own: its spelling is not told."""
+    said = {
+        str(told(_Operational(text)))
+        for text in (words, words + " " * 9, words.upper(), words.replace(" ", "\t " * 3))
+    }
+    assert len(said) == 1
+    assert not said & {"the source refused the statement"}
+
+
+@pytest.mark.parametrize("number", ["ORA-00122: x", "ORA-12122: TNS:x"])
+def test_oracles_number_is_read_of_no_error_a_statement_raises(number):
+    raised = FederationError("USER_ERROR", "GENERIC_USER_ERROR", number, "q")
+    assert str(told(raised, _role("SELECT a FROM t"))) == "generic user error"
+    for module in ("google.api_core.exceptions", "pyathena.error", "databricks.sql.exc"):
+        said = str(told(_of(module, "DatabaseError")(number), _role("SELECT a FROM t")))
+        assert said == "the source refused the statement"
+
+
+@pytest.mark.parametrize("cut", ["\nLINE 1: ", "\nDETAIL: "])
+def test_a_type_is_told_in_one_spelling(cut):
+    """A value that ends the message where it chooses has its own word read as the type."""
+    said = set()
+    for spelled in ("integer", "InTeGeR", "INTEGER"):
+        with duckdb.connect() as connection:
+            connection.execute("CREATE TABLE t AS SELECT ? AS x", [f"x' to {spelled}{cut}y"])
+            sql = "SELECT CAST(x AS INT) FROM t"
+            with pytest.raises(duckdb.ConversionException) as raised, source_errors(_role(sql)):
+                connection.execute(sql).fetchall()
+        said.add(str(raised.value))
+    assert len(said) == 1
+
+
+def test_a_value_duckdb_could_not_convert_is_read_for_no_other_failure():
+    value = 'new row for relation "t" violates check constraint "t_x_check"'
+    raised = duckdb.ConversionException(
+        f"Conversion Error: Could not convert string '{value}' to INT32"
+    )
+    assert str(told(raised)) == "Conversion Error: a value could not be converted to INT32"
+
+
+@pytest.mark.parametrize(
+    ("details", "said"),
+    [
+        ("[CAST_INVALID_INPUT] The value 'x `a`' of the type", "[CAST_INVALID_INPUT]"),
+        ("[UNRESOLVED_COLUMN] A column `a` cannot be resolved", "[UNRESOLVED_COLUMN] `a`"),
+    ],
+)
+def test_a_name_is_read_of_no_spark_error_of_a_value(details, said):
+    assert spark_said("INTERNAL", details, "SELECT a, b FROM t") == said
+
+
+@pytest.mark.parametrize(
+    ("under", "said"),
+    [
+        (sqlite3.OperationalError("database is locked"), "database is locked"),
+        (
+            psycopg.OperationalError("server closed the connection unexpectedly"),
+            "server closed the connection unexpectedly",
+        ),
+        (psycopg.OperationalError("the connection is closed"), "the connection is closed"),
+        (httpx.ConnectError("Connection refused"), f"{_LOST}: connection refused"),
+        (duckdb.CatalogException("Catalog Error: no table x"), "Catalog Error: no table x"),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+@pytest.mark.parametrize("sql", ["SELECT a FROM t WHERE r = 'hidden'", "SELECT 'hidden'"])
+def test_an_error_sqlalchemy_wraps_is_told_without_its_statement(under, said, sql):
+    raised = sqlalchemy.exc.OperationalError(sql, {"p1": "hidden"}, under)
+    statement = BoundStatement(sql, (), None, lowered=sqlglot.parse_one(sql), of_a_role=True)
+    result = told(raised, statement)
+    assert isinstance(result, sqlalchemy.exc.OperationalError)
+    # A statement that reads no row is told the driver's own words.
+    assert str(result) == (said if "FROM" in sql else str(under))
+    assert "hidden" not in f"{result!r} {result.args} {vars(result)}"
+
+
+def test_a_wrapped_error_of_memory_is_told_by_its_condition():
+    alone = BoundStatement("SELECT 1", (), None, lowered=sqlglot.parse_one("SELECT 1"))
+    raised = sqlalchemy.exc.OperationalError("SELECT 1", {}, duckdb.OutOfMemoryException(_BLOCK))
+    assert str(told(raised, alone)) == "Out of Memory Error: out of memory"
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("UNAVAILABLE", "the source is unavailable: connection refused"),
+        ("DEADLINE_EXCEEDED", "the source timed out"),
+    ],
+)
+def test_a_call_that_reached_no_spark_cluster_is_told_in_words_of_provisas(code, said):
+    assert spark_said(code, "hidden: Connection refused", "SELECT 1") == said
 
 
 def test_a_refusal_names_what_the_statement_names():
@@ -898,12 +1188,6 @@ def test_a_clients_words_are_told_of_no_database(words):
         _database("BadRequest")(words),
     ):
         assert not any(held in str(told(raised)) for held in ("zqhidden", "4111222"))
-
-
-def test_oracles_own_word_of_its_connection_is_told():
-    said = "ORA-12541: TNS:no listener"
-    listener = type("DatabaseError", (Exception,), {"__module__": "oracledb.exceptions"})
-    assert str(told(listener(said))) == said
 
 
 @pytest.mark.parametrize("name", ["fail", "error", "throwif", "other"])
@@ -1275,6 +1559,32 @@ def test_the_adapters_error_of_the_statement_is_told_as_the_drivers_is():
     assert str(raised) == "undefined table (SQLSTATE 42P01)"
 
 
+def test_the_adapters_lost_connection_is_told_as_the_drivers_is():
+    raised = failed_statement(None, "consuming input failed: FATAL:  hidden", [])
+    assert type(raised).__name__ == "OperationalError"
+    assert str(raised) == _LOST
+
+
+def test_a_connection_that_could_not_be_opened_for_the_adapter_is_told_as_the_drivers_is(
+    monkeypatch,
+):
+    from provisa.api import kept_reads
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+    def open_for(_lender):
+        raise psycopg_pool.PoolTimeout("couldn't get a connection after 10.00 sec hidden")
+
+    given = []
+    opening = SimpleNamespace(
+        lender=None, failed=lambda said, error: given.append((said, error)) or True
+    )
+    monkeypatch.setattr(PostgreSQLDriver, "open_for", open_for)
+    kept_reads.open_for(opening)
+    [(said, error)] = given
+    assert said == str(error) == "couldn't get a connection to the source in time"
+    assert isinstance(error, psycopg_pool.PoolTimeout) and error.__context__ is None
+
+
 # -- an error of Provisa's or Python's class, in a database's words ---------------------------------
 
 
@@ -1369,7 +1679,7 @@ def test_an_embedded_clickhouses_error_holds_no_value():
     finally:
         backend.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "Int32" in str(raised.value)
+    assert "INT32" in str(raised.value)
 
 
 @pytest.mark.parametrize(

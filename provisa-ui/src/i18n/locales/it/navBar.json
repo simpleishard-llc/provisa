@@ -112,6 +112,7 @@
     "shortContainerRegistries": "Container",
     "shortObservability": "Telemetria",
     "shortPlatformObservability": "Telemetria piattaf.",
-    "shortRequests": "Richieste"
+    "shortRequests": "Richieste",
+    "itemAgents": "Agenti"
   }
 }

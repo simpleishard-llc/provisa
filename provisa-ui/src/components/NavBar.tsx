@@ -255,7 +255,13 @@ export function NavBar() {
                   data-testid={`nav-apart-${entry.to.slice(1)}`}
                 />
               )}
-              <NavLink to={entry.to} data-tour={entry.tour}>
+              <NavLink
+                to={entry.to}
+                data-tour={entry.tour}
+                className={
+                  entry.pages?.some((p) => p.to === location.pathname) ? "active" : undefined
+                }
+              >
                 {t(entry.labelKey)}
               </NavLink>
             </CapabilityGate>

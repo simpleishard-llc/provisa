@@ -73,6 +73,7 @@ import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
 import { laneDiagram, type Feeding } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
+import { GraphFavoriteStar } from "./GraphFavoriteStar";
 import { LayoutToggle } from "./LayoutToggle";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
@@ -109,6 +110,7 @@ export function GraphExplorer({
   scope,
   preset: initialPreset,
   focus: initialFocus = null,
+  foci,
   home = null,
   onRest,
   selected: initialSelected = initialFocus,
@@ -129,6 +131,8 @@ export function GraphExplorer({
   scope: GraphScope;
   preset: PresetId;
   focus?: string | null;
+  /** The nodes focused when the view opens, in place of ``focus`` (a favorite's, REQ-2425). */
+  foci?: string[];
   /** The product this view is the graph of: focused on it by the Focus filter, it offers the
    * rest of the model on asking, and Set Defaults comes back to it. */
   home?: string | null;
@@ -275,7 +279,7 @@ export function GraphExplorer({
   const rotate = saved.rotate as boolean;
   const attraction = Math.min(ATTRACTION_MAX, Math.max(ATTRACTION_MIN, saved.attraction as number));
   const grid = saved.grid as boolean;
-  const [focus, setFocus] = useState<string[]>(initialFocus ? [initialFocus] : []);
+  const [focus, setFocus] = useState<string[]>(foci ?? (initialFocus ? [initialFocus] : []));
   const { depth, setDepth } = options;
   const lateral = saved.lateral as boolean;
   // The neighbourhood a focus draws, to the depth chosen.
@@ -613,6 +617,16 @@ export function GraphExplorer({
     [data, queryAll, catalog],
   );
 
+  // REQ-2425: what a favorite of the graph is called: the search, what it is focused on, or -- the
+  // rest of the model shown -- the term or product it is of.
+  const named = filters.focus.length === 0 && home !== null ? [home] : filters.focus;
+  const focusedNames =
+    (search ?? "").trim() ||
+    focusable
+      .filter((o) => named.includes(o.value))
+      .map((o) => o.label)
+      .join(", ");
+
   // A preset chooses its layers and its edge types afresh.
   const choosePreset = (p: PresetId) => {
     save("preset", p);
@@ -813,7 +827,28 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+        {/* One group: the star stays beside the switch however the bar wraps. */}
+        <Group gap={4} wrap="nowrap">
+          <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+          <GraphFavoriteStar
+            graph={settingsKey}
+            focused={focusedNames}
+            empty={drawn.nodes.length === 0}
+            state={{
+              settings: {
+                ...saved,
+                preset,
+                flat,
+                depth: depthValue(depth),
+                includeParameterized,
+                includeViews,
+              },
+              focus: filters.focus,
+              search: search ?? "",
+            }}
+            testId={testId}
+          />
+        </Group>
         {depthControl}
         {params.control(held.parameterized)}
         {views.control(held.views)}

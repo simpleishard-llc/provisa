@@ -20,6 +20,7 @@ are ``test_http_graphql_adapter``'s; the hook is a webhook this test serves."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import socket
 import threading
@@ -183,11 +184,11 @@ _RENEWED = iter(range(1, 1_000_000))
 
 def _configure(boot: Any, block: dict[str, Any] | None) -> None:
     """The deployment's hook configured as ``block`` (None: none), in force once this returns:
-    the model is built again by an editor's save that changes nothing else."""
+    the model is built again by an editor's save."""
     with _connect(boot) as sock:
         sent = json.dumps(block).encode()
         assert _send(sock, "PUT", "/test/approval-hook", sent, {}).status == 200
-    _save_source(boot, None)
+    _save_a_change(boot)
 
 
 @pytest.fixture
@@ -203,24 +204,44 @@ def policy(served_policy, server, store):
     _configure(server, _hook(served_policy.url, circuit_breaker_cooldown_s=30.0 + next(_RENEWED)))
 
 
-def _save_source(boot: Any, flagged: bool | None) -> None:
+def _save_source(boot: Any, flagged: bool) -> None:
     """Save ``trips``' source as an editor saves it: whether the hook is asked for every table of
-    it, or None to leave that as it is. In force once this returns."""
-    flag = "" if flagged is None else f", approvalHook: {json.dumps(flagged)}"
-    mutation = (
-        f'mutation {{ updateSourceAllowedDomains(sourceId: "{_FARES}", allowedDomains: []{flag}) '
-        "{ success message } }"
+    it. In force once this returns."""
+    _admin(
+        boot,
+        "updateSourceAllowedDomains",
+        f'sourceId: "{_FARES}", allowedDomains: [], approvalHook: {json.dumps(flagged)}',
     )
+
+
+#: Two names of one time zone.
+_ZONES = itertools.cycle(["Etc/UTC", "UTC"])
+
+
+def _save_a_change(boot: Any) -> None:
+    """Save a change of ``trips``' source that changes no answer: the time zone of an off-peak
+    window it does not have. A save of what is already stored builds nothing (REQ-1914); this one
+    builds the model, which is in force once this returns."""
+    _admin(
+        boot,
+        "updateSourceLoadProtection",
+        f'sourceId: "{_FARES}", loadProtected: false, offPeakTz: "{next(_ZONES)}"',
+    )
+
+
+def _admin(boot: Any, mutation: str, arguments: str) -> None:
+    """Make ``mutation`` as an editor does."""
+    query = f"mutation {{ {mutation}({arguments}) {{ success message }} }}"
     with _connect(boot) as sock:
         answer = _send(
             sock,
             "POST",
             "/admin/graphql",
-            json.dumps({"query": mutation}).encode(),
+            json.dumps({"query": query}).encode(),
             {"X-Provisa-Role": "org_admin"},
         )
     assert answer.status == 200, answer
-    assert json.loads(answer.body)["data"]["updateSourceAllowedDomains"]["success"], answer
+    assert json.loads(answer.body)["data"][mutation]["success"], answer
 
 
 def _denied(answer: Any) -> bool:
@@ -279,9 +300,9 @@ def _last_move(boot: Any) -> str:
 
 
 def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, policy):
-    """REQ-2404: a save that changes nothing ends the kept reads while it builds the model, and
+    """REQ-2404: a save ends the kept reads while it builds the model, and
     not once more when the work left after its answer runs, however late that is."""
-    _save_source(server, None)
+    _save_a_change(server)
     deadline = time.monotonic() + 300
     while (now := _state(server))["passes"]:
         assert time.monotonic() < deadline, now

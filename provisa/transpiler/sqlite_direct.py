@@ -144,9 +144,10 @@ def as_registered(
 
 
 def _registered_class(to: exp.DataType) -> str | None:
-    if to.is_type(*exp.DataType.TEXT_TYPES):
+    # By its kind: ``is_type`` makes a type of every kind it is asked of, each time.
+    if to.this in exp.DataType.TEXT_TYPES:
         return "text"
-    if to.is_type(*exp.DataType.NUMERIC_TYPES, exp.DataType.Type.BOOLEAN):
+    if to.this in exp.DataType.NUMERIC_TYPES or to.this is exp.DataType.Type.BOOLEAN:
         return "number"
     return None
 
