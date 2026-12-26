@@ -95,6 +95,7 @@ async def desk(org):
     }
     org.state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in org.state.roles}
     org.state.model_stamp = 1  # the model version a call's record names (REQ-2410)
+    org.state.record_db = org.db  # where a call is recorded: the org's own database
     served = _Desk(org)
     await served.store(contract=CONTRACT, purpose="Says how sales are.")
     token = set_current_org("acme")

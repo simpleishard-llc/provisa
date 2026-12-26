@@ -14,7 +14,7 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen } from "../test-utils/render";
+import { render, screen, waitFor, within } from "../test-utils/render";
 import type { CommandHints } from "../api/actions";
 import type { AgentContract, AgentDefinition, AgentImageSource } from "../api/agents";
 import { FormLayout } from "../components/form/FormLayout";
@@ -66,8 +66,15 @@ describe("the hints of a command", () => {
     render(<Form />);
     const user = userEvent.setup();
     for (const choice of ["No", "Yes", "Not declared"]) {
-      await user.click(screen.getByTestId("command-hint-idempotent"));
-      await user.click(await screen.findByRole("option", { name: choice, hidden: true }));
+      const input = screen.getByTestId("command-hint-idempotent");
+      await user.click(input);
+      // Each hint's listbox stays rendered, hidden: the option is read from this one's own.
+      const listbox = await waitFor(() => {
+        const el = document.getElementById(input.getAttribute("aria-controls") ?? "");
+        if (el === null) throw new Error("the idempotent hint has no listbox");
+        return el;
+      });
+      await user.click(within(listbox).getByRole("option", { name: choice, hidden: true }));
     }
     expect(seen.mock.calls.flat()).toEqual([false, true, null]);
   });
