@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Inserisci la query SPARQL che produce le righe della tabella.",
     "errorQueryPreviewFirst": "Visualizza prima un'anteprima della query, così le colonne e i loro tipi sono noti.",
     "previewFailed": "L'anteprima non è riuscita: {{error}}",
-    "previewNoRows": "L'anteprima non ha restituito righe."
+    "previewNoRows": "L'anteprima non ha restituito righe.",
+    "modeListed": "Dall'elenco",
+    "modeDefined": "Definita qui"
   }
 }

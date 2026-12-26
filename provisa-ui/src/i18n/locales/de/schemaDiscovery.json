@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Schemaerkennung: {{sourceId}}",
-    "close": "Schließen",
     "collection": "Sammlung",
     "collectionPlaceholder": "z. B. users",
-    "indexPattern": "Indexmuster",
-    "indexPatternPlaceholder": "z. B. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "z. B. analytics",
     "table": "Tabelle",
     "tablePlaceholder": "z. B. user_events",
-    "metricName": "Metrikname",
-    "metricNamePlaceholder": "z. B. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "z. B. orders",
     "kafkaSchemaRegistryUrl": "Schema-Registry-URL (optional)",
@@ -20,12 +14,8 @@
     "kafkaBootstrapServers": "Bootstrap-Server (optional)",
     "kafkaBootstrapServersPlaceholder": "z. B. localhost:9092",
     "kafkaBootstrapServersDescription": "Nur beim Sampling verwendet (Schema-Registry-URL leer); Standard ist Host:Port der Quelle selbst",
-    "discover": "Schema erkennen",
-    "discovering": "Erkennung läuft...",
     "addColumn": "+ Spalte hinzufügen",
     "noColumnsDiscovered": "Keine Spalten erkannt. Die Quelle benötigt möglicherweise Live-Verbindungsdaten, oder Sie können Spalten manuell hinzufügen.",
-    "selectColumnRequired": "Wählen Sie mindestens eine Spalte mit einem Namen aus",
-    "domainTableRequired": "Domänen-ID und Tabellenname sind erforderlich",
     "selectAllColumns": "Alle Spalten auswählen",
     "selectedOfAll": "{{selected}} von {{total}} Spalten ausgewählt, über alle Seiten",
     "selectColumn": "Spalte {{name}} auswählen",
@@ -42,13 +32,7 @@
     "aliasOptional": "optional",
     "descriptionOptional": "optional",
     "removeColumn": "Spalte {{name}} entfernen",
-    "registerTableHeading": "Tabelle registrieren",
-    "domainId": "Domänen-ID",
-    "domainIdPlaceholder": "z. B. analytics",
-    "schema": "Schema",
-    "tableName": "Tabellenname",
-    "tableNamePlaceholder": "z. B. user_events",
-    "register": "Tabelle registrieren",
-    "registering": "Registrierung läuft..."
+    "rowColumns": "Jede Zeile enthält außerdem: {{columns}}.",
+    "readColumns": "Spalten lesen"
   }
 }

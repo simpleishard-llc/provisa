@@ -664,11 +664,19 @@ def test_every_drivers_and_engines_reader_has_a_name():
     from clickhouse_connect.datatypes.registry import get_from_name
 
     from provisa.cache.raw_sql import _READERS, _reader, _reader_named
+    from provisa.codesource.direct import code_rows
     from provisa.executor.drivers.clickhouse import rows_reader
     from provisa.executor.drivers.oracle_arrow import oracle_rows
     from provisa.federation.pg_runtime import postgres_rows
 
-    plain = [arrow_table_rows, arrow_rows, engine_rows, trino_flight.trino_rows, oracle_rows]
+    plain = [
+        arrow_table_rows,
+        arrow_rows,
+        engine_rows,
+        trino_flight.trino_rows,
+        oracle_rows,
+        code_rows,
+    ]
     for reader in plain:
         assert _reader(_reader_named(reader)) is reader
     bound_readers = [

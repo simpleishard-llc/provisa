@@ -41,6 +41,9 @@ function readSaved(key: string): Record<string, unknown> {
 /** The org's one ontology graph, in place and expanded: one set of remembered settings. */
 export const ONTOLOGY_SETTINGS: GraphKey = { kind: "ontology", subject: null };
 
+/** The Product map: every product, over the whole org. */
+export const PRODUCT_MAP_SETTINGS: GraphKey = { kind: "product-map", subject: null };
+
 /** ``graph``'s remembered settings as they stand, read where the graph itself is not open. */
 export function savedGraphSettings(graph: GraphKey): Record<string, unknown> {
   return readSaved(keyOf(graph));

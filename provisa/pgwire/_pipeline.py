@@ -2089,9 +2089,15 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
         return False
 
     _refuse_composed_mutators(tree, commands)
+    from provisa.api.data.action_governance import capped_by_its_statement
+
+    # REQ-005: the role's row cap bounds the statement's answer, after it orders and limits the
+    # command's rows, where the statement is one that cap bounds as it does a table read. A
+    # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
+    capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id)
+        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
 
     # normalized_sql is postgres downstream (then transpiled per route), so build the inline
     # relations in the postgres dialect for a faithful round-trip.
@@ -3289,7 +3295,7 @@ async def _govern_anew(
         view_command,
         view_command_inputs,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
     from provisa.pgwire.governed_plan import role_governance
     from provisa.security.selected_domains import refuse_outside
 
@@ -3321,6 +3327,7 @@ async def _govern_anew(
 
     from provisa.compiler.definitions import DefinitionNotAvailable
     from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
 
     try:
@@ -3330,8 +3337,9 @@ async def _govern_anew(
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
-    except StatementNotServed:
-        # Nor is a statement that is neither a query nor a data write.
+    except (StatementNotServed, WritePartNotCarried):
+        # Nor is a statement that is neither a query nor a data write, or a write holding a part
+        # that is not carried to its source.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3584,6 +3592,7 @@ async def _govern_anew(
     _writes = is_write(_parsed_input)
     _admission_vars = session_vars() if _writes else None
     with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_parsed_input, gov_ctx)
         if _expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -9189,7 +9198,7 @@ async def _govern_compiled(
         as_postgres,
         built_as_read,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
 
     state, role_id = view.state, view.role_id
     exec_params = statement.exec_params
@@ -9369,6 +9378,7 @@ async def _govern_compiled(
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_compiled_tree, gov_ctx)
         if _views_expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
