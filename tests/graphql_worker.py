@@ -26,6 +26,9 @@ from typing import Any
 #: An answer: its status, its body (a JSON value, or bytes sent as they are) and its headers.
 Answer = tuple[int, Any, dict[str, str]]
 
+HOLD = (0, None, {})
+"""An answer never sent: the server holds the request until its caller hangs up."""
+
 
 @dataclass
 class Remote:
@@ -36,6 +39,8 @@ class Remote:
     answer: Callable[[dict], Answer] | None = None
     requests: list[dict] = field(default_factory=list)
     headers: list[dict[str, str]] = field(default_factory=list)
+    held: threading.Event = field(default_factory=threading.Event)
+    dropped: threading.Event = field(default_factory=threading.Event)
 
 
 def graphql_answer(schema: Any, root: Any) -> Callable[[dict], Answer]:
@@ -74,7 +79,13 @@ def remote_graphql(answer: Callable[[dict], Answer] | None = None) -> Iterator[R
             remote.requests.append(body)
             remote.headers.append({k.lower(): v for k, v in self.headers.items()})
             assert remote.answer is not None, "the test says how the remote answers"
-            status, answered, headers = remote.answer(body)
+            if (answer := remote.answer(body)) is HOLD:
+                remote.held.set()
+                self.connection.settimeout(10)
+                if self.connection.recv(1) == b"":  # the caller hung up
+                    remote.dropped.set()
+                return
+            status, answered, headers = answer
             data = answered if isinstance(answered, bytes) else json.dumps(answered).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

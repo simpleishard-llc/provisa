@@ -329,3 +329,93 @@ def test_the_json_column_is_the_object_the_remote_answered(tmp_path):
             served.stop()
     assert [r["address"] for r in rows] == [r["address"] for r in ITEMS]
     assert json.dumps(rows[0]["address"]) == json.dumps(ITEMS[0]["address"])
+
+
+# -- each value as the Python host gave it to Arrow -------------------------------------------------
+# The expected values and error texts are what the source's code answered when Python's host
+# served it (origin/main 6aa1e07620), the same remote answers read through it.
+
+VALUES_SDL = """
+scalar Custom
+enum Color { RED GREEN }
+type Obj { x: Float y: String }
+type Thing { f: Float i: Int b: Boolean s: String e: Color l: [Float] o: Obj c: Custom }
+type Query { things: [Thing!]! }
+"""
+_ARROW = "source 'gql-src', export 'things': "
+VALUES = [
+    ("f", "10", 10.0),
+    ("f", "1e22", 1e22),
+    ("f", "-0.0", -0.0),
+    ("f", '"10"', _ARROW + "ArrowInvalid: Could not convert '10' with type str: tried to convert to double"),
+    ("f", "123456789012345678", _ARROW + "ArrowInvalid: Integer value 123456789012345678 is outside of the range exactly representable by a IEEE 754 double precision value"),
+    ("i", "5.0", 5),
+    ("i", "5.5", 5),
+    ("i", "true", _ARROW + "ArrowTypeError: Expected integer, got bool"),
+    ("i", '"5"', _ARROW + "ArrowInvalid: Could not convert '5' with type str: tried to convert to int64"),
+    ("i", "18446744073709551616", _ARROW + "OverflowError: Python int too large to convert to C long"),
+    ("i", "-9223372036854775808", -9223372036854775808),
+    ("b", "1", _ARROW + "ArrowInvalid: Could not convert 1 with type int: tried to convert to boolean"),
+    ("s", '"caf\\u00e9 \\ud83d\\ude00"', "caf\u00e9 \U0001f600"),
+    ("s", "7", _ARROW + "ArrowTypeError: Expected bytes, got a 'int' object"),
+    ("s", '{"a": 1}', _ARROW + "ArrowTypeError: Expected bytes, got a 'dict' object"),
+    ("e", '"RED"', '"RED"'),
+    ("e", "3", "3"),
+    ("l", "[1.5, 2, null]", "[1.5,2,null]"),
+    ("l", '["\\u00e9"]', '["\\u00e9"]'),
+    ("o", '{"x": 1.0, "y": "\\u00e9"}', '{"x":1.0,"y":"\\u00e9"}'),
+    ("o", '{"x": 1e400}', '{"x":Infinity}'),
+    ("c", '"2026-01-02"', "2026-01-02"),
+    ("c", "12.25", _ARROW + "ArrowTypeError: Expected bytes, got a 'float' object"),
+]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def things(tmp_path_factory):
+    """One worker serving ``things``, and the answer its remote gives next."""
+    from graphql import build_schema as build
+
+    introspected = graphql_sync(build(VALUES_SDL), get_introspection_query()).data
+    answer: list[bytes] = [b""]
+    with remote_graphql(lambda _body: (200, answer[0], {})) as remote:
+        config = {**_config(remote.url), "schema": introspected["__schema"]}
+        served = Served(tmp_path_factory.mktemp("things"), gd.plan(config))
+        try:
+            yield served, answer
+        finally:
+            served.stop()
+
+
+@pytest.mark.parametrize(
+    ("column", "raw", "expected"), VALUES, ids=[f"{c}={r}" for c, r, _ in VALUES]
+)
+def test_each_value_is_what_the_python_host_gave_arrow(things, column, raw, expected):
+    import pyarrow as pa
+
+    from provisa.codesource.arrow_rows import row_schema, schema_text
+    from provisa.codesource.table import landed_context
+
+    served, answer = things
+    answer[0] = ('{"data": {"things": [{"%s": %s}]}}' % (column, raw)).encode()
+    export = served.manifest.export("things")
+    try:
+        rows = [
+            row
+            for ipc in served.worker.batches(
+                "things",
+                "table",
+                [],
+                [],
+                schema=schema_text(row_schema(served.manifest, export)),
+                takes=export.takes,
+                context=landed_context(served.manifest, export),
+            )
+            for row in pa.ipc.open_stream(ipc).read_all().to_pylist()
+        ]
+    except w.CodeFailed as failed:
+        assert str(failed).split("\nTraceback")[0] == expected
+        return
+    assert [list(r) for r in rows] == [["f", "i", "b", "s", "e", "l", "o", "c"]]
+    assert rows[0][column] == expected
+    if isinstance(expected, float):
+        assert str(rows[0][column]) == str(expected)  # -0.0 keeps its sign
