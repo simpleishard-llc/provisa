@@ -17,14 +17,16 @@ NotificationProvider from the source type via the subscription registry.
 Falls back to PostgreSQL LISTEN/NOTIFY when source type is ``postgresql``.
 """
 
-# Requirements: REQ-258, REQ-260, REQ-336, REQ-338, REQ-342, REQ-369, REQ-371
+# Requirements: REQ-258, REQ-260, REQ-336, REQ-338, REQ-342, REQ-369, REQ-371, REQ-812
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from typing import AsyncGenerator
+from collections.abc import Callable
+from contextlib import aclosing
+from typing import TYPE_CHECKING, AsyncGenerator
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import StreamingResponse
@@ -36,6 +38,11 @@ from provisa.api.org_runtime import sources_of
 from provisa.api.request_timeout import outlive_deadline
 from provisa.core import request_deadline
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistry, SchemaRegistryRefusal
+
+if TYPE_CHECKING:
+    from provisa.live.engine import LiveEngine
+    from provisa.live.governed import GovernanceKey
+    from provisa.subscriptions.owner import ReadsAs
 
 
 log = logging.getLogger(__name__)
@@ -401,13 +408,29 @@ def _sse(payload: dict) -> str:
     return f"data: {dumps_plain(payload)}\n\n"
 
 
+def _key_now(key: GovernanceKey, reads: ReadsAs) -> GovernanceKey:  # REQ-812, REQ-2219
+    """``key`` as its owner reads now: the session values and the person ``reads`` binds since
+    the owner's last check (``provisa.subscriptions.owner``), in ``key``'s org, for its reader."""
+    from provisa.audit.context import reader_scope
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.live.governed import subscriber_key
+
+    token = set_current_org(key.org_id)
+    try:
+        with reads.scope(), reader_scope(key.reader):
+            return subscriber_key(key.role_id)
+    finally:
+        reset_current_org(token)
+
+
 async def _governed_changes(  # REQ-336, REQ-286
     events: AsyncGenerator[ChangeEvent, None],
-    key,
+    key: Callable[[], GovernanceKey],
     ref: str,
     pk: list[str],
 ) -> AsyncGenerator[str, None]:
-    """Each change event's row, as the subscriber's key may read it.
+    """Each change event's row, as the subscriber's key (``key()``, read at each change) may
+    read it.
 
     A source reports the changed row raw. It is never forwarded: an insert or update is read back
     by its key through the one governed pipeline as the subscriber -- row rules, column visibility
@@ -435,7 +458,7 @@ async def _governed_changes(  # REQ-336, REQ-286
             if was is not None:
                 yield _sse({"op": "DELETE", "row": was})
             continue
-        rows = await governed_rows(sql, key, params=list(ident))
+        rows = await governed_rows(sql, key(), params=list(ident))
         if not rows:
             was = shown.pop(ident, None)
             if was is not None:
@@ -493,6 +516,54 @@ async def _release_slot_when_done(gen, state, key: str | None):
 
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
 
+# A live query subscriber's queue that has been left for the poll of another key: wakes its reader.
+_MOVED = object()
+
+
+class _LiveFeed:  # REQ-286, REQ-812
+    """One subscriber's place in a live query's poll. The poll is the key's (the engine groups
+    subscribers by its digest), so where the owner's check changes what its owner reads as, the
+    place moves to the poll of the key it reads as now, and what the old poll sent is not
+    delivered."""
+
+    def __init__(
+        self, engine: LiveEngine, query_id: str, key: GovernanceKey, queue: asyncio.Queue
+    ) -> None:
+        self.engine = engine
+        self.query_id = query_id
+        self.key = key
+        self.queue = queue
+
+    async def batches(self) -> AsyncGenerator[tuple[asyncio.Queue, list[dict] | None] | None, None]:
+        """``(queue, rows)`` as the poll sends them, ``rows`` None once the engine ends the
+        stream; None every 30s that nothing is sent (a keepalive)."""
+        while True:
+            queue = self.queue
+            try:
+                rows = await asyncio.wait_for(queue.get(), timeout=30.0)
+            except asyncio.TimeoutError:
+                yield None
+                continue
+            if rows is _MOVED:
+                continue
+            yield queue, rows
+            if rows is None:
+                return
+
+    async def follow(self, reads: ReadsAs) -> None:
+        """Move to the poll of the key the owner reads as now, if that is another key."""
+        key = _key_now(self.key, reads)
+        if key.digest == self.key.digest:
+            return
+        queue = await self.engine.subscribe(self.query_id, key)
+        left_key, left = self.key, self.queue
+        self.key, self.queue = key, queue
+        self.engine.unsubscribe(self.query_id, left_key, left)
+        left.put_nowait(_MOVED)
+
+    def close(self) -> None:
+        self.engine.unsubscribe(self.query_id, self.key, self.queue)
+
 
 @router.get("/subscribe/{table}")  # REQ-258, REQ-260, REQ-286, REQ-336, REQ-369
 async def subscribe(
@@ -511,10 +582,16 @@ async def subscribe(
     """
     from provisa.api.app import state
     from provisa.live.governed import subscriber_key
+    from provisa.subscriptions.owner import ReadsAs, bounded_by_owner, ensure_held, owner_of
 
     role_id = getattr(request.state, "role", None) or x_provisa_role
     key = subscriber_key(role_id)
     assert role_id is not None  # subscriber_key refuses a subscription that acts as no role
+    # REQ-812: the stream ends when its owner no longer holds the role it acts as, and its reads
+    # are made as the owner's lists and attributes stand at the last check.
+    owner = owner_of(request, state, role_id)
+    reads = ReadsAs()
+    subscription_id = new_subscription_id()
 
     if query_id is not None:
         engine = state.live_engine
@@ -527,27 +604,43 @@ async def subscribe(
             )
         slot = await _acquire_sse_slot(state, role_id)
         try:
-            queue = await engine.subscribe(query_id, key)
+            feed = _LiveFeed(engine, query_id, key, await engine.subscribe(query_id, key))
         except BaseException:
             if slot:
                 assert state.rate_limiter is not None  # the slot was taken from it
                 await state.rate_limiter.release(slot)
             raise
 
-        async def _live_event_stream():
-            try:
-                while True:
-                    try:
-                        rows = await asyncio.wait_for(queue.get(), timeout=30.0)
-                    except asyncio.TimeoutError:
+        async def _owner_check() -> None:
+            await ensure_held(state, owner, reads)
+            await feed.follow(reads)
+
+        async def _live_rows() -> AsyncGenerator[str, None]:
+            async with (
+                aclosing(feed.batches()) as batches,
+                aclosing(bounded_by_owner(batches, _owner_check)) as checked,
+            ):
+                async for sent in checked:
+                    if sent is None:
                         yield ": keepalive\n\n"
+                        continue
+                    queue, rows = sent
+                    if queue is not feed.queue:  # the poll of the key read as before the check
                         continue
                     if rows is None:  # the engine ended the stream (its spec changed or stopped)
                         return
                     for row in rows:
                         yield _sse(row)
+
+        async def _live_event_stream() -> AsyncGenerator[str, None]:
+            try:
+                # The owner's role lost ends the stream with a last frame saying so (stream_end.py).
+                async for chunk in ending_by_name(
+                    _live_rows(), subscription_id, f"live query {query_id}"
+                ):
+                    yield chunk
             finally:
-                engine.unsubscribe(query_id, key, queue)
+                feed.close()
 
         outlive_deadline()
         return StreamingResponse(
@@ -584,7 +677,6 @@ async def subscribe(
     # stream ends, in the return path below).
     _sse_slot = await _acquire_sse_slot(state, role_id)
     disconnect = asyncio.Event()
-    subscription_id = new_subscription_id()
 
     async def on_disconnect() -> None:
         while True:
@@ -597,16 +689,24 @@ async def subscribe(
         task = asyncio.create_task(on_disconnect())
         try:
             if source_type != "postgresql":
-                events = _provider_sse_generator(
+                source = _provider_sse_generator(
                     table, source_id, source_type, tbl_meta, disconnect
                 )
             else:
-                events = _sse_generator(state.tenant_db, _channel(table, tbl_meta), disconnect)
-            # The stream has answered 200: when it ends on a failure the subscriber is told why in
-            # one last frame (provisa/api/data/stream_end.py), never left with a silent close.
-            changes = _governed_changes(events, key, ref, pk)
-            async for chunk in ending_by_name(changes, subscription_id, f"table {table}"):
-                yield chunk
+                source = _sse_generator(state.tenant_db, _channel(table, tbl_meta), disconnect)
+            # REQ-812: the owner is checked before a change is read back and while none comes;
+            # the owner's role lost ends the stream, and each read is made as the owner reads now.
+            async with (
+                aclosing(source) as events,
+                aclosing(
+                    bounded_by_owner(events, lambda: ensure_held(state, owner, reads))
+                ) as held,
+            ):
+                changes = _governed_changes(held, lambda: _key_now(key, reads), ref, pk)
+                # The stream has answered 200: when it ends on a failure the subscriber is told
+                # why in one last frame (provisa/api/data/stream_end.py), never a silent close.
+                async for chunk in ending_by_name(changes, subscription_id, f"table {table}"):
+                    yield chunk
         finally:
             task.cancel()
             try:

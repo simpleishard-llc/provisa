@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, TypeVar
@@ -263,7 +263,7 @@ async def bounded_by_owner(
     changes: AsyncIterator[T],
     check: Callable[[], Awaitable[None]],
     every: float | None = None,
-) -> AsyncIterator[T]:
+) -> AsyncGenerator[T, None]:
     """``changes``, while ``check`` passes; what it raises (:func:`ensure_held`'s
     :class:`OwnerRoleLost`) ends the iteration.
 
