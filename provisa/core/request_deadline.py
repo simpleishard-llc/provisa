@@ -696,6 +696,16 @@ class Deadline:
             self.expires = min(self.expires, time.monotonic())
         return self.expired_error()
 
+    def left(self) -> TimeoutError:
+        """End the request this budget is part of because its client left during a read made
+        before Python was given the request (REQ-2404), as :class:`ClientWatch` ends it when it
+        hears of that itself. The error it ends with."""
+        request = self
+        while request.outer is not None:
+            request = request.outer
+        request.expire(CLIENT_DISCONNECTED)
+        return request.expired_error()
+
     def check(self) -> None:
         """Raise the expiry error if the budget has passed. For the points where a request can
         be ended between two pieces of its own work: a stream between batches, a transport
