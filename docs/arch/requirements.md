@@ -29839,3 +29839,15 @@ Maintainer 2026-12-26: Looker and Power BI can be sources as well, for reading t
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2496 · Chat UI {#REQ-2496}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26 (screenshot: an agent's reply on the Agents page said 'the PNG is attached for download' and no attachment was anywhere): all artifacts created should be available in some type of artifact panel and available for download, and download links should be inline when referenced in a response. (Lead, the detail:) (1) Applies to every chat: Polly, an agent's chat on the Agents page, and Ask your data's chat. (2) The panel lists each artifact the conversation made, newest first, with its name, kind, size and when, each downloadable and openable; it stays for the life of the conversation and is reopened with it. (3) A reply that refers to an artifact carries an inline link to it at that place, made from the artifact's own record, never from the model's words. (4) A reply never says it made or attached something no tool made: a claimed artifact with no artifact record is a defect (the reply is told it has none). (5) An artifact is downloadable only by people who may read what it was made from.
+
+**Code:** —
+
+**Tests:** —

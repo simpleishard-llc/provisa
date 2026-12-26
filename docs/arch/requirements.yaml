@@ -102647,3 +102647,25 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2456
   - REQ-2192
   - REQ-2494
+
+- id: REQ-2496
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-panel
+  priority: SHOULD
+  type: behavioral
+  value: 'Every artifact a chat creates (a chart picture, a file, a download) is listed in an artifact panel beside the conversation, downloadable, and linked inline wherever a reply refers to it.'
+  description: 'Maintainer 2026-12-26 (screenshot: an agent''s reply on the Agents page said ''the PNG is attached for download'' and no attachment was anywhere): all artifacts created should be available in some type of artifact panel and available for download, and download links should be inline when referenced in a response. (Lead, the detail:) (1) Applies to every chat: Polly, an agent''s chat on the Agents page, and Ask your data''s chat. (2) The panel lists each artifact the conversation made, newest first, with its name, kind, size and when, each downloadable and openable; it stays for the life of the conversation and is reopened with it. (3) A reply that refers to an artifact carries an inline link to it at that place, made from the artifact''s own record, never from the model''s words. (4) A reply never says it made or attached something no tool made: a claimed artifact with no artifact record is a defect (the reply is told it has none). (5) An artifact is downloadable only by people who may read what it was made from.'
+  scenario: 'Given an agent chat on the Agents page where the agent draws a bar chart of pets by price
+
+    When its reply says the chart is attached
+
+    Then the chart appears in the conversation''s artifact panel and as an inline download link in that reply
+
+    And downloading it gives the PNG'
+  related_reqs:
+  - REQ-2427
+  - REQ-2478
+  - REQ-2115
