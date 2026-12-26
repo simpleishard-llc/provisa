@@ -1941,7 +1941,13 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
+def _run_attach(
+    tmp: Path,
+    required: list[str],
+    runs: dict[str, str] | str,
+    artifacts: str,
+    pg_ext_version: str = "0.3.0",
+):
     step = _attach_step()
     if isinstance(runs, dict):
         runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
@@ -1957,6 +1963,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, arti
             "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
+            "PG_EXT_VERSION": pg_ext_version,
         },
         capture_output=True,
         text=True,
