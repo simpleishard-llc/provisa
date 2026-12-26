@@ -29799,3 +29799,13 @@ Maintainer 2026-12-26: queue all the promising conversions to Rust code connecto
 **Code:** —
 
 **Tests:** —
+
+### REQ-2492 · Source Connectors {#REQ-2492}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: a source that independently pushes its data into a queryable location is Live, unlike one that only replicates on a pull, or one that can replicate on a pull. (Lead, the detail:) (1) The class is a property of the type's descriptor (provisa/core/source_type_descriptor.py), the one place every consumer reads: the source type picker's LIVE / REPLICA tag (engine.live_source_types), replica routing (today's hard-coded NO_REPLICA_TYPES in replica_routing.py becomes the pushed class), and whether a replica may be configured ([REQ-2000](#REQ-2000) live_only). (2) Pushed: a separate process writes the rows where every engine reads them in place, and Provisa never copies them: ingest (HTTP push receiver), data_profiler, soda, great_expectations, and every stream source whose rows Provisa's own collector writes as they arrive (Kafka, WebSocket, RSS) if they are stored that way; a pushed type shows LIVE and offers no replica. (3) Readable in place: an engine reads it where it lives, and the source may also ask for a replica ([REQ-951](#REQ-951) reach modes); it shows LIVE. (4) Pull only: Provisa fetches a refreshed copy; it shows REPLICA. (5) No type is classed by a special case in the UI (Kaggle's case in sourceHelpers.ts goes: its staged files are CSV/Parquet sources, readable in place).
+
+**Code:** —
+
+**Tests:** —
